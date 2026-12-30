@@ -161,6 +161,11 @@ Done:
 
 - `shell::new_ids::lemma_unheard_repeats` (done): a slot refused a draw by a timer and not heard since is `id_draw_repeated`.
 
+- `uses_rest::lemma_waiting` (done): a connection short of an ID whose redraw is not due leaves the premise (`waiting_duty`,
+  `new_ids::lemma_short_waiting`). `lives_asleep_rest` asks for `NewId` only where the redraw is due.
+  Pitfall met: an `assert` that cannot be proved (`run_ok` under `reveal(told_ok)`, which holds only `server_ok_run`) showed as
+  `rlimit` at 150%, never as a failed assertion.
+
 Left:
 
 - *due at a clock read*: keeps(v, c, NewId) is false, so the case must be excused. `redue::lemma_due` leaves only an open slot short with its
@@ -169,8 +174,10 @@ Left:
   - Run fact `marked(k, c)`: short ==> `unheard_since` or `skipped_since(j)` (`turn_draw(run[j].hist, q)`, `!part_fresh(again_of(first_of(h[q])),
     run[j].route)`, no packet since). Asked of `run_ok` at every clock-read unit; `server.rs` keeps it at turn boundaries (`serve_again`'s
     ensures already give the skip).
-  - Only a datagram unit may break it. For the others: short(new) ==> short(old) is needed (no lemma yet; `cids_kept` keeps `active_spec` and
-    `redraw_at`, the handshake and the peer's parameters come only by packets).
+  - Only a datagram unit may break it. For the others: short(new) ==> short(old) is needed. No lemma yet. Tried: the conjunct in
+    `conn_paths::v_due_kept` that, with `rx_log` unchanged and the handshake already complete, short-after means short-before: all quic
+    callers prove it, but quictls `cids::lemma_pass_cids` and `lemma_refeed_cids` then need `on_datagram`'s contract (`sc_conn_view.py`
+    `REDRAW_STEP`, proved in `conn/rx.rs::on_datagram_b`) to say the same of a datagram whose packets were all dropped.
   - Then: `!part_fresh` + `routes_held` ==> a candidate is in the table ==> a drawn ID (`id_draw_repeated`) or a live client's first ID
     (`client_id_drawn`; check the table drops it with the life). Work-pool IDs cannot clash (`clashes`, the turn does nothing then).
 - *the excuse*: `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, `full_duty` goes.

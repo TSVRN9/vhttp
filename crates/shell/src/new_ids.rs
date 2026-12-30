@@ -1032,4 +1032,73 @@ proof fn lemma_got_some(b: Seq<TlsCall>, pn: u64)
     }
 }
 
+/// Stripping recovery's acts keeps the last packet taken.
+proof fn lemma_heard_strip(a: Seq<Act>)
+    ensures
+        last_heard(crate::strip::strip(a)) == last_heard(a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_heard_strip(a.drop_last());
+        if !crate::strip::is_rec(a.last()) {
+            assert(crate::strip::strip(a).drop_last() =~= crate::strip::strip(a.drop_last()));
+        }
+    }
+}
+
+/// Slot `c`'s connection is open and short of an ID, with its redraw not due.
+#[verifier::opaque]
+pub open spec fn short_waiting(v: SpecServer, c: ConnId) -> bool {
+    crate::redue::short(v.slots[c].q) && !quic::api_spec::conn_paths::v_due(v.slots[c].q.h3s.conn)
+}
+
+/// RFC 9000 §5.1.1: an open connection short of an ID whose redraw is not due at a view was refused a draw, so the acts its life has by
+/// then, whole, say that one was repeated since it was last heard from.
+#[verifier::spinoff_prover]
+pub proof fn lemma_short_waiting(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, a: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        short_waiting(run[k], c),
+        ({
+            let w = led_of(run, units, k).0;
+            crate::strip::strip(a) == crate::strip::strip(w.ls[w.who[c]].acts)
+        }),
+    ensures
+        id_draw_repeated(run[k].hist, cfg, a),
+{
+    hide(server_ok_run);
+    reveal(short_waiting);
+    crate::redue::lemma_due(h, cfg, run, units, k, c);
+    reveal(crate::redue::accounted);
+    let j = choose|j: int| #[trigger] crate::redue::unheard_since(run, units, j, k, c);
+    lemma_unheard_repeats(h, cfg, run, units, j, k, c);
+    let w = led_of(run, units, k).0;
+    let b = w.ls[w.who[c]].acts;
+    lemma_heard_strip(a);
+    lemma_heard_strip(b);
+    lemma_same_told(run[k].hist, cfg, b, a);
+}
+
+proof fn lemma_same_told(g: Seq<Ev>, cfg: SpecConfig, b: Seq<Act>, a: Seq<Act>)
+    requires
+        id_draw_repeated(g, cfg, b),
+        last_heard(a) == last_heard(b),
+    ensures
+        id_draw_repeated(g, cfg, a),
+{
+    reveal(id_draw_repeated);
+    let at = last_heard(b)->0;
+    let (q, c, p, y) = choose|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
+        tick_of(g, at) <= q < g.len() && g[q] is Rand && (p == crate::io::first_of(g[q]->Rand_bytes) || p == crate::io::second_of(g[q]->Rand_bytes))
+            && 0 <= c < n_cands() && (#[trigger] was_drawn(g, tick_of(g, q), Use::Id, y) || exists|c2: int|
+            0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2)) && rfc_reset_token(cfg.reset_key, y)
+            == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c));
+    assert(last_heard(a) == Some(at));
+    assert((was_drawn(g, tick_of(g, q), Use::Id, y) || exists|c2: int| 0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2))
+        && rfc_reset_token(cfg.reset_key, y) == rfc_reset_token(cfg.reset_key, cand(p, c)));
+}
+
 } // verus!
