@@ -1890,6 +1890,38 @@ pub(crate) proof fn lemma_born_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     (ys, ss)
 }
 
+/// A first datagram's acts set no `max_ack_delay` before TLS failed: the client's is what it is when none was read.
+#[verifier::spinoff_prover]
+proof fn lemma_read_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        read_before(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        0 < e < ls[j].acts.len(),
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        e <= whole_of(run, units, m + 1)[j].len(),
+    ensures
+        their_mad(tls(h, cfg, ls[j], ls[j].acts.drop_last().take(e)).1) == 25_000,
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    let f1 = whole_of(run, units, m + 1)[j];
+    let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
+    let w1 = led_of(run, units, m + 1).0.ls[j].acts;
+    let none = Seq::<Act>::empty();
+    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+    assert(w1 =~= none + (ys + ss));
+    lemma_read_there(h, cfg, l, none, f1, none, w1, ys, ss, e);
+    assert(their_mad(tls(h, cfg, l, none).1) == 25_000) by {
+        reveal_with_fuel(crate::master::handshake::peer_params, 1);
+    }
+}
+
 /// A first datagram's connection reads no max_ack_delay over the default: we sent nothing before its packets.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)
@@ -1914,15 +1946,8 @@ pub(crate) proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     let f1 = whole_of(run, units, m + 1)[j];
     lemma_failed_same(h, cfg, l, f1, e);
     if !(their_mad(tls(h, cfg, l, f1).1) <= 25_000) {
-        let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
-        let w1 = led_of(run, units, m + 1).0.ls[j].acts;
-        let none = Seq::<Act>::empty();
-        lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
-        assert(w1 =~= none + (ys + ss));
-        lemma_read_there(h, cfg, l, none, f1, none, w1, ys, ss, e);
-        assert(their_mad(tls(h, cfg, l, none).1) == 25_000) by {
-            reveal_with_fuel(crate::master::handshake::peer_params, 1);
-        }
+        assert(read_before(h, cfg, l, l.acts.drop_last(), e) && 0 < e < l.acts.len());
+        lemma_read_none(h, cfg, run, units, ls, m, c, j, e);
     }
 }
 
@@ -2084,6 +2109,20 @@ pub(crate) proof fn lemma_answers(cs: Seq<SpecCertChain>, tp: Seq<u8>, q: SpecQu
         tls_fold(cs, tp, q.log).1 == quictls::api_spec::qs_tls::answers(q.log),
 {
     reveal(ran_ok);
+}
+
+/// The first acts of mild ones are mild.
+pub(crate) proof fn lemma_mild_prefix(f: Seq<Act>, b: Seq<Act>)
+    requires
+        f.is_prefix_of(b),
+        mild_acts(b),
+    ensures
+        mild_acts(f),
+{
+    assert forall|v: int| 0 <= v < f.len() implies mild(#[trigger] f[v]) by {
+        assert(f[v] == b[v]);
+        assert(mild(b[v]));
+    }
 }
 
 /// The connection at view `k`, by the acts until then: no packet its log says was taken had such a frame.
@@ -2300,6 +2339,9 @@ pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     assert(now == old.last_now);
     assert(new.cfg.chains == cfg.chains) by {
         lemma_cfg_upto(h, cfg, run, units, m + 1);
+    }
+    assert(mild_acts(whole_of(run, units, m + 1)[j])) by {
+        lemma_mild_prefix(f1, l.acts);
     }
     lemma_after_call(h, cfg, run, units, ls, m + 1, c, j);
     quictls::qsg::born_rtt::lemma_born_rtt(d, 0, now, r, tp, q, ev);
