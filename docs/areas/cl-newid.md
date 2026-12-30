@@ -161,8 +161,10 @@ Done:
 
 - `shell::new_ids::lemma_unheard_repeats` (done): a slot refused a draw by a timer and not heard since is `id_draw_repeated`.
 
-- `uses_rest::lemma_waiting` (done): a connection short of an ID whose redraw is not due leaves the premise (`waiting_duty`,
-  `new_ids::lemma_short_waiting`). `lives_asleep_rest` asks for `NewId` only where the redraw is due.
+- `uses_rest::lemma_waiting` (done): a connection short of an ID that was refused a draw and not heard from since leaves the
+  premise (`waiting_duty`, `new_ids::short_refused`; every short one whose redraw is not due is such, `redue::lemma_due`).
+  `lives_asleep_rest` asks for `NewId` only where the redraw is due and no refusal was since the last packet: the slot
+  `serve_again` skipped.
   Pitfall met: an `assert` that cannot be proved (`run_ok` under `reveal(told_ok)`, which holds only `server_ok_run`) showed as
   `rlimit` at 150%, never as a failed assertion.
 

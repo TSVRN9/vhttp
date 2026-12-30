@@ -1046,22 +1046,23 @@ proof fn lemma_heard_strip(a: Seq<Act>)
     }
 }
 
-/// Slot `c`'s connection is open and short of an ID, with its redraw not due.
+/// Slot `c`'s connection is open and short of an ID, and was refused a draw by a timer and has not been heard from since (every
+/// one whose redraw is not due was: `redue::lemma_due`).
 #[verifier::opaque]
-pub open spec fn short_waiting(v: SpecServer, c: ConnId) -> bool {
-    crate::redue::short(v.slots[c].q) && !quic::api_spec::conn_paths::v_due(v.slots[c].q.h3s.conn)
+pub open spec fn short_refused(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    &&& crate::redue::short(run[k].slots[c].q)
+    &&& !quic::api_spec::conn_paths::v_due(run[k].slots[c].q.h3s.conn) || exists|j: int| #[trigger] crate::redue::unheard_since(run, units, j, k, c)
 }
 
-/// RFC 9000 §5.1.1: an open connection short of an ID whose redraw is not due at a view was refused a draw, so the acts its life has by
-/// then, whole, say that one was repeated since it was last heard from.
+/// RFC 9000 §5.1.1: so the acts its life has by then, whole, say that a draw was repeated since it was last heard from.
 #[verifier::spinoff_prover]
-pub proof fn lemma_short_waiting(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, a: Seq<Act>)
+pub proof fn lemma_short_refused(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, a: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k <= units.len(),
         run[k].slots.contains_key(c),
-        short_waiting(run[k], c),
+        short_refused(run, units, k, c),
         ({
             let w = led_of(run, units, k).0;
             crate::strip::strip(a) == crate::strip::strip(w.ls[w.who[c]].acts)
@@ -1070,9 +1071,11 @@ pub proof fn lemma_short_waiting(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         id_draw_repeated(run[k].hist, cfg, a),
 {
     hide(server_ok_run);
-    reveal(short_waiting);
-    crate::redue::lemma_due(h, cfg, run, units, k, c);
-    reveal(crate::redue::accounted);
+    reveal(short_refused);
+    if !quic::api_spec::conn_paths::v_due(run[k].slots[c].q.h3s.conn) {
+        crate::redue::lemma_due(h, cfg, run, units, k, c);
+        reveal(crate::redue::accounted);
+    }
     let j = choose|j: int| #[trigger] crate::redue::unheard_since(run, units, j, k, c);
     lemma_unheard_repeats(h, cfg, run, units, j, k, c);
     let w = led_of(run, units, k).0;
