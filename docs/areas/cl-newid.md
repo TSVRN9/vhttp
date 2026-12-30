@@ -210,3 +210,13 @@ Still asked of `NewId`, each a gap (open):
   path (`home_*`). To drop it: quic holds that every ID issued is waiting, in flight or acknowledged (as `ld_set::waits_held` has of
   RETIRE_CONNECTION_ID), with no word of the path.
 - **A connection no longer open**: untouched; by its acts it may show no end (`shut_silent::unshown`), and then `master` reads it as up.
+
+Changed on the way, for the budget or a seed: `gone::lemma_over` (its one unit split off), `server::work_rest` (`work_sent`),
+`left_id` (the view of a redraw left due), `id_draw_repeated` (now `last_heard` and `repeated_since`, the same text).
+
+Checked: seeds 0-4 with dev.sh on every changed module (shell `master`, `new_ids`, `left_id`, `redue`, `critic::silences`,
+`uses_rest`, `server`, `marks`, `fair`, `moves`, `gone`, `assembly`, `act_ok`, `answers`, `compose`, `draws`, `soon`,
+`units_g::transmit`; quictls `redraw`, `cids`), dev.sh on seed 0 on the 124 shell modules that import a changed one, quick.sh on the
+changed modules, cargo test of quic, quictls and shell, the text gates, mutants.sh check. Not run: whole crates, verify.sh, mutants,
+ct-check, ct-binary, interop, gate-demos. doclint, carryovers and the requirements ratchet are red and not of this branch.
+
