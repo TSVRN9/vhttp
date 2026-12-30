@@ -58,13 +58,18 @@ pub open spec fn silent_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 /// (`took_last`). No datagram went since, the close none at all; nothing else had ended the connection; the client never proved its address and
 /// sent nothing more. The packet's frames give no shorter period than the whole packet (`ended_for`).
 pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
+    &&& unsent_at(h, cfg, l, a, at, s)
+    &&& forall|x: Addr| #[trigger] one_address(h, l, x) ==> !validated(h, a, x) && silent_after(h, cfg, l, a, s, x)
+}
+
+/// `held_close_at` but for what the client did and was.
+pub open spec fn unsent_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_last(a, s)
     &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(s + 1), app, c)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told(h, a, at) && !asked_ever(h, a)
     &&& ended_for(h, cfg, l, a.take(s + 1), false) >= kept_for(h, cfg, l, a.take(s + 1), false)
     &&& time_of(h, a) < u64::MAX
-    &&& forall|x: Addr| #[trigger] one_address(h, l, x) ==> !validated(h, a, x) && silent_after(h, cfg, l, a, s, x)
 }
 
 /// A close of ours that the limit of §8.1 held back from a client of unvalidated address, and no other ground of a drop.
@@ -76,7 +81,7 @@ pub open spec fn closed_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 // The two lives: with loss recovery's acts and without
 // =====================================================================================================================
 
-proof fn lemma_same_born(t: Life, z: Life)
+pub(crate) proof fn lemma_same_born(t: Life, z: Life)
     requires
         same_life(t, z),
         t.acts.len() > 0,
@@ -104,7 +109,7 @@ proof fn lemma_strip_first(a: Seq<Act>)
 }
 
 /// What the statement counts for the whole life is counted for the same life without loss recovery's acts.
-proof fn lemma_bytes_blind(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, n: nat, x: Addr)
+pub(crate) proof fn lemma_bytes_blind(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, n: nat, x: Addr)
     requires
         same_life(t, z),
         life_timed(h, t),
@@ -211,7 +216,7 @@ proof fn lemma_only_path(v: SpecConn, m: Map<PathId, Addr>, x: Addr)
 
 /// Every path of the slot goes to where the life stayed: so there is but one, the first, and the server sends on it.
 #[verifier::spinoff_prover]
-proof fn lemma_one_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, p: int, c: ConnId, j: int, x: Addr)
+pub(crate) proof fn lemma_one_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, p: int, c: ConnId, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -265,7 +270,7 @@ proof fn lemma_amp_gives(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
 
 /// The slot's paths at a view: their addresses apart, and what the first counted as sent.
 #[verifier::spinoff_prover]
-proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, c: ConnId)
+pub(crate) proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -292,7 +297,7 @@ proof fn lemma_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_amp_gives(h, w.owner, w.who[c], run[p].hist.len() as int, w.ls[w.who[c]].acts, run[p].slots[c].q, run[p].slots[c].addrs);
 }
 
-proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+pub(crate) proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
     ensures
@@ -302,7 +307,7 @@ proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// The life began with a datagram of the history.
 #[verifier::spinoff_prover]
-proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
+pub(crate) proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -327,7 +332,7 @@ proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// The path counted as received at least what the statement counts for the life through event `n`.
 #[verifier::spinoff_prover]
-proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, c: ConnId, j: int, x: Addr, n: int)
+pub(crate) proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, c: ConnId, j: int, x: Addr, n: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -407,7 +412,7 @@ proof fn lemma_quiet_holds(h: Seq<Ev>, hp: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a:
 }
 
 /// Three times what came is less than what went and a CONNECTION_CLOSE more.
-proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
+pub(crate) proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
     requires
         lacks_room(t, CLOSE_DATAGRAM_MAX as nat),
         sent_sum(t) <= to,
@@ -478,7 +483,7 @@ proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 }
 
 /// The life was born by the view.
-proof fn lemma_born_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, i: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_born_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, i: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ts),
@@ -504,7 +509,7 @@ proof fn lemma_born_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// What the acts of the view sent there, the whole life's acts sent too.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, j: int, z: Life, x: Addr)
+pub(crate) proof fn lemma_sent_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, j: int, z: Life, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= p <= units.len(),
@@ -553,7 +558,7 @@ proof fn lemma_acts_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
 
 /// The slot that was dropped at view `i` was either found held back before, or its timer ran out by itself from an open connection.
 #[verifier::spinoff_prover]
-proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, c: ConnId, j: int, a: Seq<Act>)
+pub(crate) proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, c: ConnId, j: int, a: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),
         one_clock(h),
@@ -694,7 +699,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 0 && l.acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, l),
-        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        unsent_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
     ensures
         ({
             let a = l.acts.drop_last();
@@ -757,14 +762,14 @@ proof fn lemma_quiet_after(a: Seq<Act>, s: int)
 
 /// With the close found not to fit, the three ways `gone_took` leaves it give the clause.
 #[verifier::spinoff_prover]
-proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
+pub(crate) proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
         one_address(h, l, x),
         l.acts.len() > 0 && l.acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, l),
-        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        unsent_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, x),
     ensures
         gone_ok(h, cfg, l, l.acts.drop_last()),
@@ -788,7 +793,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
         one_address(h, l, x),
         l.acts.len() > 0 && l.acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, l),
-        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        unsent_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         !exists|n: int| #[trigger] waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
         l.acts.len() > 1,
@@ -806,11 +811,31 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
     lemma_quiet_after(a, s);
     if exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n) {
         let n = choose|n: int| #[trigger] lasted_at(h, cfg, l, a, n);
-        assert(0 <= n <= a.len() && !works_on(a, n));
-        assert(s < n);
-        assert(forall|v: int| s + 1 <= v < l.acts.len() - 1 ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls));
-        lemma_held_time(h, cfg, l, s, n, x);
+        lemma_held_lasted(h, cfg, l, s, n, x);
     }
+}
+
+/// A period that began with a later act was over: so was one from the packet on.
+#[verifier::spinoff_prover]
+proof fn lemma_held_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int, x: Addr)
+    requires
+        one_clock(h),
+        crate::gone_idle::clocked(h, l),
+        l.acts.len() > 1,
+        homebody(h, l.acts.drop_last(), x),
+        l.acts.drop_last()[0] is Opened || l.acts.drop_last()[0] is Refused,
+        0 <= s < l.acts.len() - 1,
+        forall|v: int| s + 1 <= v < l.acts.drop_last().len() ==> !live_act(#[trigger] l.acts.drop_last()[v]) && !(l.acts.drop_last()[v] is Tls),
+        forall|m: int| 0 <= m <= l.acts.drop_last().len() && !#[trigger] works_on(l.acts.drop_last(), m) ==> s < m,
+        lasted_at(h, cfg, l, l.acts.drop_last(), n),
+    ensures
+        time_of(h, l.acts.drop_last().take(s + 1)) + kept_for(h, cfg, l, l.acts.drop_last().take(s + 1), false) <= time_of(h, l.acts.drop_last()),
+{
+    let a = l.acts.drop_last();
+    assert(0 <= n <= a.len() && !works_on(a, n));
+    assert(s < n);
+    assert(forall|v: int| s + 1 <= v < l.acts.len() - 1 ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls));
+    lemma_held_time(h, cfg, l, s, n, x);
 }
 
 /// The wait for the client ran out, after the packet.
@@ -915,7 +940,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// An open connection whose timer ran out had waited in full.
 #[verifier::spinoff_prover]
-proof fn lemma_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
+pub(crate) proof fn lemma_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
     c: ConnId, m: int, s: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),

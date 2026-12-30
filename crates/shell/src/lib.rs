@@ -74,6 +74,8 @@ pub mod amps_low;
 pub mod amps_named;
 #[cfg(verus_keep_ghost)]
 pub mod gone_held;
+#[cfg(verus_keep_ghost)]
+pub mod gone_woken;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
