@@ -21,6 +21,12 @@ use quic::api_spec::conn_paths::conn_chal_pto;
 #[allow(unused_imports)]
 use quic::api_spec::evict::path_slot;
 #[allow(unused_imports)]
+use quic::api_spec::path_heard::tr;
+#[allow(unused_imports)]
+use quic::amp::AmpEv;
+#[allow(unused_imports)]
+use quic::path::Paths;
+#[allow(unused_imports)]
 use quic::datagram::PathId;
 
 verus! {
@@ -48,6 +54,61 @@ pub proof fn lemma_chal_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
     assert(s.ld.now_state().v.rtt[path_slot(q)] == rtt(h, cfg, l, a, m[q]));
     assert(s.ld.now_state().v.rtt[path_slot(p)] == rtt(h, cfg, l, a, m[p]));
+}
+
+/// Each challenge a path's history has as sent went in an act whose wait for the answer ends at the deadline the history
+/// gives it: `Asked`'s clock and three of its PTO.
+pub open spec fn chal_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Paths, m: Map<PathId, Addr>) -> bool {
+    forall|q: PathId, s: int|
+        ps.ever(q) && 0 <= s < tr(ps, q).len() && (#[trigger] tr(ps, q)[s]) is Asked ==> m.contains_key(q) && exists|n: int|
+            #[trigger] asks_at(h, a, n, tr(ps, q)[s]->Asked_data@, m[q]) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), m[q])
+                == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us
+}
+
+/// It holds on while no history gains a challenge and the acts only grow.
+pub proof fn lemma_chal_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, ps: Paths, ps2: Paths, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
+    requires
+        chal_told(h, cfg, l, a, ps, m),
+        a.is_prefix_of(b),
+        forall|q: PathId, s: int|
+            ps2.ever(q) && 0 <= s < tr(ps2, q).len() && (#[trigger] tr(ps2, q)[s]) is Asked ==> ps.ever(q) && s < tr(ps, q).len()
+                && tr(ps, q)[s] == tr(ps2, q)[s],
+        forall|q: PathId| #[trigger] m.contains_key(q) && ps2.ever(q) ==> m2.contains_key(q) && m2[q] == m[q],
+    ensures
+        chal_told(h, cfg, l, b, ps2, m2),
+{
+    assert forall|q: PathId, s: int| ps2.ever(q) && 0 <= s < tr(ps2, q).len() && (#[trigger] tr(ps2, q)[s]) is Asked implies m2.contains_key(q)
+        && exists|n: int| #[trigger] asks_at(h, b, n, tr(ps2, q)[s]->Asked_data@, m2[q]) && waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), m2[q])
+            == tr(ps2, q)[s]->Asked_now + 3 * tr(ps2, q)[s]->Asked_pto_us by {
+        assert(tr(ps, q)[s] == tr(ps2, q)[s]);
+        let n = choose|n: int| #[trigger] asks_at(h, a, n, tr(ps, q)[s]->Asked_data@, m[q]) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), m[q])
+            == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us;
+        assert(b[n] == a[n] && b.take(n) =~= a.take(n));
+        assert(asks_at(h, b, n, tr(ps2, q)[s]->Asked_data@, m2[q]));
+    }
+}
+
+/// The act that sends a challenge gives it that wait: at the view it is sent from, `s`, the active path is to `current_path`
+/// and the round trips are told, and the history's entry has the act's clock and the connection's PTO.
+pub proof fn lemma_chal_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, s: SpecConn, m: Map<PathId, Addr>, q: PathId, d: Seq<u8>, t: u64, pto: u64)
+    requires
+        quic::conn::conn_ld_ok(s),
+        rtt_as(h, cfg, l, a, s.ld.now_state(), m),
+        m.contains_key(q),
+        m.contains_key(s.paths.paths.active_spec()),
+        m[s.paths.paths.active_spec()] == current_path(h, cfg, l, a),
+        s.v_peer_mad_spec() == their_mad(tls(h, cfg, l, a).1),
+        asks_at(h, a.push(x), a.len() as int, d, m[q]),
+        t == ev_now(h[x->Sent_at]),
+        pto == conn_chal_pto(s, q),
+    ensures
+        exists|n: int| #[trigger] asks_at(h, a.push(x), n, d, m[q]) && waits_until(h, cfg, l, a.push(x).take(n), ev_now(h[a.push(x)[n]->Sent_at]), m[q])
+            == t + 3 * pto,
+{
+    let b = a.push(x);
+    assert(b.take(a.len() as int) =~= a);
+    assert(b[a.len() as int] == x);
+    lemma_chal_wait(h, cfg, l, a, s, m, q, t);
 }
 
 } // verus!
