@@ -1,5 +1,5 @@
-//! A connection that drains with no close of its own and without the client's CONNECTION_CLOSE was reset by the client (RFC 9000 §10.3.1): its
-//! life has an `Act::Reset`, so it is `master::closed_by_them`. `client_reset` has the converse. By induction over the run.
+//! A connection that drains without the client's CONNECTION_CLOSE was reset by the client (RFC 9000 §10.3.1), with or without a close of
+//! its own: its life has an `Act::Reset`, so it is `master::closed_by_them`. `client_reset` has the converse. By induction over the run.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -26,7 +26,7 @@ use quic::rfc_resets::reset_told;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::ends::*;
-use quictls::resets::{peer_closed, quiet, tail_of};
+use quictls::resets::{drained_by, lemma_receive_drained, lemma_reset_drained, peer_closed, quiet, tail_of};
 
 verus! {
 
@@ -151,6 +151,39 @@ proof fn lemma_datagram_as(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
     }
 }
 
+/// A datagram drains only for the client's close or a token that the logs show (`quictls::resets::drained_by`).
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_drained(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        drained_by(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, tail_of(d)) || new.slots[c].q == old.slots[c].q,
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(e) => {
+            if e == c && delivered(old, c, d, from, now, rnd, new) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+                lemma_receive_drained(p, d, path, now, rnd, q, ev);
+            }
+        },
+        SpecRoute::Reset(e) => {
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                lemma_reset_drained(p, t, now, q, ev);
+            }
+        },
+        SpecRoute::NewInitial => {
+            assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+        },
+        _ => {},
+    }
+}
+
 /// Any unit, of a slot there before and after.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -221,7 +254,7 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 pub open spec fn told_drained(s: SpecServer, w: World, c: ConnId) -> bool {
     let v = s.slots[c].q.h3s.conn;
     &&& v.v_phase_spec() is Closing ==> v.v_close_spec() is Some
-    &&& quiet(v) && !crate::gone::peer_end(v) ==> was_reset(w.ls[w.who[c]].acts)
+    &&& v.v_phase_spec() is Draining && !crate::gone::peer_end(v) ==> was_reset(w.ls[w.who[c]].acts)
 }
 
 #[verifier::opaque]
@@ -271,7 +304,7 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
     let j = w2.who[c];
     let b = new.slots[c].q.h3s.conn;
     assert(new.slots.contains_key(c));
-    if b.v_phase_spec() is Closing || quiet(b) && !crate::gone::peer_end(b) {
+    if b.v_phase_spec() is Closing || b.v_phase_spec() is Draining && !crate::gone::peer_end(b) {
         if !old.slots.contains_key(c) {
             let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
             let c0 = lemma_over_accept(d, 0, now, r, tp, new.slots[c].q, ev);
@@ -295,13 +328,12 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
             if peer_closed(a, b) {
                 assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
             }
-            if quiet(b) && !crate::gone::peer_end(b) && a.v_phase_spec() is Open {
+            if b.v_phase_spec() is Draining && !crate::gone::peer_end(b) && (a.v_phase_spec() is Open || a.v_phase_spec() is Closing) {
                 assert(u is Datagram);
                 lemma_reset_said(old, u, new, w, c);
-            } else if quiet(b) && !crate::gone::peer_end(b) {
+            } else if b.v_phase_spec() is Draining && !crate::gone::peer_end(b) {
                 assert(b.rx_log == a.rx_log);
                 assert(a.v_phase_spec() is Draining);
-                assert(quiet(a));
                 assert(!crate::gone::peer_end(a));
                 assert(j < w.ls.len());
                 let (x, y) = (w.ls[j].acts, w2.ls[j].acts);
@@ -347,7 +379,7 @@ pub proof fn lemma_reset_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     assert(w3.ls[w3.who[c]].acts == w2.ls[w2.who[c]].acts);
 }
 
-/// A datagram that left an open connection drained with no close, and none of the client's: the life says it was reset.
+/// A datagram that left an open or closing connection draining, with no CONNECTION_CLOSE of the client's: the life says it was reset.
 #[verifier::spinoff_prover]
 proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
@@ -357,8 +389,8 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
         world_ok(new, acts_next(old, u, new, w)),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
-        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        quiet(new.slots[c].q.h3s.conn) || drained_reset(u, new.slots[c].q.h3s.conn),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open || old.slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Draining,
         !peer_closed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
         acts_next(old, u, new, w).who.contains_key(c),
     ensures
@@ -379,10 +411,10 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     assert(m.who.contains_key(d) && m.who[d] == j);
     assert(d == c);
     let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, new));
-    assert(at is Some) by {
-        let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(dispatch_ok(old, dg, from, now, rnd, new));
-    }
+    let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(dispatch_ok(old, dg, from, now, rnd, new));
+    assert(at is Some && at->Some_0.1 == dg);
+    lemma_datagram_drained(old, dg, from, now, rnd, new, c);
     assert(reset_now(p, q, at->Some_0.1));
     assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->Some_0.0 }]);
     let y = w2.ls[j].acts;

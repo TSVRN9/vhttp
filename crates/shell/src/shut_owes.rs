@@ -28,7 +28,7 @@ verus! {
 /// The connection shows its end: a CONNECTION_CLOSE that it sent, a packet it took with the client's, or that it drains with no close of
 /// its own (RFC 9000 §10.3.1).
 pub open spec fn end_shown(c: SpecConn) -> bool {
-    closed_sent(c) || peer_end(c) || quiet(c)
+    closed_sent(c) || peer_end(c) || c.v_phase_spec() is Draining
 }
 
 pub proof fn lemma_close_at(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
@@ -171,8 +171,8 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         ({
             let n = run[k].hist.len() as int;
             &&& until_tick(ms[j], n) is Some && ending(h.take(n), cfg, ms[j], until_tick(ms[j], n)->0)
-            // RFC 9000 §10.3.1: one that drains with no close of its own was reset by the client, if it did not close
-            &&& peer_end(run[k].slots[c].q.h3s.conn) || quiet(run[k].slots[c].q.h3s.conn) ==> closed_by_them(h.take(n), until_tick(ms[j], n)->0)
+            // RFC 9000 §10.3.1: one that drains without the client's CONNECTION_CLOSE was reset by the client
+            &&& peer_end(run[k].slots[c].q.h3s.conn) || run[k].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> closed_by_them(h.take(n), until_tick(ms[j], n)->0)
         }),
 {
     hide(server_ok_run);
@@ -194,7 +194,7 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         crate::blind::lemma_came_in(h, b);
         crate::blind::lemma_came_in(g, b);
         lemma_last_close_same(frames_in(g, b), frames_in(h, b));
-    } else if !quiet(q.h3s.conn) {
+    } else if !(q.h3s.conn.v_phase_spec() is Draining) {
         lemma_closed_told(h, a, q.h3s.conn);
         lemma_strip_shut(h, a);
         lemma_strip_shut(h, b);
