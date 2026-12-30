@@ -39,10 +39,20 @@ Takes over from cl-asleep4 (`docs/areas/cl-asleep4.md`, merged here with phase-s
 - `unshown`'s other arms: the loose 2^31 count, `token_came`, `asked_path`, `went_still`.
 - `Close` of a connection that is no longer open: as cl-asleep4 left it, with the ruling it asks for (a ClientHello we refuse).
 
+## Open after the merge of phase-cl-recpaths5 (up to its tip with the new-path datagram's `rtts_step`)
+
+- **Over the cap, `shell::gone_home`:** `lemma_addrs_home` 9.04M and `lemma_addrs_from` 8.42M on seed 0 (both verify at rlimit 4).
+  `gone_home.rs` came with phase-cl-goneshut and this branch did not edit it; whether it was under the cap before the merge was not
+  measured. `dev.sh` does not predict their cost (an edit it measured 17% cheaper left `quick.sh`'s figure as it was).
+- **`proof-callers` red:** `lemma_paths_took`, `lemma_road_transmit` and `lemma_rtts_step` have no caller and are not listed, and
+  tools/proof-uncalled.txt is over MAX_UNCALLED. All recpaths'.
+
 ## Checked
 
-Seed 0: `quic` and `quictls` whole, once, for the merge (one failure, `lemma_probed_timeout`, mended and checked alone; `quic` not run
-whole again); `shell` by module: every one the merge or this changed. Seeds 0-4 by `dev.sh`: each fn changed here, largest 74.3%
-(`shut_silent::lemma_over_still`). `cargo test` of quic, quictls and shell; textgate, proof-callers, duvet, check-quotes, deps,
-escape, stub, exec-callers, gates-wired, cost-charge, carryovers, requirements, ask-sites, acceptance. Not run: a whole `shell`, mutants,
-ct-check.
+Seed 0, on the merged tree: `quic`, `quictls` and `shell` whole. `quic` and `shell` failed; the failures are mended and checked by module
+(`path_heard`, `conn::timers`, `conn::cids`, `conn_vocab::sat`, `gone_closed`, `rtts_step`), and `shell` whole after that verifies all,
+red only on the two `gone_home` costs. `quic` not run whole again. `cargo test` of quic, quictls and shell; textgate, deps, escape, stub,
+exec-callers, gates-wired, cost-charge, carryovers, requirements, ask-sites, duvet, check-quotes, acceptance, doclint ok; proof-callers
+red. Not run: seeds 1-4 on the merged tree, mutants, ct-check.
+
+Before that merge, seeds 0-4 by `dev.sh`: each fn this branch had changed, largest 74.3% (`shut_silent::lemma_over_still`).
