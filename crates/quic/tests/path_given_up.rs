@@ -358,3 +358,24 @@ fn a_path_gone_back_to_gets_its_second_probe() {
     assert_eq!((t.c.active_path(), t.c.phase()), (3, Phase::Open));
     assert!(t.asked(3).0 > 160 * MS, "no second validation: {}", t.asked(3).0 / MS);
 }
+
+/// The client is on path 3 already, whose validation is under way, and one datagram from there answers the challenges to all three: the draws
+/// serve the second probes of paths 1 and 2, and path 3, on which the connection stays, gets its probe at the datagram's end
+/// (docs/rca/2026-12-30-third-answer-unprobed.md).
+#[test]
+fn the_third_answer_on_the_active_path_gets_its_second_probe() {
+    let mut t = open_holding(8);
+    for seq in 2..5u64 {
+        let id = Frame::NewConnectionId { seq, retire_prior_to: 0, cid: vec![0xd0 + seq as u8; 8], reset_token: [seq as u8; 16] };
+        t.send(0, &L0, vec![id], 30 + seq);
+    }
+    let ids = t.ids.clone();
+    for q in 1..4u64 {
+        t.send_len(q, &ids[q as usize - 1], vec![Frame::Ping], (100 + 10 * q) * MS, 100);
+    }
+    assert_eq!(t.c.active_path(), 3);
+    let answers = (1..4u64).map(|q| Frame::PathResponse(t.asked(q).2)).collect();
+    t.send_len(3, &ids[2], answers, 150 * MS, 100);
+    assert_eq!(t.c.active_path(), 3);
+    assert_eq!(t.asked(3).0, 150 * MS, "no second validation of the active path");
+}
