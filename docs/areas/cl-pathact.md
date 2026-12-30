@@ -171,3 +171,7 @@ Conflicts of that merge, for whoever makes it: `conn/cids.rs` `rewrite_active`: 
 What can be proved is one direction: an `Expired` of the server is at or past `waits_until` of the act that asked (by
 `chal_wait::lemma_asked_waits`, under the active path's hypothesis, which needs recpaths5's road step), and then an invariant over the units
 that the connection's open challenges are the acts' unanswered ones (`asked_from::asks_by` has half of it). Not started.
+
+The first of these is confirmed and is the server's: docs/rca/2026-12-30-expiry-replaced-before-the-timer.md (test in
+docs/areas/cl-pathact-wip/expiry-replaced-test.patch; not fixed, it needs a ruling). `paths_resp` and the other six files are the recpaths
+sessions' to port; they have (phase-cl-recpaths-dgleft, not Ready).
