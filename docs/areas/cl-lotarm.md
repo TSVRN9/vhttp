@@ -44,27 +44,24 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
 - **A timer unit's whole acts** (`home_fired::lemma_timer_unit_looked`): the same with what HTTP/3 then reads and answers
   (`home_look::lemma_looked_said`).
 
+- **The run** (`home_tidy::lemma_tidy_upto`): at every view a life that stayed is `home_look::tidy` (`looked` and `swept`), over birth, datagram,
+  pump, clock read, the timer and every other unit, given `home_tidy::sends_keep`: no poll gives a packet up. It takes no other premise.
+  - Each slot-level lemma says it: `home_run::lemma_heard_slot` / `_born_slot` / `_said_slot`, then `home_rtt::lemma_next_on` and
+    `_next_born`; `home_unit::lemma_unit_quiet` (only an ACK, the timer and a poll give a packet up); `home_fired::lemma_timer_at` and
+    `lemma_timer_tidy_one`. `went::lemma_went_count` now says counting gives nothing up, `lemma_went_timeout` that the timer ran.
+
 ## Left
-1. A transmit unit with an eviction. A transmit that loses nothing is done (`home_log::lemma_quiet_looked`, by
-   `home_look::lemma_looked_unlost`: it may send). With an eviction:
+1. The open arm: a transmit that evicts.
    - `looked` needs no more than what is had: `lemma_looked_look` takes a `swept` list and packets neither acknowledged nor uncounted,
      which evicted ones in flight are (`decided::agrees` at the step, still to be carried through a transmit's weave, as
-     `lemma_paused_stands` does for the timer's). Between two `Sent` steps there is one eviction at most (`theorem_one_lot`), and the
-     send act after it gives `swept` again (`lemma_swept_ended`).
-   - Not shown yet: `woven` puts an `Act::Sent` per datagram, not per packet, so the steps after one reach from its first packet to the
-     next datagram's first. They may hold an eviction for a later packet of it and one for the next datagram, with a `Sent` step between
-     (which `theorem_one_lot` allows) and, if the controller ran between, its acts. Two such of one space would break `looked`. Show
-     from the glue's transmit which steps can stand there (one packet a space per datagram, `theorem_one_due_space_rfc9001_4_9`).
+     `lemma_paused_stands` does for the timer's).
+   - Two lots of one space cannot stand between two `Sent` acts, and no quic change is needed: a poll's evictions come before its
+     first packet (`went::lemma_went_transmit`), so none falls between the marks of one datagram, and between the last `Sent` step
+     of one and the first of the next there is one at most (`quic::api_spec::one_lot::theorem_one_lot_a_send_rfc9002_6_2`).
    - Only a transmit that evicts and then sends nothing may leave a list not `swept`. No look follows it before the window ends: no
      second eviction (`theorem_one_lot`), and no timer unit before a clock read, at an early transmit by `order::timers_first`, at a
-     ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that. No
-     quic invariant about the packet threshold is needed.
-2. `looked` and `swept` as an invariant of the home run over every unit (datagram and pump units: the ACK frames' losses have a frame,
-   `home_ack::lemma_packet_looked`; a clock read, a packet or a datagram sent ends the window, `lemma_swept_ended`).
-   Had for each unit that hears (`home_log::lemma_unit_looked`: both, over the unit's woven acts; a loss after a packet's frames has a
-   frame, `home_look::lemma_swept_frames`) and for the timer's (`home_fired::lemma_timer_unit_looked`). Missing: a slot's birth, a clock
-   read (`lemma_swept_ended`), the transmit (item 1), and the induction over a run's units that joins them.
-3. Then the second arm of `lost_together` for `persists_counted`, which gives the pinned lemmas their callers.
+     ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that.
+2. Then the second arm of `lost_together` for `persists_counted`, which gives the pinned lemmas their callers.
 
 ## Checked (8b514da77, then at 7ee5bec05 (with shell/home_log and shell/home_ack) `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
