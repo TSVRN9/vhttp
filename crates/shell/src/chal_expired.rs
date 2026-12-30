@@ -91,6 +91,18 @@ proof fn lemma_expired_asked(ps: Paths, q: PathId, now: u64) -> (s: int)
     s
 }
 
+/// A challenge of `a` out past its wait, `unmet`: its address has failed.
+proof fn lemma_out_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, d: Seq<u8>, n: int)
+    requires
+        unmet(h, cfg, l, a, x, d),
+        asks_at(h, a, n, d, x),
+        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
+    ensures
+        path_failed(h, cfg, l, a, x),
+{
+    lemma_send_met(h, a, n, x, d);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
 //# Endpoints SHOULD abandon path validation based on a timer.
 /// The server's challenge on path `q` has run out at `now`, no later than the acts' time: `q`'s address has failed by the acts.
@@ -106,6 +118,8 @@ pub proof fn lemma_expired_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     ensures
         path_failed(h, cfg, l, a, m[q]),
 {
+    hide(waits_until);
+    hide(path_failed);
     let s = lemma_expired_asked(ps, q, now);
     let d = (ps.path(q).challenge->0).0@;
     let x = m[q];
@@ -113,7 +127,7 @@ pub proof fn lemma_expired_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
         == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us);
     let n = choose|n: int| #[trigger] asks_at(h, a, n, d, x) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)
         == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us;
-    lemma_send_met(h, a, n, x, d);
+    lemma_out_failed(h, cfg, l, a, x, d, n);
 }
 
 } // verus!
