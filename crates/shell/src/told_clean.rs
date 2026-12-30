@@ -194,11 +194,12 @@ pub open spec fn keeps_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         && x == d && new.slots[c].addrs.contains_key(p) && new.slots[c].addrs[p] == from)
 }
 
-/// A unit leaves a connection the datagram it kept, or none, or has it keep the one it was given; and no path moves.
+/// ... of a datagram's unit.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unit_stash(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+proof fn lemma_datagram_stash(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
+        u is Datagram,
         old.slots.contains_key(c),
         new.slots.contains_key(c),
     ensures
@@ -206,8 +207,7 @@ pub proof fn lemma_unit_stash(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
 {
     let (a, b) = (old.slots[c].q, new.slots[c].q);
-    match u {
-        Unit::Datagram { d, from, now, rnd } => {
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
             assert(dispatch_ok(old, d, from, now, rnd, new));
             match shell_route(old, d, from) {
                 SpecRoute::Existing(e) => {
@@ -232,6 +232,23 @@ pub proof fn lemma_unit_stash(old: SpecServer, u: Unit, new: SpecServer, c: Conn
                     assert(new.slots[c] == old.slots[c]);
                 },
             }
+        }
+
+/// A unit leaves a connection the datagram it kept, or none, or has it keep the one it was given; and no path moves.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_stash(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        new.slots[c].q.stash == old.slots[c].q.stash || new.slots[c].q.stash is None || keeps_new(old, u, new, c),
+        addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+{
+    let (a, b) = (old.slots[c].q, new.slots[c].q);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            lemma_datagram_stash(old, u, new, c);
         },
         Unit::Told { c: e, d, from, now } => {
             if e == c {

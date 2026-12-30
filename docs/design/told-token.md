@@ -133,8 +133,9 @@ run (`Server`'s invariant). `left_due` is `tell_due` without `qs_inv`/`conn_inv`
 says of no view; the exec has them.
 
 Join: `own_reset::all_behind_heard` (in `story::accounted_by`): a reset-token datagram that names another connection than the token's
-own is heard by that connection (`own_heard`) unless `own_reset::told_left`. So `assembly::resets_answered` asks only where the token was
-given to another life too (`given_elsewhere`, the client's fault, §10.3.1) or `told_left` holds. The premise is strictly weaker than before.
+own is heard by that connection (`own_heard`) unless it was given to another life too (`given_to_another`, the client's fault, §10.3.1) or
+`own_reset::told_left`. So `assembly::resets_answered` asks only of `resets_left::reset_corner` (the datagrams whose first ID names another
+connection) where `told_left` holds too. The premise is strictly weaker than before.
 
 What `told_left` leaves out (`own_reset::left_at`), each a case where the server does not tell the token's connection:
 - the named connection processed or refused a packet of the datagram, began to drain or close (`took_none` fails), or is gone after its unit;

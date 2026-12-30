@@ -2098,12 +2098,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             crate::mem_ask::lemma_m_told_room(d@.len() as nat);
         }
-        proof {
-            reveal(passed_by);
-        }
         let ghost v0 = self.v@;
         let tell = self.owner_to_tell(c, d, &from, Tracked(b));
         let (r, passed) = self.existing(c, d, from, now, rnd, Tracked(b));
+        proof {
+            reveal(passed_by);
+        }
         let note = if passed {
             tell
         } else {

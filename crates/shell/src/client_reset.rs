@@ -861,6 +861,48 @@ proof fn lemma_fresh_takes_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
+/// ... and no connection that was given it keeps one from before it.
+#[verifier::spinoff_prover]
+proof fn lemma_new_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int, c: ConnId, x: ConnId)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        0 <= j < led_of(run, units, k + 1).0.ls.len(),
+        (if j < led_of(run, units, k).0.ls.len() { led_of(run, units, k).0.ls[j].acts.len() } else { 0 }) <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
+        led_of(run, units, k + 1).0.ls[j].acts[i] is Reset,
+        units[k] is Told,
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        ({
+            let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+            let at = taken_at(run[k], units[k]);
+            &&& w2.who.contains_key(x) && w2.who[x] != j && w2.owner.contains_key(at) && w2.owner[at] == w2.who[x]
+        }),
+    ensures
+        run[k + 1].slots[x].q.stash is None,
+{
+    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
+    let (old, u, new, p) = (run[k], units[k], run[k + 1], place_of(run, units, k));
+    let (w, w2) = (r.0, r2.0);
+    lemma_run_step(h, cfg, run, units, k);
+    assert(r2 == led_next(old, u, new, p, r));
+    let at = taken_at(old, u);
+    crate::told_clean::lemma_told_clean(h, cfg, run, units, k);
+    lemma_led_reset(old, u, new, p, r, j, i);
+    let z = acts_next(old, u, new, w);
+    assert(z.who == w2.who && z.owner == w2.owner) by {
+        reveal(led_next);
+    }
+        crate::attributed::lemma_owner_back(old, u, new, p, r, at);
+        lemma_moved(old, u, new, w);
+        reveal(moved_next);
+        reveal(crate::told_clean::clean);
+        assert(w.who.contains_key(x) && w.who[x] == w2.who[x]);
+        assert(x != c);
+        assert(new.slots[x] == old.slots[x]) by {
+            assert(w.who.dom().contains(x));
+        }
+}
+
 /// The datagram of a `Reset` just added is apart.
 #[verifier::spinoff_prover]
 proof fn lemma_new_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int)
@@ -898,15 +940,7 @@ proof fn lemma_new_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert forall|x: ConnId| #[trigger] w2.who.contains_key(x) && w2.who[x] != j && w2.owner.contains_key(at) && w2.owner[at] == w2.who[x]
         implies new.slots[x].q.stash is None by {
         assert(u is Told);
-        crate::attributed::lemma_owner_back(old, u, new, p, r, at);
-        lemma_moved(old, u, new, w);
-        reveal(moved_next);
-        reveal(crate::told_clean::clean);
-        assert(w.who.contains_key(x) && w.who[x] == w2.who[x]);
-        assert(x != c);
-        assert(new.slots[x] == old.slots[x]) by {
-            assert(w.who.dom().contains(x));
-        }
+        lemma_new_kept(h, cfg, run, units, k, j, i, c, x);
     }
     assert(apart(new, w2, j, at)) by {
         reveal(apart);

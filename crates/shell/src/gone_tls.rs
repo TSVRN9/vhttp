@@ -1322,46 +1322,53 @@ proof fn lemma_there_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_kept_first(run, units, m, c);
 }
 
+/// What `lemma_after_there` asks. Closed where it is only handed on.
+#[verifier::opaque]
+spec fn after_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>) -> bool {
+    &&& (server_ok_run(h, cfg, run, units))
+    &&& (run_ok(h, cfg, run, units))
+    &&& (0 <= m < units.len())
+    &&& (run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c))
+    &&& (run[m].slots[c].q.h3s.conn.v_phase_spec() is Open)
+    &&& (!(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open))
+    &&& (led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j)
+    &&& (led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j)
+    &&& (0 <= j < led_of(run, units, m).0.ls.len())
+    &&& (0 <= j < led_of(run, units, m + 1).0.ls.len())
+    &&& (ls[j].acts == whole_of(run, units, units.len() as int)[j])
+    &&& (tps_as(led_of(run, units, units.len() as int).0, ls))
+    &&& (ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now))
+    &&& (unit_ok(run[m], units[m], run[m + 1]))
+    &&& (!(units[m] is Observe) && !(units[m] is Timer))
+    &&& (run[m + 1].last_now == run[m].last_now)
+    &&& (({
+            let v = run[m].slots[c].q.h3s.conn.ld.now_state().v;
+            &&& v.rtt.contains_key(0) && v.cc.contains_key(0) && run[m].slots[c].addrs.contains_key(0)
+            &&& same_est(v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m)[j], x))
+        }))
+    &&& (hears(run[m], units[m], run[m + 1], c))
+    &&& (viewed_tls(h, cfg, run, units, ls, m, c, j))
+    &&& (mild_acts(a) || mild_last(h, a, e))
+    &&& (agree(whole_of(run, units, m + 1)[j], a))
+    &&& (homebody(h, whole_of(run, units, m + 1)[j], x))
+    &&& (0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e)
+    &&& (viewed_tls(h, cfg, run, units, ls, m + 1, c, j))
+    &&& (tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some)
+    &&& (their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000 || their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1)
+            == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1))
+}
+
 /// ... and after it.
 #[verifier::spinoff_prover]
 proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
-        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
-        0 <= j < led_of(run, units, m).0.ls.len(),
-        0 <= j < led_of(run, units, m + 1).0.ls.len(),
-        ls[j].acts == whole_of(run, units, units.len() as int)[j],
-        tps_as(led_of(run, units, units.len() as int).0, ls),
-        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
-        unit_ok(run[m], units[m], run[m + 1]),
-        !(units[m] is Observe) && !(units[m] is Timer),
-        run[m + 1].last_now == run[m].last_now,
-        ({
-            let v = run[m].slots[c].q.h3s.conn.ld.now_state().v;
-            &&& v.rtt.contains_key(0) && v.cc.contains_key(0) && run[m].slots[c].addrs.contains_key(0)
-            &&& same_est(v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m)[j], x))
-        }),
-        hears(run[m], units[m], run[m + 1], c),
-        viewed_tls(h, cfg, run, units, ls, m, c, j),
-        mild_acts(a) || mild_last(h, a, e),
-        agree(whole_of(run, units, m + 1)[j], a),
-        homebody(h, whole_of(run, units, m + 1)[j], x),
-        0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
-        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000 || their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1)
-            == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
+        after_case(h, cfg, run, units, ls, m, c, j, x, e, a),
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
 {
     hide(server_ok_run);
+    reveal(after_case);
     reveal(viewed_tls);
     let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
     let l = ls[j];
@@ -1775,7 +1782,6 @@ proof fn lemma_born_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 {
     hide(server_ok_run);
     hide(run_ok);
-    hide(led_of);
     let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
     lemma_read_then_said(led_of(run, units, m + 1).0.ls[j].acts, ys, ss);
     (ys, ss)
@@ -1812,6 +1818,90 @@ proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_born_read(h, cfg, l, f1, w1, ys, ss, e);
 }
 
+/// The acts to the end of unit `m` are of the life's one address, and hold the first `e`.
+#[verifier::spinoff_prover]
+proof fn lemma_first_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        one_address(h, ls[j], x),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+    ensures
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        homebody(h, whole_of(run, units, m + 1)[j], x),
+        agree(whole_of(run, units, m + 1)[j], ls[j].acts.drop_last()),
+        e <= whole_of(run, units, m + 1)[j].len(),
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    lemma_viewed(h, cfg, run, units, ls, m, c, j, x);
+    let f1 = whole_of(run, units, m + 1)[j];
+    assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1).2 is Some) by {
+        reveal(viewed_tls);
+    }
+    lemma_whole_home(h, l, f1, x);
+    lemma_failed_there(h, cfg, l, f1, e);
+}
+
+/// What holds of it up to the state after it.
+#[verifier::spinoff_prover]
+proof fn lemma_to_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e),
+        one_address(h, ls[j], x),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+    ensures
+        after_case(h, cfg, run, units, ls, m, c, j, x, e, ls[j].acts.drop_last()),
+        run[m + 1].last_now == run[m].last_now,
+        !(units[m] is Timer),
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    lemma_before_call(h, cfg, run, units, ls, m, c, j, x);
+    assert(tls_fold(cfg.chains, l.tp, run[m + 1].slots[c].q.log).2 is Some) by {
+        reveal(viewed_tls);
+    }
+    lemma_unit_of(h, cfg, run, units, m);
+    lemma_failing_call(cfg.chains, l.tp, run[m], units[m], run[m + 1], c);
+    lemma_quiet_now(run[m], units[m], run[m + 1]);
+    lemma_first_home(h, cfg, run, units, ls, m, c, j, x, e);
+    let a = l.acts.drop_last();
+    let f1 = whole_of(run, units, m + 1)[j];
+    let _step = lemma_unit_step(h, cfg, run, units, m, c, j);
+    lemma_failed_past(h, cfg, l, f1, whole_of(run, units, m)[j], e);
+    lemma_there_mad(h, cfg, run, units, ls, m, c, j, e, _step.0, _step.1, _step.2);
+    reveal(after_case);
+}
+
 /// A connection that was there, at view `m`, when TLS failed in unit `m`.
 #[verifier::spinoff_prover]
 proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int)
@@ -1842,26 +1932,8 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
         !(units[m] is Timer),
 {
     hide(server_ok_run);
-    let l = ls[j];
-    lemma_before_call(h, cfg, run, units, ls, m, c, j, x);
-    assert(tls_fold(cfg.chains, l.tp, run[m + 1].slots[c].q.log).2 is Some) by {
-        reveal(viewed_tls);
-    }
-    lemma_unit_of(h, cfg, run, units, m);
-    lemma_failing_call(cfg.chains, l.tp, run[m], units[m], run[m + 1], c);
-    lemma_quiet_now(run[m], units[m], run[m + 1]);
-    let a = l.acts.drop_last();
-    let f1 = whole_of(run, units, m + 1)[j];
-    lemma_viewed(h, cfg, run, units, ls, m, c, j, x);
-    assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1).2 is Some) by {
-        reveal(viewed_tls);
-    }
-    lemma_whole_home(h, l, f1, x);
-    lemma_failed_there(h, cfg, l, f1, e);
-    let _step = lemma_unit_step(h, cfg, run, units, m, c, j);
-    lemma_failed_past(h, cfg, l, f1, whole_of(run, units, m)[j], e);
-    lemma_there_mad(h, cfg, run, units, ls, m, c, j, e, _step.0, _step.1, _step.2);
-    lemma_after_there(h, cfg, run, units, ls, m, c, j, x, e, a);
+    lemma_to_there(h, cfg, run, units, ls, m, c, j, x, e);
+    lemma_after_there(h, cfg, run, units, ls, m, c, j, x, e, ls[j].acts.drop_last());
 }
 
 /// Acts of the life's first are of its one address.
