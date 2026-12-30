@@ -242,3 +242,7 @@ gone_still,gone_held,act_ok,gone_app,gone_stop,gone_late,gone_latest,gone_tls_bo
 Checked at 9e3829b77 merged (`closed_led` with an ACK in the closing packet and in one earlier packet of another space). Its author's
 `quick.sh` runs and seeds 0-4 are of this same tree; here the cheap gates and `cargo test --workspace` pass. Not run: whole crates,
 ct-check. `gone_lead::lemma_call_close` is at 93% of the limit on seed 2.
+
+Checked at ec772c6f6 (a held-back close, the client sending more and the server sleeping after it). Its author's `quick.sh` runs on the new
+and changed modules and seeds 0-4 are of this same tree; here the cheap gates and `cargo test --workspace` pass. Not run: whole crates,
+ct-check.
