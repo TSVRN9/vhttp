@@ -20,7 +20,7 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
 ## The arm: what `gone_excused` still excuses at one address
 
 `gone_else_unasked` (a close of ours or of the client's is in the acts, or a reset token; or `unproved` or numbers used up, with `shut_said`) and none
-of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
+of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_halted`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
 every history not marked proved.
 
 | History | State | Where / what is needed |
@@ -46,7 +46,8 @@ every history not marked proved.
 | The same with no wait after the client's last datagram (a server with work pending reads the clock without waiting) | left | at such a read `unit_ok` does not keep a Closed slot from still being there, so the read need not have found the close held back; needs a run invariant that a Closed slot is removed before the next clock read |
 | A close never sent, and a datagram of ours after the packet (a probe, or other): the server did not close on that packet | left | `shut_unsaid` needs an `n` behind our last datagram; `gone_took` does not give its end |
 | A close never sent, `ended_for < kept_for` (the packet's first frames gave a shorter probe timeout than all of them) | left, not decided | `shut_unsaid` asks three PTOs by the whole packet (`kept_for`), `lasted_for` gives `ended_for`. An application's close takes all the frames first, so is provable as in `gone_app`; a transport close before a later ACK in the packet may be a history where the server is right and the statement asks more |
-| A shutdown's close never sent (no packet gave a reason) | left | `may_close` of the stop, the period from the `Part` unit as in `gone_stop`, then `gone_woken::lemma_unfit_at` |
+| A shutdown's close never sent: the packet the last taken, no prefix of the acts before the stop's gave a reason to close (`close_known`), a clock read between the packet and the stop's reason, nothing of ours sent after the packet, the address never proved, and the client silent after its datagram or the server having waited after its last one | proved | `gone_halt::lemma_gone_halted`, `closed_halted`: the unit that ended the connection left a reason in its acts, so it began after the clock read and took no packet (whatever unit it was: no argument about `Part` is needed) |
+| The same with a reason already in some earlier prefix, or the stop's reason before the next clock read | left, but for the rows of `closed_held` and `closed_woken` | a packet's reason is those rows'; the clock read is what puts the packet before the unit that ended the connection |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
 | Numbers used up | left | cl-gone.md |
 | A handshake TLS failed in the connection's first datagram, whatever ACKs its packets (or any other) carried | proved | `gone_tls_born::lemma_gone_tls_born`, `closed_tls_born` (below) |

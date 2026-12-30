@@ -295,7 +295,7 @@ proof fn lemma_tied_acts(h: Seq<Ev>, d: Seq<Act>, b: Seq<Act>, n: int, t: u64)
 }
 
 /// Slot `c`, not open at view `m`, is one life's and not open at view `r`; its acts go on.
-proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, r: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, r: int, c: ConnId, j: int)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= m <= r <= units.len(),

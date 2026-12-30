@@ -96,7 +96,7 @@ proof fn lemma_slot_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_slot_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_slot_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= p < units.len(),
@@ -432,7 +432,7 @@ proof fn lemma_woken_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The close did not fit: of the slot `c` that was dropped at view `i`, held back at view `p0`, and of the read `h[k]` that ended a wait.
 #[verifier::spinoff_prover]
-proof fn lemma_woken_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p0: int, i: int,
+pub(crate) proof fn lemma_woken_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p0: int, i: int,
     c: ConnId, j: int, x: Addr, k: int)
     requires
         run_told(h, cfg, run, units, ts),

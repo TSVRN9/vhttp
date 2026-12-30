@@ -1060,7 +1060,7 @@ proof fn lemma_no_tick(old: SpecServer, u: Unit, new: SpecServer, w: World, j: i
 
 /// The acts of life `j` over unit `i` that is no clock read's, or a clock read once it was over: no `Tick`. With `true`, it is one.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_ticks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> (y: bool)
+pub(crate) proof fn lemma_unit_ticks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> (y: bool)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

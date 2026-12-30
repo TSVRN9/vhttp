@@ -1504,7 +1504,7 @@ proof fn lemma_shut_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// A closing connection's reason is one its acts show, and the whole life's too (split off for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_closing_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+pub(crate) proof fn lemma_closing_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
@@ -1904,7 +1904,7 @@ proof fn lemma_rest_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 
 /// A reason that `m` has too, shown of the acts `b` of `m` (split off for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_said_carried(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_said_carried(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         alike(l, m, a, b),

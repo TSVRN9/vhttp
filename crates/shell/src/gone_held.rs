@@ -425,7 +425,7 @@ pub(crate) proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
 
 /// The close did not fit: the slot was found held back at view `p`, and `ts` are the lives, `z` the whole one.
 #[verifier::spinoff_prover]
-proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p: int, i: int, c: ConnId,
+pub(crate) proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p: int, i: int, c: ConnId,
     j: int, x: Addr, s: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -738,7 +738,7 @@ proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int, x
 /// What `gone_first::took_far` leaves after the packet.
 proof fn lemma_quiet_after(a: Seq<Act>, s: int)
     requires
-        crate::gone_first::took_far(a, s),
+        crate::gone_fed::last_taken(a, s),
         forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent),
     ensures
         forall|v: int| s + 1 <= v < a.len() ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls),
@@ -947,7 +947,7 @@ pub(crate) proof fn lemma_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         one_address(h, ls[j], x),
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
-        crate::gone_first::took_far(ls[j].acts.drop_last(), s),
+        crate::gone_fed::last_taken(ls[j].acts.drop_last(), s),
         forall|v: int| s < v < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[v]) is Sent),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
