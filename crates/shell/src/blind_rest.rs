@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::beside::{accounts_beside, closes_beside, dgram_beside};
 use crate::blind::*;
 #[cfg(verus_keep_ghost)]
 use crate::heard::taken_rest;
@@ -460,7 +462,7 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         same_life(l, m),
         life_timed(h, l),
         life_timed(h, m),
-        closes_known(h, cfg, l),
+        closes_beside(h, cfg, l, m),
         forall|i: int| 0 <= i < m.acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, m, m.acts, i),
     ensures
         closes_known(h, cfg, m),
@@ -472,13 +474,16 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             let n = lemma_at(l, m, i);
             let (a, b) = (l.acts.take(n), m.acts.take(i));
             assert(l.acts[n] == m.acts[i]);
-            assert(dgram_closes(h, cfg, l, a, ps));
+            assert(dgram_beside(h, cfg, l, m, n, ps));
             assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies (#[trigger] ps[j].frames[x] matches
                 SpecFrame::ConnectionClose { app, error_code, frame_type, reason } ==> frame_type == 0 && reason.len() == 0 && close_known(
                 h, cfg, m, b, ps[j].kind, app, error_code)) by {
                 if let SpecFrame::ConnectionClose { app, error_code, frame_type, .. } = ps[j].frames[x] {
                     assert(crate::tabled::internal_known(h, cfg, m, m.acts, i));
-                    lemma_known(h, cfg, l, m, a, b, ps[j].kind, app, error_code);
+                    // (the one ground that the plain life may lack is a close of INTERNAL_ERROR, which `internal_known` has of `m`)
+                    if close_known(h, cfg, l, a, ps[j].kind, app, error_code) {
+                        lemma_known(h, cfg, l, m, a, b, ps[j].kind, app, error_code);
+                    }
                 }
             }
         }
@@ -854,7 +859,7 @@ pub open spec fn all_gone(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>) -> bool {
 pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
-        accounts_proved(h, cfg, ls),
+        accounts_beside(h, cfg, ls, ms),
         // the reasons that a connection is gone read it too (`gone_told::lemma_lift_gone_whole`)
         all_gone(h, cfg, ms),
         // RFC 9002 §2's INTERNAL_ERROR for a full table reads loss recovery's acts: it is shown of the whole lives (`tabled`)
@@ -872,7 +877,7 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(
         h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && theirs_last(h, cfg, l) && resets_last(l));
+        assert(closes_beside(h, cfg, l, m) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && theirs_last(h, cfg, l) && resets_last(l));
         lemma_rest_theirs(h, cfg, l, m);
         lemma_rest_resets(l, m);
         assert(life_timed(h, l) && life_timed(h, m));

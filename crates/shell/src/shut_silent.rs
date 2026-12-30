@@ -2,6 +2,7 @@
 //! loss recovery among them or not. From the act that ended it on it took nothing in and read nothing (`lemma_over_still`). So it is `master::lapsed` if
 //! its handshake had taken too long, and `master::ending` if what it received has to close it, the close sent or not; what is left is `unshown`.
 #![allow(unused_imports)]
+use crate::tabled_chain::{echo_at, echo_table};
 use vstd::prelude::*;
 
 use crate::blind::lemma_flip;
@@ -83,7 +84,7 @@ pub open spec fn over_moves(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
 
 /// `wa`, a full table, begins the life `m` and is `x` but for loss recovery.
 pub open spec fn full_moves(h: Seq<Ev>, cfg: SpecConfig, m: Life, wa: Seq<Act>, x: Seq<Act>) -> bool {
-    full_table(h, cfg, m, wa) && wa.is_prefix_of(m.acts) && strip(wa) == strip(x) && starts(wa)
+    echo_table(h, cfg, m, wa) && wa.is_prefix_of(m.acts) && strip(wa) == strip(x) && starts(wa)
 }
 
 // =====================================================================================================================
@@ -513,7 +514,8 @@ proof fn lemma_timed_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
     lemma_who_back(h, cfg, run, units, m, k, c);
     let p = run[m].slots[c].q.h3s.conn.v_phase_spec();
-    if p is Closing {
+    lemma_state(h, cfg, run, units, ls, m, c);
+    if p is Closing && !crate::gone::closed_sent(run[m].slots[c].q.h3s.conn) {
         lemma_closing_since(h, cfg, run, units, ls, m, k, c);
     } else if !(p is Open) {
         lemma_timer_after(h, cfg, run, units, m, k, c);
@@ -590,7 +592,7 @@ pub proof fn lemma_over_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
     lemma_state(h, cfg, run, units, ls, k, c);
     lemma_acts_in(h, cfg, run, units, k, c);
-    if v.v_phase_spec() is Closing {
+    if v.v_phase_spec() is Closing && !crate::gone::closed_sent(v) {
         lemma_closing_end(h, cfg, run, units, ls, k, c);
         assert(a.take(a.len() as int) =~= a);
         assert(lives_told(h, cfg, ls)) by {
@@ -622,6 +624,7 @@ proof fn lemma_closing_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         0 <= m <= k <= units.len(),
         stays(run, c, m, k),
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[m].slots[c].q.h3s.conn.v_closes() == 0,
     ensures
         ({
             let w = led_of(run, units, k).0;

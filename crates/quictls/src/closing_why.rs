@@ -790,6 +790,66 @@ pub proof fn lemma_transmit_why(old: SpecQuicServer, now: u64, new: SpecQuicServ
     }
 }
 
+/// A close takes no packet number and ends no space: a connection with a number left has one after it.
+proof fn lemma_close_numbers(a: SpecConn, b: SpecConn)
+    requires
+        quic::api_spec::conn_step::frame_close(a, b),
+        !a.v_pn_out(),
+    ensures
+        !b.v_pn_out(),
+{
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(a);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(b);
+    if b.v_pn_dry() {
+        let k = choose|k: quic::payload::PacketKind| #[trigger] b.v_tx_live(k) && b.v_no_pn(k);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(a, k);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(b, k);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_open(a);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_open(b);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(a, k);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(b, k);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(a, k);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(b, k);
+        assert(b.v_sent(k) == a.v_sent(k));
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_no_pn(a, k);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_no_pn(b, k);
+        assert(a.v_tx_live(k) && a.v_no_pn(k));
+    }
+}
+
+/// The close for a full table goes out (RFC 9000 §10.2.3): `transmit` from an open connection that is stuck with HANDSHAKE_DONE
+/// owed counts a close as sent (`done_owed` asks that the path takes one and a packet number is left).
+#[verifier::spinoff_prover]
+pub proof fn lemma_stuck_closes(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+        old.h3s.conn.v_phase_spec() is Open,
+        conn_table_stuck(old.h3s.conn),
+        quic::conn::done_owed(old.h3s.conn),
+    ensures
+        new.h3s.conn.v_closes() > 0 || new.h3s.conn.v_phase_spec() is Closed,
+        !(new.h3s.conn.v_phase_spec() is Open),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    assert(i.h3s == old.h3s);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some
+        <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    let (a, b, c) = (old.h3s.conn, m.h3s.conn, new.h3s.conn);
+    assert(b.v_phase_spec() is Closing && b.v_paths_kept(a));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_paths_kept(b, a);
+    let id = b.paths.paths.active_spec();
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_budget_at(b, id);
+    assert(b.v_budget_at(id) >= quic::conn::CLOSE_DATAGRAM_MAX);
+    lemma_close_numbers(a, b);
+    if dg is Some {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_close_sent(c, b, quic::datagram::out_datagram_len(dg->0));
+    }
+}
+
 /// `end`.
 pub proof fn lemma_end_why(old: SpecQuicServer, new: SpecQuicServer, now: u64)
     requires

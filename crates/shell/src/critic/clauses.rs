@@ -1146,8 +1146,11 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         reverts_to_close(h, cfg, l, a, to, ps),
         full_table(h, cfg, l, crate::critic::table_close::brim()),
         may_close(h, cfg, l, crate::critic::table_close::brim(), false, INTERNAL_ERROR),
+        hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
+            false, INTERNAL_ERROR),
 {
     crate::critic::table_close::lemma_brim_close_witness(h, cfg, l);
+    crate::critic::table_close::lemma_done_close_witness(h, cfg, l);
     lemma_kept_answer_counts(h, a, x, to, d, full, k);
     lemma_revert_allowed(h, cfg, l, a, to, ps, m);
 }

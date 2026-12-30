@@ -112,7 +112,7 @@ pub proof fn lemma_gens(a: LdState, act: LdAct, b: LdState, i: int)
     }
 }
 
-proof fn lemma_gen_same(a: LdState, act: LdAct, b: LdState)
+pub(crate) proof fn lemma_gen_same(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
         !(act is Discard),

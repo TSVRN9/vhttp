@@ -2,6 +2,7 @@
 //! sent of it (`reasons.rs` has it of the closes sent), or it was closed by the client or reset, or its time was up (`gone_told.rs`). So the excuse
 //! that a life takes nothing in any more (`over::over_since`) is no excuse for a server that goes deaf.
 #![allow(unused_imports)]
+use crate::tabled_chain::{echo_at, echo_table};
 use vstd::prelude::*;
 
 use crate::aead_cause::{lemma_spent_may, lemma_worn_for};
@@ -127,10 +128,11 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
     }
 }
 
-/// A close of INTERNAL_ERROR that the connection's record gives no reason for stands over a full table.
+/// A close of INTERNAL_ERROR that the connection's record gives no reason for, and that has not been sent, stands over a full table of Echo
+/// records by the acts. (One that has been sent is read off the log instead, `lemma_logs_end`.)
 pub open spec fn table_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: Life, wa: Seq<Act>, q: SpecQuicServer) -> bool {
-    q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && c == INTERNAL_ERROR && !reason_by((false, false), q, c)
-        ==> full_table(h, cfg, l, a) && full_table(h, cfg, m, wa)
+    q.h3s.conn.v_closes() == 0 ==> q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && c == INTERNAL_ERROR && !reason_by((false, false),
+        q, c) ==> echo_table(h, cfg, l, a) && echo_table(h, cfg, m, wa)
 }
 
 /// The grounds of a close of INTERNAL_ERROR that read a life's acts but for how full the table is.
@@ -141,7 +143,7 @@ pub open spec fn read_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
 /// A close the acts `a` of `l` know, and, where only a full table gives it, one over the acts `wa` of `m` too.
 pub open spec fn close_moves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: Life, wa: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
     &&& close_known(h, cfg, l, a, k, app, c)
-    &&& !app && c == INTERNAL_ERROR && !read_ground(h, cfg, l, a) ==> full_table(h, cfg, m, wa)
+    &&& !app && c == INTERNAL_ERROR && !read_ground(h, cfg, l, a) ==> echo_table(h, cfg, m, wa)
 }
 
 /// Of a connection of the run, as `tabled` has it.
@@ -165,7 +167,7 @@ proof fn lemma_table_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::tabled::lemma_tabled_upto(h, cfg, run, units, ls, k);
     reveal(crate::tabled::slots_tabled);
     reveal(quictls::why_known::why_so);
-    reveal(crate::tabled_chain::both_full);
+    reveal(crate::tabled_chain::both_echo);
 }
 
 /// A closing connection's close has a reason in the acts, sent or not.
@@ -173,6 +175,7 @@ proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
         q.h3s.conn.v_phase_spec() is Closing,
+        q.h3s.conn.v_closes() == 0,
         table_why(h, cfg, ls[j], l.acts, m, wa, q),
     ensures
         exists|k: PacketKind, app: bool, c: u64| #[trigger] close_moves(h, cfg, ls[j], l.acts, m, wa, k, app, c),
@@ -478,7 +481,7 @@ proof fn lemma_shown_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     assert(end_shown(h, cfg, l, b, a.len() as int));
 }
 
-/// A closing connection.
+/// A closing connection with no close sent.
 pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
@@ -486,6 +489,7 @@ pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         0 <= k <= units.len(),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[k].slots[c].q.h3s.conn.v_closes() == 0,
     ensures
         ({
             let w = led_of(run, units, k).0;
@@ -573,7 +577,7 @@ pub proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         0 <= m < k <= units.len(),
         led_of(run, units, m).0.who.contains_key(c),
         run[m].slots.contains_key(c),
-        run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining || crate::gone::closed_sent(run[m].slots[c].q.h3s.conn),
         ({
             let a = led_of(run, units, m).0.ls[led_of(run, units, m).0.who[c]].acts;
             a.is_prefix_of(b) && !works_on(b, a.len() as int)
@@ -636,7 +640,8 @@ pub proof fn lemma_shut_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     let j = w.who[c];
     let (a, b) = (w.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
     let q = run[m].slots[c].q;
-    if q.h3s.conn.v_phase_spec() is Closing {
+    lemma_state(h, cfg, run, units, ls, m, c);
+    if q.h3s.conn.v_phase_spec() is Closing && !closed_sent(q.h3s.conn) {
         lemma_closing_end(h, cfg, run, units, ls, m, c);
         lemma_shown_now(h, cfg, ls[j], a, b, at);
     } else {
@@ -725,6 +730,7 @@ pub proof fn lemma_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ({
             let v = run[k].slots[c].q.h3s.conn;
             &&& v.v_phase_spec() is Draining ==> peer_end(v) || token_end(run[k].hist, v)
+            &&& v.v_phase_spec() is Closing && !closed_sent(v) ==> v.v_closes() == 0
             &&& v.v_phase_spec() is Closed ==> over_told(run[k].hist, run[k].last_now, since(run, units, k, c), v)
         }),
 {
@@ -745,6 +751,7 @@ proof fn lemma_end_closing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[k].slots.contains_key(c),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        !closed_sent(run[k].slots[c].q.h3s.conn),
     ensures
         ({
             let w = led_of(run, units, k).0;
@@ -816,7 +823,7 @@ pub proof fn lemma_end_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let w = led_of(run, units, k).0;
     let x = since(run, units, k, c);
     lemma_state(h, cfg, run, units, ls, k, c);
-    if v.v_phase_spec() is Closing {
+    if v.v_phase_spec() is Closing && !closed_sent(v) {
         lemma_end_closing(h, cfg, run, units, ls, k, c);
     } else if closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
         lemma_logs_end(h, cfg, run, units, ls, k, c);

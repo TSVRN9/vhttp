@@ -14,6 +14,9 @@ pub mod act_ok;
 pub mod amps;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod beside;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod placed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -238,6 +241,12 @@ pub mod home_owed;
 pub mod table_at;
 #[cfg(verus_keep_ghost)]
 pub mod tabled;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod stuck_acts;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod done_stuck;
 #[cfg(verus_keep_ghost)]
 pub mod tabled_chain;
 #[cfg(verus_keep_ghost)]

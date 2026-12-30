@@ -141,6 +141,7 @@ pub proof fn lemma_stands_on(h: Seq<Ev>, q: Seq<Act>, e: LdRun, z: LdRun, m: Map
     assert(z.at(i) == e.at(i));
     reveal(stands);
     assert(agrees(q, z, i)) by {
+        reveal(LdRun::grew);
         lemma_agrees_run(q, e, z, i);
     }
 }
@@ -152,10 +153,13 @@ proof fn lemma_agrees_run(q: Seq<Act>, e: LdRun, z: LdRun, i: int)
         z.steps.take(i) == e.steps,
         e.steps.take(i) == e.steps,
         z.at(i) == e.at(i),
+        z.first == e.first,
+        i <= z.steps.len(),
     ensures
         agrees(q, z, i),
 {
     reveal(agrees);
+    crate::decided::lemma_stepped_as(e, z, i);
     assert forall|k: PacketKind, pn: u64| #[trigger] decided(q, k, pn) implies spent(z, i, k, pn) && !holds(z.at(i).fl[sp(k)], pn) by {
         assert(spent(e, i, k, pn));
     }

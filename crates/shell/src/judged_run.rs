@@ -481,6 +481,7 @@ pub proof fn lemma_agrees_grew(a: Seq<Act>, o: LdRun, r: LdRun)
     assert(r.steps.take(n) =~= o.steps);
     assert(o.steps.take(n) =~= o.steps);
     assert(r.at(n) == o.at(n));
+    crate::decided::lemma_stepped_as(o, r, n);
     assert forall|k: PacketKind, pn: u64| spent(o, n, k, pn) implies #[trigger] spent(r, n, k, pn) by {}
     assert(all_there(a, r, n)) by {
         assert forall|k: PacketKind, pn: u64| sent_in(r, n, k, pn) implies #[trigger] sent_in(o, n, k, pn) by {

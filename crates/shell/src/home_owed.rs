@@ -381,7 +381,9 @@ pub proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         seen_all(h, cfg, l, a, r, m, x),
         !rec_has_backlog(r.now_state().v),
         may_fly(h, cfg, l, a),
-        tracked(h, cfg, l, a) < MAX_RECORDS,
+        // a place in the table, by the acts or by loss recovery's own count
+        tracked(h, cfg, l, a) < MAX_RECORDS || r.now_state().v.space_count[0] + r.now_state().v.space_count[1] + r.now_state().v.space_count[2]
+            < MAX_RECORDS,
         crate::home_full::weighs(h, cfg, l, a, r, x),
         !given_up(r.now_state(), PacketKind::OneRtt),
     ensures
@@ -462,6 +464,88 @@ pub proof fn lemma_home_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     if may_go(h, cfg, l, a) {
         lemma_owed_gone(q.h3s.conn);
     }
+}
+
+/// ... and of a HANDSHAKE_DONE however full the acts have the table: the path to the client is free (`road::lemma_road_free`), so with
+/// every record of loss recovery in use and the frame owed the connection was stuck, and the glue closed (`conn_table_stuck`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_home_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        slot_done(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+        !quic::conn::conn_table_stuck(run[k].slots[c].q.h3s.conn),
+        !run[k].slots[c].q.h3s.conn.v_pn_dry(),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            hs_complete(h, cfg, ls[j], a) && may_fly(h, cfg, ls[j], a) && !spent(h, cfg, ls[j], a)
+        }),
+    ensures
+        !(run[k].slots[c].q.h3s.conn.v_done_state() is Pending),
+{
+    hide(server_ok_run);
+    if run[k].slots[c].q.h3s.conn.v_done_state() is Pending {
+        let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
+        let j = w.who[c];
+        let (l, a, q, r) = (ls[j], fs[j], s.q, s.q.h3s.conn.ld);
+        lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+        lemma_view_road(h, cfg, ls, run, units, k, c, x);
+        lemma_slot_inv(q);
+        lemma_view_weighs(h, cfg, ls, run, units, k, c, x);
+        lemma_met_upto(h, cfg, ls, run, units, k, j, x);
+        assert(r.now_state().v.burst_sent <= burst_most(h, a)) by {
+            reveal(view_met);
+            reveal(slot_met);
+            reveal(stands_met);
+        }
+        lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+        crate::slept::lemma_sound_told(q);
+        assert(r.now_state().v.space_count[0] + r.now_state().v.space_count[1] + r.now_state().v.space_count[2] < MAX_RECORDS) by {
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, PacketKind::OneRtt);
+        lemma_done_records(q.h3s.conn);
+        }
+        lemma_unheld(h, cfg, l, a, r, s.addrs, x);
+        lemma_sent_count(h, cfg, run, units, k, c);
+        lemma_number_left(h, w.ls[j].acts, q);
+        lemma_slot_zero();
+        lemma_slot_unowed(q);
+        lemma_done_gone(q.h3s.conn);
+    }
+}
+
+/// A connection on an open road that owes HANDSHAKE_DONE and is not stuck by it has a record of loss recovery free.
+proof fn lemma_done_records(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_phase_spec() is Open,
+        v.v_done_state() is Pending,
+        v.live.complete,
+        v.rs == Some(v.ld.now_state().v),
+        !rec_has_backlog(v.ld.now_state().v),
+        !quic::conn::conn_table_stuck(v),
+        !v.v_pn_dry(),
+    ensures
+        ({
+            let r = v.ld.now_state().v;
+            r.space_count[0] + r.space_count[1] + r.space_count[2] < MAX_RECORDS
+        }),
+{
+    lemma_road_free(v);
+    reveal(road_ok);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_done_state(v);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(v);
+    assert(quic::conn::done_owed(v));
+    assert(quic::conn::table_counted(v));
+    assert(!quic::conn::view_full(v));
 }
 
 } // verus!

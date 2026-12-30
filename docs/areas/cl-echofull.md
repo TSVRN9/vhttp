@@ -3,7 +3,7 @@
 | Step | What | State |
 |---|---|---|
 | 1 | The close for a PATH_RESPONSE; `Duty::Echo` without `tracked < MAX_RECORDS` | done |
-| 2 | The same for HANDSHAKE_DONE and `Duty::Done` | open: see below |
+| 2 | The same for HANDSHAKE_DONE and `Duty::Done` | done (2026-12-30): the ground, its critics, the server's close |
 
 ## Rulings
 
@@ -18,7 +18,80 @@
 - **quictls's reason for a close** takes a witness pair (`why_known`: the AEAD limit, the table), so that a close of INTERNAL_ERROR with
   no reason in the connection's record stands over a full table (`shell::tabled`, `tabled_chain`).
 
-## HANDSHAKE_DONE: ruled, not built (cl-goneshut-done, 2026-12-29)
+## The HANDSHAKE_DONE ground (cl-goneshut-done, 2026-12-30)
+
+Second ruling, relayed by the coordinator from the reviewing session as approved by the owner: close, not path datagrams (RFC 9000 §9.1);
+the late ACK is settled in the ground, not the server.
+
+- `full_at` has a second arm, `master::errors::done_dropped`: the handshake is complete and every packet sent with a HANDSHAKE_DONE,
+  if any, was declared lost.
+- **Never sent is read as owed** (coordinator, 2026-12-30), from the reviewing session's first sentence: HANDSHAKE_DONE owed and all
+  1,024 records in use. It differs from that session's wording for the arm ("a HANDSHAKE_DONE among the acts was declared lost, none
+  was sent since"). Without it the history under "Keeping the last record does not work", with the frame never sent in step 1, has no
+  ground.
+- Critics in `critic::table_close`: `lemma_done_close_witness` (had, never sent and dropped); `lemma_room_close_rejects` (a free record
+  refuses, either arm); `lemma_flying_done_close_rejects` (one sent and not declared lost refuses); `lemma_early_done_close_rejects`
+  (before the handshake is complete).
+
+### What the server's close, and `lifted` for Duty::Done at any `tracked`, needed (all built since: "Way A, narrowed")
+
+The server can close when `hs_done` is `Pending`, the handshake is complete and the table is full (`conn_table_stuck`), with no memory
+of losses. What that needed:
+
+1. **quic**: `Pending` means that no record carries HANDSHAKE_DONE and none was acknowledged. `ld_held::told_held` has only the
+   other direction (`Sent` means that one is carried). A report of a loss sets `Pending`, so this needs that at most one record ever
+   carries the frame: an invariant over `fl[2]` and the backlog, through sending, acknowledging, detecting and pumping.
+2. **shell**: such a state's acts give `done_dropped`: each HANDSHAKE_DONE packet that no record carries or had acknowledged is
+   `is_lost`.
+3. **shell, the reason carried between a run's two lists of acts**: `tabled` and `tabled_chain` hold that the plain list (no `Lost`) and
+   the whole one both give the reason (`both_full`). The plain one gives the new arm only for a frame never sent. `echo_table` is the
+   PATH_RESPONSE arm alone; the new arm needs the plain side to take the whole one's reason, as `moved_over` does for an end.
+4. Then `master::lifted` and `rest_held`: no rest with the frame `Pending` over a full table (as `settled::owes_none` for a response).
+
+### The quic invariant (cl-goneshut-done2, 2026-12-30): done
+
+`told_held` holds `ld_once::lone_done`: among the 1-RTT records in flight and those waiting for their report, at most one carries
+HANDSHAKE_DONE; none does, and none that carried it was acknowledged, while `hs_done` is `Pending` (`lemma_pending_bare`, refused near
+case `lemma_pending_carried_rejects`). `held` also has `done_late`: `Sent` or `Acked` only once the handshake is complete. That is item 1
+above.
+
+### The plain lives: why the close needed a ruling
+
+`story::accounted_by`, which every turn of the server ensures, has `accounts_proved` of the plain lives (no act of loss recovery) as well
+as of the whole ones, and both have `closes_known`. `done_dropped` asks that each HANDSHAKE_DONE sent is `is_lost`, and a plain list has
+no `Lost`. So after the frame was sent, lost and the table filled, the close has no ground on the plain life (read off the definitions).
+The PATH_RESPONSE arm has no such case: a plain list has no fewer packets outstanding than a whole one. Neither a weaker conjunct of
+`accounted_by` nor a wider ground was allowed without a ruling: the next section is it.
+
+Not tried: the plain lives carry the `Lost` acts of the packets with HANDSHAKE_DONE. `accounted_by` would read the same, over other lives
+(`led_of`). Such a `Lost` also makes the packet's other frames owed again there and lowers `tracked`, and `strip` and `plain_acts` split
+plain from whole by those acts; no clause over plain lives was checked against it.
+
+### Way A, narrowed (cl-goneshut-done3; approved by the owner 2026-12-30)
+
+The reviewing session ruled that `closes_known` on the plain lives may be met by the whole life's acts at the same point only for the
+`done_dropped` ground. `shell::beside` states it (`closes_beside`, `accounts_beside`); `story::accounted_by` now has `accounts_beside`
+of the plain lives in place of `accounts_proved`. `accounts_proved` of the whole lives, `master::accounts` and `done_dropped` are as
+they were. It weakens one conjunct of what every turn ensures, for that ground alone: the owner approved exactly this on 2026-12-30, and nothing
+wider.
+`critic::table_close` refuses a close over a HANDSHAKE_DONE still in flight and any other close that the plain acts do not know.
+
+Built:
+
+- The server closes: `quic` poll sends the close where the path takes it and a packet number is left; `quictls::lemma_stuck_closes`. Both
+  are conditions of `conn::done_owed`. The budget's adds no excuse on a home connection (`road::lemma_road_free`: no amplification limit
+  there). An open connection out of numbers is not closed for HANDSHAKE_DONE: the poll closes it without a word (RFC 9000 §12.3), so
+  none is open after a poll (`conn_step_poll_transmit`), and `settled::owes_none` says so of a wait.
+- A stuck state has the whole acts' ground: `shell::done_stuck`, `stuck_acts`, `tabled_chain`.
+- `tabled::internal_beside` says of each INTERNAL_ERROR close of a plain list that the list knows it, or that the whole life's acts
+  to the same point had the HANDSHAKE_DONE dropped. `reasons::lemma_lift_reasons` ensures `closes_beside`.
+- A close that has been sent is in the connection's log, so the reasons a connection is gone read the log (`over_why::lemma_logs_end`
+  and its like). `over_why::lemma_closing_end`, about a close not yet sent, now requires `v_closes() == 0`, and there the ground is
+  still the plain one (`tabled_chain::slot_why`).
+- `master::lifted` has `Duty::Done` at any `tracked` (`home_owed::lemma_home_done`: a HANDSHAKE_DONE owed with every record in use
+  is `conn_table_stuck` while a packet number is left, which no open connection is at a wait). As the other duties there, of a client that stayed at one address.
+
+## HANDSHAKE_DONE: the first ruling (cl-goneshut-done, 2026-12-29)
 
 Ruling, relayed by the reviewing session as approved by the owner: a HANDSHAKE_DONE owed (as a PATH_RESPONSE) with all `MAX_RECORDS`
 (1,024) records in use closes with INTERNAL_ERROR; allow that ground and no wider. No code or statement was changed for it.

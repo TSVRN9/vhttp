@@ -368,7 +368,7 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
 }
 
 /// The glue's closes before a poll: AEAD_LIMIT_REACHED's (`qs_aead_close`), or else INTERNAL_ERROR's for a full table of packets sent with a
-/// PATH_RESPONSE owed (`conn_table_stuck`; row echo-held-records). RFC 9000 §8.2.2 lets only congestion control delay a response, and with
+/// PATH_RESPONSE or HANDSHAKE_DONE owed (`conn_table_stuck`). RFC 9000 §8.2.2 lets only congestion control delay a response, and with
 /// every record in flight none is free to send it in: the connection ends.
 pub open spec fn qs_poll_close(old: SpecQuicServer, new: SpecQuicServer, now: u64) -> bool {
     if conn_table_stuck(old.h3s.conn) && !qs_close_due(old, now) {

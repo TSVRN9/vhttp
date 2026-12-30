@@ -110,7 +110,7 @@ proof fn lemma_open_strip(h: Seq<Ev>, a: Seq<Act>, to: Addr, y: Seq<u8>)
 }
 
 /// While the handshake is complete and a packet number is left: no PATH_RESPONSE is owed where a full datagram may go. (Over a full table of
-/// packets sent the glue closed instead: row echo-held-records.)
+/// packets sent the glue closed instead.)
 #[verifier::opaque]
 pub open spec fn echoes_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a) ==> forall|n: int, y: Seq<u8>|
@@ -308,7 +308,7 @@ proof fn lemma_echo_gone_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_echoes_gone_at(run[k].hist, cfg, ls, r2, u2, k, c, x);
 }
 
-/// A PATH_RESPONSE queued at a wait leaves a record free: over a full table the glue had closed (row echo-held-records).
+/// A PATH_RESPONSE queued at a wait leaves a record free: over a full table the glue had closed.
 #[verifier::spinoff_prover]
 proof fn lemma_echo_records(q: SpecQuicServer, p: quic::datagram::PathId, y: Seq<u8>)
     requires

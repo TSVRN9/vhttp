@@ -331,10 +331,17 @@ impl ConnApi for Connection {
                 assert(self.wf_went());
             }
             if r is None && super::conn_table_stuck(self.view_spec()) {
-                let p = choose|p: PathId| #[trigger] super::owed_ch(self.view_spec(), p) > 0;
-                assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
+                if !super::done_owed(self.view_spec()) {
+                    let p = choose|p: PathId| #[trigger] super::owed_ch(self.view_spec(), p) > 0;
+                    assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
+                }
                 Connection::lemma_counted(o);
                 assert(super::conn_table_stuck(o.view_spec()));
+            }
+            Connection::lemma_unsent_closing(o, *self, now, r);
+            assert(r is None && self.view_spec().v_phase_spec() is Open ==> !self.view_spec().v_pn_out()) by {
+                lemma_bridge_phase_spec();
+                super::bridge::lemma_bridge_pn_out();
             }
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();

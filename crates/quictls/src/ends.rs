@@ -228,6 +228,17 @@ proof fn lemma_dry_parts(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
     (m.h3s.conn, dg)
 }
 
+/// A `transmit` neither grants keys nor discards any: what was live before it is what is live after it (RFC 9001 §4.9).
+pub proof fn lemma_transmit_live_same(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        forall|k: PacketKind| #[trigger] new.h3s.conn.v_live(k) == old.h3s.conn.v_live(k),
+{
+    let (b, dg) = lemma_dry_parts(old, now, new, p, o);
+    lemma_dry_kept(old.h3s.conn, b, new.h3s.conn, now, dg);
+}
+
 /// What the two steps of a `transmit` leave as it was: `b` is `a` once the AEAD limits' close, if one was due, was made.
 #[verifier::spinoff_prover]
 proof fn lemma_dry_kept(a: SpecConn, b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)

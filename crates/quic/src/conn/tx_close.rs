@@ -119,7 +119,7 @@ impl Connection {
     }
 
     /// With a number left in every space, none is out of them.
-    proof fn lemma_numbers_in(&self)
+    pub(super) proof fn lemma_numbers_in(&self)
         requires
             self.nums_left(),
         ensures

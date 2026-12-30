@@ -362,14 +362,32 @@ pub proof fn lemma_in_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-/// A connection that drains was closed by its client, or reset; and that is known ever after.
+/// A close of ours stays one as the acts go on.
+pub proof fn lemma_closed_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        closed_by_us(h, a) is Some,
+    ensures
+        closed_by_us(h, b) is Some,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let q = b.drop_last();
+        assert(q.take(a.len() as int) =~= a);
+        lemma_closed_on(h, a, q);
+    }
+}
+
+/// A connection that drains was closed by its client, or reset; or it sent a close; and that is known ever after.
 pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int, c: SpecConn)
     requires
         logs_as(h, a, c),
         a.is_prefix_of(b),
         !works_on(b, a.len() as int),
         0 <= at <= at2 <= h.len(),
-        peer_end(c) || token_end(h.take(at), c),
+        closed_sent(c) || peer_end(c) || token_end(h.take(at), c),
     ensures
         end_told(h, b, at2),
 {
@@ -377,7 +395,10 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
     reveal(logs_as);
     reveal(end_told);
     let rx = c.rx_log;
-    if peer_end(c) {
+    if closed_sent(c) {
+        lemma_closed_told(h, a, c);
+        lemma_closed_on(h, a, b);
+    } else if peer_end(c) {
         let n = choose|n: int| 0 <= n < rx.len() && pkt_closes(#[trigger] rx[n]);
         let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && (#[trigger] rx[n].p.frames[i]) is ConnectionClose;
         let m = lemma_frame_came(h, a, rx, n, i);

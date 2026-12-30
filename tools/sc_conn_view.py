@@ -339,7 +339,12 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'on_handsh
 for _op in ('close', 'on_datagram', 'on_reset_candidate'):
     ENDED_STEP[_op] += ['conn_shut_now(old, new)']
 # row echo-held-records: a poll that sends nothing fills no table (the glue closes for a full one before it polls)
-REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)', 'r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)']
+REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)', 'r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)',
+                             # RFC 9000 §12.3: an open connection that can number no packet in some space is closed by the poll.
+                             'r is None && new.v_phase_spec() is Open ==> !new.v_pn_out()',
+                             # RFC 9000 §10.2.1: a connection closing with no close sent yet sends one, if the path takes it and it has a number.
+                             'r is None && old.v_phase_spec() is Closing && old.v_closes() == 0 && !(new.v_phase_spec() is Closed) && !old.v_pn_out()'
+                             ' ==> old.v_budget_at(old.paths.paths.active_spec()) < crate::conn::CLOSE_DATAGRAM_MAX']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole. `echoes_out` (RFC 9000 §8.2.2,
 # api_spec/echoes.rs): the PATH_CHALLENGEs still to answer; conn/api_impl.rs has it from the invariant (`lemma_step_echoes`).
 PATHS_STEP = {

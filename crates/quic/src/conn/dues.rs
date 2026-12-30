@@ -102,6 +102,14 @@ pub open spec fn dues_sent(o: Dues, c: Dues, r: Option<SpecOutDatagram>) -> bool
     })
 }
 
+/// A poll that sent nothing does not come to owe HANDSHAKE_DONE.
+pub proof fn lemma_dues_none_done(w0: Dues, w1: Dues)
+    ensures
+        dues_sent(w0, w1, None) && w1.done is Pending ==> w0.done is Pending,
+{
+    reveal(dues_out);
+}
+
 /// Nothing more counts as sent or acknowledged, and none of the retirements owed left.
 pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
     &&& w1.done == w0.done

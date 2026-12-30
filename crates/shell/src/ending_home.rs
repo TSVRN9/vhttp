@@ -720,6 +720,8 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
             &&& forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent
             &&& forall|v: int| 0 <= v < xs.len() && y.n <= m + v ==> quit_act(#[trigger] xs[v])
+            &&& forall|v: int| 0 < v <= run[i + 1].hist.len() - run[i].hist.len()
+                && (#[trigger] chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0[v]).h3s.conn.v_phase_spec() is Open ==> y.n >= m + v
             &&& y.n <= m ==> whole_of(run, units, i + 1)[j] == put_all(b, xs)
             &&& y.n > m ==> {
                 &&& y.n <= a.len() && y.addrs == run[i].slots[c].addrs && ld_ok(y.r) && y.r.grew(e.ld)

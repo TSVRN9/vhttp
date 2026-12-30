@@ -238,7 +238,7 @@ pub proof fn lemma_put_all_sent(b: Seq<Act>, xs: Seq<Act>)
 
 /// The history after `i` transmits: the connection's, gone on from where it was, unless all they sent is closes.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_on(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, x: Rec, i: int)
+pub(crate) proof fn lemma_chain_on(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, x: Rec, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> rec_at(old.slots[c].q.h3s.conn, now),
@@ -310,6 +310,17 @@ pub proof fn lemma_chain_rec_same(chain: Seq<SpecQuicServer>, addrs: Map<PathId,
     }
 }
 
+/// `chain_rec` finds no state before the last one that is open.
+pub proof fn lemma_chain_rec_last(chain: Seq<SpecQuicServer>, addrs: Map<PathId, Addr>, m: int, x: Rec, i: int)
+    ensures
+        forall|v: int| 0 < v <= i && (#[trigger] chain[v]).h3s.conn.v_phase_spec() is Open ==> chain_rec(chain, addrs, m, x, i).n >= m + v,
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_rec_last(chain, addrs, m, x, i - 1);
+    }
+}
+
 /// The acts of a transmit unit on the life of slot `c`, and the history then: what was sent up to the history's end left the connection open,
 /// what was sent after it is closes.
 #[verifier::spinoff_prover]
@@ -336,6 +347,9 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
             })
             // ... and so did the whole unit
             &&& end_ld(run[i], units[i]->Transmit_now, run[i + 1], c) == if y.n <= m { e.ld } else { y.r }
+            // ... and no datagram after it left the connection open
+            &&& forall|v: int| 0 < v <= run[i + 1].hist.len() - run[i].hist.len()
+                && (#[trigger] chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0[v]).h3s.conn.v_phase_spec() is Open ==> y.n >= m + v
         }),
 {
     hide(server_ok_run);
@@ -374,6 +388,7 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     lemma_chain_on(old, c, now, new, chain, paths, m, xs[j], new.hist.len() - old.hist.len());
     let start = Rec { r: old.slots[c].q.h3s.conn.ld, addrs: old.slots[c].addrs, n: 0 };
     lemma_chain_rec_same(chain, old.slots[c].addrs, m, xs[j], 0, start, new.hist.len() - old.hist.len());
+    lemma_chain_rec_last(chain, old.slots[c].addrs, m, xs[j], new.hist.len() - old.hist.len());
     assert(rec_told(old.hist, w.ls[j].acts, xs[j].r, xs[j].addrs, xs[j].n) && rec_told(new.hist, w2.ls[j].acts, ys[j].r, ys[j].addrs, ys[j].n)) by {
         reveal(recs_are);
     }

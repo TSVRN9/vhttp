@@ -376,10 +376,10 @@ pub open spec fn first_scid(a: Seq<Act>) -> Seq<u8> {
     }
 }
 
-/// At some act before, with a table of `MAX_RECORDS` packets outstanding, a PATH_RESPONSE was owed, and every datagram since has
-/// been of CONNECTION_CLOSE alone. No record is free for the response until the client acknowledges a packet, and RFC 9000 §8.2.2
-/// lets only congestion control delay it: a server that cannot send what it must ends the connection (ruled 2026-12-28, row
-/// echo-held-records).
+/// At some act before, with a table of `MAX_RECORDS` packets outstanding, a PATH_RESPONSE or the HANDSHAKE_DONE was owed
+/// (`done_dropped`), and every datagram since has been of CONNECTION_CLOSE alone. No record is free for the frame until the
+/// client acknowledges a packet, and RFC 9000 §8.2.2 lets only congestion control delay a response: a server that cannot send what
+/// it must ends the connection (§20.1; ruled 2026-12-28 and 2026-12-30).
 pub open spec fn full_table(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     exists|n: int| #[trigger] full_at(h, cfg, l, a, n)
 }
@@ -388,8 +388,20 @@ pub open spec fn full_table(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
 pub open spec fn full_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
     &&& 0 <= n <= a.len()
     &&& tracked(h, cfg, l, a.take(n)) >= MAX_RECORDS
-    &&& exists|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0
+    &&& (exists|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0) || done_dropped(h, cfg, l, a.take(n))
     &&& forall|i: int| n <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, .. } ==> only_closes(ps))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a
+//# HANDSHAKE_DONE frame as soon as the handshake is complete.
+/// The handshake is complete, and every packet sent with a HANDSHAKE_DONE, if any, was declared lost: it is to be sent. One never
+/// sent is owed. An ACK that names a lost one later changes nothing, as the server has dropped its record.
+#[verifier::opaque]
+pub open spec fn done_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let out = frames_out(h, a);
+    &&& hs_complete(h, cfg, l, a)
+    &&& forall|i: int| 0 <= i < out.len() && (#[trigger] out[i]).f is HandshakeDone ==> is_lost(a, out[i].k, out[i].pn)
 }
 
 /// An error an RFC lets us, but does not make us, end the connection with.

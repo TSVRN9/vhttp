@@ -1,4 +1,4 @@
-//! The unit that ends a connection (`tabled`, row echo-held-records): its whole life is woven with recovery's acts for the datagrams sent
+//! The unit that ends a connection (`tabled`): its whole life is woven with recovery's acts for the datagrams sent
 //! while it was open, and every close stands after them. Apart so that its solver holds only its own.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -18,7 +18,7 @@ use crate::recovered::Rec;
 use crate::blind_rest::alike;
 use crate::strip::{is_rec, starts, strip};
 use crate::tabled::{lemma_closed_keeps, lemma_life_here, lemma_put_sends, lemma_sent_so_far, lemma_sents_strip, lemma_unit_acts};
-use crate::tabled_chain::{based, both_full, lemma_dgram_reasoned};
+use crate::tabled_chain::{based, slot_why, both_full, lemma_dgram_reasoned};
 use crate::theorem::*;
 use crate::woven::{ending_unit, lemma_wholes_upto, put_all, whole, whole_next, whole_of, wholes, woven};
 #[cfg(verus_keep_ghost)]
@@ -157,6 +157,21 @@ pub proof fn lemma_shape_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_next_shut(old, u, new, w, w2, fs, c);
 }
 
+/// A unit that began on a connection no longer open passed through no open state.
+pub proof fn lemma_shut_last(run: Seq<SpecServer>, n: int, c: ConnId, now: u64, chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
+    requires
+        sends_chain(run[n], c, now, run[n + 1], chain, paths),
+        !(run[n].slots[c].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        crate::tabled_chain::last_open(run, n, c, chain, 0),
+{
+    let (old, new) = (run[n], run[n + 1]);
+    crate::tabled_chain::lemma_shape(old, c, now, new, chain, paths);
+    assert forall|i: int| 0 < i <= new.hist.len() - old.hist.len() implies !((#[trigger] chain[i]).h3s.conn.v_phase_spec() is Open) by {
+        crate::tabled::lemma_closed_keeps((false, false), old, c, now, new, chain, paths, 0, i);
+    }
+}
+
 /// Nothing woven: the unit's datagrams stand after the view's whole list.
 #[verifier::spinoff_prover]
 pub proof fn lemma_shape_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
@@ -171,8 +186,7 @@ pub proof fn lemma_shape_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         sends_chain(run[n], c, now, run[n + 1], chain, paths),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            slot_why(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], run[n].slots[c].q)
         }),
         ({
             let j = led_of(run, units, n).0.who[c];
@@ -187,7 +201,7 @@ pub proof fn lemma_shape_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             &&& based(run, units, ls, n, c, now, chain, b, 0)
             &&& 0 <= xs.len()
             &&& whole_of(run, units, n + 1)[j] == b + xs.subrange(0, xs.len() as int)
-            &&& why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(0), b)), chain[0])
+            &&& slot_why(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(0), b, chain[0])
             &&& sents(b) == sents(b) + sents(xs.take(0))
         }),
 {
@@ -320,6 +334,50 @@ pub proof fn lemma_woven_based(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit
     crate::tabled_chain::lemma_based_new(run, units, ls, n, c, now, chain, woven(r, addrs, true, o, b, xs.take(k)), k, a, b, xs);
 }
 
+/// The list woven for the first `k` datagrams is based, and like the plain list.
+#[verifier::spinoff_prover]
+pub proof fn lemma_woven_list(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
+    chain: Seq<SpecQuicServer>, r: LdRun, addrs: Map<PathId, Addr>, o: int, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        0 <= n < units.len(),
+        units[n] == (Unit::Transmit { slot: c, now }),
+        led_of(run, units, n).0.who.contains_key(c),
+        0 <= led_of(run, units, n).0.who[c] < led_of(run, units, n).0.ls.len(),
+        a == led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts,
+        led_of(run, units, n + 1).0.ls[led_of(run, units, n).0.who[c]].acts == a + xs,
+        b == whole_of(run, units, n)[led_of(run, units, n).0.who[c]],
+        xs == chain_acts(run[n], c, now, run[n + 1]),
+        0 <= k <= run[n + 1].hist.len() - run[n].hist.len(),
+        k <= xs.len(),
+        forall|i: int| 0 <= i < xs.take(k).len() ==> (#[trigger] xs.take(k)[i]) is Sent,
+        r == chain[k].h3s.conn.ld,
+        end_ld(run[n], now, run[n + 1], c) == r,
+        o == run[n].slots[c].q.h3s.conn.ld.steps.len(),
+        run[n].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[n + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        tied(sents_of(r.steps), flights(run[n + 1].hist, led_of(run, units, n + 1).0.ls[led_of(run, units, n).0.who[c]].acts.take(a.len() + k)), addrs),
+        polls_on(r, o),
+    ensures
+        ({
+            let j = led_of(run, units, n).0.who[c];
+            let g = woven(r, addrs, true, o, b, xs.take(k));
+            &&& based(run, units, ls, n, c, now, chain, g, k)
+            &&& sents(g) == sents(b) + sents(xs.take(k))
+        }),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, n).0.who[c];
+    let zs = xs.take(k);
+    lemma_view_alike(h, cfg, run, units, ls, n, c);
+    lemma_cut_alike(ls[j], whole(run, units, ls)[j], a, b, zs, r, addrs, o);
+    lemma_split_from(h, cfg, run, units, n, c, now, r, addrs, k);
+    lemma_woven_based(h, run, units, ls, n, c, now, chain, r, addrs, o, a, b, xs, k);
+}
+
 /// What holds of the list woven for the first `k` datagrams, at the state behind them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_woven_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, n: int, c: ConnId, now: u64,
@@ -354,14 +412,14 @@ pub proof fn lemma_woven_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         polls_on(r, o),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], a, b)), run[n].slots[c].q)
+            slot_why(h, cfg, ls[j], whole(run, units, ls)[j], a, b, run[n].slots[c].q)
         }),
     ensures
         ({
             let j = led_of(run, units, n).0.who[c];
             let g = woven(r, addrs, true, o, b, xs.take(k));
             &&& based(run, units, ls, n, c, now, chain, g, k)
-            &&& why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(k), g)), chain[k])
+            &&& slot_why(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(k), g, chain[k])
             &&& sents(g) == sents(b) + sents(xs.take(k))
             &&& forall|i: int| 0 <= i < k ==> !has_close((#[trigger] xs[i])->Sent_ps)
         }),
@@ -369,12 +427,10 @@ pub proof fn lemma_woven_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     hide(server_ok_run);
     let j = led_of(run, units, n).0.who[c];
     let zs = xs.take(k);
-    lemma_view_alike(h, cfg, run, units, ls, n, c);
-    lemma_cut_alike(ls[j], whole(run, units, ls)[j], a, b, zs, r, addrs, o);
+    let g = woven(r, addrs, true, o, b, zs);
+    lemma_woven_list(h, cfg, run, units, ls, n, c, now, chain, r, addrs, o, a, b, xs, k);
     lemma_split_open(h, cfg, run, units, ls, n, c, now, chain, paths, k);
-    lemma_split_from(h, cfg, run, units, n, c, now, r, addrs, k);
-    lemma_woven_based(h, run, units, ls, n, c, now, chain, r, addrs, o, a, b, xs, k);
-    crate::tabled_chain::lemma_open_why(chain[k], both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + zs, woven(r, addrs, true, o, b, zs)));
+    crate::tabled_chain::lemma_slot_open(h, cfg, ls[j], whole(run, units, ls)[j], a + zs, g, chain[k]);
 }
 
 /// Recovery's acts woven for the datagrams sent while the connection was open.
@@ -398,8 +454,7 @@ pub proof fn lemma_shape_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         !(run[n + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            slot_why(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], run[n].slots[c].q)
         }),
         ({
             let (w, w2) = (led_of(run, units, n).0, led_of(run, units, n + 1).0);
@@ -423,7 +478,7 @@ pub proof fn lemma_shape_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             &&& based(run, units, ls, n, c, now, chain, g, lo)
             &&& lo <= xs.len()
             &&& whole_of(run, units, n + 1)[j] == g + xs.subrange(lo, xs.len() as int)
-            &&& why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(lo), g)), chain[lo])
+            &&& slot_why(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(lo), g, chain[lo])
             &&& sents(g) == sents(b) + sents(xs.take(lo))
             &&& forall|i: int| 0 <= i < lo ==> !has_close((#[trigger] xs[i])->Sent_ps)
         }),
@@ -489,18 +544,18 @@ pub proof fn lemma_ending_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         !(run[n + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            slot_why(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], run[n].slots[c].q)
         }),
     ensures
         ({
             let (g, lo) = r;
             let j = led_of(run, units, n).0.who[c];
             let (a, b, xs) = (led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], chain_acts(run[n], c, now, run[n + 1]));
+            &&& crate::tabled_chain::last_open(run, n, c, chain, lo)
             &&& based(run, units, ls, n, c, now, chain, g, lo)
             &&& lo <= xs.len()
             &&& whole_of(run, units, n + 1)[j] == g + xs.subrange(lo, xs.len() as int)
-            &&& why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(lo), g)), chain[lo])
+            &&& slot_why(h, cfg, ls[j], whole(run, units, ls)[j], a + xs.take(lo), g, chain[lo])
             &&& sents(g) == sents(b) + sents(xs.take(lo))
             &&& forall|y: int| 0 <= y < lo ==> !has_close((#[trigger] xs[y])->Sent_ps)
         }),
@@ -510,6 +565,7 @@ pub proof fn lemma_ending_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_has_slot(h, cfg, run, units, n, c, now);
     let e = old.slots[c].q.h3s.conn;
     if !(e.v_phase_spec() is Open) {
+        lemma_shut_last(run, n, c, now, chain, paths);
         lemma_shape_shut(h, cfg, run, units, n, c, now);
         lemma_shape_plain(h, cfg, run, units, ls, n, c, now, chain, paths);
         return (whole_of(run, units, n)[led_of(run, units, n).0.who[c]], 0);
@@ -518,6 +574,9 @@ pub proof fn lemma_ending_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     let y = crate::ending_home::lemma_ending_split(h, cfg, run, units, n, c);
     let a = led_of(run, units, n).0.ls[led_of(run, units, n).0.who[c]].acts;
     let m = a.len() as int;
+    assert(crate::tabled_chain::last_open(run, n, c, chain, if y.n <= m { 0 } else { y.n - m })) by {
+        assert forall|v: int| (if y.n <= m { 0 } else { y.n - m }) < v <= new.hist.len() - old.hist.len() implies !((#[trigger] chain[v]).h3s.conn.v_phase_spec() is Open) by {}
+    }
     if y.n <= m {
         lemma_shape_plain(h, cfg, run, units, ls, n, c, now, chain, paths);
         return (whole_of(run, units, n)[led_of(run, units, n).0.who[c]], 0);
@@ -774,8 +833,7 @@ pub proof fn lemma_no_close_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         chain[k].h3s.conn.v_phase_spec() is Open,
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            slot_why(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], run[n].slots[c].q)
         }),
     ensures
         !has_close(chain_acts(run[n], c, now, run[n + 1])[i]->Sent_ps),
@@ -806,8 +864,7 @@ pub proof fn lemma_close_shuts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         has_close(chain_acts(run[n], c, now, run[n + 1])[i]->Sent_ps),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            slot_why(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], run[n].slots[c].q)
         }),
     ensures
         !(chain[i + 1].h3s.conn.v_phase_spec() is Open),
@@ -820,7 +877,10 @@ pub proof fn lemma_close_shuts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let xs = chain_acts(old, c, now, new);
     lemma_based0(h, cfg, run, units, ls, n, c, now, chain, paths);
     lemma_from_view(old, c, now, new, chain, paths, a);
-    lemma_dgram_reasoned(h, cfg, run, units, ls, n, c, now, chain, paths, b, 0, i);
+    // a state still open behind the datagram would have a reason for its close: it has none to give
+    if chain[i + 1].h3s.conn.v_phase_spec() is Open {
+        lemma_dgram_reasoned(h, cfg, run, units, ls, n, c, now, chain, paths, b, 0, i);
+    }
 }
 
 /// The unit starts from the view's connection, and the plain list before its first datagram is the view's.
@@ -881,8 +941,7 @@ pub proof fn lemma_split_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         crate::rooms::ran(chain, k),
         ({
             let j = led_of(run, units, n).0.who[c];
-            why_so(false, (true, both_full(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j])),
-                run[n].slots[c].q)
+            slot_why(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, n).0.ls[j].acts, whole_of(run, units, n)[j], run[n].slots[c].q)
         }),
     ensures
         chain[k].h3s.conn.v_phase_spec() is Open,

@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::beside::accounts_beside;
 use crate::blind::*;
 use crate::exact::*;
 #[cfg(verus_keep_ghost)]
@@ -294,7 +296,7 @@ proof fn lemma_whole_gone_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         one_clock(h),
         0 <= j < ls.len(),
         same_life(ls[j], whole(run, units, ls)[j]),
-        accounts_proved(h, cfg, ls),
+        accounts_beside(h, cfg, ls, whole(run, units, ls)),
     ensures
         crate::master::gone_known(h, cfg, whole(run, units, ls)[j]),
 {
@@ -314,12 +316,12 @@ proof fn lemma_whole_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lives_told(h, cfg, ls),
         one_clock(h),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
+        accounts_beside(h, cfg, ls, whole(run, units, ls)),
     ensures
         crate::blind_rest::all_gone(h, cfg, whole(run, units, ls)),
 {
     hide(server_ok_run);
-    hide(accounts_proved);
+    hide(accounts_beside);
     reveal(crate::blind_rest::all_gone);
     let ms = whole(run, units, ls);
     assert(ls.len() == ms.len() && forall|j: int| 0 <= j < ls.len() ==> same_life(#[trigger] ls[j], ms[j])) by {
@@ -341,7 +343,7 @@ proof fn lemma_whole_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lives_told(h, cfg, ls),
         one_clock(h),
         same_lives(ls, whole(run, units, ls)),
-        accounts_proved(h, cfg, ls),
+        accounts_beside(h, cfg, ls, whole(run, units, ls)),
     ensures
         crate::blind_recv::all_recv_moved(h, cfg, ls, whole(run, units, ls)),
 {
@@ -373,7 +375,7 @@ proof fn lemma_whole_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 proof fn lemma_blind_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
-        accounts_proved(h, cfg, ls),
+        accounts_beside(h, cfg, ls, ms),
         crate::blind_rest::all_gone(h, cfg, ms),
         crate::blind_recv::all_recv_moved(h, cfg, ls, ms),
         forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i),
@@ -390,7 +392,7 @@ proof fn lemma_whole_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
-        accounts_proved(h, cfg, ls),
+        accounts_beside(h, cfg, ls, whole(run, units, ls)),
         run_ok(h, cfg, run, units),
         lives_told(h, cfg, ls),
         one_clock(h),
@@ -404,7 +406,7 @@ proof fn lemma_whole_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         }),
 {
     hide(server_ok_run);
-    hide(accounts_proved);
+    hide(accounts_beside);
     lemma_plain_upto(h, cfg, run, units, units.len() as int);
     assert(all_plain(ls)) by {
         reveal(lives_are);
@@ -423,7 +425,7 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
-        accounts_proved(h, cfg, ls),
+        accounts_beside(h, cfg, ls, whole(run, units, ls)),
         run_ok(h, cfg, run, units),
         lives_told(h, cfg, ls),
         one_clock(h),

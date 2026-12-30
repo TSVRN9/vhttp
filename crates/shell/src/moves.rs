@@ -1037,7 +1037,7 @@ pub open spec fn woven_at_ok(t: Told) -> bool {
 pub open spec fn told_ok(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     &&& server_ok_run(h, cfg, t.run, t.units)
     &&& lives_are(t.run, t.units, ls) && same_lives(ls, ms)
-    // the lives with loss recovery's acts, as the run made them: a full table is theirs (row echo-held-records)
+    // the lives with loss recovery's acts, as the run made them: a full table is theirs (docs/areas/cl-echofull.md)
     &&& ms == crate::woven::whole(t.run, t.units, ls)
     &&& ticks_all(h, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j])

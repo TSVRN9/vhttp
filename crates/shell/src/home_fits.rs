@@ -549,6 +549,7 @@ proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
     assert(c.at(i) == r.at(i));
     assert forall|k: PacketKind, pn: u64| #[trigger] sent_in(c, i, k, pn) implies sent_in(r, i, k, pn) by {}
     assert forall|k: PacketKind, pn: u64| #[trigger] quic::api_spec::ld_thm::spent(r, i, k, pn) implies quic::api_spec::ld_thm::spent(c, i, k, pn) by {}
+    crate::decided::lemma_stepped_as(r, c, i);
     reveal(agrees);
 }
 

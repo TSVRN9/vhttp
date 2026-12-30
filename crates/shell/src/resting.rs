@@ -442,7 +442,7 @@ proof fn lemma_first_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || (turned_away(h, l, a, id) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0)) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)),
+        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || (turned_away(h, l, a, id) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0)) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
@@ -627,7 +627,7 @@ pub proof fn lemma_sent_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 pub open spec fn again_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d is Settle || d is Retire || d is Stop
     ||| d is Echo
-    ||| d is Done && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS
+    ||| d is Done
     ||| d is Crypto && (under_way(h, cfg, l, a, d) || early(h, cfg, l, a, d))
     ||| d matches Duty::Stream(id, o) && o < high(frames_out(h, a), id)
     ||| d matches Duty::Reset(id) && reset_by(frames_out(h, a), id)
@@ -670,12 +670,11 @@ proof fn lemma_again_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u
     }
 }
 
-/// HANDSHAKE_DONE, while the table of packets sent holds any place.
+/// HANDSHAKE_DONE, however full the table of packets sent.
 #[verifier::spinoff_prover]
 proof fn lemma_again_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         crate::rest_held::none_again(h, cfg, l, a),
-        tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS,
     ensures
         !owes(h, cfg, l, a, until, Duty::Done),
 {

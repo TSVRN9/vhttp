@@ -93,15 +93,15 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 }
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
-/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent holds any place
-/// (`tracked` below MAX_RECORDS; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, however full the table of
+/// packets sent (over a full one the server closes, `may_close`), RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
 /// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
 /// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`, of one that delivered its FIN alone too), and one of
 /// a request read of that a GOAWAY of ours excludes, sent (`turned_away`) or not yet (`turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
 /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). No PATH_RESPONSE is owed where a full datagram
-/// may go, however full the table of packets sent: over a full one the server closes (`may_close`, row echo-held-records). The wait ends by the time
+/// may go, however full the table of packets sent: over a full one the server closes (`may_close`). The wait ends by the time
 /// of `timer_at`.
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
 /// (`under_way`); and of the CRYPTO data from then on, that each byte already sent was acknowledged or is in a packet not lost (`crypto_sent`), and,
@@ -111,7 +111,7 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
-    ||| d is Done && tracked(h, cfg, l, a) < MAX_RECORDS
+    ||| d is Done
     ||| d is Echo
     ||| d is Retire
     ||| past_handshake(h, cfg, l, a, d)

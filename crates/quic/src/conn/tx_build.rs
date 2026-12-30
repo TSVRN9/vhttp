@@ -1698,9 +1698,15 @@ impl Connection {
             conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
             // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged.
             held(old(self).view_spec()) ==> held(final(self).view_spec()),
+            // RFC 9000 §12.3: one that sent nothing leaves an open connection a number, and an ended one as out of them as it was.
+            r is None && final(self).phase_spec() is Open ==> !final(self).pn_out(),
+            r is None && !(old(self).phase_spec() is Open) ==> final(self).pn_out() == old(self).pn_out(),
+            // A poll that sent nothing leaves the active path.
+            r is None ==> final(self).view_spec().paths.paths.active_spec() == old(self).view_spec().paths.paths.active_spec(),
             // A poll that sent nothing fills no table.
             r is None && final(self).view_spec().v_phase_spec() is Open ==> old(self).view_spec().v_phase_spec() is Open
-                && (view_full(final(self).view_spec()) ==> view_full(old(self).view_spec())),
+                && (view_full(final(self).view_spec()) ==> view_full(old(self).view_spec()) && (crate::conn::done_owed(final(self).view_spec())
+                ==> crate::conn::done_owed(old(self).view_spec()))),
             // ... and no STREAM frame begins with what the client is known to have.
             held(old(self).view_spec()) ==> poll_anew(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1742,8 +1748,17 @@ impl Connection {
         proof {
             Connection::lemma_poll_dry(*old(self), m, n, *self, r);
             super::bridge::lemma_bridge_phase_spec();
+            if r is None {
+                Connection::lemma_active_kept(m, n, *self);
+                if self.phase_spec() is Open && old(self).pn_out() {
+                    Connection::lemma_freed_numbers(*old(self), m);
+                }
+                if n.tx_pns_same(m) {
+                    Connection::lemma_unsent_numbers(m, n, *self);
+                }
+            }
             if r is None && self.phase_spec() is Open {
-                Connection::lemma_unsent_full(*old(self), m, n, *self);
+                Connection::lemma_unsent_full(*old(self), m, n, *self, n.now);
             }
         }
         if let Some(d) = &r {
@@ -1857,7 +1872,8 @@ impl Connection {
             final(self).phase_spec() is Open && final(self).flight_sent() ==> final(self).tx_open(),
             final(self).half_opened(*old(self)),
             !crate::api::recovery::rec_has_backlog(old(self).rs.view()) ==> !crate::api::recovery::rec_has_backlog(final(self).rs.view()),
-            final(self).rs.view().records_total >= MAX_RECORDS ==> final(self).rs == old(self).rs,
+            final(self).rs.view().records_total >= MAX_RECORDS ==> final(self).rs == old(self).rs && (final(self).hs_done is Pending
+                ==> old(self).hs_done is Pending) && final(self).complete == old(self).complete,
             old(bud).n() - final(bud).n() <= c_free(),
     {
         proof {
@@ -1908,6 +1924,8 @@ impl Connection {
             old(bud).n() >= c_tx_one(),
         ensures
             Connection::dry_quiet(*old(self), *final(self), r),
+            // RFC 9000 §12.3: a connection that stays open had a number left.
+            final(self).phase_spec() is Open ==> !old(self).pn_out(),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_F000,
             final(self).wf(),
@@ -3910,6 +3928,7 @@ impl Connection {
             old(bud).n() >= c_tx_one(),
         ensures
             Connection::dry_quiet(*old(self), *final(self), r),
+            old(self).phase_spec() is Open && final(self).phase_spec() is Open ==> !old(self).pn_out(),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_F000,
             // `polled` starts empty.
@@ -4027,6 +4046,8 @@ impl Connection {
             return None;
         }
         proof {
+            self.lemma_numbers_in();
+            Connection::lemma_pn_out_clock(o, *self);
             reveal(Connection::no_pn);
             assert forall|k: PacketKind| #[trigger] o.no_pn(k) implies !o.live(k) && !(k is OneRtt) by {
                 assert(self.sent(k) == o.sent(k) && self.no_pn(k));

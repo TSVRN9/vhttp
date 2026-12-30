@@ -1456,6 +1456,7 @@ ask crates/shell/src/host.rs push
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/shell/src/lib.rs pub act_ok ;
 mod crates/shell/src/lib.rs pub amps ;
+mod crates/shell/src/lib.rs pub beside ;
 mod crates/shell/src/lib.rs pub placed ;
 mod crates/shell/src/lib.rs pub whole_heard ;
 mod crates/shell/src/lib.rs pub stand ;
@@ -1576,6 +1577,8 @@ mod crates/shell/src/lib.rs pub home_road ;
 mod crates/shell/src/lib.rs pub home_owed ;
 mod crates/shell/src/lib.rs pub table_at ;
 mod crates/shell/src/lib.rs pub tabled ;
+mod crates/shell/src/lib.rs pub stuck_acts ;
+mod crates/shell/src/lib.rs pub done_stuck ;
 mod crates/shell/src/lib.rs pub tabled_chain ;
 mod crates/shell/src/lib.rs pub tabled_end ;
 mod crates/shell/src/lib.rs pub home_held ;

@@ -1681,12 +1681,13 @@ proof fn lemma_shut_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             ||| shut_said(h, cfg, ls[j], a0) && said_moved(h, cfg, ls[j], whole(run, units, ls)[j], a0)
         }),
 {
-    if run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining {
+    crate::over_why::lemma_state(h, cfg, run, units, ls, m, c);
+    let p = run[m].slots[c].q.h3s.conn;
+    if p.v_phase_spec() is Draining || closed_sent(p) {
         assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
             reveal(run_told);
         }
         lemma_view_logs(h, cfg, run, units, ls, m, c);
-        crate::over_why::lemma_state(h, cfg, run, units, ls, m, c);
     } else {
         lemma_closing_said(h, cfg, run, units, ls, m, c);
     }
@@ -1701,6 +1702,7 @@ pub(crate) proof fn lemma_closing_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         0 <= m < units.len(),
         run[m].slots.contains_key(c),
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[m].slots[c].q.h3s.conn.v_closes() == 0,
         led_of(run, units, m).0.who.contains_key(c),
     ensures
         ({
@@ -2081,7 +2083,8 @@ proof fn lemma_how_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     } else {
         lemma_ever_told(h, cfg, run, units, ls, m, i, c);
         lemma_timer_after(h, cfg, run, units, m, i, c);
-        if p.v_phase_spec() is Closing {
+        crate::over_why::lemma_state(h, cfg, run, units, ls, m, c);
+        if p.v_phase_spec() is Closing && !closed_sent(p) {
             crate::over_why::lemma_closing_end(h, cfg, run, units, ls, m, c);
             assert(a.take(a0.len() as int) =~= a0);
             assert(end_shown(h, cfg, l, a, a0.len() as int));
@@ -2089,9 +2092,8 @@ proof fn lemma_how_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         } else {
             quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(p);
             assert(!(p.v_phase_spec() is Closed));
-            assert(p.v_phase_spec() is Draining);
+            assert(p.v_phase_spec() is Draining || closed_sent(p));
             lemma_view_logs(h, cfg, run, units, ls, m, c);
-            crate::over_why::lemma_state(h, cfg, run, units, ls, m, c);
             let at0 = run[m].hist.len() as int;
             assert(told_end(h, a0, at0));
             crate::named::lemma_later(h, cfg, run, units, m, i);

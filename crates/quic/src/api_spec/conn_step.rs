@@ -1188,6 +1188,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_ld_sent(old, new, r is None)
     &&& r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)
+    &&& r is None && new.v_phase_spec() is Open ==> !new.v_pn_out()
+    &&& r is None && old.v_phase_spec() is Closing && old.v_closes() == 0 && !(new.v_phase_spec() is Closed) && !old.v_pn_out() ==> old.v_budget_at(old.paths.paths.active_spec()) < crate::conn::CLOSE_DATAGRAM_MAX
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_tx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).

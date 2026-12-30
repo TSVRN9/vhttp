@@ -1,4 +1,4 @@
-//! A connection that was over, by a reason that the acts with loss recovery's too have (row echo-held-records). A life without those acts counts
+//! A connection that was over, by a reason that the acts with loss recovery's too have (docs/areas/cl-echofull.md). A life without those acts counts
 //! every packet sent as outstanding, so its table of packets may be "full" where the whole life's is not (`master::errors::full_table`): then a
 //! reason that exists of the one says nothing of the other. `shut_silent::lemma_over_still` reads it off the run, for both; here it is in the
 //! master's own predicates, and carried.

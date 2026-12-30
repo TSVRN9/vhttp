@@ -285,7 +285,7 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
             r == self.view().v_pto_spec(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
-    /// Whether no packet record is free and a PATH_RESPONSE is owed (`conn_table_stuck`).
+    /// Whether no packet record is free and a PATH_RESPONSE or HANDSHAKE_DONE is owed (`conn_table_stuck`).
     fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
@@ -450,7 +450,7 @@ pub trait H3sKpApi: H3ServerApi {
                 * d@.packets.len(),
     ;
 
-    /// Whether no packet record is free and a PATH_RESPONSE is owed (`conn_table_stuck`; row echo-held-records).
+    /// Whether no packet record is free and a PATH_RESPONSE or HANDSHAKE_DONE is owed (`conn_table_stuck`).
     fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),

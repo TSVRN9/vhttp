@@ -30,7 +30,7 @@ use quic::api::recovery::rec_has_backlog;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::holds;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::LdRun;
+use quic::api_spec::ld_run::{ld_ok, LdRun};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::{absent, lemma_absent};
 use quic::datagram::PathId;
@@ -180,6 +180,14 @@ pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
             &&& v.space_count[0] + v.space_count[1] + v.space_count[2] <= tracked(h, cfg, ls[j], g + sent_acts(
                 run[n].hist.len() as int, run[n].slots[c].q, chain[m], m, gs).subrange(lo, m))
         }),
+        // the same list against the connection's recovery
+        ({
+            let aa = g + sent_acts(run[n].hist.len() as int, run[n].slots[c].q, chain[m], m, gs).subrange(lo, m);
+            let r = chain[m].h3s.conn.ld;
+            &&& ld_ok(r)
+            &&& tied(quic::api_spec::ld_run::sents(r.steps), flights(h, aa), run[n].slots[c].addrs)
+            &&& r.now_state().v.space_gen == run[n].slots[c].q.h3s.conn.ld.now_state().v.space_gen
+        }),
 {
     hide(server_ok_run);
     let (w, fs, old, new) = (led_of(run, units, n).0, whole_of(run, units, n), run[n], run[n + 1]);
@@ -256,6 +264,10 @@ pub proof fn lemma_tracked_chain(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     assert(held_tied(h, cfg, ls[j], aa, r, old.slots[c].addrs)) by {
         reveal(given_too);
     }
+    assert(p.h3s.conn.v_phase_spec() is Open);
+    let x = crate::recovered::Rec { r: p.h3s.conn.ld, addrs: old.slots[c].addrs, n: 0 };
+    crate::home_end::lemma_chain_on(old, c, now, new, chain, paths, 0, x, m);
+    quic::api_spec::ld_fits::lemma_polls_gen(p.h3s.conn.ld, r);
     lemma_tracked_tied(h, cfg, ls[j], aa, r, old.slots[c].addrs);
 }
 

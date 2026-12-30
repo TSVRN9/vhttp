@@ -745,6 +745,7 @@ proof fn lemma_view_reason(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, k).0.who.contains_key(c),
         led_of(run, units, m).0.who[c] == j && led_of(run, units, k).0.who[c] == j,
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[m].slots[c].q.h3s.conn.v_closes() == 0,
         !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
     ensures
         tick_fine(h, cfg, ms[j], whole_of(run, units, k)[j], run[k].hist.len() as int),
@@ -778,6 +779,7 @@ proof fn lemma_view_reason_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         led_of(run, units, m).0.who.contains_key(c),
         led_of(run, units, m).0.who[c] == j,
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[m].slots[c].q.h3s.conn.v_closes() == 0,
     ensures
         ls[j].acts.len() > 0,
         crate::moved_over::reason_moves(h, cfg, ls[j], ms[j], led_of(run, units, m).0.ls[j].acts),
@@ -797,6 +799,7 @@ proof fn lemma_closing_reason(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         0 <= m <= units.len(),
         led_of(run, units, m).0.who.contains_key(c),
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[m].slots[c].q.h3s.conn.v_closes() == 0,
     ensures
         ({
             let j = led_of(run, units, m).0.who[c];
@@ -892,7 +895,8 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
         ({
             let v = run[m].slots[c].q.h3s.conn;
-            ||| m == k && (closed_sent(v) || was_reset(led_of(run, units, m).0.ls[j].acts))
+            ||| closed_sent(v)
+            ||| m == k && was_reset(led_of(run, units, m).0.ls[j].acts)
             ||| peer_end(v)
         }),
     ensures
@@ -931,6 +935,7 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lemma_reset_fine(h, cfg, z, b, at);
     } else {
         lemma_closed_told(h, a0, v);
+        crate::gone_told::lemma_closed_on(h, a0, a);
         lemma_said_fine(h, cfg, l, z, a, b, at);
     }
 }
@@ -998,7 +1003,18 @@ proof fn lemma_went_closing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         reveal(run_told);
     }
     lemma_who_back(h, cfg, run, units, m, k, c);
-    lemma_view_reason(h, cfg, run, units, ls, ms, m, k, c, j, x);
+    let v = run[m].slots[c].q.h3s.conn;
+    if closed_sent(v) {
+        lemma_view_logs(h, cfg, run, units, ls, ms, m, k, c, j, x);
+    } else {
+        assert(v.v_closes() == 0) by {
+            assert(run_told(h, cfg, run, units, ls)) by {
+                reveal(ran_so);
+            }
+            lemma_state(h, cfg, run, units, ls, m, c);
+        }
+        lemma_view_reason(h, cfg, run, units, ls, ms, m, k, c, j, x);
+    }
 }
 
 /// ... that a timer ended at unit `m`, still open there.
@@ -1223,7 +1239,7 @@ proof fn lemma_view_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     let y = since(run, units, k, c);
     lemma_state(h, cfg, run, units, ls, k, c);
-    if v.v_phase_spec() is Closing {
+    if v.v_phase_spec() is Closing && !closed_sent(v) {
         lemma_view_reason(h, cfg, run, units, ls, ms, k, k, c, j, x);
     } else if closed_sent(v) || peer_end(v) {
         lemma_view_logs(h, cfg, run, units, ls, ms, k, k, c, j, x);
