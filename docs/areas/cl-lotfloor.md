@@ -33,8 +33,10 @@ floors only of a history that does; that nothing is left owing in it comes of `q
 
 ## Checked at this head
 On the tree merged with b26382e05: seed 0 (quick.sh) of each module changed since b26382e05 (`paths_home` and `conn_api` have
-nothing to verify), seeds 1-4 (dev) of the modules changed since the merge. cargo test of quic, quictls and shell (596 passed),
-ct-check and the cheap gates pass; no exec code changed after the tests ran. `home_end`'s `lemma_stays_till`, `lemma_stayed_till`
-and `lemma_cut_own` stand at 87-94% of the cap. `tools/proof-uncalled.txt` gained two lines here over b26382e05, and cl-lotarm2 adds its own: the
+nothing to verify), seeds 1-4 (dev) of the modules changed since the merge. quick.sh on seeds 0-4 of the modules near the cap
+(`conn::rec_room`, `sent_store`, `conn::sizes`, `ld_run`, `ld_judged`) and on seeds 1-4 of `home_end` and `home_judged`: all ok,
+highest 7.43M (`home_end::lemma_stays_till`), then 7.22M (`lemma_stayed_till`) and 6.91M (`lemma_judged_counted`). cargo test of
+quic, quictls and shell (596 passed), ct-check and the cheap gates pass; no exec code changed after the tests ran.
+`tools/proof-uncalled.txt` gained two lines here over b26382e05, and cl-lotarm2 adds its own: the
 merge sets `MAX_UNCALLED`. `rfc-quantity`'s digest of `allowed_qs_tp_err` is renewed (only `rec_init` moved under it). No crate
 was run whole. rlimit-seeds, mutants and acceptance have not run.
