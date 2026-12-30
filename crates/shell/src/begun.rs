@@ -585,13 +585,30 @@ pub(crate) proof fn lemma_no_room(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     lemma_ids_tied(h, cfg, run, units, k);
     lemma_slots_alive(h, cfg, run, units, ls, k);
     lemma_admitted(old, led_of(run, units, k).0);
-    lemma_stop_asked(h, cfg, run, units, k);
     lemma_handshakes_alive(h, cfg, run, units, ls, k);
     if old.stop {
-        let i = choose|i: int| 0 <= i < old.hist.len() && #[trigger] old.hist[i] is Stop;
-        assert(h[i] == old.hist[i]);
+        lemma_stop_said_at(h, cfg, run, units, k);
     }
     lemma_crowded_met(h, cfg, run, units, ls, k);
+}
+
+/// A server that was asked to stop: the history has the request.
+#[verifier::spinoff_prover]
+proof fn lemma_stop_said_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k].stop,
+    ensures
+        stopped(h, run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    let old = run[k];
+    lemma_stop_asked(h, cfg, run, units, k);
+    let i = choose|i: int| 0 <= i < old.hist.len() && #[trigger] old.hist[i] is Stop;
+    assert(h[i] == old.hist[i]);
 }
 
 /// Of those there, all but a few were `shown`.
