@@ -494,4 +494,27 @@ proof fn lemma_join_short(b: Seq<SpecPlain>, c: Seq<SpecPlain>, n: int)
     }
 }
 
+/// So of the second reading alone, a pump's (RFC 9000 §12.2: a 1-RTT packet is a datagram's last).
+#[verifier::spinoff_prover]
+pub proof fn lemma_refeed_short(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        pkts_told(a),
+        pkts_told(b),
+        h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+    ensures
+        short_from(got_pkts(b.log), got_pkts(a.log).len() as int),
+{
+    hide(got_pkts);
+    lemma_again_recorded(a, b, d, path, now, rand);
+    lemma_logged_recorded(a, b);
+}
+
+/// No packet, so none before the last.
+pub proof fn lemma_none_short(ps: Seq<SpecPlain>)
+    ensures
+        short_from(ps, ps.len() as int),
+{
+    reveal(short_from);
+}
+
 } // verus!
