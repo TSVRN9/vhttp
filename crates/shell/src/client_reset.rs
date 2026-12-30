@@ -379,7 +379,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             let path = choose|path: PathId| #[trigger] old.slots[c].addrs.contains_key(path) && old.slots[c].addrs[path] == from
                 && quictls::api::qs_reset_at(p, tail, path, now, q, ev2);
             quictls::resets::lemma_reset_heard_on(p, tail, path, now, q, ev2);
-            if p.h3s.conn.v_reset_matches_on(tail, path) {
+            if p.h3s.conn.v_phase_spec() is Open && p.h3s.conn.v_reset_matches_on(tail, path) {
                 quictls::resets::lemma_reset_quiet(p, tail, path, now, q, ev2);
             }
         },

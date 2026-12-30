@@ -30,7 +30,9 @@ pub proof fn lemma_unit_received(p: SpecQuicServer, d: Seq<u8>, path: PathId, no
         d.len() >= 21 && reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
 {
     hide(quic::api_spec::p4d_pipe::rx_of_kp);
-    if quiet(q.h3s.conn) {
+    if !(p.h3s.conn.v_phase_spec() is Open) {
+        // One that was closing: the act asks the token outright.
+    } else if quiet(q.h3s.conn) {
         lemma_receive_drained(p, d, path, now, rnd, q, ev);
     } else if q.h3s.conn.rx_log == p.h3s.conn.rx_log {
         // Nothing of it was processed: the token at its end drained it, a packet in error or not.
