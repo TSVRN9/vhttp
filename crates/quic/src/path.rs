@@ -36,16 +36,28 @@ pub const MAX_PATHS: usize = 16;
 /// `response_room`, so a challenge is never lost inside a packet that is acknowledged.
 pub const MAX_RESPONSES: usize = 4;
 
-/// The challenges no longer waited for whose data a path keeps: the newest so many. Each was given up or replaced after its
-/// time (3 PTOs), so an answer is passed over only once this many later ones ended too (row mm-past-full).
+/// The answer to a sent challenge is taken until this many later ones went out (RFC 9000 §8.2.3; row mm-past-full,
+/// `master::answer_counts`): the one out and `MAX_PAST` kept, or, with none out sent, one more kept (`PAST_CAP`).
 pub const MAX_PAST: usize = 8;
 
-/// `s` with the challenge `e` (data, sent in 1200 bytes) kept: the oldest is forgotten when `MAX_PAST` are.
+/// The room for kept challenges.
+pub const PAST_CAP: usize = 9;
+
+/// `s` with the challenge `e` (data, sent in 1200 bytes) kept: the oldest is forgotten when `PAST_CAP` are.
 pub open spec fn past_push(s: Seq<([u8; 8], bool)>, e: ([u8; 8], bool)) -> Seq<([u8; 8], bool)> {
-    if s.len() < MAX_PAST {
+    if s.len() < PAST_CAP {
         s.push(e)
     } else {
         s.drop_first().push(e)
+    }
+}
+
+/// What stays kept once a later challenge went out.
+pub open spec fn past_trim(s: Seq<([u8; 8], bool)>) -> Seq<([u8; 8], bool)> {
+    if s.len() > MAX_PAST {
+        s.drop_first()
+    } else {
+        s
     }
 }
 
@@ -62,13 +74,13 @@ pub open spec fn past_wide(s: Seq<([u8; 8], bool)>, d: [u8; 8]) -> bool {
 /// The kept challenges, inline: a path's slot holds them (`PATH_BYTES`), nothing is allocated.
 #[derive(Clone, Copy)]
 pub struct Past {
-    e: [([u8; 8], bool); MAX_PAST],
-    n: usize,
+    e: [([u8; 8], bool); PAST_CAP],
+    n: u8,
 }
 
 impl Past {
     pub closed spec fn view(&self) -> Seq<([u8; 8], bool)> {
-        if self.n <= MAX_PAST {
+        if self.n <= PAST_CAP {
             self.e@.take(self.n as int)
         } else {
             Seq::empty()
@@ -76,7 +88,7 @@ impl Past {
     }
 
     pub closed spec fn wf(&self) -> bool {
-        self.n <= MAX_PAST
+        self.n <= PAST_CAP
     }
 
     fn new() -> (r: Past)
@@ -84,7 +96,7 @@ impl Past {
             r.wf(),
             r.view() == Seq::<([u8; 8], bool)>::empty(),
     {
-        let r = Past { e: [([0u8;8], false); MAX_PAST], n: 0 };
+        let r = Past { e: [([0u8;8], false); PAST_CAP], n: 0 };
         proof {
             assert(r.view() =~= Seq::<([u8; 8], bool)>::empty());
         }
@@ -98,31 +110,61 @@ impl Past {
             final(self).wf(),
             final(self).view() == past_push(old(self).view(), x),
     {
-        if self.n < MAX_PAST {
-            let n = self.n;
+        if (self.n as usize) < PAST_CAP {
+            let n = self.n as usize;
             self.e[n] = x;
-            self.n = n + 1;
+            self.n = n as u8 + 1;
             proof {
                 assert(self.view() =~= past_push(old(self).view(), x));
             }
             return;
         }
         let mut i: usize = 0;
-        while i + 1 < MAX_PAST
+        while i + 1 < PAST_CAP
             invariant
-                self.n == MAX_PAST,
-                i < MAX_PAST,
+                self.n == PAST_CAP,
+                i < PAST_CAP,
                 forall|k: int| 0 <= k < i ==> #[trigger] self.e@[k] == old(self).e@[k + 1],
-                forall|k: int| i <= k < MAX_PAST ==> #[trigger] self.e@[k] == old(self).e@[k],
-            decreases MAX_PAST - i,
+                forall|k: int| i <= k < PAST_CAP ==> #[trigger] self.e@[k] == old(self).e@[k],
+            decreases PAST_CAP - i,
         {
             let y = self.e[i + 1];
             self.e[i] = y;
             i += 1;
         }
-        self.e[MAX_PAST - 1] = x;
+        self.e[PAST_CAP - 1] = x;
         proof {
             assert(self.view() =~= past_push(old(self).view(), x));
+        }
+    }
+
+    /// Forget the oldest when more than `MAX_PAST` are kept: a later challenge went out.
+    fn trim(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).view() == past_trim(old(self).view()),
+    {
+        if self.n as usize <= MAX_PAST {
+            return;
+        }
+        let mut i: usize = 0;
+        while i + 1 < PAST_CAP
+            invariant
+                self.n == PAST_CAP,
+                i < PAST_CAP,
+                forall|k: int| 0 <= k < i ==> #[trigger] self.e@[k] == old(self).e@[k + 1],
+                forall|k: int| i <= k < PAST_CAP ==> #[trigger] self.e@[k] == old(self).e@[k],
+            decreases PAST_CAP - i,
+        {
+            let y = self.e[i + 1];
+            self.e[i] = y;
+            i += 1;
+        }
+        self.n = MAX_PAST as u8;
+        proof {
+            assert(self.view() =~= past_trim(old(self).view()));
         }
     }
 
@@ -136,9 +178,9 @@ impl Past {
     {
         let mut i: usize = 0;
         let mut found: Option<bool> = None;
-        while i < self.n
+        while i < self.n as usize
             invariant
-                self.n <= MAX_PAST,
+                self.n <= PAST_CAP,
                 i <= self.n,
                 found is None ==> forall|k: int| 0 <= k < i ==> (#[trigger] self.e@[k]).0 != d,
                 found matches Some(w) ==> exists|k: int| 0 <= k < i && #[trigger] self.e@[k] == (d, w),
@@ -2346,6 +2388,7 @@ impl Paths {
                 &&& final(self).path(id) == (SpecPath {
                     owed: false,
                     challenge: Some((d, spec_sat_add(now, spec_sat3(pto_us)), padded)),
+                    past: past_trim(old(self).path(id).past),
                     amp_trace: old(self).path(id).amp_trace.push(AmpEv::Asked { data: d, padded, now, pto_us }),
                     ..old(self).path(id)
                 })
@@ -2364,6 +2407,7 @@ impl Paths {
             Some((d, _, _)) => {
                 self.paths.at_mut(i).challenge = Some((d, sat_add(now, sat3(pto_us)), padded));
                 self.paths.at_mut(i).challenge_owed = false;
+                self.paths.at_mut(i).past.trim();
                 self.paths.at_mut(i).amp.note(Ghost(AmpEv::Asked { data: d, padded, now, pto_us }));
                 proof {
                     lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Asked { data: d, padded, now, pto_us });
@@ -2459,6 +2503,60 @@ impl Paths {
         None
     }
 
+    /// `answer_at`'s writes to entry `i` (split for the rlimit): `answered_path`, the history aside.
+    #[verifier::spinoff_prover]
+    fn set_answered(&mut self, i: usize, data: [u8; 8], cur: bool, wide: bool, failed: bool)
+        requires
+            old(self).paths.wf(),
+            i < old(self).paths@.len(),
+            path_wf(old(self).paths@[i as int]),
+            takes(old(self).paths@[i as int]@, data),
+            cur == answers(old(self).paths@[i as int]@, data),
+            wide == (old(self).paths@[i as int]@.mtu_ok || if cur { old(self).paths@[i as int]@.challenge.unwrap().2 } else {
+                past_wide(old(self).paths@[i as int]@.past, data)
+            }),
+            failed == (!cur && old(self).paths@[i as int]@.mtu_failed && !wide),
+        ensures
+            final(self).paths.wf(),
+            final(self).paths@.len() == old(self).paths@.len(),
+            final(self).paths.cap() == old(self).paths.cap(),
+            forall|k: int| 0 <= k < old(self).paths@.len() && k != i ==> final(self).paths@[k] == old(self).paths@[k],
+            final(self).paths@[i as int].id == old(self).paths@[i as int].id,
+            path_wf(final(self).paths@[i as int]),
+            final(self).paths@[i as int]@ == (SpecPath {
+                budget: final(self).paths@[i as int]@.budget,
+                ..answered_path(old(self).paths@[i as int]@, data)
+            }),
+            final(self).active == old(self).active,
+            final(self).retired == old(self).retired,
+            final(self).next == old(self).next,
+            final(self).hist == old(self).hist,
+            final(self).nh == old(self).nh,
+    {
+        proof {
+            assert(path_wf(self.paths@[i as int]));
+        }
+        if cur {
+            self.paths.at_mut(i).challenge = None;
+        } else if !wide && !self.paths.index(i).challenge_owed {
+            if let Some((d, _, padded)) = self.paths.index(i).challenge {
+                if !padded {
+                    self.paths.at_mut(i).past.push((d, false));
+                    self.paths.at_mut(i).challenge = None;
+                }
+            }
+        }
+        self.paths.at_mut(i).amp.answered(Ghost(data));
+        self.paths.at_mut(i).state = PathState::Validated;
+        self.paths.at_mut(i).mtu_ok = wide;
+        self.paths.at_mut(i).mtu_failed = failed;
+        proof {
+            let t = old(self).paths@[i as int].amp.trace();
+            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
+            lemma_ran_step(old(self).paths@[i as int]@, self.paths@[i as int]@, AmpEv::Answered(data));
+        }
+    }
+
     /// Entry `i`, which takes `data`, is answered; `wide` is its kept challenge's, when none out has the data.
     #[verifier::spinoff_prover]
     fn answer_at(&mut self, i: usize, data: [u8; 8], wide: bool) -> (q: PathId)
@@ -2481,7 +2579,6 @@ impl Paths {
     {
         let id = self.paths.index(i).id;
         let ghost a = *self;
-        let ghost p = a.paths@[i as int]@;
         proof {
             assert(path_wf(self.paths@[i as int]));
             a.lemma_index(i as int);
@@ -2512,24 +2609,8 @@ impl Paths {
         if !failed {
             self.note_validated(id);
         }
-        if cur {
-            self.paths.at_mut(i).challenge = None;
-        } else if !wide && !self.paths.index(i).challenge_owed {
-            if let Some((d, _, padded)) = self.paths.index(i).challenge {
-                if !padded {
-                    self.paths.at_mut(i).past.push((d, false));
-                    self.paths.at_mut(i).challenge = None;
-                }
-            }
-        }
-        self.paths.at_mut(i).amp.answered(Ghost(data));
-        self.paths.at_mut(i).state = PathState::Validated;
-        self.paths.at_mut(i).mtu_ok = wide;
-        self.paths.at_mut(i).mtu_failed = failed;
+        self.set_answered(i, data, cur, wide, failed);
         proof {
-            let t = a.paths@[i as int].amp.trace();
-            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
-            lemma_ran_step(p, self.paths@[i as int]@, AmpEv::Answered(data));
             Paths::lemma_set(a, *self, i as int);
         }
         id
