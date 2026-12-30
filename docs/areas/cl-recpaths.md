@@ -561,5 +561,14 @@ told at the send and the server's active path the acts' `current_path` (no deadl
 `phase-srv-int`; picked onto this branch, seeds 0-4 of the modules that use them). An earlier note here called it missing: this
 branch did not have the two commits.
 
-`shell/chal_wait.rs` `lemma_chal_wait`: at a view where the active path is to `current_path` and the round trips are told,
-`waits_until(.., t, x) == t + 3 * conn_chal_pto(s, q)`. No caller yet: the step over `Transmit` is to call it.
+`shell/chal_wait.rs`: `lemma_chal_wait` (at a view where the active path is to `current_path` and the round trips are told,
+`waits_until(.., t, x) == t + 3 * conn_chal_pto(s, q)`); `chal_told`, the invariant over the path histories' `Asked` entries;
+`lemma_chal_kept` (no history gains one, the acts grow) and `lemma_chal_send` (one send, from `conn_paths_sent` and those
+facts at the view it was sent from). `lemma_chal_kept` and `lemma_chal_send` have no caller.
+
+Left: (1) `chal_told` over a whole `Transmit` unit, along `sent_ok`'s chain, which needs `conn_paths_sent` out of each
+`transmit_step` and the road, round trips and `max_ack_delay` at each chain state; (2) the other units by `lemma_chal_kept`, in
+the joint induction with `road_upto` and `rtts_upto`; (3) a view in `road_view`'s second arm that sends: it needs the timer's
+road step (recpaths5); (4) `dg_left`'s two failed arms from (1) to (3) and `worked_run`.
+
+`dev.sh` verifies with `--no-lifetime`: a borrow error in proof code passes it. Run `quick.sh` on a changed module before Ready.
