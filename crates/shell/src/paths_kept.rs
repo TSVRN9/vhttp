@@ -12,7 +12,12 @@ use crate::home::*;
 use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_end::*;
+use crate::home_excepted::lemma_judged_counted;
 use crate::home_fits::*;
+#[cfg(verus_keep_ghost)]
+use crate::home_judged::{judged_all, judged_at, seen_in_run};
+#[cfg(verus_keep_ghost)]
+use crate::home_told::no_gap;
 use crate::home_pto::lemma_view_in;
 use crate::home_rtt::*;
 use crate::home_tally::lemma_home_tally;
@@ -234,6 +239,54 @@ proof fn lemma_kept_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, 
         } else {
             lemma_probe_let(h, r, o, b, xs, m, n, u);
         }
+    }
+}
+
+/// Item 3 of docs/areas/cl-lotfloor.md, at datagram `n` of a transmit: with the acts before it judged (`lemma_judged_weave_acts`
+/// of home_judged_life), every pair that persistent congestion saw there is persisted, or is of the 1-RTT space given up, unless the
+/// datagram is a probe or takes of the records kept for probes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_persisted_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, f: Seq<Act>, x: Addr)
+    requires
+        polls_from(h, cfg, l, r, o, b, xs, m),
+        0 <= n < xs.len(),
+        f == weave(r, m, true, o, b, xs, n),
+        judged_at(h, cfg, l, f, r, stop(r, true, o, xs, n), x),
+        no_gap(pkts(h, f)),
+        xs[n] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && !takes_reserve(ps),
+    ensures
+        (forall|to: Addr, i: int, j: int| #[trigger] seen_in_run(h, cfg, l, f, to, i, j) ==> persisted(h, f, to, i, j)
+            || pkts(h, f)[i].k is OneRtt && given_up(r.at(stop(r, true, o, xs, n)), pkts(h, f)[i].k)) || probes(h, f) > 0 && can_probe(xs[n]->Sent_ps),
+{
+    hide(discarded);
+    let (ps, at) = (xs[n]->Sent_ps, xs[n]->Sent_at);
+    let p = stop(r, true, o, xs, n);
+    assert(starts_at(h, r, true, o, b, xs, m) && even(h, r, o, b) && polls_on(r, o) && owed_by(h, b, r.at(o)) && datagrams(xs)) by {
+        reveal(polls_from);
+    }
+    assert(ld_ok(r) && 0 <= o) by {
+        reveal(starts_at);
+    }
+    let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(ev_now(h[at as int]), ev_peer(h[at as int]), ps[i])).counts;
+    lemma_as_pkt(ps[i], ev_now(h[at as int]), ev_peer(h[at as int]));
+    let e = lemma_flying_at(ps, i);
+    let u = lemma_sent_flight(h, r, o, b, xs, m, n);
+    lemma_far(h, r, true, o, b, xs, m, n);
+    assert(o <= p);
+    if unprobing(r, p, u + 1) {
+        assert(!(r.steps[u].act->Sent_probe)) by {
+            reveal(unprobing);
+        }
+        lemma_sent_early(r, o, p, u);
+        assert(judged_all(h, cfg, l, f, r, p, x));
+        lemma_judged_counted(h, cfg, l, f, r, p, x);
+    } else {
+        lemma_probe_let(h, r, o, b, xs, m, n, u);
+        assert forall|i: int| 0 <= i < xs.len() implies (#[trigger] xs[i]) is Sent by {
+            reveal(datagrams);
+        }
+        lemma_owed_weave(h, r, o, b, xs, m, n);
+        assert(owing(r.at(p).v) <= probes(h, f));
     }
 }
 
