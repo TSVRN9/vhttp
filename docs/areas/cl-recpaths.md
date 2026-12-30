@@ -638,3 +638,40 @@ the joint induction with `road_upto` and `rtts_upto`; (3) a view in `road_view`'
 road step (recpaths5); (4) `dg_left`'s two failed arms from (1) to (3) and `worked_run`.
 
 `dev.sh` verifies with `--no-lifetime`: a borrow error in proof code passes it. Run `quick.sh` on a changed module before Ready.
+
+## cl-recpaths8: the join, first Ready
+
+In: recpaths7, dgleft up to 55029c2f7, phase-srv-int. Not in: recpaths5 and recpaths9/10 (pathact's join takes them).
+
+Choices made at the merge:
+- `master::last_valid`'s tie-break of several validated addresses is `master::progress::last_answered`, opaque, with the same
+  body. A lemma that reads it reveals it (the recursion's copy and the public fn are one only then), and
+  `home::lemma_answered_one` says what it gives.
+- srv-int lets the timer's fall back start the second validation a path still owes (RFC 9000 §8.2.1); recpaths had "the timer
+  only abandons". Both hold of `chals_held`: the challenge drawn is owed, not sent, so no path answers for more. So
+  `lemma_step_timed` asks `chals_held`, and `lemma_step_trans` lets a packet's step into a packet's only.
+- `hide` of a fn that is already `#[verifier::opaque]` stops Verus with an internal error (`sat::lemma_sat_held`), and `hide`
+  of a fn that a spec's recursion calls cuts it from the recursion's copy (`road_upto::lemma_failed_to`, `waits_until`).
+
+Checked: the modules changed, seed 0. The whole crates and seeds 1-4 are the integrator's. Close to the cap:
+`road_units::lemma_shell_path` (7.3M), `paths_lasts::lemma_unit_laid` (6.2M).
+
+Left for the join: `gone_tls::lemma_newborn_tls` and `units_g::dgram` `datagram` are over the cap here; main's splits have them.
+proof-callers was not run on this head.
+
+## cl-recpaths8: the datagram's road step, but for a path left behind (`road_late`)
+
+`open_carried` was proved already (`paths_cases::lemma_open_carried`), and `paths_held` does not ask it.
+
+`road_left` asked of every datagram of a connection whose path the acts hold failed. It now asks only of one after which the server
+stayed there, the acts no longer hold it failed, and they are elsewhere (`road_late::left_behind`). The rest is proved: where the server
+moved, the acts move with it whatever they were on before; where it stayed and the path is failed still, `road_view` allows it.
+
+What is left is not only unproved (row mm-late-answer): the server can be there, since one turn runs one due timer. The mend is in the
+server (the overdue timer of a connection run before its datagram and its sends), which quinn and ngtcp2 get from their drive loops as
+far as I know (not read for this). It is not built here: it also gives `sends_settled` (recpaths10) and touches the turn's proofs.
+
+Seen on the way: `left_behind` is opaque, without it `lemma_road_late` costs 60M.
+
+Checked at 64d9fc6ee, seed 0: `shell/{road_late,road_joined,road_dgram,paths_join,act_ok,assembly}`, cargo test, textgate, stub-gate,
+deps-gate, escape-gate, comment_gate, proof-callers. Seeds 1-4 and the whole crate are the integrator's.

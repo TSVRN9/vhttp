@@ -1,7 +1,7 @@
 //! The road step of every unit of a run (`road_upto::road_step`, row mm-rec-paths), from its parts (`road_dgram`, `road_units`,
 //! `road_held`, `road_upto`) and, here, a datagram or a pump that gives the slot nothing to read. Two cases are not proved yet
-//! (carryover mm-rec-paths) and are asked of the caller (`road_left`): a timer that changes the server's path, and a datagram of a connection whose path the acts
-//! already hold failed.
+//! (carryover mm-rec-paths) and are asked of the caller (`road_left`): a timer that changes the server's path, and a datagram after which
+//! the server is still on a path that the acts have left (`road_late::left_behind`).
 use vstd::prelude::*;
 
 use crate::challenged::lemma_leader;
@@ -40,7 +40,7 @@ pub open spec fn road_unproved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
         ls[j],
         whole_of(run, units, k)[j],
         road(run[k], c),
-    )
+    ) && crate::road_late::left_behind(h, cfg, ls[j], whole_of(run, units, k + 1)[j], road(run[k], c), road(run[k + 1], c))
 }
 
 /// The road step of those.
@@ -132,8 +132,16 @@ proof fn lemma_road_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             if takes(run[k], units[k], c) && hears(run[k], units[k], run[k + 1], c) {
                 let j = w.who[c];
                 if path_failed(h, cfg, ls[j], whole_of(run, units, k)[j], road(run[k], c)) {
-                    assert(road_unproved(h, cfg, ls, run, units, k, c));
-                    reveal(road_left);
+                    if crate::road_late::left_behind(h, cfg, ls[j], whole_of(run, units, k + 1)[j], road(run[k], c), road(run[k + 1], c)) {
+                        assert(road_unproved(h, cfg, ls, run, units, k, c));
+                        reveal(road_left);
+                    } else {
+                        lemma_on_road(h, cfg, ls, run, units, k, c);
+                        assert(run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec())) by {
+                            reveal(road_view);
+                        }
+                        crate::road_late::lemma_road_late(h, cfg, ls, run, units, k, c);
+                    }
                 } else {
                     lemma_on_road(h, cfg, ls, run, units, k, c);
                     assert(road(run[k], c) == current_path(h, cfg, ls[j], whole_of(run, units, k)[j])) by {
