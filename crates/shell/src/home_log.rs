@@ -1159,8 +1159,8 @@ proof fn lemma_persists_only(v: quic::api_spec::conn_api::SpecRecovery, b: quic:
     }
 }
 
-/// The unit's datagram keeps a looked list looked: what a packet's ACK frames lost of one space by one frame has only losses between, and
-/// no other entry loses (`master::lost_together`'s second arm).
+/// The unit's datagram keeps a looked and swept list so: what a packet's ACK frames lost of one space by one frame has only losses
+/// between, and no other entry loses (`master::lost_together`'s second arm).
 #[verifier::spinoff_prover]
 pub proof fn lemma_level_looked(g: Rx, k: int, e: LdRun)
     requires
@@ -1168,8 +1168,10 @@ pub proof fn lemma_level_looked(g: Rx, k: int, e: LdRun)
         g.begun(),
         g.cut(k, e),
         crate::home_look::looked(g.h, g.cfg, g.l, g.b),
+        crate::home_look::swept(g.h, g.cfg, g.l, g.b),
     ensures
         crate::home_look::looked(g.h, g.cfg, g.l, g.laid(k)),
+        crate::home_look::swept(g.h, g.cfg, g.l, g.laid(k)),
     decreases k,
 {
     hide(tls::server::spec_on_crypto);
@@ -1189,7 +1191,15 @@ pub proof fn lemma_level_looked(g: Rx, k: int, e: LdRun)
             assert forall|u: int| 0 <= u < ys.len() implies !((#[trigger] ys[u]) is Lost) && !(ys[u] is Sent) by {
                 assert(is_rec(ys[u]));
             }
-            crate::home_look::lemma_looked_add(g.h, g.cfg, g.l, g.b, ys);
+            lemma_level(g, k, e);
+            assert forall|u: int| 0 <= u < ys.len() implies crate::home_look::inert(#[trigger] ys[u]) by {
+                assert(is_rec(ys[u]));
+            }
+            assert(homebody(g.h, g.b + ys, g.x) && (g.b[0] is Opened || g.b[0] is Refused)) by {
+                reveal(Rx::plain);
+                reveal(Rx::begun);
+            }
+            crate::home_look::lemma_looked_inert(g.h, g.cfg, g.l, g.b, ys, g.x);
         }
         return;
     }
@@ -1219,6 +1229,10 @@ pub proof fn lemma_level_looked(g: Rx, k: int, e: LdRun)
     lemma_entry_count(g, w, d, e);
     lemma_laid_next(g, w, d, e);
     assert(g.laid(k) == b + ys);
+    lemma_level(g, k, e);
+    assert(homebody(g.h, b + ys, g.x) && ((b + ys)[0] is Opened || (b + ys)[0] is Refused)) by {
+        reveal(Rx::plain);
+    }
     lemma_steps_rec(g.r, g.addrs, i, j);
     assert(!(y is Lost) && !(y is Sent));
     let mut idle = !(g.log[w] is Got);
@@ -1255,25 +1269,30 @@ pub proof fn lemma_level_looked(g: Rx, k: int, e: LdRun)
             lemma_packet_quiet(g.h, g.cfg, g.l, a, y, g.r, d, e, g.addrs, g.z(), g.x, g.now, tp);
             lemma_idle_lossless(g, d, e);
             lemma_lossless_acts(g.r, g.addrs, i, j);
-            lemma_looked_entry(g.h, g.cfg, g.l, a, y, ys);
+            lemma_looked_entry(g.h, g.cfg, g.l, a, y, ys, g.x);
         }
     } else {
         assert(ld_idle(d, e));
         lemma_idle_lossless(g, d, e);
         lemma_lossless_acts(g.r, g.addrs, i, j);
-        lemma_looked_entry(g.h, g.cfg, g.l, a, y, ys);
+        lemma_looked_entry(g.h, g.cfg, g.l, a, y, ys, g.x);
     }
 }
 
 /// An entry's act and steps that lose nothing.
-proof fn lemma_looked_entry(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>)
+proof fn lemma_looked_entry(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>, x: Addr)
     requires
         crate::home_look::looked(h, cfg, l, a),
-        !(y is Lost) && !(y is Sent),
+        crate::home_look::swept(h, cfg, l, a),
+        !(y is Lost) && !(y is Sent) && !(y is Tick) && !(y is Dropped),
         forall|u: int| 0 <= u < ys.len() ==> !((#[trigger] ys[u]) is Lost) && is_rec(ys[u]),
+        homebody(h, a.push(y) + ys, x),
+        (a.push(y) + ys)[0] is Opened || (a.push(y) + ys)[0] is Refused,
     ensures
         crate::home_look::looked(h, cfg, l, a.push(y) + ys),
+        crate::home_look::swept(h, cfg, l, a.push(y) + ys),
 {
+    let b = a.push(y);
     let z = seq![y] + ys;
     assert forall|u: int| 0 <= u < z.len() implies !((#[trigger] z[u]) is Lost) && !(z[u] is Sent) by {
         if u > 0 {
@@ -1282,7 +1301,34 @@ proof fn lemma_looked_entry(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y
         }
     }
     crate::home_look::lemma_looked_add(h, cfg, l, a, z);
-    assert(a + z =~= a.push(y) + ys);
+    assert(a + z =~= b + ys);
+    assert forall|u: int| 0 <= u < ys.len() implies crate::home_look::inert(#[trigger] ys[u]) by {
+        assert(is_rec(ys[u]));
+    }
+    assert((b + ys)[0] == b[0]);
+    crate::home::lemma_home_take(h, b, b + ys, x);
+    // the list to the entry's act
+    assert(crate::home_look::looked(h, cfg, l, b)) by {
+        assert(a + seq![y] =~= b);
+        crate::home_look::lemma_looked_add(h, cfg, l, a, seq![y]);
+    }
+    assert(crate::home_look::swept(h, cfg, l, b)) by {
+        if y is Opened {
+            crate::home_look::lemma_swept_ended(h, cfg, l, b);
+        } else if a.len() == 0 {
+            assert(b.drop_last() =~= a);
+            assert(pkts(h, b).len() == 0) by {
+                reveal_with_fuel(pkts, 2);
+            }
+        } else {
+            let s = seq![y];
+            assert(a + s =~= b);
+            assert(b[0] == a[0]);
+            assert(crate::home_look::inert(s[0]));
+            crate::home_look::lemma_looked_inert(h, cfg, l, a, s, x);
+        }
+    }
+    crate::home_look::lemma_looked_inert(h, cfg, l, b, ys, x);
 }
 
 /// Steps of no frame's lose nothing.
@@ -1299,6 +1345,34 @@ proof fn lemma_idle_lossless(g: Rx, d: LdRun, e: LdRun)
         assert(no_frames(e.steps[v].act));
         assert(g.r.steps.take(e.steps.len() as int)[v] == g.r.steps[v]);
     }
+}
+
+/// ... and so does the whole unit.
+pub proof fn lemma_unit_looked(g: Rx)
+    requires
+        g.rx_runs(),
+        g.begun(),
+        log_ran(g.m, g.r, g.log, g.n0, g.now),
+        crate::home_look::looked(g.h, g.cfg, g.l, g.b),
+        crate::home_look::swept(g.h, g.cfg, g.l, g.b),
+    ensures
+        crate::home_look::looked(g.h, g.cfg, g.l, woven(g.r, g.addrs, false, g.o, g.b, g.all())),
+        crate::home_look::swept(g.h, g.cfg, g.l, woven(g.r, g.addrs, false, g.o, g.b, g.all())),
+{
+    let (n, len) = (g.log.len() as int, g.r.steps.len() as int);
+    assert(g.log.take(n) =~= g.log);
+    lemma_grew_refl(g.r);
+    assert(g.cut(n, g.r)) by {
+        reveal(Rx::rx_runs);
+        reveal(Rx::cut);
+    }
+    lemma_unit_level(g);
+    lemma_level_looked(g, n, g.r);
+    let a = g.laid(n);
+    let c = g.all().len() as int;
+    assert(g.xs(n) =~= g.all());
+    assert(run_acts(g.r, g.addrs, len, len) =~= Seq::<Act>::empty());
+    assert(a + Seq::<Act>::empty() =~= a);
 }
 
 } // verus!

@@ -706,6 +706,7 @@ pub proof fn lemma_packet_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
         crate::home_look::looked(h, cfg, l, a),
     ensures
         crate::home_look::looked(h, cfg, l, a.push(y) + run_acts(r, addrs, e0.steps.len() as int, e1.steps.len() as int)),
+        crate::home_look::swept(h, cfg, l, a.push(y) + run_acts(r, addrs, e0.steps.len() as int, e1.steps.len() as int)),
 {
     let z = path_slot(p);
     let (i, j) = (e0.steps.len() as int, e1.steps.len() as int);
@@ -722,6 +723,7 @@ pub proof fn lemma_packet_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
         quic::api_spec::ld_fate::lemma_picks(r.at(u), r.steps[u].act, r.steps[u].to);
     }
     crate::home_look::lemma_looked_frames(h, cfg, l, a, y, r, addrs, i, v);
+    crate::home_look::lemma_swept_frames(h, cfg, l, a, y, r, addrs, i, v);
     assert forall|u: int| v <= u < j implies step_acts(r.at(u), (#[trigger] r.steps[u]).act, r.steps[u].to, addrs) == Seq::<Act>::empty() by {
         assert(no_frames(r.steps[u].act));
     }

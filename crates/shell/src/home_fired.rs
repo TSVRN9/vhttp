@@ -1023,7 +1023,10 @@ pub proof fn lemma_timer_unit_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: Sp
         reveal(stands);
     }
     assert(c[0] == a[0]);
-    crate::home_look::lemma_looked_said(h, cfg, l, c, xs, x);
+    assert forall|v: int| 0 <= v < xs.len() implies crate::home_look::inert(#[trigger] xs[v]) by {
+        assert(crate::h3_told::is_said(xs[v]));
+    }
+    crate::home_look::lemma_looked_inert(h, cfg, l, c, xs, x);
 }
 
 /// Reads and answers are put where they stand, as they are.
