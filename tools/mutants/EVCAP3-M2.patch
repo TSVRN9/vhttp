@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 498e8894c..911f8380e 100644
+index c43da6ff7..e96a87c85 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -2118,7 +2118,6 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+@@ -2156,7 +2156,6 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
              return;
          }
          let ghost m = *self;
