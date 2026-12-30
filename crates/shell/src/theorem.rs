@@ -626,7 +626,7 @@ pub open spec fn takes_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {
 
 /// Slot `j` holds a connection that takes `d` from `from` as its Stateless Reset.
 pub open spec fn taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
-    j < MAX_CONNS && old.slots.contains_key(j) && takes_token(old.slots[j], d, from)
+    old.slots.contains_key(j) && takes_token(old.slots[j], d, from)
 }
 
 /// ... and no slot before it does.
