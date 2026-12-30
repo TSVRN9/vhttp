@@ -750,7 +750,7 @@ pub(crate) proof fn lemma_same_heard(a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-proof fn lemma_opened_grows(a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_opened_grows(a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
     ensures

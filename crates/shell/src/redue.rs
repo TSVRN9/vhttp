@@ -68,9 +68,10 @@ pub open spec fn no_issue(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int
         a <= i < b ==> !(#[trigger] units[i] is Timer) && forall|d: ConnId| #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d)
 }
 
-/// The redraw of slot `c` was left due in the turn that began at view `k0`: unit `j` recorded the turn's first pool, which holds a bad
-/// candidate for the table as it is, no ID having been issued in the turn; and no packet of `c`'s has been logged in a later turn.
-pub open spec fn left_by(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int, c: ConnId) -> bool {
+/// The turn that began at view `k0` recorded, by unit `j` before view `k`, its first pool, which holds a bad candidate for
+/// the table as it is, no ID having been issued in the turn before.
+#[verifier::opaque]
+pub open spec fn noted(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int) -> bool {
     let q = run[k0].hist.len() + 1int;
     &&& turn_from(run, units, k0, q)
     &&& k0 + 2 <= j < k && j < units.len()
@@ -78,8 +79,46 @@ pub open spec fn left_by(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int
     &&& units[j] == (Unit::Deferred { pool: crate::io::first_of(run[j].hist[q]->Rand_bytes) })
     &&& exists|x: int| 0 <= x < n_cands() && #[trigger] bad_cand(crate::io::first_of(run[j].hist[q]->Rand_bytes), run[j].route, None, x)
     &&& no_issue(run, units, k0, j)
-    &&& forall|i: int| k0 <= i <= k ==> (#[trigger] run[i]).slots.contains_key(c)
+}
+
+/// Slot `c` is there at every view from `a` to `b`.
+#[verifier::opaque]
+pub open spec fn present(run: Seq<SpecServer>, a: int, b: int, c: ConnId) -> bool {
+    forall|x: int| a <= x <= b ==> (#[trigger] run[x]).slots.contains_key(c)
+}
+
+/// The redraw of slot `c` was left due in that turn (`noted`), and no packet of `c`'s has been logged in a later turn.
+#[verifier::opaque]
+pub open spec fn left_by(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int, c: ConnId) -> bool {
+    let q = run[k0].hist.len() + 1int;
+    &&& noted(run, units, k0, j, k)
+    &&& present(run, k0, k, c)
     &&& forall|i: int| j < i < k ==> #[trigger] heard(run[i], run[i + 1], c) ==> turn_draw(run[i + 1].hist, q)
+}
+
+/// At view `i`, every open slot short of an ID whose redraw is due was left so by a turn that recorded why.
+#[verifier::opaque]
+pub open spec fn marked(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
+    forall|c: ConnId| #[trigger] run[i].slots.contains_key(c) && short(run[i].slots[c].q) && v_due(run[i].slots[c].q.h3s.conn)
+        ==> exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i, c)
+}
+
+/// Slot `c` of view `b` waits for a redraw at `now`, and view `a` had it in other words: it was due already, and no packet
+/// of its connection has been logged since.
+pub open spec fn carried(a: SpecServer, b: SpecServer, c: ConnId) -> bool {
+    &&& a.slots.contains_key(c)
+    &&& ({
+        ||| b.slots[c] == a.slots[c]
+        ||| short(a.slots[c].q) && v_due(a.slots[c].q.h3s.conn) && b.slots[c].q.h3s.conn.rx_log.len() == a.slots[c].q.h3s.conn.rx_log.len()
+    })
+}
+
+/// What a turn from view `i0` to view `i1`, at clock `now`, leaves of the redraws whose wait is over: of a slot it had, one it
+/// left as it was, or one it recorded.
+#[verifier::opaque]
+pub open spec fn turn_left(run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int, now: u64) -> bool {
+    forall|c: ConnId| #[trigger] run[i1].slots.contains_key(c) && run[i0].slots.contains_key(c) && short(run[i1].slots[c].q)
+        && run[i1].slots[c].q.h3s.conn.redraw_at <= now ==> carried(run[i0], run[i1], c) || exists|j: int| #[trigger] noted(run, units, i0, j, i1)
 }
 
 proof fn lemma_dgram_due(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)

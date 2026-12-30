@@ -195,6 +195,9 @@ proof fn lemma_left_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }),
 {
     hide(server_ok_run);
+    reveal(crate::redue::left_by);
+    reveal(crate::redue::noted);
+    reveal(crate::redue::present);
     let q = run[k0].hist.len() + 1int;
     // the last packet was logged in a view of the turn, or before
     let m = lemma_last_heard_view(run, units, j, k, c);
@@ -244,6 +247,9 @@ proof fn lemma_left_owner(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }),
 {
     hide(server_ok_run);
+    reveal(crate::redue::left_by);
+    reveal(crate::redue::noted);
+    reveal(crate::redue::present);
     let d = find_key(run[j].route.cids, y)->0;
     crate::id_table::lemma_ids_tied(h, cfg, run, units, j);
     let wj = led_of(run, units, j).0;
@@ -349,6 +355,9 @@ pub proof fn lemma_left_excused(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         }),
 {
     hide(server_ok_run);
+    reveal(crate::redue::left_by);
+    reveal(crate::redue::noted);
+    reveal(crate::redue::present);
     let q = run[k0].hist.len() + 1int;
     let p = crate::io::first_of(run[j].hist[q]->Rand_bytes);
     let (o, at) = lemma_left_heard(h, cfg, run, units, k0, j, k, c);

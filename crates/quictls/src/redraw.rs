@@ -79,6 +79,10 @@ pub proof fn lemma_armed_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     ensures
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
+        // nor does a send move the redraw's wait, open the connection again or touch TLS
+        new.h3s.conn.redraw_at == old.h3s.conn.redraw_at,
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
+        new.tls == old.tls,
 {
     reveal(v_due);
     reveal(transmit_step);

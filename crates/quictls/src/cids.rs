@@ -610,6 +610,8 @@ pub(crate) proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, 
         conn_cids_ran(o.conn, n.conn, Seq::empty()),
         quic::api_spec::conn_paths::v_armed_kept(o.conn, n.conn),
         quic::api_spec::conn_paths::v_due_kept(o.conn, n.conn),
+        n.conn.redraw_at == o.conn.redraw_at,
+        n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
 {
     hide(log_crypto);
     hide(dgram_crypto);
