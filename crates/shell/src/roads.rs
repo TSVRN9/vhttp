@@ -1129,7 +1129,11 @@ pub proof fn lemma_off_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     if k > 0 {
         let i = k - 1;
         lemma_off_upto(h, cfg, run, units, i);
+        assert(all_off(h, whole_of(run, units, i))) by {
+            reveal(all_off);
+        }
         lemma_off_step(h, cfg, run, units, i);
+        reveal(all_off);
         assert(i + 1 == k);
     } else {
         assert(whole_of(run, units, k) =~= Seq::<Seq<Act>>::empty());
@@ -1158,31 +1162,72 @@ proof fn lemma_off_all(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     }
 }
 
+/// `off_road` of each life's acts (opaque: the step's two quantifiers, over one view and the next, feed each other).
+#[verifier::opaque]
+spec fn all_off(h: Seq<Ev>, fs: Seq<Seq<Act>>) -> bool {
+    forall|j: int| 0 <= j < fs.len() ==> off_road(h, #[trigger] fs[j])
+}
+
+/// `lemma_road_facts`, its terms handed back as values (rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_off_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+proof fn lemma_road_vals(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (r: (SpecServer, Unit, SpecServer, World, World, Seq<Seq<Act>>))
     requires
         server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        forall|j: int| 0 <= j < whole_of(run, units, i).len() ==> off_road(h, #[trigger] whole_of(run, units, i)[j]),
     ensures
-        forall|j: int| 0 <= j < whole_of(run, units, i + 1).len() ==> off_road(h, #[trigger] whole_of(run, units, i + 1)[j]),
+        r.5 == whole_of(run, units, i),
+        whole_of(run, units, i + 1) == whole_next(r.0, r.1, r.2, r.3, r.4, r.5),
+        road_facts(h, r.0, r.1, r.2, r.3, r.4, r.5),
 {
     hide(server_ok_run);
     hide(run_ok);
     hide(led_of);
     hide(whole_of);
-    let k = i + 1;
-    assert(run_ok(h, cfg, run, units)) by {
-        reveal(server_ok_run);
-    }
     lemma_road_facts(h, cfg, run, units, i);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
-    let fs = whole_of(run, units, i);
+    (run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i))
+}
+
+/// `lemma_off_all`, of the opaque predicate (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_off_next(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
+    requires
+        road_facts(h, old, u, new, w, w2, fs),
+        all_off(h, fs),
+    ensures
+        all_off(h, whole_next(old, u, new, w, w2, fs)),
+{
     assert(fs.len() == w.ls.len()) by {
         reveal(road_facts);
         reveal(wholes);
     }
-    lemma_off_all(h, run[i], units[i], run[k], w, w2, fs);
+    assert forall|v: int| 0 <= v < fs.len() implies off_road(h, #[trigger] fs[v]) by {
+        reveal(all_off);
+    }
+    lemma_off_all(h, old, u, new, w, w2, fs);
+    assert(all_off(h, whole_next(old, u, new, w, w2, fs))) by {
+        reveal(all_off);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_off_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        all_off(h, whole_of(run, units, i)),
+    ensures
+        all_off(h, whole_of(run, units, i + 1)),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(whole_of);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    let r = lemma_road_vals(h, cfg, run, units, i);
+    lemma_off_next(h, r.0, r.1, r.2, r.3, r.4, r.5);
 }
 
 } // verus!

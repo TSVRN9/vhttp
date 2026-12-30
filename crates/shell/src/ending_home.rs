@@ -683,6 +683,7 @@ proof fn lemma_split_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The life that a transmit ended: the one its last open datagram left, then closes. With none sent while open, the closes join the life before.
+#[verifier::spinoff_prover]
 pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
