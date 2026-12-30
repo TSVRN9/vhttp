@@ -1819,6 +1819,59 @@ pub proof fn lemma_gone_how_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     }
 }
 
+/// `lemma_gone_how_dry` of a life never found holding its close back: no case is left to its client's having moved.
+#[verifier::spinoff_prover]
+pub proof fn lemma_how_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c),
+        unretired(run, c, i),
+        crate::gone_paths::never_held(run, units, led_of(run, units, i).0.who[c]),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            ||| gone_else_dry(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
+            ||| spent(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
+            ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
+            ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
+        }),
+{
+    reveal(dry_at);
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    let (s, w) = (run[i], led_of(run, units, i).0);
+    let j = w.who[c];
+    let (a, q) = (w.ls[j].acts, s.slots[c].q.h3s.conn);
+    let at = s.hist.len() as int;
+    let l = ls[j];
+    lemma_view_logs(h, cfg, run, units, ls, i, c);
+    assert(stays(run, c, i, i));
+    lemma_unretired_at(run, c, i, i);
+    if closed_sent(q) || peer_end(q) || token_end(s.hist, q) {
+        return;
+    }
+    let x = since(run, units, i, c);
+    if x.held {
+        let m = choose|m: int| 0 <= m < i && stays(run, c, m, i) && #[trigger] holds_back(run[m], units[m], c);
+        lemma_who_back(h, cfg, run, units, m, i, c);
+        assert(false) by {
+            reveal(crate::gone_paths::never_held);
+        }
+    } else if x.timed {
+        let m = choose|m: int| 0 <= m < i && stays(run, c, m, i) && #[trigger] times_out(run[m], units[m], run[m + 1], c);
+        if !timed_slot(run, units, m, i, c) {
+            lemma_how_timed(h, cfg, run, units, ls, m, i, c);
+        }
+    } else {
+        lemma_dry(h, cfg, run, units, ls, i, c);
+    }
+}
+
 /// Its timer's part of that: a slot whose timer fired at view `m`, long enough ago.
 #[verifier::spinoff_prover]
 proof fn lemma_how_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId)

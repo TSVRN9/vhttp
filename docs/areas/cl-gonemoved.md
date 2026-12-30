@@ -22,8 +22,8 @@ All also ask `gone_paths::rtts_told` and `ends_road`, and `gone::gone_took`.
 - A close held back on a path other than the first: `amps_low` bounds the received bytes of path 0 only. It needs, of `quic`: the active path, not
   validated and never challenged, has a budget of `CLOSE_BARE_MAX` (`cl-recpaths5.md`).
 - A close held back after a packet that has us retire IDs (`cl-recpaths.md`, "Open").
-- `timed_slot` for a moved client: `lemma_gone_how_dry` and `lemma_gone_how` have a `moved_about` disjunct from the held case, so they say
-  nothing there. A variant under `never_held` would give it.
+- `gone_road::lemma_road_timed` (from `gone_pn::lemma_how_unheld`) gives a timer-closed slot of a moved client that was never found holding
+  back; it asks `unretired` of the slot, which `gone_home::lemma_unretired` proves of one address only.
 - The TLS and birth arms (`closed_by_tls`, `closed_at_birth`): they read `rtt(x)` through `home_rtt::stayed`, which asks every datagram of the life to
   come from `x`. A moved client needs that chain (`gone_tls`, `born_shut`) restated over the current path.
 - Retired IDs (`unretired`) come from `gone_home::lemma_unretired`, of one address.
