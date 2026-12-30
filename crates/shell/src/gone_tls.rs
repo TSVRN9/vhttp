@@ -1709,6 +1709,33 @@ proof fn lemma_born_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     (ys, ss)
 }
 
+/// ... of the acts: a life born by a datagram had sent nothing before what TLS read.
+#[verifier::spinoff_prover]
+proof fn lemma_born_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, f1: Seq<Act>, w1: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>, e: int)
+    requires
+        tls_failed_at(h, cfg, l, l.acts.drop_last(), e),
+        l.acts.len() > 0,
+        f1.is_prefix_of(l.acts),
+        e <= f1.len(),
+        tls(h, cfg, l, f1).2 is Some,
+        strip(f1) == strip(w1),
+        w1 == ys + ss,
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v]),
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
+    ensures
+        their_mad(tls(h, cfg, l, f1).1) <= 25_000,
+{
+    lemma_failed_same(h, cfg, l, f1, e);
+    if !(their_mad(tls(h, cfg, l, f1).1) <= 25_000) {
+        let none = Seq::<Act>::empty();
+        assert(w1 =~= none + (ys + ss));
+        lemma_read_there(h, cfg, l, none, f1, none, w1, ys, ss, e);
+        assert(their_mad(tls(h, cfg, l, none).1) == 25_000) by {
+            reveal_with_fuel(crate::master::handshake::peer_params, 1);
+        }
+    }
+}
+
 /// A first datagram's connection reads no max_ack_delay over the default: we sent nothing before its packets.
 #[verifier::spinoff_prover]
 proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)
@@ -1729,20 +1756,14 @@ proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
 {
     hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
-    lemma_failed_same(h, cfg, l, f1, e);
-    if !(their_mad(tls(h, cfg, l, f1).1) <= 25_000) {
-        let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
-        let w1 = led_of(run, units, m + 1).0.ls[j].acts;
-        let none = Seq::<Act>::empty();
-        lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
-        assert(w1 =~= none + (ys + ss));
-        lemma_read_there(h, cfg, l, none, f1, none, w1, ys, ss, e);
-        assert(their_mad(tls(h, cfg, l, none).1) == 25_000) by {
-            reveal_with_fuel(crate::master::handshake::peer_params, 1);
-        }
-    }
+    let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
+    let w1 = led_of(run, units, m + 1).0.ls[j].acts;
+    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+    lemma_born_read(h, cfg, l, f1, w1, ys, ss, e);
 }
 
 /// A connection that was there, at view `m`, when TLS failed in unit `m`.

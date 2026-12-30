@@ -1272,16 +1272,9 @@ proof fn lemma_no_shorter(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     hide(server_ok_run);
     hide(run_ok);
     hide(led_of);
-    hide(life_grows);
-    hide(grows);
     if k < i {
         lemma_no_shorter(h, cfg, run, units, k, i - 1, j);
-        lemma_led_step(h, cfg, run, units, i - 1);
-        let (a, b) = (led_of(run, units, i - 1).0.ls, led_of(run, units, i).0.ls);
-        assert(a.len() <= b.len() && life_grows(a[j], b[j])) by {
-            reveal(grows);
-        }
-        reveal(life_grows);
+        crate::wrote::lemma_led_longer(h, cfg, run, units, i - 1, j);
     }
 }
 
