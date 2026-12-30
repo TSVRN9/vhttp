@@ -10,7 +10,7 @@ use super::cuts::*;
 use super::heard_one::*;
 use super::rans::*;
 use super::unheard::*;
-use crate::api_spec::qs_acts::{is_tls, no_rx};
+use crate::api_spec::qs_acts::{got_pkts, is_tls, no_rx};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_heard::log_by;
 use crate::api_spec::qs_held::{lemma_ext_trans, log_ext};
@@ -433,6 +433,248 @@ pub proof fn lemma_fed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
         f = new.log[k]->Got_p.frames.len() as int;
     }
     (f, m.ld, z, v2)
+}
+
+
+/// A packet entered past the first log is one more of the second's.
+proof fn lemma_got_more(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int)
+    requires
+        log_ext(a, b),
+        a.len() <= k < b.len(),
+        b[k] is Got,
+    ensures
+        got_pkts(b).len() > got_pkts(a).len(),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    let c = b.drop_last();
+    assert(b.last() == b[b.len() - 1]);
+    assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {}
+    if k < c.len() {
+        assert(c[k] == b[k]);
+        lemma_got_more(a, c, k);
+    } else {
+        lemma_pkts_on(a, c);
+    }
+}
+
+proof fn lemma_pkts_on(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+    ensures
+        got_pkts(b).len() >= got_pkts(a).len(),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    if b.len() == a.len() {
+        assert(b =~= a);
+    } else {
+        let c = b.drop_last();
+        assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {}
+        lemma_pkts_on(a, c);
+    }
+}
+
+/// RFC 9001 §6.6: past the integrity limit no packet is opened, so none is entered.
+#[verifier::spinoff_prover]
+proof fn lemma_over_takes_none(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        rx_logged(a, b, d),
+        rx_over(a.kp, a.failed_lh),
+    ensures
+        got_pkts(b.log) == got_pkts(a.log),
+{
+    reveal(h3s_step_refeed_kp);
+    let (o, n) = (a.h3s.conn, b.h3s.conn);
+    let rx = rx_of_kp(o, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
+    assert(rx.packets.len() == 0);
+    if n != o {
+        let len = quic::api_spec::pipe_step::again_len(o, path, d);
+        let took = super::logrx::lemma_rx_took(o, n, path, len, rx.packets, rx.error, now, rand);
+        lemma_unfold_v_dgram_in(n, o, rx.packets, took, rx.error);
+        assert(took.len() == 0);
+        assert(n.rx_log =~= o.rx_log);
+    }
+    assert(recs_told(a, b)) by {
+        reveal(rx_logged);
+    }
+    reveal(recs_told);
+    assert(rx_pkts(n) =~= rx_pkts(o));
+}
+
+/// An entry that a datagram's pass made is a packet's.
+proof fn lemma_rx_unfed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, i: int)
+    requires
+        rx_logged(a, b, d),
+        a.log.len() <= i < b.log.len(),
+    ensures
+        !(b.log[i] is Fed),
+{
+    reveal(rx_logged);
+    reveal(crate::api_spec::qs_taken::rx_ext);
+    assert(crate::api_spec::qs_taken::rx_from(b.log[i], d));
+}
+
+/// The 1-RTT feed after the refeed.
+proof fn lemma_refed_log(a: SpecQuicServer, b: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(a, b, tls::flight::Level::OneRtt, now, r, true, max, ok, w, wb),
+    ensures
+        log_by(a.log, b.log, None, r.tls),
+        log_ext(a.log, b.log),
+{
+    assert(log_by(a.log, b.log, None, r.tls)) by {
+        reveal(qs_ensures_feed);
+    }
+    assert(log_ext(a.log, b.log)) by {
+        reveal(log_by);
+    }
+}
+
+/// What `receive`'s passes entered, and where they left the server.
+#[verifier::spinoff_prover]
+proof fn lemma_recv_parts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        rx_logged(old, s1, d),
+        log_by(s1.log, s2.log, None, r.tls),
+        log_ext(old.log, s1.log),
+        log_ext(s1.log, s2.log),
+        log_ext(s2.log, s2b.log),
+        log_ext(s2b.log, s3.log),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) ==> {
+            &&& mid_sound(s2)
+            &&& rx_logged(s2, s2b, d)
+            &&& log_by(s2b.log, s3.log, None, r.tls)
+            &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh)
+        },
+        !(!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)) ==> s2b == s2 && s3 == s2,
+        new.log == s3.log,
+        new.h3s.conn.hs.peer_tp == s3.h3s.conn.hs.peer_tp,
+{
+    lemma_settled(s3, s3c, SpecQuicServer { stash: new.stash, ..s3c }, new, now, ev);
+    lemma_logged_len(old, s1, d);
+    assert(log_by(s1.log, s2.log, None, r.tls));
+    assert(log_ext(s1.log, s2.log)) by {
+        reveal(log_by);
+    }
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_logged_len(s2, s2b, d);
+        lemma_refed_log(s2b, s3, now, r, feed_max(d));
+    } else {
+        crate::api_spec::qs_held::lemma_ext_refl(s2.log);
+    }
+}
+
+/// The same of a `receive` that handed TLS bytes that waited, completed by them, and then took the packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int, i: int)
+    -> (res: (int, LdRun, LdRun, SpecQuicServer))
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+        last_got(old.log, new.log, k),
+        new.log[k]->Got_seen <= k,
+        old.log.len() <= i < k && new.log[i] is Fed,
+    ensures
+        fed_cut(old, new, k, res.0, res.1, res.2, res.3, clamped(now, old.h3s.conn.now)),
+        new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> res.0
+            == new.log[k]->Got_p.frames.len(),
+{
+    hide(receive_mid_kp);
+    let t = clamped(now, old.h3s.conn.now);
+    let (s1, s2, s2b, s3, s3c) = crate::cids::lemma_receive_ids(old, d, path, now, r, new, ev);
+    lemma_recv_parts(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let again = !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt);
+    lemma_ext_trans(s2.log, s2b.log, s3.log);
+    lemma_ext_trans(s1.log, s2.log, s3.log);
+    lemma_ext_trans(old.log, s1.log, s2.log);
+    lemma_prefix(old.log, s2.log);
+    if k < s1.log.len() {
+        lemma_same_at(s1.log, new.log, k);
+        lemma_same_at(s1.log, new.log, i);
+        lemma_rx_unfed(old, s1, d, i);
+    }
+    lemma_prefix(s2.log, new.log);
+    if k < s2.log.len() {
+        lemma_no_got(s1.log, s2.log, r.tls, k);
+    }
+    assert(again);
+    if k >= s2b.log.len() {
+        lemma_no_got(s2b.log, s3.log, r.tls, k);
+    }
+    lemma_prefix(s2b.log, new.log);
+    assert(s2b.log[k] == new.log[k]);
+    assert(s2.h3s.conn.v_phase_spec() is Open) by {
+        reveal(rx_logged);
+    }
+    if rx_over(s2.kp, s2.failed_lh) {
+        lemma_over_takes_none(s2, s2b, d, path, now, r.refeed);
+        lemma_got_more(s2.log, s2b.log, k);
+    }
+    assert(mid_sound(s2));
+    assert(sound_here(s2)) by {
+        reveal(mid_sound);
+    }
+    lemma_refed_on(s2, s2b, d, path, now, r.refeed);
+    assert(tp_told(s2.h3s.conn, s2.tls) && quic::api::conn::conn_inv(s2.h3s.conn) && crate::api_spec::qs_tls::ran_ok(s2.log, s2.tls)) by {
+        reveal(sound_here);
+    }
+    assert(crate::api_spec::qs_tls::params_ok(s2.log, s2.tls)) by {
+        reveal(crate::api_spec::qs_tls::ran_ok);
+    }
+    assert(s2.h3s.conn.hs.peer_tp is Some);
+    // the client's parameters are as the refeed found them
+    let ks = qs_rand_cids(r);
+    assert(new.tls.tp == old.tls.tp);
+    crate::cids::lemma_issues_of(s2b, SpecQuicServer { tls: s2b.tls, ..new }, ks, ks);
+    // the steps
+    assert(crate::shut::call_at(old, new, now));
+    lemma_call_led(old, new, now);
+    lemma_cut_receive(old, d, path, now, r, new, ev);
+    let e = old.h3s.conn.ld;
+    assert(calm(e, e) && quic::api_spec::ld_late::lossless(e, e.steps.len() as int)) by {
+        lemma_calm_refl(e);
+        quic::api_spec::ld_late::lemma_lossless_none(e, e.steps.len() as int);
+    }
+    assert(log_cut(e, new.h3s.conn.ld, new.log, old.log.len(), t)) by {
+        reveal(cut);
+    }
+    assert forall|v: int| k < v < new.log.len() implies !((#[trigger] new.log[v]) is Got) by {}
+    let (mut f, mut z) = lemma_cut_before(e, new.h3s.conn.ld, new.log, old.log.len(), k, t);
+    if new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) {
+        lemma_app_ran(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        z = lemma_all_before(e, new.h3s.conn.ld, new.log, old.log.len(), k, t);
+        f = new.log[k]->Got_p.frames.len() as int;
+    }
+    assert(old.log.len() <= s2.log.len() <= k && s2.log == new.log.take(s2.log.len() as int));
+    assert(new.h3s.conn.hs.peer_tp == s2.h3s.conn.hs.peer_tp);
+    assert(conn_ld_ok(new.h3s.conn));
+    assert(log_ran(e, z, new.log.take(k), old.log.len(), t));
+    assert(tp_told(s2.h3s.conn, s2.tls) && crate::api_spec::qs_tls::params_ok(s2.log, s2.tls));
+    assert(s2.h3s.conn.v_phase_spec() is Open && s2.h3s.conn.v_live(PacketKind::OneRtt));
+    (f, e, z, s2)
+}
+
+/// An application's close after `receive`: the passes had left the connection open.
+#[verifier::spinoff_prover]
+proof fn lemma_app_ran(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+    s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.v_phase_spec() is Closing,
+        new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app,
+    ensures
+        log_ran(old.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now)),
+{
+    lemma_app_open(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_ran_rx(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    reveal(ran);
 }
 
 } // verus!

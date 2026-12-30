@@ -598,7 +598,7 @@ pub proof fn lemma_one_app(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64
 
 /// The pipeline and TLS had left it open, and the pump's close moved no step of loss recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_app_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
+pub(super) proof fn lemma_app_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
     s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
