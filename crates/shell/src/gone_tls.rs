@@ -1679,6 +1679,25 @@ proof fn lemma_failed_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, e:
     lemma_stopped(h, cfg, l, f, e);
 }
 
+/// The acts `w1` are what was read, with nothing sent, and then what was said, with nothing opened. Closed where it is only handed on.
+#[verifier::opaque]
+spec fn read_then_said(w1: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>) -> bool {
+    &&& w1 == ys + ss
+    &&& forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v])
+    &&& forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened)
+}
+
+proof fn lemma_read_then_said(w1: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>)
+    requires
+        w1 =~= ys + ss,
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v]),
+        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
+    ensures
+        read_then_said(w1, ys, ss),
+{
+    reveal(read_then_said);
+}
+
 /// A first datagram's connection did what its log says, and then what HTTP/3 said.
 #[verifier::spinoff_prover]
 proof fn lemma_born_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int) -> (res: (Seq<Act>, Seq<Act>))
@@ -1709,6 +1728,12 @@ proof fn lemma_born_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     (ys, ss)
 }
 
+/// What TLS read of the peer's parameters by the acts `f` leaves max_ack_delay at most the default.
+#[verifier::opaque]
+spec fn mad_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>) -> bool {
+    their_mad(tls(h, cfg, l, f).1) <= 25_000
+}
+
 /// ... of the acts: a life born by a datagram had sent nothing before what TLS read.
 #[verifier::spinoff_prover]
 proof fn lemma_born_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, f1: Seq<Act>, w1: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>, e: int)
@@ -1719,12 +1744,12 @@ proof fn lemma_born_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, f1: Seq<Act>, w1:
         e <= f1.len(),
         tls(h, cfg, l, f1).2 is Some,
         strip(f1) == strip(w1),
-        w1 == ys + ss,
-        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v]),
-        forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
+        read_then_said(w1, ys, ss),
     ensures
-        their_mad(tls(h, cfg, l, f1).1) <= 25_000,
+        mad_small(h, cfg, l, f1),
 {
+    reveal(mad_small);
+    reveal(read_then_said);
     lemma_failed_same(h, cfg, l, f1, e);
     if !(their_mad(tls(h, cfg, l, f1).1) <= 25_000) {
         let none = Seq::<Act>::empty();
@@ -1734,6 +1759,26 @@ proof fn lemma_born_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, f1: Seq<Act>, w1:
             reveal_with_fuel(crate::master::handshake::peer_params, 1);
         }
     }
+}
+
+/// `lemma_born_log`, closed.
+#[verifier::spinoff_prover]
+proof fn lemma_born_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int) -> (res: (Seq<Act>, Seq<Act>))
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+    ensures
+        read_then_said(led_of(run, units, m + 1).0.ls[j].acts, res.0, res.1),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
+    lemma_read_then_said(led_of(run, units, m + 1).0.ls[j].acts, ys, ss);
+    (ys, ss)
 }
 
 /// A first datagram's connection reads no max_ack_delay over the default: we sent nothing before its packets.
@@ -1753,14 +1798,15 @@ proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         e <= whole_of(run, units, m + 1)[j].len(),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
+        mad_small(h, cfg, ls[j], whole_of(run, units, m + 1)[j]),
 {
     hide(server_ok_run);
     hide(run_ok);
     hide(led_of);
+    hide(tls_failed_at);
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
-    let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
+    let (ys, ss) = lemma_born_said(h, cfg, run, units, m, c, j);
     let w1 = led_of(run, units, m + 1).0.ls[j].acts;
     lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
     lemma_born_read(h, cfg, l, f1, w1, ys, ss, e);
@@ -2386,6 +2432,7 @@ proof fn lemma_ended_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lemma_viewed_prefix(h, cfg, run, units, ls, m + 1, c, j);
     }
     lemma_born_mad(h, cfg, run, units, ls, m, c, j, e);
+    reveal(mad_small);
     lemma_newborn_tls(h, cfg, run, units, ls, m, c, j, x, e);
 }
 
