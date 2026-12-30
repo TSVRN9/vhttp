@@ -1,5 +1,6 @@
 //! The specs of the step that tells connection `j` of a Stateless Reset whose first bytes name connection `b` (RFC 9000 §10.3.1; row
-//! reset-token-addr). Not wired into `Unit` yet, so nothing is proved of them: docs/design/told-token.md.
+//! reset-token-addr). The run says both ways that a `Told` goes with the datagram that left it due:
+//! `all_follow` and `all_told` (docs/design/told-token.md).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -14,6 +15,9 @@ use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
 use quic::api::conn::conn_inv;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
+use crate::compose::{ran, ran_part};
+use crate::exact::reset_now;
+use crate::fair::{Src, Turn};
 use crate::theorem::{conn_open, holds_addr, reset_on_path, sent_at, sent_ok, sends_chain, slot_step, unit_ok, unit_step, units_frame, Addr, SpecServer, SpecSlot, Unit};
 
 verus! {
@@ -53,9 +57,7 @@ pub open spec fn tell_due(before: SpecServer, d: Seq<u8>, from: Addr, after: Spe
             // ... as the glue leaves each connection it gave a datagram (`quictls::told_marks` reads the marks of such a one)
             && qs_inv(after.slots[b].q) && conn_inv(after.slots[b].q.v_conn_spec())
             // ... and `j` has no stream event that waits to be heard: one told to drain then has nothing for HTTP/3 (§10.2.2)
-            && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0
-            // ... and no record of loss recovery, which the transmit that follows would have to take in first
-            && crate::theorem::none_waiting(before.slots[j].q) => Some(j),
+            && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0 => Some(j),
         _ => None,
     }
 }
@@ -72,6 +74,7 @@ pub open spec fn told_step(old: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, n
         && reset_on_path(old.slots[j], from, tail, now, new.slots[j].q, ev)
     // the token was one of an ID it sent with on that path, so an open connection drains with no close of its own (RFC 9000 §10.3.1)
     &&& old.slots[j].q.v_conn_spec().v_phase_spec() is Open ==> quictls::resets::quiet(new.slots[j].q.h3s.conn)
+        && !quictls::resets::peer_closed(old.slots[j].q.h3s.conn, new.slots[j].q.h3s.conn)
 }
 
 /// A connection that sends nothing more: draining, or closed (RFC 9000 §10.2.2).
@@ -137,10 +140,139 @@ proof fn lemma_tail_had(c: ConnId, vs: Seq<SpecServer>, k: int)
     }
 }
 
-/// Unit `i` is the datagram unit that the `Told` at `k` follows.
+/// Unit `i` is the datagram unit that the `Told` at `k` follows, and the `Told` reset its connection (RFC 9000 §10.3.1).
 pub open spec fn told_follows_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int) -> bool {
     units[k] matches Unit::Told { c, d, from, now } && units[i] is Datagram && units[i]->Datagram_d == d && units[i]->Datagram_from == from
-        && units[i]->Datagram_now == now && tell_due(run[i], d, from, run[i + 1]) == Some(c) && forall|m: int| i < m < k ==> #[trigger] units[m] is Slot
+        && units[i]->Datagram_now == now && tell_due(run[i], d, from, run[i + 1]) == Some(c) && (forall|m: int| i < m < k ==> #[trigger] units[m] is Slot) && run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c)
+        && reset_now(Some(run[k].slots[c].q), run[k + 1].slots[c].q, d)
+}
+
+/// Unit `i`, if it is a datagram's and leaves a connection due, has that connection's `Told` after it.
+pub open spec fn told_for(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
+    units[i] matches Unit::Datagram { d, from, now, .. } ==> (tell_due(run[i], d, from, run[i + 1]) is Some ==> exists|k: int|
+        i < k < units.len() && #[trigger] told_follows_at(run, units, k, i))
+}
+
+/// Every connection that a datagram left due was told of it.
+#[verifier::opaque]
+pub open spec fn all_told(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|i: int| 0 <= i < units.len() ==> #[trigger] told_for(run, units, i)
+}
+
+/// A server that has taken no unit has nobody to tell.
+pub proof fn lemma_told_none(run: Seq<SpecServer>)
+    ensures
+        all_told(run, Seq::empty()),
+{
+    reveal(all_told);
+}
+
+/// A `Told` stays behind its datagram with more units after it.
+pub proof fn lemma_follows_at_kept(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, k: int, i: int)
+    requires
+        0 <= i < k < units.len(),
+        run.len() == units.len() + 1,
+        run.len() <= run2.len(),
+        units.len() <= units2.len(),
+        run2.take(run.len() as int) == run,
+        units2.take(units.len() as int) == units,
+        told_follows_at(run, units, k, i),
+    ensures
+        told_follows_at(run2, units2, k, i),
+{
+    assert forall|m: int| i <= m <= k implies #[trigger] units2[m] == units[m] by {
+        assert(units2[m] == units2.take(units.len() as int)[m]);
+    }
+    assert(run2[i] == run2.take(run.len() as int)[i] && run2[i + 1] == run2.take(run.len() as int)[i + 1]);
+    assert(run2[k] == run2.take(run.len() as int)[k] && run2[k + 1] == run2.take(run.len() as int)[k + 1]);
+    assert forall|m: int| i < m < k implies #[trigger] units2[m] is Slot by {
+        assert(units2[m] == units[m]);
+    }
+}
+
+/// Unit `i` keeps what it says with more units after it.
+proof fn lemma_told_for_kept(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, i: int)
+    requires
+        0 <= i < units.len(),
+        run.len() == units.len() + 1,
+        run.len() <= run2.len(),
+        units.len() <= units2.len(),
+        run2.take(run.len() as int) == run,
+        units2.take(units.len() as int) == units,
+        told_for(run, units, i),
+    ensures
+        told_for(run2, units2, i),
+{
+    assert(units2[i] == units2.take(units.len() as int)[i]);
+    assert(run2[i] == run2.take(run.len() as int)[i] && run2[i + 1] == run2.take(run.len() as int)[i + 1]);
+    if let Unit::Datagram { d, from, .. } = units[i] {
+        if tell_due(run[i], d, from, run[i + 1]) is Some {
+            let k = choose|k: int| i < k < units.len() && #[trigger] told_follows_at(run, units, k, i);
+            lemma_follows_at_kept(run, units, run2, units2, k, i);
+        }
+    }
+}
+
+/// More units, none of them a datagram's, leave nobody untold.
+pub proof fn lemma_told_more(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>)
+    requires
+        run.len() == units.len() + 1,
+        run.len() <= run2.len(),
+        units.len() <= units2.len(),
+        run2.take(run.len() as int) == run,
+        units2.take(units.len() as int) == units,
+        forall|i: int| units.len() <= i < units2.len() ==> !(#[trigger] units2[i] is Datagram),
+        all_told(run, units),
+    ensures
+        all_told(run2, units2),
+{
+    reveal(all_told);
+    assert forall|i: int| 0 <= i < units2.len() implies #[trigger] told_for(run2, units2, i) by {
+        if i < units.len() {
+            assert(told_for(run, units, i));
+            lemma_told_for_kept(run, units, run2, units2, i);
+        }
+    }
+}
+
+/// Nor do a turn's units, if its source is no datagram.
+pub proof fn lemma_told_ran(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, t: Option<Turn>)
+    requires
+        ran(run, units, run2, units2, t),
+        t matches Some(t) ==> !(t.src is Datagram),
+        all_told(run, units),
+    ensures
+        all_told(run2, units2),
+{
+    reveal(ran);
+    reveal(ran_part);
+    assert forall|i: int| units.len() <= i < units2.len() implies !(#[trigger] units2[i] is Datagram) by {
+        assert(crate::compose::is_work(units2[i]) ==> (t matches Some(t) && crate::compose::works_as(run2[i], units2[i], run2[i + 1], t)));
+    }
+    lemma_told_more(run, units, run2, units2);
+}
+
+/// So do a datagram's unit that leaves a connection due only if its `Told` comes after it, and others.
+pub proof fn lemma_told_datagram(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>)
+    requires
+        run.len() == units.len() + 1,
+        run.len() < run2.len(),
+        units.len() < units2.len(),
+        run2.take(run.len() as int) == run,
+        units2.take(units.len() as int) == units,
+        forall|i: int| units.len() < i < units2.len() ==> !(#[trigger] units2[i] is Datagram),
+        told_for(run2, units2, units.len() as int),
+        all_told(run, units),
+    ensures
+        all_told(run2, units2),
+{
+    reveal(all_told);
+    assert forall|i: int| 0 <= i < units2.len() implies #[trigger] told_for(run2, units2, i) by {
+        if i < units.len() {
+            assert(told_for(run, units, i));
+            lemma_told_for_kept(run, units, run2, units2, i);
+        }
+    }
 }
 
 /// The `Told` at `k` of a run follows the unit of its datagram, with the shell's own calls on slots between them, and that unit left it due.
@@ -204,13 +336,13 @@ proof fn lemma_follows_kept(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<Sp
     reveal(told_follows);
     assert(units[k] == units2[k]);
     assert forall|i: int| 0 <= i < k && told_follows_at(run, units, k, i) implies told_follows_at(run2, units2, k, i) by {
-        assert(units[i] == units2[i] && run[i] == run2[i] && run[i + 1] == run2[i + 1]);
+        assert(units[i] == units2[i] && run[i] == run2[i] && run[i + 1] == run2[i + 1] && run[k] == run2[k] && run[k + 1] == run2[k + 1]);
         assert forall|m: int| i < m < k implies #[trigger] units2[m] is Slot by {
             assert(units[m] == units2[m]);
         }
     }
     assert forall|i: int| 0 <= i < k && told_follows_at(run2, units2, k, i) implies told_follows_at(run, units, k, i) by {
-        assert(units[i] == units2[i] && run[i] == run2[i] && run[i + 1] == run2[i + 1]);
+        assert(units[i] == units2[i] && run[i] == run2[i] && run[i + 1] == run2[i + 1] && run[k] == run2[k] && run[k + 1] == run2[k + 1]);
         assert forall|m: int| i < m < k implies #[trigger] units[m] is Slot by {
             assert(units[m] == units2[m]);
         }

@@ -318,7 +318,7 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
 /// A slot with no work left was last transmitted on, which leaves no record waiting, and the poll of its CID updates after it
 /// takes no step of loss recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_flushed_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
+pub(crate) proof fn lemma_flushed_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         flushed(run, units, n),
