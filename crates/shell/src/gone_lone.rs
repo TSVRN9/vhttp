@@ -173,7 +173,6 @@ proof fn lemma_lone_ran_ok(a: SpecQuicServer, d: Seq<u8>, now: u64, rnd: SpecRan
 
 /// What the slot before the call says of the acts before it.
 #[verifier::opaque]
-#[verifier::opaque]
 pub(crate) open spec fn old_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr) -> bool {
     let e = s.q.h3s.conn.ld;
     &&& home_slot(h, cfg, l, s, q, now, x)

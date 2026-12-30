@@ -1028,6 +1028,7 @@ proof fn lemma_call_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: 
     let zs = ys.take(w);
     let q2 = put_all(q, zs);
     lemma_call_taken(h, cfg, l, q, s, zs, now, x, ys, w);
+    assert(clamped(now, s.q.h3s.conn.now) == now);
     let wa = lemma_call_cut(h, cfg, l, q, s, ys, log, said, r0, now, x, at, rd, cnt, kc);
     lemma_call_same(h, cfg, l, q, q2, wa, ys, w, r0, s.addrs, e.steps.len() as int);
     lemma_fold_unfed(cfg.chains, l.tp, log, n0, kc);
@@ -1077,6 +1078,30 @@ proof fn lemma_all_home(h: Seq<Ev>, ys: Seq<Act>, x: Addr)
     reveal(homebody);
 }
 
+/// What the slot before the call says of the acts before it, as `lemma_cut_sync` asks it.
+#[verifier::spinoff_prover]
+proof fn lemma_old_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+    requires
+        counts_seen(h, cfg, l, q, s, now, x),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
+    ensures
+        home_slot(h, cfg, l, s, q, now, x),
+        sents(s.q.h3s.conn.ld.steps).len() == flights(h, q).len(),
+        agrees(q, s.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
+        tied(sents(s.q.h3s.conn.ld.steps), flights(h, q), s.addrs),
+        apart_all(pkts(h, q)),
+        homebody(h, q, x),
+        given_too(h, cfg, l, q, s.q.h3s.conn.ld.now_state()),
+        q.len() > 0,
+{
+    lemma_lone_old(h, cfg, l, q, s, now, x);
+    reveal(old_facts);
+    assert(q.len() > 0) by {
+        reveal(home_slot);
+    }
+}
+
 /// Recovery's own acts before the entry `kc`, by `lemma_cut_sync`.
 #[verifier::spinoff_prover]
 proof fn lemma_call_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, ys: Seq<Act>, log: Seq<TlsCall>, said: tls::api_spec::SpecTls,
@@ -1095,7 +1120,7 @@ proof fn lemma_call_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: Sp
         said.cfg == cfg.chains && said.tp == l.tp,
         ys == log_acts(log, s.q.log.len() as int, log.len() as int, at, rd, cnt),
         forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
-        log_ran(s.q.h3s.conn.ld, r0, log.take(kc), s.q.log.len(), now),
+        log_ran(s.q.h3s.conn.ld, r0, log.take(kc), s.q.log.len(), clamped(now, s.q.h3s.conn.now)),
         ld_ok(r0) && homed(r0, 0),
     ensures
         ({
@@ -1116,24 +1141,9 @@ proof fn lemma_call_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: Sp
         tls(h, cfg, l, wa) == tls_fold(cfg.chains, l.tp, log.take(kc)),
         q.len() > 0,
 {
-    hide(log_acts);
-    hide(tls_fold);
-    hide(tls);
-    hide(weave);
-    hide(pkts);
-    hide(time_of);
-    hide(flights);
     let e = s.q.h3s.conn.ld;
-    lemma_lone_old(h, cfg, l, q, s, now, x);
+    lemma_old_say(h, cfg, l, q, s, now, x);
     lemma_all_home(h, ys, x);
-    assert(sents(e.steps).len() == flights(h, q).len() && agrees(q, e, e.steps.len() as int) && tied(sents(e.steps), flights(h, q), s.addrs) && apart_all(pkts(
-        h, q)) && homebody(h, q, x) && given_too(h, cfg, l, q, e.now_state()) && home_slot(h, cfg, l, s, q, now, x)) by {
-        reveal(old_facts);
-    }
-    assert(q.len() > 0) by {
-        reveal(home_slot);
-    }
-    assert(clamped(now, s.q.h3s.conn.now) == now);
     let r = lemma_cut_sync(h, cfg, l, s, q, ys, log, r0, said, now, x, at, rd, cnt, kc);
     r
 }
@@ -1339,16 +1349,27 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
     }
     lemma_led_order(old, unit, new, c, at, rd, len as nat);
     lemma_led_acts(h, a, b, ys, ss, len, v, u, at, x);
+    lemma_shape_tail(b, ys, ss, len, u);
+    ys
+}
+
+/// ... whose acts after the life's first `len` begin with `ys`.
+proof fn lemma_shape_tail(b: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>, len: int, u: int)
+    requires
+        0 <= len <= u < b.len(),
+        u - len < ys.len(),
+        b.skip(len) == ys + ss,
+    ensures
+        ys.take(u - len) == b.subrange(len, u),
+        ys[u - len] == b[u],
+        ys[0] == b[len],
+{
     assert(b.skip(len).len() == b.len() - len && (ys + ss).len() == ys.len() + ss.len());
     assert forall|t: int| 0 <= t <= u - len implies #[trigger] ys[t] == b[len + t] by {
         assert(b.skip(len)[t] == b[len + t] && (ys + ss)[t] == ys[t]);
     }
+    assert(ys[0] == b[len + 0]);
     assert(ys.take(u - len) =~= b.subrange(len, u));
-    if unit is Datagram {
-        assert(b.skip(len).len() == b.len() - len && (ys + ss).len() == ys.len() + ss.len());
-        assert(b.skip(len)[0] == b[len] && (ys + ss)[0] == ys[0]);
-    }
-    ys
 }
 
 /// ... of the unit's acts `ys` and what HTTP/3 did, `ss`: the places of the packets, no datagram sent, all at the client's address.
@@ -1445,6 +1466,62 @@ proof fn lemma_led_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
     }
 }
 
+/// What the datagram's call asks of the server before the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, unit: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId,
+    j: int, x: Addr)
+    requires
+        unit is Datagram,
+        hears(old, unit, new, c),
+        went_on(h, old, unit, new, w, w2),
+        seen_at(h, cfg, old, w, fs),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c] && w.who[c] == j,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        l.tp == w.ls[j].tp,
+        counts_seen(h, cfg, l, fs[j], old.slots[c], old.last_now, x),
+        homebody(h, w2.ls[j].acts, x),
+        stayed(h, w2, j, x),
+        w.ls[j].acts.len() < w2.ls[j].acts.len(),
+    ensures
+        ({
+            let s = old.slots[c];
+            &&& delivered(old, c, unit->Datagram_d, unit->Datagram_from, unit->Datagram_now, unit->Datagram_rnd, new)
+            &&& unit->Datagram_from == x
+            &&& unit->Datagram_now == old.last_now
+            &&& s.q.log.len() <= new.slots[c].q.log.len()
+            &&& s.q.h3s.conn.now <= old.last_now && s.q.h3s.conn.ld.now_state().clock <= old.last_now
+            &&& s.q.h3s.conn.rs is Some
+            &&& s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp
+            &&& tls(h, cfg, l, fs[j]) == tls_fold(cfg.chains, l.tp, s.q.log)
+            &&& all_judged(h, fs[j])
+        }),
+{
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let (len, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
+    lemma_unit_rec(h, old, unit, new, w, w2, c);
+    match unit {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(delivered(old, c, d, from, now, rnd, new)) by {
+                reveal(hears);
+            }
+            assert(s.q.log.len() <= n.q.log.len()) by {
+                lemma_led_grew(s, d, from, now, rnd, n);
+            }
+            lemma_from_home(h, old, unit, new, w, w2, c, j, x);
+            lemma_judged_life(h, old, w, fs, j);
+            lemma_home_skip(h, b, len, x);
+            assert(w.ls[j].acts.is_prefix_of(b) && b.take(len) =~= w.ls[j].acts) by {
+                lemma_unit_parts(h, old, unit, new, w, w2, c, j);
+            }
+            lemma_went_stayed(h, old, unit, new, w, w2, j, x);
+            lemma_before_unit(h, cfg, l, old, w, fs, c, x);
+        },
+        _ => {},
+    }
+}
+
 /// ... of a datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_led_unit_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, unit: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId,
@@ -1479,24 +1556,10 @@ proof fn lemma_led_unit_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSer
         led_pto(h, cfg, l, put_all(fs[j], ys.take(z)), moved(put_all(fs[j], ys.take(z)), ys[z]), new.slots[c]),
 {
     let (s, n) = (old.slots[c], new.slots[c]);
-    let (len, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
-    lemma_unit_rec(h, old, unit, new, w, w2, c);
+    let len = w.ls[j].acts.len() as int;
+    lemma_dgram_before(h, cfg, l, old, unit, new, w, w2, fs, c, j, x);
     match unit {
         Unit::Datagram { d, from, now, rnd } => {
-            assert(delivered(old, c, d, from, now, rnd, new)) by {
-                reveal(hears);
-            }
-            assert(s.q.log.len() <= n.q.log.len()) by {
-                lemma_led_grew(s, d, from, now, rnd, n);
-            }
-            lemma_from_home(h, old, unit, new, w, w2, c, j, x);
-            lemma_judged_life(h, old, w, fs, j);
-            lemma_home_skip(h, b, len, x);
-            assert(w.ls[j].acts.is_prefix_of(b) && b.take(len) =~= w.ls[j].acts) by {
-                lemma_unit_parts(h, old, unit, new, w, w2, c, j);
-            }
-            lemma_went_stayed(h, old, unit, new, w, w2, j, x);
-            lemma_before_unit(h, cfg, l, old, w, fs, c, x);
             lemma_led_dgram(h, cfg, l, fs[j], old, c, d, from, now, rnd, new, x, ys, at, rd, len as nat, z);
         },
         _ => {},
