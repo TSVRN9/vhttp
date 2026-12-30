@@ -1814,6 +1814,36 @@ proof fn lemma_cut_ready(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
 }
 
+/// The acts before the datagram that ends the connection stayed, and stand at its view's time.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let b = whole_of(run, units, i)[j];
+            homebody(h, b, x) && b.len() > 0 && time_of(h, b) == run[i].last_now
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+    let (b, l) = (fs[j], ls[j]);
+    crate::judged_run::lemma_judged_upto(h, cfg, run, units, i);
+    crate::home_cc::lemma_view_stayed(h, cfg, ls, run, units, i, c, x);
+    assert(homebody(h, b, x)) by {
+        reveal(crate::home_cc::stayed_by);
+    }
+    lemma_viewed(h, cfg, ls, run, units, i, c, x);
+    lemma_slot_time(h, cfg, l, run[i].slots[c], b, run[i].last_now, x);
+}
+
 /// The whole acts of a life cut here are its unit's, woven with recovery's steps in front of the packet that ended it.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
@@ -1876,7 +1906,6 @@ proof fn lemma_cut_body(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     let c = leader(w2, j);
     lemma_cut_view(h, cfg, ls, run, units, i, j, x);
     lemma_cut_apart(h, cfg, ls, run, units, i, j, x);
-    let (b, l) = (fs[j], ls[j]);
     lemma_unit_at(h, cfg, run, units, i);
     assert(world_ok(old, w) && world_ok(new, w2) && unit_ok(old, u, new) && grows(w.ls, w2.ls)) by {
         reveal(unit_at);
@@ -1884,14 +1913,9 @@ proof fn lemma_cut_body(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     assert(acts_as(w2, acts_next(old, u, new, w))) by {
         reveal(led_next);
     }
-    crate::judged_run::lemma_judged_upto(h, cfg, run, units, i);
-    crate::home_cc::lemma_view_stayed(h, cfg, ls, run, units, i, c, x);
-    assert(homebody(h, b, x)) by {
-        reveal(crate::home_cc::stayed_by);
-    }
+    lemma_cut_before(h, cfg, ls, run, units, i, j, x);
+    let b = fs[j];
     lemma_cut_homebody(h, old, u, new, w, w2, j, x);
-    lemma_viewed(h, cfg, ls, run, units, i, c, x);
-    lemma_slot_time(h, cfg, l, old.slots[c], b, old.last_now, x);
     if hears(old, u, new, c) {
         lemma_heard_tickless(old, u, new, w, w2, c);
     } else {
