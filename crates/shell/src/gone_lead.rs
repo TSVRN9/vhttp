@@ -1101,15 +1101,30 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_lasted_for(h, cfg, l, q, xs, e, s, run[m].last_now, run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[i].last_now);
 }
 
-/// Why its state went: it was kept that long, or one of `gone_took`'s other grounds.
+/// The datagram of the ruling act, in the lives' own acts.
 #[verifier::spinoff_prover]
-proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
-    n: int, s: int) -> (v: int)
+proof fn lemma_led_pair(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
+    n: int, s: int) -> (r: (int, int))
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         led_last(ls[j].acts.drop_last(), n, s),
     ensures
-        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
+        ({
+            let (v, u) = r;
+            let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
+            &&& server_ok_run(h, cfg, run, units)
+            &&& strip(a) == strip(g) && starts(g)
+            &&& a == led_of(run, units, i).0.ls[j].acts
+            &&& 0 <= i < units.len() && run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed
+            &&& led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j
+            &&& led_blind(h, a, v, u, x)
+            &&& strip(a.take(v)) == strip(g.take(n))
+            &&& live_act(a[v])
+            &&& g[n] is Opened && 0 < n < g.len()
+            &&& 0 <= v < u < a.len() && live_act(a[u]) && !works_on(a, u + 1)
+            &&& forall|t: int| u < t < a.len() ==> !heard_act(#[trigger] a[t])
+            &&& a[v] is Opened && a[u] is Opened && dgram_of(a[v]) == dgram_of(a[u])
+        }),
 {
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     assert(server_ok_run(h, cfg, run, units) && strip(a) == strip(g) && starts(g) && a == led_of(run, units, i).0.ls[j].acts && 0 <= i < units.len()
@@ -1127,6 +1142,21 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         reveal(led_blind);
         assert(!is_rec(a[u]));
     }
+    (v, u)
+}
+
+/// Why its state went: it was kept that long, or one of `gone_took`'s other grounds.
+#[verifier::spinoff_prover]
+proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
+    n: int, s: int) -> (v: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        led_last(ls[j].acts.drop_last(), n, s),
+    ensures
+        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
+{
+    let (v, u) = lemma_led_pair(h, cfg, run, units, ts, ls, j, x, i, c, n, s);
+    let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     let m = lemma_ends_unit(h, cfg, run, units, i, c);
     assert(a[0] is Opened || a[0] is Refused) by {
         lemma_led_heard(h, cfg, run, units, i);
