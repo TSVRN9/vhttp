@@ -184,6 +184,12 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
                     assert(crate::counted::claims_told(h, x, pa, m));
                     crate::counted::lemma_sole_counts(h, x, pa, m, p, a);
                 }
+                // counted before the frame, so before the packet: no act between sent a challenge or forgot a path
+                assert forall|y: Addr| #[trigger] counted_at(h, since_drop(q, y), y, a@, false) == counted_at(h, since_drop(x, y), y, a@, false) by {
+                    crate::amps::lemma_since_all(q, y);
+                    crate::amps::lemma_since_all(x, y);
+                    crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), y);
+                }
                 crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), m[p]);
             } else {
                 assert(validated(h, z, m[p])) by {

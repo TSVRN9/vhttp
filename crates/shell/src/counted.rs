@@ -121,7 +121,7 @@ pub proof fn lemma_answered_asked(h: Seq<Ev>, a: Seq<Act>, to: Addr, full: bool)
     d
 }
 
-proof fn lemma_asks_frames(h: Seq<Ev>, a: Seq<Act>, to: Addr, k: int)
+pub proof fn lemma_asks_frames(h: Seq<Ev>, a: Seq<Act>, to: Addr, k: int)
     requires
         0 <= k < asks_sent_to(h, a, to).len(),
     ensures
@@ -367,7 +367,7 @@ pub proof fn lemma_sole_counts(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId
 }
 
 /// What counts at a path's address is what the path sent among its newest.
-proof fn lemma_counted_path(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>, p: PathId, d: [u8; 8])
+pub proof fn lemma_counted_path(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>, p: PathId, d: [u8; 8])
     requires
         crate::asks::asks_told(h, a, c, m),
         c.paths.paths.wf(),

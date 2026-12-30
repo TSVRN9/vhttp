@@ -541,7 +541,7 @@ pub open spec fn fed_none(c: SpecConn, path: PathId) -> bool {
     &&& forall|i: PathId| #[trigger] quic::conn::owed_ch(c, i) == 0
     &&& forall|i: PathId, d: [u8; 8]| !#[trigger] quic::api_spec::echoes::asked_out(c, i, d)
     &&& c.rx_log.len() == 0
-    &&& forall|i: PathId| #[trigger] c.paths.paths.ever(i) ==> i == path
+    &&& forall|i: PathId| #[trigger] c.paths.paths.ever(i) ==> i == path && c.paths.paths.has(i)
     &&& forall|i: PathId| (#[trigger] quic::api_spec::path_heard::tr(c.paths.paths, i)).len() == 0
 }
 

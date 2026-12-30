@@ -463,3 +463,30 @@ Design of the rest (read, not built; 2026-12-30):
   is at its end), and be carried as a `requires` from `server::unit_ahead` (and the first half's served slot) through `work_one`
   to the units' `datagram` and `pump`. Not started.
 - Order: the timer's road step, then the bound in the induction and the `unit_turn` clause, then the two path-failed arms.
+
+## The sole-taker rule is built (2026-12-30): the design above is done
+
+The RCA (docs/rca/2026-12-30-one-answer-two-challenged-paths.md) is closed. `Paths::on_response` takes an answer only for
+`path::sole_taker`; each path keeps the data of its nine newest sent challenges (`Path::sent`); `answer_counts` asks that no
+other address count the data. `!other_takes` and `!sent_elsewhere` are facts the server's own run gives, so (1) and (2) of
+`dg_left` item 1 above no longer meet the collision.
+
+Every `ensures` or statement predicate that now says less, all forced by the ruling:
+- `path::response_data`: was "some path takes the data ==> a taking path is validated"; now "every sole taker is validated",
+  with the converse added (newly validated ==> it was the sole taker) and "a data another path sent among its newest".
+- `Paths::on_response`: `Some(q)` adds `sole_taker(q)`; the `None` arm says no path is the sole taker (was: none takes).
+- `echoes::asked_too` (under `asks_fed`): another path sent the data among its newest (was: another path still waits on it).
+  `rx_paths::out_unanswered` the same. `rx_paths::other_takes` counts a path that has the data among its newest.
+- `shell` `paths_resp::frame_kept`: `sole_taker` (was `!other_takes`).
+- `shell` `counted::takes_counted` and `lemma_held_counts`: conclude `counted_at` (the old `answer_counts`); `takes_counted`
+  also says `claims_told` (what counts at an address was sent by a path of it). `lemma_view_counts`, `lemma_new_agree` the
+  same.
+- `shell` `master::answer_counts`: the second conjunct.
+- `shell` `critic::clauses::lemma_kept_answer_counts`: a new premise, that no other address counts the data.
+
+Said more: `conn::chal_same` (recent data `<==>`), `conn_fed`, `asks_fed`, `paths_step`, `paths_heard`, `tr_same`, `used_on`
+(`claims_kept`, `answers_alone`: no new claims and each answer alone), `validate_hs_path_b`, `validate_closed_b`
+(`claims_kept`), `amps::amp_told` (no path is forgotten), `quictls` `feds::fed_none` (likewise).
+
+Internal caps: `PATH_BYTES` 232 -> 312 (the ring), `conn_mem_cap` +1280 bytes, `H3S_PENDING_BYTES` -1280 by it,
+`conn::asks` proof bound `0x5800` -> `0x6000`.

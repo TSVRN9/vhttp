@@ -60,6 +60,37 @@ fn response_any_path() {
     assert!(!p.needs_mtu_probe(1));
 }
 
+/// The same data went to two paths, two draws meeting by chance: the answer is to no one challenge (RFC 9000 §8.2.1) and
+/// validates neither (docs/rca/2026-12-30-one-answer-two-challenged-paths.md).
+#[test]
+fn an_answer_two_paths_would_take_validates_neither() {
+    let mut p = challenged(100, true);
+    assert!(p.insert(2));
+    p.start_challenge(2, D(9), 100, vstd::prelude::Ghost::assume_new());
+    // one challenge sent and one only owed: the answer is path 1's
+    let mut q = challenged(100, true);
+    assert!(q.insert(2));
+    q.start_challenge(2, D(9), 100, vstd::prelude::Ghost::assume_new());
+    assert_eq!(q.on_response(D(9)), Some(1));
+    assert_eq!(p.take_challenge(2, true, 100, 999_000), Some(D(9)));
+    assert_eq!(p.on_response(D(9)), None);
+    assert_eq!((p.state(1), p.state(2)), (PathState::Validating, PathState::Validating));
+    assert_eq!(p.last_validated(), Some(0));
+}
+
+/// Data that one path's challenge had, its answer taken, drawn again for another: the answer to it may be the late one of the
+/// first, and validates nothing.
+#[test]
+fn data_of_an_answered_challenge_drawn_again_validates_nothing() {
+    let mut p = challenged(100, true);
+    assert_eq!(p.on_response(D(9)), Some(1));
+    assert!(p.insert(2));
+    p.start_challenge(2, D(9), 200, vstd::prelude::Ghost::assume_new());
+    assert_eq!(p.take_challenge(2, true, 200, 999_000), Some(D(9)));
+    assert_eq!(p.on_response(D(9)), None);
+    assert_eq!(p.state(2), PathState::Validating);
+}
+
 #[test]
 fn wrong_response_ignored() {
     let mut p = challenged(100, true);
