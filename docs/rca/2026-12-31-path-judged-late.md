@@ -21,7 +21,9 @@ first, which is validated by the handshake, so it is never reset again, and is n
 congestion event taken after a mid-batch collapse halves from the minimum window, which lowers `ssthresh` further than
 RFC 9002 B.8 does in one call; on any other path that is accepted, as it is for the Initial and Handshake spaces.
 
-**Catch.** The invariant of the shell over what the records taken show (`home_judged`) says of every reachable state that a pair
-shown on a path other than the first has its `Persist` among the acts.
+**Catch.** `home_judged::lemma_declares_on`: a take declares, on any path, what two of the packets taken show there, where the
+takes before it showed nothing; with `pc_before` as it was the lemma is false off the first path. It is a step, not yet the whole
+catch: that every pair seen on such a path has its `Persist` over a run is open (row mm-rec-paths, docs/areas/cl-lotmoved.md),
+and until then `master` does not refuse this history of a client that moved.
 
 **Statement.** Unchanged.
