@@ -830,3 +830,14 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - `hide(f)` of a `f` that is opaque-unable or already `#[verifier::opaque]` (`lives_are`, `gone_closed::stays`, `same_life`, `life_timed`, `ticks_ok`)
   can panic Verus with "use of undeclared variable fuel%..": delete the hide.
 - A new module of proofs only needs `#[cfg(verus_keep_ghost)]` on its `mod` line, or plain `cargo build` cannot resolve its imports.
+
+## From cl-gonemoved3 (2026-12-30)
+
+- In `shell` run proofs more `hide`s can break a valid proof: `hide(run_ok)`, `hide(unit_ok)`/`hide(unit_turn)`, `hide(bytes_from)` or
+  `hide(close_fits)` gave "Resource limit exceeded" that went away without them. `hide(server_ok_run)` alone has been safe.
+- A missing precondition of a call reads as a rlimit, not as "precondition not satisfied". Put `assert(<each require>); assume(false);` before
+  the call in a scratch copy and run `--verify-function` with `--output-json --time-expanded`: the one that costs 12000000 is missing.
+- An `assume(false)` inside an `assert .. by` block does not cut off what follows the block; put it at statement level.
+- A big spec fn's unfolding in an `ensures` is paid for by every caller: state the bound through a small opaque spec fn
+  (`later_room::close_within`).
+
