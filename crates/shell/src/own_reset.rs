@@ -33,7 +33,7 @@ use crate::master::opened::*;
 use quictls::api_spec::qs_acts::{done_at, gone, was_got};
 use quic::payload::PacketKind;
 use quic::route::{find_key, ConnId, SpecRoute};
-use crate::told_token::{counts_token, tell_due, told_follows_at, told_pair, token_owner, took_none};
+use crate::told_token::{counts_token, left_due, tell_due, told_follows_at, told_pair, token_owner, took_none};
 use quictls::api_spec::qs_acts::{key_is, largest_got};
 use quictls::api_spec::qs_step::receive_step;
 use quictls::api_spec::qs_view::SpecRand;
@@ -1009,7 +1009,7 @@ proof fn lemma_behind_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             reveal(crate::used::all_pumped);
         }
     }
-    assert(tell_due(s, d, from, run[k + 1]) == Some(c)) by {
+    assert(left_due(s, d, from, run[k + 1]) == Some(c)) by {
         assert(holds_addr(s.slots[c], from));
         assert(counts_token(s.slots[c], d, from)) by {
             lemma_counts(s.slots[c], d, from);
@@ -1098,7 +1098,7 @@ spec fn calls_between(units: Seq<Unit>, k: int, i: int) -> bool {
 
 /// That `Told` stands at the history the datagram's unit left, with only the shell's calls between.
 #[verifier::spinoff_prover]
-proof fn lemma_behind_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int)
+proof fn lemma_behind_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int, c: ConnId, x: Ev, at: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1106,7 +1106,12 @@ proof fn lemma_behind_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         units[k] is Datagram,
         units[i] is Told,
         told_follows_at(run, units, i, k),
+        units[i]->Told_c == c && units[i]->Told_d == ev_data(x),
+        run[k + 1].hist.len() == at + 1 && run[k + 1].hist.last() == x,
+        x is Recv,
     ensures
+        told_then(run, units, i, c, x, at),
+        run[i].slots.contains_key(c),
         run[i].hist == run[k + 1].hist,
         calls_between(units, k, i),
 {
@@ -1121,6 +1126,7 @@ proof fn lemma_behind_hist(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         reveal(told_follows_at);
     }
     reveal(calls_between);
+    lemma_follows_resets(run, units, i, k, c, x, at);
 }
 
 /// The slot of a `Told` at `i`, which the run has, leads the life it did at the datagram.
@@ -1206,14 +1212,35 @@ proof fn lemma_behind_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     hide(led_of);
     hide(reset_now);
     hide(told_follows_at);
-    lemma_behind_hist(h, cfg, run, units, k, i);
-    lemma_follows_resets(run, units, i, k, c, h[at], at);
+    assert(run[k + 1].hist.last() == h[at]);
+    lemma_behind_hist(h, cfg, run, units, k, i, c, h[at], at);
     lemma_behind_who(h, cfg, run, units, k, i, c);
+    lemma_behind_reset(h, cfg, run, units, ls, k, i, c, h[at], j, at);
+}
+
+/// The `Told`'s act, seen from the datagram's unit.
+#[verifier::spinoff_prover]
+proof fn lemma_behind_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, i: int, c: ConnId, x: Ev, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < i < units.len(),
+        told_then(run, units, i, c, x, at),
+        same_who(run, units, k, i, c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+    ensures
+        reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
     assert(led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j) by {
         reveal(same_who);
     }
     lemma_no_shorter(h, cfg, run, units, k, i, j);
-    lemma_told_place(h, cfg, run, units, ls, i, c, h[at], j, at);
+    lemma_told_place(h, cfg, run, units, ls, i, c, x, j, at);
     lemma_reset_later(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, i).0.ls[j].acts.len() as int, at);
 }
 

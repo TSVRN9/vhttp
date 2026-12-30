@@ -3106,7 +3106,7 @@ pub open spec fn unit_none(v: (SpecServer, Addr, u64), d: Seq<u8>, y: (ConnId, S
     &&& 0 <= n < r.1.len() && r.1.len() + 1 == r.0.len() && r.0[n] == v2
     // (a datagram the unit dropped leaves nobody due)
     &&& r.1[n] is Datagram ==> r.1[n] == (Unit::Datagram { d, from, now, rnd })
-        && (crate::told_token::tell_due(v2, d, from, r.0[n + 1]) matches Some(j) ==> !none_waiting(v2.slots[j].q))
+        && (crate::told_token::left_due(v2, d, from, r.0[n + 1]) matches Some(j) ==> !none_waiting(v2.slots[j].q))
     &&& forall|k: int| n < k < r.1.len() ==> #[trigger] r.1[k] is Slot
 }
 
@@ -3140,7 +3140,7 @@ proof fn lemma_unit_left(
 {
     hide(dispatch_ok);
     hide(crate::units_g::dgram::told_note);
-    hide(crate::told_token::tell_due);
+    hide(crate::told_token::left_due);
     hide(dispatch_hist);
     hide(clock_read);
     reveal(unit_left);
@@ -3472,7 +3472,7 @@ proof fn lemma_told_silent(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>
     ensures
         crate::told_token::all_told(r.0, r.1),
 {
-    hide(crate::told_token::tell_due);
+    hide(crate::told_token::left_due);
     reveal(unit_none);
     reveal(explained);
     reveal(ran);
@@ -3480,17 +3480,17 @@ proof fn lemma_told_silent(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>
     let n = units.len() as int;
     let (d, from, now) = x;
     assert(r.0[n] == v);
-    if r.1[n] is Datagram && crate::told_token::tell_due(v, d, from, r.0[n + 1]) is Some {
-        let j = crate::told_token::tell_due(v, d, from, r.0[n + 1])->Some_0;
+    if r.1[n] is Datagram && crate::told_token::left_due(v, d, from, r.0[n + 1]) is Some {
+        let j = crate::told_token::left_due(v, d, from, r.0[n + 1])->Some_0;
         assert(v.slots.contains_key(j)) by {
-            reveal(crate::told_token::tell_due);
+            reveal(crate::told_token::left_due);
         }
         crate::settled::lemma_flushed_empty(v.hist, v.cfg, run, units, run.len() - 1, j);
         assert(false);
     }
     if r.1[n] is Datagram {
         assert(r.1[n] == (Unit::Datagram { d, from, now, rnd: y.1 }));
-        assert(crate::told_token::tell_due(r.0[n], d, from, r.0[n + 1]) is None);
+        assert(crate::told_token::left_due(r.0[n], d, from, r.0[n + 1]) is None);
     }
     assert(crate::told_token::told_for(r.0, r.1, n));
     crate::told_token::lemma_told_datagram(run, units, r.0, r.1);

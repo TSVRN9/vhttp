@@ -11,7 +11,8 @@ use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quic::taken_mark::{mark_stood, taken_mark_of};
-use quictls::api::{accept_kept, key_carried, qs_reset_step};
+use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
+use quic::api::conn::conn_inv;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 use crate::compose::{ran, ran_part};
@@ -49,13 +50,24 @@ pub open spec fn took_none(before: SpecQuicServer, after: SpecQuicServer) -> boo
 }
 
 /// The connection that is told after `b`'s unit, `before` it and `after` it.
-pub open spec fn tell_due(before: SpecServer, d: Seq<u8>, from: Addr, after: SpecServer) -> Option<ConnId> {
+pub open spec fn left_due(before: SpecServer, d: Seq<u8>, from: Addr, after: SpecServer) -> Option<ConnId> {
     match told_pair(before, d, from) {
         // ... and `b` holds no datagram for later: one it took nothing of may be kept and opened from its backlog (D13's stash)
         Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q) && after.slots[b].q.stash is None
             // ... and `j` has no stream event that waits to be heard: one told to drain then has nothing for HTTP/3 (§10.2.2)
             && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0 => Some(j),
         _ => None,
+    }
+}
+
+/// The same where the glue left `b` as it leaves each connection it gave a datagram (`quictls::told_marks` reads the marks of such a
+/// one). It always does; `all_told` asks for the `Told` without this, which the run says of no view after a unit.
+pub open spec fn tell_due(before: SpecServer, d: Seq<u8>, from: Addr, after: SpecServer) -> Option<ConnId> {
+    let b = told_pair(before, d, from)->Some_0.0;
+    if left_due(before, d, from, after) is Some && qs_inv(after.slots[b].q) && conn_inv(after.slots[b].q.v_conn_spec()) {
+        left_due(before, d, from, after)
+    } else {
+        None
     }
 }
 
@@ -146,7 +158,7 @@ pub open spec fn told_follows_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int,
 
 /// Unit `i`, if it is a datagram's and leaves a connection due, has that connection's `Told` after it.
 pub open spec fn told_for(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
-    units[i] matches Unit::Datagram { d, from, now, .. } ==> (tell_due(run[i], d, from, run[i + 1]) is Some ==> exists|k: int|
+    units[i] matches Unit::Datagram { d, from, now, .. } ==> (left_due(run[i], d, from, run[i + 1]) is Some ==> exists|k: int|
         i < k < units.len() && #[trigger] told_follows_at(run, units, k, i))
 }
 
@@ -203,7 +215,7 @@ proof fn lemma_told_for_kept(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<S
     assert(units2[i] == units2.take(units.len() as int)[i]);
     assert(run2[i] == run2.take(run.len() as int)[i] && run2[i + 1] == run2.take(run.len() as int)[i + 1]);
     if let Unit::Datagram { d, from, .. } = units[i] {
-        if tell_due(run[i], d, from, run[i + 1]) is Some {
+        if left_due(run[i], d, from, run[i + 1]) is Some {
             let k = choose|k: int| i < k < units.len() && #[trigger] told_follows_at(run, units, k, i);
             lemma_follows_at_kept(run, units, run2, units2, k, i);
         }

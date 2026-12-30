@@ -622,6 +622,8 @@ pub(crate) proof fn lemma_told_act(old: SpecServer, u: Unit, new: SpecServer, p:
     requires
         world_ok(old, r.0),
         world_ok(new, led_next(old, u, new, p, r).0),
+        grows(r.0.ls, led_next(old, u, new, p, r).0.ls),
+        sends_new(old, new, r.0, led_next(old, u, new, p, r).0),
         u is Told,
         r.0.who.contains_key(c) && r.0.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),

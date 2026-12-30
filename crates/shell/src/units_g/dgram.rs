@@ -831,7 +831,7 @@ pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer,
             && end.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64)
             && end.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0 && crate::theorem::none_waiting(end.slots[j as u64].q),
         // ... or the one due holds a record of loss recovery, which no slot does between a turn's units (`settled`)
-        None => crate::told_token::tell_due(v, d, from, m) matches Some(j) ==> !crate::theorem::none_waiting(v.slots[j].q),
+        None => crate::told_token::left_due(v, d, from, m) matches Some(j) ==> !crate::theorem::none_waiting(v.slots[j].q),
     }
 }
 
