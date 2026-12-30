@@ -331,7 +331,7 @@ pub proof fn lemma_road_ours(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 // The close held back
 // =====================================================================================================================
 
-/// `gone_held::lemma_held_ok` by `gone_took` in place of `took_whole`: of a packet that does not have us retire IDs.
+/// `gone_held::lemma_held_ok` by what `gone_paths_took::lemma_held_one` leaves of the packet, in place of `took_whole`.
 #[verifier::spinoff_prover]
 proof fn lemma_road_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires

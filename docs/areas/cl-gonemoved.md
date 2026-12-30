@@ -10,18 +10,22 @@ The arms below are proved over premises that no lemma yet gives for a client tha
 | `lemma_road_timer` | a timer of ours closed it | `stays` from the unit that ran the timer out; `timed_slot` |
 | `lemma_road_stop` | a server asked to stop closed it | `stays(s+1)` at every `stop_close_at(s)`; a moved slot was never held back (`never_held`) |
 | `lemma_road_ours` | our close went out after a datagram we sent | as `gone_moved`'s arms |
-| `lemma_road_held` | our close was held back and never sent | `stays(s+1)`, the current path is that of the life's first datagram, the packet does not ask to retire IDs; a slot found holding back with its handshake complete was on its first path |
+| `lemma_road_held` | our close was held back and never sent, whatever the packet asked | `stays(s+1)`, the current path is that of the life's first datagram; a slot found holding back with its handshake complete was on its first path; `cuts_told` |
 | `lemma_views_rtts` | | `view_told` at every open view gives `gone_paths::rtts_told` |
 
-All also ask `gone_paths::rtts_told` and `ends_road`, and `gone::gone_took`.
+All also ask `gone_paths::rtts_told` and `ends_road`.
+
+The held close after a packet that has us retire IDs (`cl-recpaths.md`, "Open") is closed: `gone_paths_took::lemma_held_one`. A connection a
+clock read found holding its close back was not forgotten at once, so it was kept from the packet on; with nothing sent after the packet,
+the end is tied to it whatever the addresses (`gone_lift::lemma_drop_side_quiet`), with no `never_held`.
 
 ## Not proved
 
+- `cuts_told` (of `gone_paths_took`) comes from no run yet.
 - `rtts_told` comes from the views only under `dg_held` and `open_carried` (`paths_run::lemma_paths_views`); `stays` and `ends_road` also need
   `road_upto::road_step`. All three are `cl-recpaths`' open items.
 - A close held back on a path other than the first: `amps_low` bounds the received bytes of path 0 only. It needs, of `quic`: the active path, not
   validated and never challenged, has a budget of `CLOSE_BARE_MAX` (`cl-recpaths5.md`).
-- A close held back after a packet that has us retire IDs (`cl-recpaths.md`, "Open").
 - `gone_road::lemma_road_timed` (from `gone_pn::lemma_how_unheld`) gives a timer-closed slot of a moved client that was never found holding
   back; it asks `unretired` of the slot, which `gone_home::lemma_unretired` proves of one address only.
 - The TLS and birth arms (`closed_by_tls`, `closed_at_birth`): they read `rtt(x)` through `home_rtt::stayed`, which asks every datagram of the life to
