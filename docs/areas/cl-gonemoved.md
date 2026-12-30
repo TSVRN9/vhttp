@@ -34,6 +34,13 @@ the end is tied to it whatever the addresses (`gone_lift::lemma_drop_side_quiet`
   lemmas (`lemma_home_path`, `lemma_home_take`, `lemma_home_push`) take every datagram from `x`. `rtts_at` of the views may replace them.
 - Retired IDs (`unretired`) come from `gone_home::lemma_unretired`, of one address.
 
+## Narrowed: closed by its first packet
+
+`gone_excused` no longer excuses a connection that its first packet closed (`closed_at_birth`) for having several addresses. Nothing about
+addresses is needed there: the current path of a one-act life is that packet's address by definition, the slot was made and ended by one
+unit, and a view's TLS and acts are read without "stayed at one address" (`gone_tls::lemma_viewed`, `home_unit::lemma_before_unit_tls`).
+The same two lemmas are what the TLS arm needs first; what it still takes from one address is the round trip (`home`).
+
 ## A close held back on a later path
 
 `cl-recpaths5.md` hopes to rule it out with one `quic` invariant: the active path, not validated and never challenged, has
