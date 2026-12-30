@@ -12,6 +12,12 @@ nothing to show (`home_judged::lemma_refused_none`). Only the 1-RTT space, given
 batch13 (b26382e05) is merged in: one eviction takes `evict_n` records after the oldest
 (docs/rca/2026-12-28-eviction-split-one-loss.md).
 
+On the merged tree, batch13's case of a datagram that ends its connection (`woven::cut_ld`: acts woven over the history before the
+ending packet) is judged by `home_judged_life::lemma_judged_cut`. That history holds no pump step, so `lemma_judged_step` asks the
+floors only of a history that does; that nothing is left owing in it comes of `quic::ld_floor::lemma_owed_frames` over the log
+(`quictls::qs_floor::lemma_ran_owed`), not of `lemma_ran_floors`, whose premise on the handshake's failure the shell has no fact for.
+`lemma_judged_cut` is five lemmas; with its `hide`s it was over 150% of the cap, without any 28% (dev, seed 0).
+
 ## Left
 1. `judged_at` at each `Sent` act within a unit's woven acts, not only at views (`home_judged_life::lemma_judged_range`).
 2. With cl-lotarm's second arm of `lost_together`: take `persists_counted` out of `act_ok::window_left`.
