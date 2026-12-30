@@ -194,6 +194,8 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
     decreases n,
 {
+    // `last_valid` names it by its copy in the recursion: the two are one only where it is revealed
+    reveal(crate::master::progress::last_answered);
     if 0 < n <= a.len() {
         reveal(heard_at);
         reveal(validated_by);
@@ -205,12 +207,20 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             lemma_home_take(h, a.take(n as int), a, x);
             lemma_home_valid(h, a.take(n as int), x, y);
         }
-        if exists|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y) {
+        // each way `last_valid` takes
+        if exists|y: Addr| #[trigger] heard_at(h, a, n, y) && !path_failed(h, cfg, l, a, y) {
+            let y = choose|y: Addr| #[trigger] heard_at(h, a, n, y) && !path_failed(h, cfg, l, a, y);
+            assert(heard_at(h, a, n, y));
+            assert(last_valid(h, cfg, l, a, n) == Some(y));
+        } else if exists|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y) {
             let y = choose|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y);
             lemma_answered_one(h, cfg, l, a, n, y);
             let z = crate::master::progress::last_answered(h, cfg, l, a, n);
             assert(validated_by(h, a, n, z));
             assert(z == x);
+            assert(last_valid(h, cfg, l, a, n) == Some(z));
+        } else {
+            assert(last_valid(h, cfg, l, a, n) == last_valid(h, cfg, l, a, (n - 1) as nat));
         }
     }
 }

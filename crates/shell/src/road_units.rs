@@ -263,6 +263,12 @@ proof fn lemma_quiet_unanswered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, i: int
     }
 }
 
+/// No act of `b` past the `n`th challenges `x` or comes from it.
+#[verifier::opaque]
+spec fn silent_past(h: Seq<Ev>, b: Seq<Act>, x: Addr, n: int, t: int) -> bool {
+    forall|m: int| n < m < b.len() ==> !#[trigger] challenged(h, b, m, x, true) && !came_from(h, b, m, x, t)
+}
+
 /// No act after a challenge says more of it for a quiet one.
 proof fn lemma_quiet_silent(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, t: int)
     requires
@@ -273,6 +279,9 @@ proof fn lemma_quiet_silent(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, t:
         forall|i: int| n < i < b.push(e).len() ==> !#[trigger] challenged(h, b.push(e), i, x, true),
         forall|i: int| n < i < b.push(e).len() ==> !#[trigger] came_from(h, b.push(e), i, x, t),
 {
+    assert(silent_past(h, b, x, n, t)) by {
+        reveal(silent_past);
+    }
     assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] challenged(h, b.push(e), i, x, true) by {
         lemma_quiet_at(h, b, e, x, n, i, t);
     }
@@ -285,11 +294,12 @@ proof fn lemma_quiet_at(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, i: int
     requires
         quiet(h, b, e, x),
         0 <= n < i < b.len() + 1,
-        forall|m: int| n < m < b.len() ==> !#[trigger] challenged(h, b, m, x, true) && !came_from(h, b, m, x, t),
+        silent_past(h, b, x, n, t),
     ensures
         !challenged(h, b.push(e), i, x, true),
         !came_from(h, b.push(e), i, x, t),
 {
+    reveal(silent_past);
     let a = b.push(e);
     if challenged(h, a, i, x, true) {
         lemma_quiet_unanswered(h, b, e, x, i);
@@ -865,6 +875,41 @@ pub proof fn lemma_road_said(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_view_calm(h, cfg, ls, run, units, k, c, led_of(run, units, k).0.who[c]);
 }
 
+/// A connection led after a call on its slot holds its slot (apart from `lemma_shell_path` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_slot_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        open_one(run, units, k + 1, c),
+    ensures
+        run[k + 1].slots.contains_key(c),
+{
+    hide(server_ok_run);
+    let new = run[k + 1];
+    lemma_road_facts(h, cfg, run, units, k);
+    let w2 = led_of(run, units, k + 1).0;
+    assert(world_ok(new, w2)) by {
+        reveal(road_facts);
+        reveal(unit_at);
+    }
+    assert(w2.who.dom().contains(c));
+}
+
+/// The reset token told to a connection leaves its active path (apart from `lemma_shell_path` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_told_active(q: SpecQuicServer, dg: Seq<u8>, now: u64, q2: SpecQuicServer)
+    requires
+        exists|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(q, dg.subrange(dg.len() - 16, dg.len() as int), now, q2, ev),
+    ensures
+        q2.h3s.conn.paths.paths == q.h3s.conn.paths.paths,
+{
+    let tail = dg.subrange(dg.len() - 16, dg.len() as int);
+    let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(q, tail, now, q2, ev);
+    lemma_feds_reset(q, tail, now, q2, ev);
+}
+
 /// Such a call leaves the connection's path, and the address of it.
 #[verifier::spinoff_prover]
 proof fn lemma_shell_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -889,15 +934,7 @@ proof fn lemma_shell_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     match u {
         Unit::Slot { c: d } => {
             if d == c {
-                assert(new.slots.contains_key(c)) by {
-                    lemma_road_facts(h, cfg, run, units, k);
-                    let w2 = led_of(run, units, k + 1).0;
-                    assert(world_ok(new, w2)) by {
-                        reveal(road_facts);
-                        reveal(unit_at);
-                    }
-                    assert(w2.who.dom().contains(c));
-                }
+                lemma_slot_stays(h, cfg, run, units, k, c);
                 lemma_moved_active(q, new.slots[c].q);
             }
         },
@@ -908,9 +945,7 @@ proof fn lemma_shell_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         },
         Unit::Told { c: d, d: dg, from, now } => {
             if d == c {
-                let tail = dg.subrange(dg.len() - 16, dg.len() as int);
-                let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(q, tail, now, new.slots[c].q, ev);
-                lemma_feds_reset(q, tail, now, new.slots[c].q, ev);
+                lemma_told_active(q, dg, now, new.slots[c].q);
             }
         },
         _ => {},

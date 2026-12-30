@@ -208,7 +208,6 @@ pub mod failed_to {
         // the parts are atoms: only the witness `n` is wanted
         hide(challenged);
         hide(came_from);
-        hide(waits_until);
         hide(validated);
         hide(carried_full);
         hide(time_of);
