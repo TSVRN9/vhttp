@@ -29,7 +29,9 @@ the end is tied to it whatever the addresses (`gone_lift::lemma_drop_side_quiet`
 - `gone_road::lemma_road_timed` (from `gone_pn::lemma_how_unheld`) gives a timer-closed slot of a moved client that was never found holding
   back; it asks `unretired` of the slot, which `gone_home::lemma_unretired` proves of one address only.
 - The TLS and birth arms (`closed_by_tls`, `closed_at_birth`): they read `rtt(x)` through `home_rtt::stayed`, which asks every datagram of the life to
-  come from `x`. A moved client needs that chain (`gone_tls`, `born_shut`) restated over the current path.
+  come from `x`. A moved client needs that chain (`gone_tls`, `born_shut`) restated over the current path. Where the handshake failed, the
+  current path is still the first (`gone_paths::lemma_first_active`), so `x` is that address; what does not carry over is the estimate: `home`'s
+  lemmas (`lemma_home_path`, `lemma_home_take`, `lemma_home_push`) take every datagram from `x`. `rtts_at` of the views may replace them.
 - Retired IDs (`unretired`) come from `gone_home::lemma_unretired`, of one address.
 
 ## Checked
