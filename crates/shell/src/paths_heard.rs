@@ -1468,6 +1468,60 @@ pub proof fn lemma_dg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         reveal(crate::client_reset::life_like);
     }
     quictls::pkts_run::lemma_receive_short(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    lemma_whole_begun(h, cfg, run, units, i, c);
+}
+
+/// ... and of the pump of a kept one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        units[i] is Pump,
+        hears(run[i], units[i], run[i + 1], c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        short_at_end(run[i + 1].slots[c].q.log, run[i].slots[c].q.log.len() as int),
+        whole_of(run, units, i)[led_of(run, units, i).0.who[c]].len() > 0,
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    crate::home_unit::lemma_pumped_is(old, u, new);
+    let (e, ev, prog) = crate::exact::pumped(old, u, new);
+    assert(e == c) by {
+        reveal(hears);
+    }
+    let _ = quictls::qsg::rans::lemma_ran_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+    assert(log_ext(old.slots[c].q.log, new.slots[c].q.log));
+    crate::client_reset::lemma_view_told(h, cfg, run, units, i, c);
+    assert(pkts_told(old.slots[c].q)) by {
+        reveal(crate::client_reset::life_like);
+    }
+    quictls::pkts_run::lemma_pump_short(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+    lemma_whole_begun(h, cfg, run, units, i, c);
+}
+
+/// A connection the slot holds has acted before unit `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        whole_of(run, units, i)[led_of(run, units, i).0.who[c]].len() > 0,
+{
+    hide(server_ok_run);
+    let old = run[i];
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
     let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
     let j = w.who[c];
     lemma_unit_at(h, cfg, run, units, i);
