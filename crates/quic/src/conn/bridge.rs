@@ -2252,10 +2252,10 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
         crate::api_spec::conn_paths::v_armed_kept(old.view_spec(), new.view_spec()),
         new.view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old.view_spec(), new.view_spec(), rand@),
+        new.view_spec().cids.local_cids.issued() == new.view_spec().cids.issued_g,
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
 {
-    new.lemma_rx_ok();
     lemma_bridge_out_log();
     lemma_bridge_timed_out();
     lemma_bridge_timers_later();

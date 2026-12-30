@@ -912,7 +912,6 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
     &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
     &&& new.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old, new, rand)
-    // N9: the ghost record of the IDs issued is the connection's own (`conn_cids_ok`).
     &&& new.cids.local_cids.issued() == new.cids.issued_g
 }
 

@@ -395,7 +395,9 @@ CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
 REDRAW_STEP = {'on_datagram': ['new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)',
                               'new.cids.issued_g == old.cids.issued_g']}
 REDRAW_STEP['on_timeout'] = ['crate::api_spec::conn_paths::v_armed_kept(old, new)',
-                             'new.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old, new, rand)']
+                             'new.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old, new, rand)',
+                             # N9: the ghost record of the IDs issued is the connection's own.
+                             'new.cids.local_cids.issued() == new.cids.issued_g']
 # Only the completing call draws; an ID it leaves short is drawn again at once (`arm_redraw`).
 REDRAW_STEP['on_handshake_complete'] = ['!old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now',
                                         'crate::api_spec::conn_paths::v_armed_kept(old, new)',
