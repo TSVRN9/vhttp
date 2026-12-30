@@ -1,0 +1,25 @@
+# cl-toldcorner: `resets_left::reset_corner` but the token behind another connection's ID (toldrun has that)
+
+Base: `phase-cl-toldtoken` (511ac0a00). The premise is `assembly::resets_answered`: of a datagram of `reset_corner`, `reset_seen` or
+`opened_by_one` or `given_to_another`.
+
+## The cases
+
+`reset_corner(at, j)` is `!(names_nobody || names_no_other(j)) || given_elsewhere(j)`. The first half is toldrun's (the datagram's first ID is another
+connection's). What is left is a token that another life `i` was given too (`given_elsewhere`), the datagram naming nobody or `j` alone. RFC 9000 §10.3.1:
+"The endpoint identifies a received datagram as a Stateless Reset by comparing the last 16 bytes of the datagram with all stateless reset tokens
+associated with the remote address on which the datagram was received", and "An endpoint MUST NOT check for any stateless reset tokens associated with
+connection IDs it has not used or for connection IDs that have been retired". So what `i` was given counts only if `i` used that ID at this address:
+
+| case | `i` and its ID | RFC 9000 §10.3 asks | where |
+|---|---|---|---|
+| G1 | `i` never sent to it | nothing of `i`'s; `j` drains | server right; proved by `given_to_another` |
+| G2 | `i` sent to it, to another address only | nothing of `i`'s at this address; `j` drains | **bug** where `i` retired it or ended, fixed |
+| G3 | `i` sent to it at this address | the client broke §10.3.2 ("MUST NOT be used for multiple connection IDs"): which of the two is meant cannot be told | the statement's `given_to_another` |
+
+G1 and G2 are one in the proofs: `given_elsewhere` without `given_to_another`. The statement is as it was; no case of this half is left to the server.
+
+## What was done
+
+1. Bug (G2): docs/rca/2026-12-30-token-of-the-other-lost.md. `theorem::shell_route` and `units_g::dgram` ask the owners' set of every datagram that names no
+   connection ID of ours and that the table's connection does not take.

@@ -50,6 +50,7 @@ use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 use quic::route::find_key;
 #[cfg(verus_keep_ghost)]
 use quic::route::{header_owner, opens_connection, rfc_past_token};
+use quic::codes::MIN_SHORT_PACKET;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -640,16 +641,18 @@ pub open spec fn first_taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId)
 //# associated with the remote address on which the datagram was
 //# received.
 /// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only for the address
-/// that the ID of it was sent to (`takes_token`). Where the connection the table names does not take it, the first connection that
-/// does gets it (`token_owner`: two clients may give one token, and the table keeps one of them); with none, the datagram goes on
+/// that the ID of it was sent to (`takes_token`). Where the datagram names no connection ID of ours and the table's connection does
+/// not take it, or the table has no connection for its end, the first connection that takes it gets it (`token_owner`: two clients
+/// may give one token, and the table keeps one of them, and only until that one retires it or ends); with none, the datagram goes on
 /// past the token's rule: a new connection, Version Negotiation or nobody's (`rfc_past_token`).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => match token_owner(old, d, from) {
-            Some(j) if old.slots.contains_key(j) => SpecRoute::Reset(j),
+        SpecRoute::Existing(c) => SpecRoute::Existing(c),
+        SpecRoute::Reset(c) if !old.slots.contains_key(c) || takes_token(old.slots[c], d, from) => SpecRoute::Reset(c),
+        _ => match token_owner(old, d, from) {
+            Some(j) if d.len() >= MIN_SHORT_PACKET && old.slots.contains_key(j) => SpecRoute::Reset(j),
             _ => rfc_past_token(d),
         },
-        r => r,
     }
 }
 
