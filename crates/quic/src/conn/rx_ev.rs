@@ -333,6 +333,7 @@ impl Connection {
             &&& b.amp_trace(path) == a.amp_trace(path).push(AmpEv::Recv(len))
             &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
             &&& forall|q: PathId| q != path ==> #[trigger] b.path(q) == a.path(q)
+            &&& crate::api_spec::path_heard::claims_kept(a, b)
         }
     }
 
@@ -654,6 +655,7 @@ impl Connection {
         &&& b.amp_trace(path) == a.amp_trace(path).push(AmpEv::Challenged(d))
         &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
         &&& forall|q: PathId| q != path ==> #[trigger] b.path(q) == a.path(q)
+        &&& crate::api_spec::path_heard::claims_kept(a, b)
     }
 
     /// A PATH_RESPONSE that validated no path: what it moved on the paths, and no recovery event.
@@ -1080,6 +1082,7 @@ impl Connection {
         &&& d.paths.amp_trace(a.hs_path) == a.paths.amp_trace(a.hs_path).push(AmpEv::Validated)
         &&& forall|q: PathId| #[trigger] d.paths.ever(q) == a.paths.ever(q)
         &&& forall|q: PathId| q != a.hs_path ==> #[trigger] d.paths.path(q) == a.paths.path(q)
+        &&& crate::api_spec::path_heard::claims_kept(a.paths, d.paths)
     }
 
     /// The move past packet `i`'s record (`rx_moved_ok`).
@@ -1555,6 +1558,7 @@ impl Connection {
             b.paths.amp_trace(cx.path) == Seq::<AmpEv>::empty(),
             Connection::counted(b.paths, c.paths, cx.path, cx.len),
             c.paths.amp_trace(cx.path) == b.paths.amp_trace(cx.path).push(AmpEv::Recv(cx.len)),
+            crate::api_spec::path_heard::claims_kept(a.paths, c.paths),
         ensures
             Connection::rx_add_work(a, c, seq![RxRecEv::AddPath(cx.path)], cx),
     {

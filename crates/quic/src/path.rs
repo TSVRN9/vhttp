@@ -333,6 +333,8 @@ pub struct SpecPath {
     /// The sent challenges given up or replaced that are still answered for, oldest first, each with whether its datagram
     /// reached 1200 bytes.
     pub past: Seq<([u8; 8], bool)>,
+    /// The newest `PAST_CAP` challenges sent, answered or not, oldest first (`past`'s shape).
+    pub sent: Seq<([u8; 8], bool)>,
 }
 
 pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
@@ -371,6 +373,7 @@ impl View for Path {
             peer_dcids: self.peer_dcids@,
             chals: self.chals@,
             past: self.past.view(),
+            sent: self.sent.view(),
         }
     }
 }
@@ -447,6 +450,7 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
         peer_dcids: Seq::empty(),
         chals: Seq::empty(),
         past: Seq::empty(),
+        sent: Seq::empty(),
     }
 }
 
@@ -504,8 +508,7 @@ pub open spec fn takes(p: SpecPath, data: [u8; 8]) -> bool {
 /// `data` is of one of the newest `PAST_CAP` challenges sent on the path, answered or not: what an answer may count for
 /// (`master::answer_counts`, RFC 9000 §8.2.4).
 pub open spec fn recent(p: SpecPath, data: [u8; 8]) -> bool {
-    let s = asked_data(p.amp_trace);
-    exists|k: int| 0 <= k < s.len() && s.len() - 1 - MAX_PAST <= k && #[trigger] s[k] == data@
+    past_has(p.sent, data)
 }
 
 /// A path other than `q` sent `data` among its newest.
@@ -528,6 +531,22 @@ pub open spec fn sole_taker(o: Paths, q: PathId, data: [u8; 8]) -> bool {
     &&& takes(o.path(q), data)
     &&& !sent_elsewhere(o, q, data)
     &&& recent(o.path(q), data) || !taken_elsewhere(o, q, data)
+}
+
+/// No two paths are the sole taker of the same data.
+pub proof fn lemma_sole_one(o: Paths, p: PathId, q: PathId, data: [u8; 8])
+    requires
+        o.has(p),
+        o.has(q),
+        sole_taker(o, p, data),
+        sole_taker(o, q, data),
+    ensures
+        p == q,
+{
+    if p != q {
+        assert(taken_elsewhere(o, p, data));
+        assert(sent_elsewhere(o, q, data));
+    }
 }
 
 /// The path once `data`, which it `takes`, came back (`budget` aside). A kept challenge's answer does what one in time does;
@@ -602,6 +621,22 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
     &&& p.state is Validating ==> p.challenge is Some
     &&& p.dcid matches Some(c) ==> c.len() <= MAX_CID_LEN
     &&& p.peer_used matches Some(c) ==> c.len() <= MAX_CID_LEN && p.peer_dcids.contains(c)
+    // what was sent among the newest is its history's
+    &&& ring_data(p.sent) == newest(asked_data(p.amp_trace))
+}
+
+/// The newest `PAST_CAP` of `s`.
+pub open spec fn newest(s: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
+    if s.len() <= PAST_CAP {
+        s
+    } else {
+        s.skip(s.len() - PAST_CAP)
+    }
+}
+
+/// The data of a ring's entries.
+pub open spec fn ring_data(s: Seq<([u8; 8], bool)>) -> Seq<Seq<u8>> {
+    s.map_values(|e: ([u8; 8], bool)| e.0@)
 }
 
 /// The history `t` has an answer to a challenge of ours.
@@ -662,24 +697,8 @@ proof fn lemma_unasked(t: Seq<AmpEv>)
     }
 }
 
-/// The newest `PAST_CAP` of `s`.
-spec fn newest(s: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
-    if s.len() <= PAST_CAP {
-        s
-    } else {
-        s.skip(s.len() - PAST_CAP)
-    }
-}
-
-/// The data of a ring's entries.
-spec fn ring_data(s: Seq<([u8; 8], bool)>) -> Seq<Seq<u8>> {
-    s.map_values(|e: ([u8; 8], bool)| e.0@)
-}
-
 spec fn path_wf(p: Path) -> bool {
-    &&& p.amp.wf() && p.past.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
-    // the ring of what was sent is its history's
-    &&& p.sent.wf() && ring_data(p.sent.view()) == newest(asked_data(p@.amp_trace))
+    p.amp.wf() && p.past.wf() && p.sent.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
 }
 
 /// A challenge sent, put in the ring.
@@ -696,14 +715,17 @@ proof fn lemma_ring_push(r: Seq<([u8; 8], bool)>, s: Seq<Seq<u8>>, x: ([u8; 8], 
     assert(ring_data(past_push(r, x)) =~= newest(s.push(x.0@)));
 }
 
-/// The ring has a data iff the path sent it among its newest.
-proof fn lemma_ring_has(p: Path, d: [u8; 8])
+/// A ring that is the newest sent has a data iff it is one of the newest sent.
+pub proof fn lemma_recent_sent(p: SpecPath, d: [u8; 8])
     requires
-        path_wf(p),
+        path_ok(p),
     ensures
-        past_has(p.sent.view(), d) <==> recent(p@, d),
+        ({
+            let s = asked_data(p.amp_trace);
+            recent(p, d) <==> exists|k: int| 0 <= k < s.len() && s.len() - 1 - MAX_PAST <= k && #[trigger] s[k] == d@
+        }),
 {
-    let (r, s) = (p.sent.view(), asked_data(p@.amp_trace));
+    let (r, s) = (p.sent, asked_data(p.amp_trace));
     let n = newest(s);
     assert(ring_data(r) == n);
     assert(ring_data(r).len() == r.len());
@@ -714,7 +736,7 @@ proof fn lemma_ring_has(p: Path, d: [u8; 8])
         let k = j + s.len() - n.len();
         assert(s[k] == d@);
     }
-    if recent(p@, d) {
+    if exists|k: int| 0 <= k < s.len() && s.len() - 1 - MAX_PAST <= k && #[trigger] s[k] == d@ {
         let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - MAX_PAST <= k && #[trigger] s[k] == d@;
         let j = k - (s.len() - n.len());
         assert(n[j] == d@);
@@ -736,6 +758,7 @@ pub proof fn lemma_answers_recent(p: SpecPath, data: [u8; 8])
     crate::api_spec::path_run::lemma_out_sent(p);
     let s = asked_data(p.amp_trace);
     assert(s[s.len() - 1] == data@);
+    lemma_recent_sent(p, data);
 }
 
 spec fn tcount(s: Seq<Path>) -> nat
@@ -1616,7 +1639,7 @@ impl Paths {
             sent: Past::new(),
         };
         proof {
-            assert(ring_data(p.sent.view()) =~= newest(asked_data(p@.amp_trace)));
+            assert(ring_data(p@.sent) =~= newest(asked_data(p@.amp_trace)));
             let f = Seq::<int>::empty();
             assert(subseq_at(Seq::<[u8; 8]>::empty() + Seq::<[u8; 8]>::empty(), Seq::empty(), f));
             assert(p@.amp_trace.len() == 0);
@@ -2490,6 +2513,7 @@ impl Paths {
                     owed: false,
                     challenge: Some((d, spec_sat_add(now, spec_sat3(pto_us)), padded)),
                     past: past_trim(old(self).path(id).past),
+                    sent: past_push(old(self).path(id).sent, (d, padded)),
                     amp_trace: old(self).path(id).amp_trace.push(AmpEv::Asked { data: d, padded, now, pto_us }),
                     ..old(self).path(id)
                 })
@@ -2512,6 +2536,7 @@ impl Paths {
                 self.paths.at_mut(i).sent.push((d, padded));
                 proof {
                     lemma_ring_push(a.paths@[i as int].sent.view(), asked_data(a.paths@[i as int]@.amp_trace), (d, padded));
+                    assert(path_wf(a.paths@[i as int]));
                 }
                 self.paths.at_mut(i).amp.note(Ghost(AmpEv::Asked { data: d, padded, now, pto_us }));
                 proof {
@@ -2642,7 +2667,6 @@ impl Paths {
     {
         proof {
             assert(path_wf(self.paths@[i as int]));
-            lemma_ring_has(self.paths@[i as int], data);
         }
         let sent = self.paths.index(i).sent.find(data).is_some();
         let cur = !self.paths.index(i).challenge_owed && match self.paths.index(i).challenge {

@@ -3088,6 +3088,16 @@ impl Connection {
                 assert(crate::api_spec::path_heard::tr(self.paths, q) =~= t.push(AmpEv::Answered(data)));
                 assert(crate::api_spec::path_heard::tr(self.paths, q)[t.len() as int] == AmpEv::Answered(data));
                 assert(crate::api_spec::path_heard::answered_since(s0.paths, self.paths, q, data));
+                // no other path had sent the data: they are as they were
+                assert(!crate::path::sent_elsewhere(self.paths, q, data)) by {
+                    s0.paths.lemma_wf();
+                    self.paths.lemma_wf();
+                    if crate::path::sent_elsewhere(self.paths, q, data) {
+                        let r = choose|r: PathId| r != q && #[trigger] self.paths.has(r) && crate::path::recent(self.paths.path(r), data);
+                        assert(s0.paths.has(r) && self.paths.path(r) == s0.paths.path(r));
+                        assert(crate::path::sent_elsewhere(s0.paths, q, data));
+                    }
+                }
                 assert forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand) by {
                     crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Answered(data), crate::api_spec::path_heard::PathWhy::Response(data), now, rand);
                 }
@@ -3113,14 +3123,18 @@ impl Connection {
                 self.paths.lemma_wf();
                 assert(s0.paths.index_spec(q) is Some);
                 assert(crate::path::takes(s0.paths.path(q), data) && self.paths.state_spec(q) is Validated);
-                assert forall|p: PathId| #[trigger] self.paths.has(p) && crate::path::answers(self.paths.path(p), data) implies crate::path::out_too(s0.paths, p, data) by {
+                // none is left waiting on it
+                assert forall|p: PathId| #[trigger] self.paths.has(p) && crate::path::answers(self.paths.path(p), data) implies false by {
                     if p != q {
                         assert(self.paths.path(p) == s0.paths.path(p));
-                        assert(s0.paths.has(p) && crate::path::answers(s0.paths.path(p), data));
-                        assert(crate::path::answers(s0.paths.path(q), data));
-                    } else {
-                        assert(crate::path::answers(s0.paths.path(q), data));
+                        assert(s0.paths.has(p));
+                        assert(crate::path::path_ok(s0.paths.path(p)));
+                        crate::path::lemma_answers_recent(s0.paths.path(p), data);
+                        assert(crate::path::sent_elsewhere(s0.paths, q, data));
                     }
+                }
+                assert forall|p: PathId| #[trigger] s0.paths.has(p) && crate::path::sole_taker(s0.paths, p, data) implies self.paths.state_spec(p) is Validated by {
+                    crate::path::lemma_sole_one(s0.paths, p, q, data);
                 }
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
                     if p != q {
@@ -3133,6 +3147,13 @@ impl Connection {
             return (Some(q), res);
         }
         proof {
+            s0.paths.lemma_wf();
+            assert forall|p: PathId| #[trigger] self.paths.has(p) && crate::path::answers(self.paths.path(p), data) implies crate::path::sent_elsewhere(s0.paths,
+                p, data) by {
+                assert(crate::path::path_ok(s0.paths.path(p)));
+                crate::path::lemma_answers_recent(s0.paths.path(p), data);
+                assert(!crate::path::sole_taker(s0.paths, p, data));
+            }
             assert forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand) by {
                 crate::api_spec::path_heard::lemma_step_same(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand);
             }
