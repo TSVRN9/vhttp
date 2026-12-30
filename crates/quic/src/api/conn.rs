@@ -293,6 +293,9 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] v_crypto_drained(new, k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == 0
     &&& frame_crypto_drop(old, new)
+    &&& new.redraw_at == old.redraw_at
+    &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.live.complete == old.live.complete
     // QS-G: the recovery is kept as by every other op that does not send (`rs` is in no frame).
     &&& conn_rec_kept(old, new)
     &&& crate::conn::conn_rec_same(old, new)
@@ -1129,6 +1132,13 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
     let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
+    proof {
+        let x = sat_rand().subrange(0, 8);
+        assert(local_cids.ever_spec()[0].0@ =~= x);
+        assert(sat_rand().subrange(24 * 0int, 24 * 0int + 8) =~= x);
+        assert(crate::cid::ever_has_cid(local_cids.ever_spec(), x));
+        assert(crate::cid::draw_refused(local_cids, sat_rand(), 4));
+    }
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -1514,6 +1524,7 @@ proof fn lemma_sat_budget()
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
+#[verifier::spinoff_prover]
 pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<SatOpen>)
     requires
         old(bud).n() >= crate::ack_track::c_rp_add(),
@@ -1563,6 +1574,13 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
     let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
+    proof {
+        let x = sat_rand().subrange(0, 8);
+        assert(local_cids.ever_spec()[0].0@ =~= x);
+        assert(sat_rand().subrange(24 * 0int, 24 * 0int + 8) =~= x);
+        assert(crate::cid::ever_has_cid(local_cids.ever_spec(), x));
+        assert(crate::cid::draw_refused(local_cids, sat_rand(), 4));
+    }
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -1657,7 +1675,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         streams: SpecStreams { streams: Some(s0), ..zp.streams },
         ..zp
     };
-    let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
+    let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, redraw_at: zq.now, ..zq };
     let ghost zd = SpecConn { paths: SpecPaths { paths: pd, ..zq.paths }, ..zq };
     let ghost zy = SpecConn {
         paths: SpecPaths { paths: py, ..zq.paths },
@@ -1673,6 +1691,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         hs: SpecHs { hs_done: HsDone::Pending, ..zy.hs },
         rs: Some(sat_d2()),
         ld: sat_ld2(),
+        redraw_at: zy.now,
         ..zy
     };
     let ghost pkt = SpecPlain {

@@ -919,10 +919,89 @@ proof fn lemma_shut_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
             reveal(view_met);
         }
         lemma_ended_met(h, cfg, ls, run, units, i, c, x);
+    } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+        lemma_cut_met(h, cfg, ls, run, units, i, j, x);
     } else {
         crate::judged_run::lemma_put_shape(old, u, new, w, w2, fs, j);
         lemma_put_met(h, cfg, ls[j], b, xs, x);
     }
+}
+
+/// ... or by a datagram: the window grew, up to the ending packet, only by a mark there was before it.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        j < led_of(run, units, i).0.ls.len() ==> view_met(h, cfg, ls, run, units, i, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        all_met(h, cfg, ls[j], whole_of(run, units, i + 1)[j], x),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+    crate::judged_run::lemma_unit_at(h, cfg, run, units, i);
+    let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, u->Datagram_now, new, c));
+    let b = fs[j];
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let addrs = new.slots[c].addrs;
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    crate::judged_run::lemma_judged_upto(h, cfg, run, units, i);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, i, i);
+    crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
+    assert(all_met(h, cfg, ls[j], b, x) && slot_met(h, cfg, ls, run, units, i, c, x)) by {
+        reveal(view_met);
+    }
+    assert(lets(e.now_state()) ==> just_met(h, cfg, ls[j], b, x)) by {
+        reveal(slot_met);
+        reveal(stands_met);
+    }
+    lemma_view_weighs(h, cfg, ls, run, units, i, c, x);
+    lemma_cut_woven_met(h, cfg, ls[j], e, z, addrs, b, xs, x);
+}
+
+/// ... of the two histories alone.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_woven_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        starts_at(h, z, false, e.steps.len() as int, b, xs, addrs),
+        ld_ok(z),
+        homed(z, 0),
+        0 <= e.steps.len() <= z.steps.len(),
+        z.at(e.steps.len() as int) == e.now_state(),
+        marks_last(z, e.steps.len() as int),
+        all_met(h, cfg, l, b, x),
+        lets(e.now_state()) ==> just_met(h, cfg, l, b, x),
+        all_to(h, b, x),
+    ensures
+        all_met(h, cfg, l, woven(z, addrs, false, e.steps.len() as int, b, xs), x),
+{
+    let o = e.steps.len() as int;
+    let g = woven(z, addrs, false, o, b, xs);
+    let down = lets(e.now_state());
+    lemma_judged_woven(h, z, addrs, false, o, b, xs, addrs);
+    lemma_none_sent(h, z, false, o, b, xs, addrs);
+    lemma_woven_strip(z, addrs, false, o, b, xs);
+    lemma_strip_cat(b, xs);
+    lemma_flights_strip(h, g);
+    lemma_flights_strip(h, b + xs);
+    lemma_flights_cat(h, b, xs);
+    assert(flights(h, b) + flights(h, xs) =~= flights(h, b));
+    assert(flights(h, g) == flights(h, b));
+    assert(all_to(h, g, x)) by {
+        reveal(all_to);
+    }
+    lemma_steps_may(z, addrs, o, down, false);
+    lemma_puts_may(xs, down, false);
+    lemma_on_woven(z, addrs, false, o, b, xs, |a: Act| may_be(down, false, a));
+    assert(all_judged(h, g));
+    lemma_all_on(h, cfg, l, b, g, x, down, false);
 }
 
 /// ... which polled while the connection was open.

@@ -106,6 +106,42 @@ pub open spec fn first_after_acked(s: Seq<SpecRecord>) -> Seq<SpecRecord> {
     if s.len() == 0 { s } else { s.update(0, after_acked(s[0])) }
 }
 
+/// The flight once its second packet is evicted: that one's `acked_before` passes to the packet after it (D10).
+pub open spec fn evict_recs(s: Seq<SpecRecord>) -> Seq<SpecRecord> {
+    if s[1].acked_before {
+        s.take(1) + first_after_acked(s.skip(2))
+    } else {
+        s.remove(1)
+    }
+}
+
+/// Packet `x` of the flight left by an eviction is packet `x`, or `x + 1`, of the old one, perhaps marked.
+pub proof fn lemma_evict_recs(s: Seq<SpecRecord>)
+    requires
+        s.len() >= 2,
+    ensures
+        evict_recs(s).len() == s.len() - 1,
+        forall|x: int| 0 <= x < s.len() - 1 ==> {
+            let y = if x < 1 { x } else { x + 1 };
+            &&& #[trigger] evict_recs(s)[x] == (SpecRecord { acked_before: evict_recs(s)[x].acked_before, ..s[y] })
+            &&& s[y].acked_before ==> evict_recs(s)[x].acked_before
+            &&& x == 1 && s[1].acked_before ==> evict_recs(s)[x].acked_before
+        },
+{
+    let t = evict_recs(s);
+    assert forall|x: int| 0 <= x < s.len() - 1 implies {
+        let y = if x < 1 { x } else { x + 1 };
+        &&& #[trigger] t[x] == (SpecRecord { acked_before: t[x].acked_before, ..s[y] })
+        &&& s[y].acked_before ==> t[x].acked_before
+        &&& x == 1 && s[1].acked_before ==> t[x].acked_before
+    } by {
+        if s[1].acked_before && x >= 1 {
+            assert(t[x] == first_after_acked(s.skip(2))[x - 1]);
+            assert(s.skip(2)[x - 1] == s[x + 1]);
+        }
+    }
+}
+
 /// Exactly the packets `[i, j)` of `s` are in the range `[lo, hi]`.
 pub open spec fn in_range(s: Seq<SpecRecord>, lo: u64, hi: u64, i: int, j: int) -> bool {
     &&& 0 <= i <= j <= s.len()
@@ -235,14 +271,15 @@ pub open spec fn lost_step(a: LdState, b: LdState, k: PacketKind, now: u64, q: P
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
 //# Alternatively, instead of sending an ack-eliciting packet, the sender
 //# MAY mark any packets still in flight as lost.
-/// One packet given up while a PTO owes a probe, and only when the records are nearly all in use: a probe needs one.
+/// One packet given up while a PTO owes a probe, and only when the records are nearly all in use: a probe needs one. Not the oldest, which the
+/// space's loss time is of (§6.1.2).
 pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind) -> bool {
     let s = a.fl[sp(k)];
-    &&& s.len() > 0
+    &&& s.len() >= 3
     &&& probe_owed(a.v)
     &&& a.v.records_total + 3 > MAX_RECORDS
-    &&& rec_step_push(a.v, b.v, k, true, s.take(1))
-    &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(1)), ..a })
+    &&& rec_step_push(a.v, b.v, k, true, s.subrange(1, 2))
+    &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), evict_recs(s)), ..a })
 }
 
 /// The loss detection timer ran at `t`: a PTO fires only if it is due and no space has a loss time (§6.2.1). The 1-RTT space has one
@@ -924,31 +961,6 @@ pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
             assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
             assert(v > 0 ==> n.steps.subrange(0, m.steps.len() as int)[v - 1] == m.steps[v - 1]);
             assert(n.at(v) == m.at(v));
-        }
-    }
-}
-
-pub proof fn lemma_unloaded_refl(o: LdRun)
-    ensures
-        ld_unloaded(o, o),
-{
-    reveal(ld_unloaded);
-    lemma_grew_refl(o);
-}
-
-pub proof fn lemma_unloaded_chain(o: LdRun, m: LdRun, n: LdRun)
-    requires
-        ld_unloaded(o, m),
-        ld_unloaded(m, n),
-    ensures
-        ld_unloaded(o, n),
-{
-    reveal(ld_unloaded);
-    reveal(LdRun::grew);
-    lemma_grew_trans(o, m, n);
-    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies mute_act((#[trigger] n.steps[i]).act) by {
-        if i < m.steps.len() {
-            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
         }
     }
 }

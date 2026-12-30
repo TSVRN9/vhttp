@@ -379,6 +379,9 @@ pub open spec fn local_retires(l: LocalCids, seq: u64, l2: LocalCids) -> bool {
     &&& forall|e: LocalEntry| l.active_spec().contains(e) && e.0 != seq ==> #[trigger] l2.active_spec().contains(e)
     &&& forall|e: LocalEntry| #[trigger] l2.active_spec().contains(e) ==> l.active_spec().contains(e) && e.0 != seq || e.0 >= l.next_seq_spec()
     &&& forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) ==> crate::cid::id_ended(l, s) || s == seq
+    &&& forall|s: u64| #[trigger] crate::cid::id_ended(l, s) ==> crate::cid::id_ended(l2, s)
+    // the one named is in use no longer
+    &&& crate::cid::id_ended(l2, seq)
 }
 
 /// One ID issued (`LocalCids::issue`) after `m`, which `local_adds` to `l`.
@@ -416,6 +419,16 @@ pub proof fn lemma_local_adds(l: LocalCids, m: LocalCids, l2: LocalCids)
                 assert(b[i] == a[i]);
             }
             assert(crate::cid::id_ended(m, s));
+        }
+        assert forall|s: u64| #[trigger] crate::cid::id_ended(l, s) implies crate::cid::id_ended(l2, s) by {
+            assert(crate::cid::id_ended(m, s));
+            let (a, b) = (m.active_spec(), l2.active_spec());
+            if local_has_seq(b, s) {
+                let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).0 == s;
+                if i < a.len() {
+                    assert(a[i] == b.drop_last()[i]);
+                }
+            }
         }
     }
     let (a, b) = (m.active_spec(), l2.active_spec());
@@ -463,6 +476,23 @@ pub proof fn lemma_local_retires(l: LocalCids, seq: u64, i: int, m: LocalCids, l
             let j = choose|j: int| 0 <= j < a.len() && (#[trigger] a[j]).0 == s;
             assert(b[if j < i { j } else { j - 1 }] == a[j]);
         }
+    }
+    assert forall|s: u64| #[trigger] crate::cid::id_ended(l, s) implies crate::cid::id_ended(l2, s) by {
+        reveal(crate::cid::ids_stay);
+        assert(!local_has_seq(m.active_spec(), s)) by {
+            if local_has_seq(m.active_spec(), s) {
+                let (a, b) = (l.active_spec(), m.active_spec());
+                let j = choose|j: int| 0 <= j < b.len() && (#[trigger] b[j]).0 == s;
+                assert(a[if j < i { j } else { j + 1 }] == b[j]);
+            }
+        }
+        assert(crate::cid::id_ended(m, s));
+    }
+    assert(crate::cid::id_ended(l2, seq)) by {
+        reveal(crate::cid::ids_stay);
+        l.lemma_wf();
+        assert(l.active_spec()[i].0 == seq);
+        assert(crate::cid::id_ended(m, seq));
     }
     let (a, b) = (l.active_spec(), m.active_spec());
     assert forall|e: LocalEntry| a.contains(e) && e.0 != seq implies #[trigger] l2.active_spec().contains(e) by {
@@ -1222,6 +1252,8 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
             &&& ended_by(new, error_code_v(err)) && err_taken(v, path, len, ps[0].dcid, err)
             &&& new.cids.peer_cids.received_cids() == v.cids.peer_cids.received_cids()
             &&& new.cids.peer_cids.largest_rpt_spec() == v.cids.peer_cids.largest_rpt_spec()
+            // Nor is a token or a mark touched: the reset token at the datagram's end is still looked for (§10.3.1).
+            &&& new.cids.peer_cids == v.cids.peer_cids
         }
     }
 }
@@ -1242,7 +1274,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len)
         && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
-        old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+        old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids == old.cids.peer_cids
+        && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
@@ -1297,6 +1330,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
+                && new.cids.peer_cids == old.cids.peer_cids
                 && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
                 && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
         },
@@ -1819,7 +1853,7 @@ impl Connection {
 
     /// `ended_by` and `err_taken` on the connection, `m` before the close.
     pub(super) open(super) spec fn err_ended(m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, err: Option<(u64, SpecPlain)>) -> bool {
-        c.phase_spec() is Closing && c.peer_cids.received_cids() == m.peer_cids.received_cids() && c.peer_cids.largest_rpt_spec() == m.peer_cids.largest_rpt_spec() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
+        c.phase_spec() is Closing && c.peer_cids == m.peer_cids && c.peer_cids.received_cids() == m.peer_cids.received_cids() && c.peer_cids.largest_rpt_spec() == m.peer_cids.largest_rpt_spec() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
     }
 
     /// The datagram, from its count on: `m` after the packets, `c` after the pipeline's error.

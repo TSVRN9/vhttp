@@ -110,7 +110,7 @@ spec fn came(act: LdAct, k: PacketKind, x: int) -> int {
     match act {
         LdAct::Acked { k: k2, i, j, .. } => if sp(k2) != sp(k) || x < i { x } else { x - i + j },
         LdAct::Lost { k: k2, n, .. } => if sp(k2) == sp(k) { x + n } else { x },
-        LdAct::Evicted { k: k2 } => if sp(k2) == sp(k) { x + 1 } else { x },
+        LdAct::Evicted { k: k2 } => if sp(k2) == sp(k) && x >= 1 { x + 1 } else { x },
         _ => x,
     }
 }
@@ -302,7 +302,7 @@ pub open spec fn detected_at(r: LdRun, i: int, k: PacketKind, x: int) -> bool {
     &&& match r.steps[i].act {
         LdAct::Acked { k: k2, i: a, j: b, .. } => k2 == k && a <= x < b,
         LdAct::Lost { k: k2, n: c, .. } => k2 == k && x < c,
-        LdAct::Evicted { k: k2 } => k2 == k && x == 0,
+        LdAct::Evicted { k: k2 } => k2 == k && x == 1,
         _ => false,
     }
 }
@@ -358,8 +358,11 @@ pub proof fn theorem_detected_once(r: LdRun, i: int, j: int, k: PacketKind, x: i
         let w = match r.steps[i].act {
             LdAct::Acked { i: a, j: b, .. } => if z < a { z } else { z - a + b },
             LdAct::Lost { n, .. } => z + n,
-            _ => z + 1,
+            _ => if z < 1 { z } else { z + 1 },
         };
+        if r.steps[i].act is Evicted {
+            lemma_evict_recs(s);
+        }
         assert(s[w].pn == t[z].pn);
         assert(w != x);
         if w < x {

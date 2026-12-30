@@ -110,7 +110,6 @@ shell::lemma_paths_move	round trips over several paths, for the step 4 induction
 shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the views (row mm-rec-paths)
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
-shell::lemma_kept_answer_counts	spec sanity witness (RFC 9000 §8.2.4, master::answer_counts): an answer to one of the newest challenges, or of the MAX_PAST before it, counts; no caller by design
-shell::lemma_revert_allowed	spec sanity witness (RFC 9000 §9.3.2, master::reverts_to_close): the close said again on the last validated address is allowed; no caller by design
 shell::lemma_road_shell	the road step of the shell's own calls and the minor units; road_step, still to prove, takes it (row mm-path-act)
 shell::lemma_road_transmit	the road step of a transmit; road_step, still to prove, takes it (row mm-path-act)
+shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design

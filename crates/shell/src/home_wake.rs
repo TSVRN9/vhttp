@@ -208,6 +208,52 @@ pub proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a:
     }
 }
 
+/// None is set in a space where no packet in flight was passed by an acknowledged one: recovery's loss time is that of a packet still in
+/// flight (`conn_ld_ok`).
+pub proof fn lemma_unpassed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, x: Addr, k: PacketKind)
+    requires
+        crate::home_run::home_slot(h, cfg, l, s, a, now, x),
+        seen_all(h, cfg, l, a, s.q.h3s.conn.ld, s.addrs, x),
+        crate::dropped::slot_sound(s.q),
+        unpassed(h, cfg, l, a, k),
+    ensures
+        s.q.h3s.conn.ld.now_state().v.loss_time[sp(k)] is None,
+{
+    reveal(unpassed);
+    let v = s.q.h3s.conn;
+    let (r, m) = (v.ld, s.addrs);
+    let (z, n) = (r.now_state(), r.steps.len() as int);
+    if z.v.loss_time[sp(k)] is Some {
+        assert(quic::api::conn::conn_inv(v)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        assert(quic::conn::passed_head(z, k)) by {
+            reveal(quic::conn::conn_ld_ok);
+        }
+        crate::home_run::lemma_slot_zero();
+        assert(stands(h, a, r, n, m, 0, x) && discarded(h, cfg, l, a, k) == given_up(z, k)) by {
+            reveal(seen_all);
+        }
+        assert(ld_ok(r)) by {
+            reveal(stands);
+        }
+        quic::api_spec::ld_late::lemma_flight_live(r, n, k);
+        lemma_aloft_from(h, a, r, n, m, 0, x, k, 0);
+        let xs = pkts(h, a);
+        let j = choose|j: int| 0 <= j < xs.len() && (#[trigger] xs[j]).k == k && xs[j].counts && rec_is(z.fl[sp(k)][0], xs[j], 0);
+        lemma_aloft_is(h, a, r, n, m, 0, x, k, j);
+        assert(aloft(z.fl[sp(k)], xs[j], 0)) by {
+            assert(rec_is(z.fl[sp(k)][0], xs[j], 0));
+        }
+        assert(outstanding(h, cfg, l, a, xs[j]));
+        assert(z.la[sp(k)] == top_named(frames_in(h, a), k)) by {
+            reveal(crate::home_run::home_slot);
+            reveal(sync);
+        }
+        assert(false);
+    }
+}
+
 /// The probe timeout of `k` expires at `t`: a loss time of the space is no later, or none is set and `t` is recovery's own.
 pub proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
     requires
@@ -338,8 +384,8 @@ pub open spec fn slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     let v = q.h3s.conn;
     &&& crate::settled::slot_waited(s, c, until) && s.slots.contains_key(c) && v.v_phase_spec() is Open && crate::dropped::slot_sound(q)
     &&& seen_all(h, cfg, l, a, v.ld, s.slots[c].addrs, x)
-    &&& top_named(frames_in(h, a), PacketKind::OneRtt) is None ==> v.ld.now_state().v.loss_time[2] is None
-    &&& top_named(frames_in(h, a), PacketKind::Handshake) is None ==> v.ld.now_state().v.loss_time[1] is None
+    &&& unpassed(h, cfg, l, a, PacketKind::OneRtt) ==> v.ld.now_state().v.loss_time[2] is None
+    &&& unpassed(h, cfg, l, a, PacketKind::Handshake) ==> v.ld.now_state().v.loss_time[1] is None
     &&& under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) ==> early_free(v)
     &&& hs_complete(h, cfg, l, a) == (q.tls.hs.phase is Complete)
     &&& v.v_peer_mad_spec() == their_mad(tls(h, cfg, l, a).1)
@@ -375,7 +421,7 @@ proof fn lemma_slot_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         slot_wakes(h, cfg, l, a, s, c, until, x),
         pto_at(h, cfg, l, a, PacketKind::OneRtt) == Some(t),
         hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a),
-        top_named(frames_in(h, a), PacketKind::OneRtt) is None || aged_by(h, cfg, l, a, PacketKind::OneRtt, t),
+        unpassed(h, cfg, l, a, PacketKind::OneRtt) || aged_by(h, cfg, l, a, PacketKind::OneRtt, t),
         t < u64::MAX,
     ensures
         until matches Some(u) && u <= t,
@@ -503,11 +549,11 @@ proof fn lemma_view_wakes(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         reveal(seen_all);
         reveal(stands);
     }
-    if top_named(frames_in(h, a), PacketKind::OneRtt) is None {
-        lemma_unnamed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::OneRtt);
+    if unpassed(h, cfg, l, a, PacketKind::OneRtt) {
+        lemma_unpassed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::OneRtt);
     }
-    if top_named(frames_in(h, a), PacketKind::Handshake) is None {
-        lemma_unnamed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::Handshake);
+    if unpassed(h, cfg, l, a, PacketKind::Handshake) {
+        lemma_unpassed(h, cfg, l, s.slots[c], a, s.last_now, x, PacketKind::Handshake);
     }
     assert(slot_waits(q)) by {
         reveal(crate::settled::slot_waited);

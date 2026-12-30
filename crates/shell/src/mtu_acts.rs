@@ -1,7 +1,7 @@
 //! RFC 9000 §14.2 over the lives (row mm-path-act, item 3): a path that quic marks as carrying no 1200 bytes, and what that says of its
 //! life's acts, in the terms of `master::progress::too_small`. quic says of such a path that a challenge in 1200 bytes stayed unanswered for
 //! three PTOs (`path_run::theorem_mtu_failed_rfc9000_14_2`). Here: that datagram is an act, and the address is validated by the acts. What is
-//! not proved of runs is asked for by `lemma_too_small` (docs/areas/cl-pathact.md, item (3)).
+//! not proved of runs (open carryover mm-path-act) is asked for by `lemma_too_small` (docs/areas/cl-pathact.md, item (3)).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

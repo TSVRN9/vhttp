@@ -45,6 +45,9 @@ pub const LOCAL_CID_LEN: usize = 8;
 pub const ISSUE_CAP_ACTIVE: u64 = 4;
 
 // Lifetime cap on CIDs issued (§5.1.1 MAY).
+/// How long after a draw that repeated an ID before the next (µs): the timer's own granularity (RFC 9002 §6.1.2).
+pub const REDRAW_WAIT: u64 = 1_000;
+
 pub const ISSUE_CAP_LIFETIME: usize = 16;
 
 /// The highest local `active_connection_id_limit` that `local_tp_ok` allows.
@@ -119,10 +122,11 @@ pub open spec fn id_ended(l: LocalCids, s: u64) -> bool {
     s < l.issued().len() && !local_has_seq(l.active_spec(), s)
 }
 
-/// From `l` to `l2` no ID of ours went out of use.
+/// From `l` to `l2` no ID of ours went out of use, and none came back into it.
 #[verifier::opaque]
 pub open spec fn ids_stay(l: LocalCids, l2: LocalCids) -> bool {
-    forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+    &&& forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+    &&& forall|s: u64| #[trigger] id_ended(l, s) ==> id_ended(l2, s)
 }
 
 /// How many of the IDs sent, `t`, are not in use by `a`: a NEW_CONNECTION_ID of an ID in use leaves it as it is.
@@ -197,6 +201,19 @@ pub open spec fn ever_has_cid(v: Seq<([u8; 8], [u8; 16])>, c: Seq<u8>) -> bool {
 
 pub open spec fn ever_has_token(v: Seq<([u8; 8], [u8; 16])>, t: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < v.len() && (#[trigger] v[i]).1@ == t
+}
+
+/// An ID more may be issued under the peer's limit `limit` and ours.
+pub open spec fn room_for_id(l: LocalCids, limit: u64) -> bool {
+    &&& l.active_spec().len() < limit
+    &&& l.active_spec().len() < ISSUE_CAP_ACTIVE
+    &&& l.ever_spec().len() < ISSUE_CAP_LIFETIME
+}
+
+/// One of the first `n` draws of `rand` held a connection ID issued before, or one whose reset token was (`LocalCids::issue` refuses it).
+pub open spec fn draw_refused(l: LocalCids, rand: Seq<u8>, n: int) -> bool {
+    exists|j: int| 0 <= j < n && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
+        || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))))
 }
 
 /// Every reset token of `v` is the one its CID has under the static key `key`. Opaque (rlimit): the
@@ -719,6 +736,26 @@ impl LocalCids {
         lemma_step_one(self.sent@, s, c, self.ever@[s as int].0@);
     }
 
+    /// With no NEW_CONNECTION_ID frame waiting, every ID issued has been sent; and those in use are in the order of their numbers.
+    pub proof fn lemma_all_sent(&self)
+        requires
+            self.wf(),
+            self.pending_spec().len() == 0,
+        ensures
+            self.ever_spec().len() == self.issued().len(),
+            forall|s: u64| 1 <= s < self.issued().len() ==> #[trigger] self.sent_spec().contains((s, self.issued()[s as int])),
+            forall|i: int, j: int| 0 <= i < j < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < (#[trigger] self.active_spec()[j]).0,
+    {
+        reveal(local_steps_ok);
+        self.lemma_wf();
+        assert forall|s: u64| 1 <= s < self.issued().len() implies #[trigger] self.sent_spec().contains((s, self.issued()[s as int])) by {
+            if s > self.max_sent {
+                assert(self.pending@.contains(s));
+            }
+            assert(sent_no(self.ever@, self.sent@, s));
+        }
+    }
+
     /// An ID issued and in use still is in the list of those in use.
     pub proof fn lemma_id_held(&self, s: u64)
         requires
@@ -770,6 +807,7 @@ impl LocalCids {
                 &&& r.reset_key_spec() == key@
                 &&& r.active_spec() == seq![(0u64, cid0, o.1)]
                 &&& r.issued() == seq![cid0@]
+                &&& r.ever_spec() == seq![(cid0, o.1)]
                 &&& r.next_seq_spec() == 1
                 &&& r.max_sent_spec() == 0
                 &&& r.pending_spec().len() == 0
@@ -1048,6 +1086,8 @@ impl LocalCids {
                     old(self).next_seq_spec(),
                 )
                 &&& final(self).max_sent_spec() == old(self).max_sent_spec()
+                &&& final(self).ever_spec().len() == old(self).ever_spec().len() + 1
+                &&& final(self).ever_spec().drop_last() == old(self).ever_spec()
             },
             r ==> final(self).active_spec().len() <= peer_limit,
             !r ==> *final(self) == *old(self),

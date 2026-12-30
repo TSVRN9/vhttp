@@ -679,6 +679,82 @@ impl Connection {
         }
     }
 
+    /// The ID of the NEW_CONNECTION_ID `g` just placed, committed: what `new_cid_frames` keeps of the IDs holds again (split
+    /// from it for the rlimit). `c` is the connection before the commit, `me` after it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_cid_committed(s0: Connection, c: Connection, me: Connection, sf0: Seq<SpecFrame>, sf1: Seq<SpecFrame>,
+        v: Seq<SpecFrame>, g: SpecFrame)
+        requires
+            c.wf(),
+            c.local_cids.wf(),
+            me == (Connection { local_cids: me.local_cids, ..c }),
+            c.local_cids.pending_spec().len() > 0,
+            me.local_cids.pending_spec() == c.local_cids.pending_spec().drop_first(),
+            me.local_cids.active_spec() == c.local_cids.active_spec(),
+            me.local_cids.ever_spec() == c.local_cids.ever_spec(),
+            me.local_cids.next_seq_spec() == c.local_cids.next_seq_spec(),
+            me.local_cids.reset_key_spec() == c.local_cids.reset_key_spec(),
+            me.local_cids.wf(),
+            me.local_cids.sent_spec() == c.local_cids.sent_spec().push(
+                (c.local_cids.pending_spec()[0], c.local_cids.issued()[c.local_cids.pending_spec()[0] as int])),
+            g is NewConnectionId,
+            crate::cid::local_has_seq(c.local_cids.active_spec(), g->NewConnectionId_seq),
+            g->NewConnectionId_seq == c.local_cids.pending_spec()[0],
+            g->NewConnectionId_cid == c.local_cids.issued()[c.local_cids.pending_spec()[0] as int],
+            extends(sf1, v),
+            v.len() == sf1.len() + 1,
+            v.last() == g,
+            sf0.len() <= sf1.len(),
+            no_tx_from(sf1, sf0.len() as int),
+            ids_out(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1),
+            forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(c.local_cids, s) ==> crate::api_spec::conn_marks::id_out(s0.local_cids, s)
+                || framed(sf1, Claim::Is(RecFrame::NewConnectionId { seq: s })),
+        ensures
+            me.wf_cidq(),
+            ids_out(s0.local_cids.sent_spec(), sf0, me.local_cids.sent_spec(), v),
+            no_tx_from(v, sf0.len() as int),
+            forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(me.local_cids, s) ==> crate::api_spec::conn_marks::id_out(s0.local_cids, s)
+                || framed(v, Claim::Is(RecFrame::NewConnectionId { seq: s })),
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_cidq);
+        assert(c.wf_cidq());
+        let p0 = c.local_cids.pending_spec();
+        let s1 = g->NewConnectionId_seq;
+        assert(v[v.len() - 1] == g);
+        assert(framed(v, Claim::Is(RecFrame::NewConnectionId { seq: s1 }))) by {
+            let d = desc_spec(g)->0;
+            assert(seq![d].len() == 1 && seq![d][0] == d);
+            assert(says(v[v.len() - 1], Claim::Is(RecFrame::NewConnectionId { seq: s1 })));
+        }
+        assert forall|q: Claim| #[trigger] framed(sf1, q) implies framed(v, q) by {
+            let i = choose|i: int| 0 <= i < sf1.len() && says(#[trigger] sf1[i], q);
+            assert(v[i] == sf1[i]);
+        }
+        assert forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(me.local_cids, s) implies
+            crate::api_spec::conn_marks::id_out(s0.local_cids, s) || framed(v, Claim::Is(RecFrame::NewConnectionId { seq: s })) by {
+            if s != s1 {
+                if p0.contains(s) {
+                    let j = choose|j: int| 0 <= j < p0.len() && p0[j] == s;
+                    assert(me.local_cids.pending_spec()[j - 1] == s);
+                }
+                assert(crate::api_spec::conn_marks::id_out(c.local_cids, s));
+            }
+        }
+        crate::cid::lemma_stale_push(c.local_cids.sent_spec(), c.local_cids.active_spec(), (g->NewConnectionId_seq, g->NewConnectionId_cid));
+        assert(me.local_cids.sent_spec() =~= c.local_cids.sent_spec().push((g->NewConnectionId_seq, g->NewConnectionId_cid)));
+        crate::api_spec::ids_held::lemma_allowed_less(c.local_cids, me.local_cids, me.peer_tp);
+        lemma_new_cid_out(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, g, v);
+        assert(no_tx_from(v, sf0.len() as int)) by {
+            assert forall|i: int| sf0.len() <= i < v.len() implies !((#[trigger] v[i]) is Stream) && !(v[i] is ResetStream) by {
+                if i < sf1.len() {
+                    assert(v[i] == sf1[i]);
+                }
+            }
+        }
+        assert(me.wf_cidq());
+    }
+
     /// Each NEW_CONNECTION_ID that fits, stopping at the first that does not.
     #[verifier::spinoff_prover]
     pub(super) fn new_cid_frames(
@@ -808,46 +884,17 @@ impl Connection {
                 lemma_cid_frame_on(sf0, sf1, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids);
             }
             let ghost c = *self;
+            proof {
+                let i = choose|i: int| 0 <= i < c.local_cids.active_spec().len() && (#[trigger] c.local_cids.active_spec()[i]).0
+                    == c.local_cids.pending_spec()[0];
+                assert(crate::cid::local_has_seq(c.local_cids.active_spec(), g->NewConnectionId_seq));
+            }
             self.local_cids.commit_pending();
             proof {
-                let v = frames_view(fs@);
-                let p0 = c.local_cids.pending_spec();
-                let s1 = g->NewConnectionId_seq;
-                assert(v[v.len() - 1] == g);
-                assert(framed(v, Claim::Is(RecFrame::NewConnectionId { seq: s1 }))) by {
-                    let d = desc_spec(g)->0;
-                    assert(seq![d].len() == 1 && seq![d][0] == d);
-                    assert(says(v[v.len() - 1], Claim::Is(RecFrame::NewConnectionId { seq: s1 })));
-                }
-                assert forall|q: Claim| #[trigger] framed(sf1, q) implies framed(v, q) by {
-                    let i = choose|i: int| 0 <= i < sf1.len() && says(#[trigger] sf1[i], q);
-                    assert(v[i] == sf1[i]);
-                }
-                assert forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(self.local_cids, s) implies
-                    crate::api_spec::conn_marks::id_out(s0.local_cids, s) || framed(v, Claim::Is(RecFrame::NewConnectionId { seq: s })) by {
-                    if s != s1 {
-                        if p0.contains(s) {
-                            let j = choose|j: int| 0 <= j < p0.len() && p0[j] == s;
-                            assert(self.local_cids.pending_spec()[j - 1] == s);
-                        }
-                        assert(crate::api_spec::conn_marks::id_out(c.local_cids, s));
-                    }
-                }
+                Connection::lemma_cid_committed(s0, c, *self, sf0, sf1, frames_view(fs@), g);
+                crate::api_spec::ids_held::lemma_allowed_less(c.local_cids, self.local_cids, self.peer_tp);
                 crate::cid::lemma_stale_push(c.local_cids.sent_spec(), c.local_cids.active_spec(), (g->NewConnectionId_seq, g->NewConnectionId_cid));
                 assert(self.local_cids.sent_spec() =~= c.local_cids.sent_spec().push((g->NewConnectionId_seq, g->NewConnectionId_cid)));
-                crate::api_spec::ids_held::lemma_allowed_less(c.local_cids, self.local_cids, self.peer_tp);
-                lemma_new_cid_out(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, g, frames_view(fs@));
-                assert(no_tx_from(v, sf0.len() as int)) by {
-                    assert forall|i: int| sf0.len() <= i < v.len() implies !((#[trigger] v[i]) is Stream) && !(v[i] is ResetStream) by {
-                        if i < sf1.len() {
-                            assert(v[i] == sf1[i]);
-                        }
-                    }
-                }
-                assert(self.wf_cidq()) by {
-                    reveal(parts::wf_cidq);
-                    assert(c.wf_cidq());
-                }
             }
         }
         proof { lemma_dues_ids(s0.dues(), sf0, self.dues(), frames_view(fs@)); }

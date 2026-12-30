@@ -28,3 +28,19 @@
 - For the merge: `scripts/proof-callers.sh` fails on the count alone, `tools/proof-uncalled.txt` has 84 lines and `MAX_UNCALLED` is 83. Both sides'
   lines are wanted: `quic::lemma_pass_error` and `quic::lemma_passes_cover` (the passes) beside batch 10's three of cl-gone.
 - The vouches of `quic::allowed_accept_err` are renewed (`tools/rfc-quantity-allow.txt`, `tools/rfc_quantity.py`).
+
+## `resets_answered`
+
+Goneids' 5e3bafdb1 (a `Reset` also where the logs after the datagram still give its token) with close-resets 85d652479 (a token drains only from a path
+its ID was sent on) and phase-srv-int 1a8d14fe4. Narrowed, not proved: `reset_corner` is left with
+
+- the datagram's first ID names another connection (close-resets; row reset-token-addr, docs/rca/2026-12-28-reset-token-behind-another-connections-id.md);
+- `given_elsewhere` without `given_to_another` (close-resets; the table keyed by address and token).
+
+The "longer than a UDP payload" clause is gone: no unit takes such a datagram (`lemma_one_own`).
+
+Checked: `quic`, `quictls` and `shell` on five seeds, every fn under 8,000,000 (the fns that went over were re-run by module); `cargo test` of the three,
+`ct-check.sh`, `mutants.sh check`, cheap gates.
+
+Seams of the merge: `quictls::resets` says of the drain which path it was; a reset now keeps a close that was recorded, so no packet refused behind a
+reset follows from the order of the acts (`shell::refused_when::resets_end`), not from "a reset connection records no close".

@@ -486,8 +486,6 @@ proof fn lemma_reads_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
         took_first(old, d, now, t),
         conn_rx_run(old.h3s.conn, s1.h3s.conn, t.frames()),
 {
-    hide(pipe_mid);
-    hide(rx_of_kp);
     let c0 = old.h3s.conn;
     let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
     let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);

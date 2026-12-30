@@ -86,6 +86,9 @@ pub proof fn lemma_waited_past_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     ensures
         !rests(h, cfg, l),
 {
+    assert(unpassed(h.take(at), cfg, l, l.acts.take(i), PacketKind::OneRtt)) by {
+        reveal(unpassed);
+    }
     reveal(timer_at);
     lemma_overslept(h, cfg, l, at, i, until, t);
 }
@@ -108,6 +111,9 @@ pub proof fn lemma_waited_past_hs_pto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     ensures
         !rests(h, cfg, l),
 {
+    assert(unpassed(h.take(at), cfg, l, l.acts.take(i), PacketKind::Handshake)) by {
+        reveal(unpassed);
+    }
     reveal(timer_at);
     lemma_overslept(h, cfg, l, at, i, until, t);
 }
