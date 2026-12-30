@@ -75,6 +75,15 @@ A garbage datagram that names the connection from `x` before the client's first 
 server holds the close. Counting from the first datagram from `x` with a packet opened (after the last `Dropped`) is the narrowest
 statement the server's state can meet.
 
+**Not started by cl-gonemoved2.** The TLS arm of a moved client, and `cuts_told` from a run: both stand as in "Not proved" above.
+For the TLS arm, what reads one address is `gone_tls::{lemma_before_call, lemma_after_there, lemma_est_same, lemma_mild_rtt}`
+(`stayed`, `homebody`); `rtts_at` of the views gives the first path's round trip in their place, so the lemma will ask `rtts_told`
+and `road_step`, as `gone_road`'s do.
+
+Seeds 0-4 pass for `quic` `path`, `conn::{hist, cids, rx, tx_commit, accept, close, tx_went, tx_build, stream_count, timers, rx_gone,
+rx_frames}` and `shell` `master::{limits, progress}`, `critic::cut_short`, `gone_held`, `gone_road`. `proof-callers` is red at
+`MAX_UNCALLED` as on the branch this one began from.
+
 ## Checked
 
 `scripts/quick.sh shell/MOD` passes on seeds 0-4 for `gone_road`, `gone_held`, `gone_paths`, `gone_paths_took`, `gone_first`, `gone_kept`,
