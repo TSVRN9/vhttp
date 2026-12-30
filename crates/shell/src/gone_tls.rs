@@ -2650,6 +2650,7 @@ pub proof fn lemma_gone_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// The acts until the unit hold the first `e` of the life's.
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_there_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)
     requires
         server_ok_run(h, cfg, run, units),

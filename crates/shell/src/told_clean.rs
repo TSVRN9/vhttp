@@ -28,6 +28,8 @@ use quictls::api_spec::qs_step::{pump_step, receive_step, timeout_step};
 use quictls::told_marks::none_taken;
 use quictls::glue::TlsCall;
 
+use quictls::api_spec::qs_view::SpecRand;
+
 verus! {
 
 /// What a step's entries are of `h[at]` takes no other datagram, and is no `Reset`.
@@ -194,6 +196,44 @@ pub open spec fn keeps_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         && x == d && new.slots[c].addrs.contains_key(p) && new.slots[c].addrs[p] == from)
 }
 
+/// ... a datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_stash(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        new.slots[c].q.stash == old.slots[c].q.stash || new.slots[c].q.stash is None || keeps_new(old, Unit::Datagram { d, from, now, rnd }, new, c),
+        addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+{
+    let u = Unit::Datagram { d, from, now, rnd };
+    let (a, b) = (old.slots[c].q, new.slots[c].q);
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(e) => {
+            if e == c && delivered(old, c, d, from, now, rnd, new) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(a, d, path, now, rnd, b, ev);
+                lemma_receive_rx(a, d, path, now, rnd, b, ev);
+            } else {
+                assert(new.slots[c] == old.slots[c]);
+            }
+        },
+        SpecRoute::Reset(e) if e == c => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_reset_rx(a, tail, now, b, ev);
+        },
+        SpecRoute::NewInitial => {
+            assert(initial_ok(old, d, from, now, rnd, new));
+            assert(new.slots[c] == old.slots[c]);
+        },
+        _ => {
+            assert(new.slots[c] == old.slots[c]);
+        },
+    }
+}
+
 /// A unit leaves a connection the datagram it kept, or none, or has it keep the one it was given; and no path moves.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_stash(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -207,32 +247,7 @@ pub proof fn lemma_unit_stash(old: SpecServer, u: Unit, new: SpecServer, c: Conn
 {
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     match u {
-        Unit::Datagram { d, from, now, rnd } => {
-            assert(dispatch_ok(old, d, from, now, rnd, new));
-            match shell_route(old, d, from) {
-                SpecRoute::Existing(e) => {
-                    if e == c && delivered(old, c, d, from, now, rnd, new) {
-                        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(a, d, path, now, rnd, b, ev);
-                        lemma_receive_rx(a, d, path, now, rnd, b, ev);
-                    } else {
-                        assert(new.slots[c] == old.slots[c]);
-                    }
-                },
-                SpecRoute::Reset(e) if e == c => {
-                    let tail = d.subrange(d.len() - 16, d.len() as int);
-                    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
-                    lemma_reset_rx(a, tail, now, b, ev);
-                },
-                SpecRoute::NewInitial => {
-                    assert(initial_ok(old, d, from, now, rnd, new));
-                    assert(new.slots[c] == old.slots[c]);
-                },
-                _ => {
-                    assert(new.slots[c] == old.slots[c]);
-                },
-            }
-        },
+        Unit::Datagram { d, from, now, rnd } => lemma_datagram_stash(old, d, from, now, rnd, new, c),
         Unit::Told { c: e, d, from, now } => {
             if e == c {
                 let tail = d.subrange(d.len() - 16, d.len() as int);
