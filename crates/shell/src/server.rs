@@ -2510,9 +2510,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_work_drew(v, run, units, p, p0, m2, u, c, vs, r);
     lemma_told_trans(v, vs[0], vs.last());
     lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, Some(t));
-    reveal(explained);
-    reveal(ran);
-    reveal(crate::compose::ran_part);
+    crate::marks::lemma_ran_prefix(run.push(vs[0]), units.push(u), r.0, r.1, None);
     assert(r.0.take(run.len() as int + 1) == run.push(vs[0]) && r.1.take(units.len() as int + 1) == units.push(u));
     assert(r.0[units.len() as int] == r.0.take(run.len() as int + 1)[units.len() as int]);
     assert(r.0[units.len() as int + 1] == r.0.take(run.len() as int + 1)[units.len() as int + 1]);
