@@ -572,3 +572,17 @@ the joint induction with `road_upto` and `rtts_upto`; (3) a view in `road_view`'
 road step (recpaths5); (4) `dg_left`'s two failed arms from (1) to (3) and `worked_run`.
 
 `dev.sh` verifies with `--no-lifetime`: a borrow error in proof code passes it. Run `quick.sh` on a changed module before Ready.
+
+## recpaths10: `chal_told` over a `Transmit` unit
+
+Built (no premise added, no ensures weakened): `shell/chal_unit.rs`, `lemma_chal_transmit`: at a view where the path the acts are
+on is settled (`chal_went::settled_on`: not failed) and `starts` holds (round trips told, the active path the acts'
+`current_path`, the peer's `max_ack_delay`, `chal_told`), the unit's whole acts keep `chal_told`. `chal_poll.rs`: what one poll
+is to a connection (a challenge comes only of the connection as it was; no poll takes an RTT sample). `chal_went.rs`: what a
+transmit adds to the acts does not move a challenge's wait, with no `sends_calm` premise. `lemma_chal_send` now asks only the
+wait at the send, and only of a datagram with a challenge.
+
+`hide`s cost here (verus-proof-techniques move 14): all of chal_unit's were over 150% and under 11% with none. `dev.sh` on one
+fn strips the idle ones, so it read 8.9% where the module read 150%.
+
+Left: items (2) to (4) above. (3) waits on the failing timer's road step.
