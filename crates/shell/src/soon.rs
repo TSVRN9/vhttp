@@ -838,7 +838,7 @@ proof fn lemma_owes_open(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         }
     }
     reveal(lives_asleep);
-    assert(asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, crate::wake::timer_of(v, c)) ==> false) by { reveal(owing) }
+    assert(asleep_ok_in(h.take(n), cfg, ms, l, until_tick(l, n)->0, crate::wake::timer_of(v, c)) ==> false) by { reveal(owing) }
 }
 
 /// **`done_in` of what a stream brought.** The server's parameters let a stream's bytes come in (`params_wide`), so `rounds` are enough.

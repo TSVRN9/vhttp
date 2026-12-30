@@ -7,6 +7,14 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use crate::moves::{keeps, lives_asleep, owing, reads_at, rests, Told};
+#[cfg(verus_keep_ghost)]
+use crate::turn_lives::leads;
+#[cfg(verus_keep_ghost)]
+use crate::wake::timer_of;
+#[cfg(verus_keep_ghost)]
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
@@ -124,6 +132,34 @@ pub proof fn lemma_unmatched_draw_no_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
     }
     crate::critic::debt::lemma_no_spare_id_rejects(h, cfg, l, a, until);
     lemma_unmatched_draw_asleep_rejects(h, cfg, ls, l, a, until);
+}
+
+/// `moves::lives_asleep` allows no more: a schedule where, at a clock read, a connection owes a duty that `may_leave` does not allow it to
+/// leave and the server has not in hand (a new connection ID never is, RFC 9000 §5.1.1) is refused.
+pub proof fn lemma_owed_not_left_rejects(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+    requires
+        reads_at(t.r, k),
+        leads(t.run, t.units, t.at[k], c, j),
+        ({
+            let (v, n) = (t.r.views[k], t.r.views[k].hist.len() as int);
+            let a = until_tick(ls[j], n)->0;
+            &&& owes(h.take(n), cfg, ls[j], a, timer_of(v, c), d)
+            &&& !may_leave(h.take(n), ls, a, d)
+            &&& !keeps(v, c, d)
+        }),
+    ensures
+        !lives_asleep(t, h, cfg, ls),
+{
+    let (v, l) = (t.r.views[k], ls[j]);
+    let n = v.hist.len() as int;
+    assert(!asleep_ok_in(h.take(n), cfg, ls, l, until_tick(l, n)->0, timer_of(v, c)));
+    assert(!rests(h, cfg, ls, l, v, c)) by {
+        reveal(rests);
+        assert(owing(h, cfg, l, n, timer_of(v, c), d)) by {
+            reveal(owing);
+        }
+    }
+    reveal(lives_asleep);
 }
 
 /// No response was written at all: a request in error is owed its reset (RFC 9114 §4.1 lets only a response sent before stand).

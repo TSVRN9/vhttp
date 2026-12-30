@@ -1178,8 +1178,8 @@ pub proof fn lemma_lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         let (v, l) = (t.r.views[k], ms[j]);
         let n = v.hist.len() as int;
         &&& {
-            ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
-            ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
+            ||| asleep_ok_in(h.take(n), cfg, ms, l, until_tick(l, n)->0, timer_of(v, c))
+            ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, ms, l, v, c)
         }
         &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
             h, cfg, l, n, timer_of(v, c), d)
@@ -1187,14 +1187,15 @@ pub proof fn lemma_lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         lemma_view_at(t, h, cfg, ls, ms, j, c, k);
         let (v, l) = (t.r.views[k], ms[j]);
         let n = v.hist.len() as int;
-        assert(rests(h, cfg, l, v, c)) by {
+        assert(rests(h, cfg, ms, l, v, c)) by {
             reveal(rests);
             assert forall|d: Duty| #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) implies keeps(v, c, d) by {
                 lemma_owed_in_hand(t, h, cfg, ls, ms, j, c, k, d);
             }
         }
-        if !asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c)) {
-            let d = choose|d: Duty| #[trigger] owes(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c), d);
+        if !asleep_ok_in(h.take(n), cfg, ms, l, until_tick(l, n)->0, timer_of(v, c)) {
+            let d = choose|d: Duty| #[trigger] owes(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c), d) && !may_leave(
+                h.take(n), ms, until_tick(l, n)->0, d);
             assert(owing(h, cfg, l, n, timer_of(v, c), d)) by { reveal(owing) }
             lemma_owed_in_hand(t, h, cfg, ls, ms, j, c, k, d);
         }
