@@ -455,7 +455,7 @@ pub proof fn lemma_passed_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, a
         0 <= j < y.ls.len(),
         !unlucky_turn(h, y.ls, at),
         crate::reset_out::names_nobody(h, y.ls, at),
-        !crate::reset_out::given_elsewhere(h, y.ls, at, j),
+        !crate::master::given_to_another(h, y.ls, at, j),
         until_tick(y.ls[j], tick_of(h, at)) is Some && !gone_by(y.ls[j], at),
         forall|m: int| #[trigger] crate::reset_out::there_by(h, y.ls[j], at, m) ==> reset_passed(h, cfg, y.ls[j], at, m),
     ensures
@@ -475,7 +475,7 @@ proof fn lemma_reset_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         0 <= j < ls.len(),
         !unlucky_turn(h, ls, at),
         crate::reset_out::names_nobody(h, ls, at),
-        !crate::reset_out::given_elsewhere(h, ls, at, j),
+        !crate::master::given_to_another(h, ls, at, j),
         until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at),
         forall|m: int| #[trigger] crate::reset_out::there_by(h, ls[j], at, m) ==> reset_passed(h, cfg, ls[j], at, m),
         crate::reset_out::all_resets_heard(h, cfg, ls),

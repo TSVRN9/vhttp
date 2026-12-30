@@ -794,6 +794,73 @@ proof fn lemma_taken_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     (h0, place_of(run, units, d).0)
 }
 
+/// An act another life had before the unit does not take that datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_old_takes_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int, y: int, m: int)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        0 <= j < led_of(run, units, k + 1).0.ls.len(),
+        (if j < led_of(run, units, k).0.ls.len() { led_of(run, units, k).0.ls[j].acts.len() } else { 0 }) <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
+        led_of(run, units, k + 1).0.ls[j].acts[i] is Reset,
+        0 <= y < led_of(run, units, k + 1).0.ls.len(),
+        0 <= m < led_of(run, units, k + 1).0.ls[y].acts.len(),
+        y != j,
+        y < led_of(run, units, k).0.ls.len() && m < led_of(run, units, k).0.ls[y].acts.len(),
+    ensures
+        !takes(led_of(run, units, k + 1).0.ls[y].acts[m], taken_at(run[k], units[k])),
+{
+    lemma_run_step(h, cfg, run, units, k);
+    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
+    let (old, u) = (run[k], units[k]);
+    let (w, w2) = (r.0, r2.0);
+    assert(life_grows(w.ls[y], w2.ls[y]));
+    assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[m] == w.ls[y].acts[m]);
+    assert(owns(old.hist, w.owner, w.ls[y], y));
+    if u is Told {
+        crate::told_clean::lemma_told_clean(h, cfg, run, units, k);
+        reveal(crate::told_clean::clean);
+    }
+}
+
+/// An act the unit added to another life does not take that datagram (apart from `lemma_new_apart` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_takes_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int, y: int, m: int)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        0 <= j < led_of(run, units, k + 1).0.ls.len(),
+        (if j < led_of(run, units, k).0.ls.len() { led_of(run, units, k).0.ls[j].acts.len() } else { 0 }) <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
+        led_of(run, units, k + 1).0.ls[j].acts[i] is Reset,
+        0 <= y < led_of(run, units, k + 1).0.ls.len(),
+        0 <= m < led_of(run, units, k + 1).0.ls[y].acts.len(),
+        y != j,
+        !(y < led_of(run, units, k).0.ls.len() && m < led_of(run, units, k).0.ls[y].acts.len()),
+    ensures
+        !takes(led_of(run, units, k + 1).0.ls[y].acts[m], taken_at(run[k], units[k])),
+{
+    lemma_run_step(h, cfg, run, units, k);
+    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
+    let (old, u, new, p) = (run[k], units[k], run[k + 1], place_of(run, units, k));
+    let (w, w2) = (r.0, r2.0);
+    let at = taken_at(old, u);
+    if takes(w2.ls[y].acts[m], at) {
+        assert(r2 == led_next(old, u, new, p, r));
+        let c = lemma_led_reset(old, u, new, p, r, j, i);
+        if w2.ls[y].acts[m] is Reset {
+            let c2 = lemma_led_reset(old, u, new, p, r, y, m);
+            assert(c2 == c);
+        } else {
+            let z = acts_next(old, u, new, w);
+            assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && z.ls[y].acts == w2.ls[y].acts) by {
+                reveal(led_next);
+            }
+            crate::told_clean::lemma_new_takes(old, u, new, w, y, m, at);
+            assert(owns(new.hist, w2.owner, w2.ls[y], y));
+        }
+    }
+}
+
 /// The datagram of a `Reset` just added is apart.
 #[verifier::spinoff_prover]
 proof fn lemma_new_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int)
@@ -823,20 +890,9 @@ proof fn lemma_new_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     assert forall|y: int, m: int| 0 <= y < w2.ls.len() && 0 <= m < w2.ls[y].acts.len() && y != j implies !#[trigger] takes(w2.ls[y].acts[m], at) by {
         if y < w.ls.len() && m < w.ls[y].acts.len() {
-            assert(life_grows(w.ls[y], w2.ls[y]));
-            assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[m] == w.ls[y].acts[m]);
-            assert(owns(old.hist, w.owner, w.ls[y], y));
-            if u is Told {
-                reveal(crate::told_clean::clean);
-            }
-        } else if takes(w2.ls[y].acts[m], at) {
-            if w2.ls[y].acts[m] is Reset {
-                let c2 = lemma_led_reset(old, u, new, p, r, y, m);
-                assert(c2 == c);
-            } else {
-                crate::told_clean::lemma_new_takes(old, u, new, w, y, m, at);
-                assert(owns(new.hist, w2.owner, w2.ls[y], y));
-            }
+            lemma_old_takes_not(h, cfg, run, units, k, j, i, y, m);
+        } else {
+            lemma_fresh_takes_not(h, cfg, run, units, k, j, i, y, m);
         }
     }
     assert forall|x: ConnId| #[trigger] w2.who.contains_key(x) && w2.who[x] != j && w2.owner.contains_key(at) && w2.owner[at] == w2.who[x]

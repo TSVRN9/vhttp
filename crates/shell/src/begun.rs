@@ -510,6 +510,8 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         assert(remembered(h, ls, at));
     } else if let SpecRoute::Reset(c) = route_spec(old.route, d) {
         lemma_begun_reset(h, cfg, run, units, ls, k, at, c);
+    } else if shell_route(old, d, from) is Reset {
+        crate::answers::lemma_owner_taken(h, cfg, run, units, ls, k, at);
     } else {
         crate::compose::lemma_run_cfg(h, cfg, run, units, k);
         assert(token_in(h, cfg, at) == token_of(old, d, from, now));

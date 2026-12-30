@@ -1127,10 +1127,14 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(reverts_to_close);
 }
 
-/// The two witnesses above together: what a late answer and a close said again on the last validated address are allowed.
+/// The two witnesses above together, what a late answer and a close said again on the last validated address are allowed; and
+/// that the tokens a run's table refused are the ones another life was given (`token_lives`).
 pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int,
-    ps: Seq<SpecOutPacket>, m: int)
+    ps: Seq<SpecOutPacket>, m: int, run: Seq<SpecServer>, units: Seq<crate::theorem::Unit>, n: int)
     requires
+        crate::theorem::server_ok_run(h, cfg, run, units),
+        crate::theorem::run_ok(h, cfg, run, units),
+        0 <= n <= units.len(),
         answered_by(x, d),
         0 <= k < asks_sent_to(h, a, to).len(),
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
@@ -1143,7 +1147,9 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         answered_in(h, a.push(x), to, full),
         reverts_to_close(h, cfg, l, a, to, ps),
+        crate::token_lives::tokens_given(run[n], crate::exact::led_of(run, units, n).0),
 {
+    crate::token_lives::lemma_tokens_given(h, cfg, run, units, n);
     lemma_kept_answer_counts(h, a, x, to, d, full, k);
     lemma_revert_allowed(h, cfg, l, a, to, ps, m);
 }
