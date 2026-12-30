@@ -206,120 +206,98 @@ proof fn lemma_chain_count(old: SpecServer, c: ConnId, now: u64, new: SpecServer
     }
 }
 
-/// The poll of a chain in which step `v` of the history was taken.
-proof fn lemma_poll_of(chain: Seq<SpecQuicServer>, v: int, n: int) -> (k: int)
-    requires
-        0 <= n < chain.len(),
-        chain[0].h3s.conn.ld.steps.len() <= v < chain[n].h3s.conn.ld.steps.len(),
-    ensures
-        0 <= k < n,
-        chain[k].h3s.conn.ld.steps.len() <= v < chain[k + 1].h3s.conn.ld.steps.len(),
-    decreases n,
-{
-    if v < chain[n - 1].h3s.conn.ld.steps.len() {
-        lemma_poll_of(chain, v, n - 1)
-    } else {
-        n - 1
-    }
-}
-
-/// States `n` of an open connection's chain, up to the last: each open, and the last's history grew from its own.
-proof fn lemma_chain_open(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, n: int)
-    requires
-        sends_chain(old, c, now, new, chain, paths),
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        0 <= n <= new.hist.len() - old.hist.len() + 1,
-    ensures
-        chain[n].h3s.conn.v_phase_spec() is Open,
-        new.slots[c].q.h3s.conn.ld.grew(chain[n].h3s.conn.ld),
-    decreases new.hist.len() - old.hist.len() + 1 - n,
-{
-    let kk = new.hist.len() - old.hist.len();
-    let r = new.slots[c].q.h3s.conn.ld;
-    assert(chain[kk + 1] == new.slots[c].q);
-    if n == kk + 1 {
-        quic::api_spec::ld_run::lemma_grew_refl(r);
-    } else {
-        lemma_chain_open(old, c, now, new, chain, paths, n + 1);
-        let (p, q) = (chain[n], chain[n + 1]);
-        if n < kk {
-            assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, n));
-            let e = new.hist[old.hist.len() + n];
-            quictls::qsg::went::lemma_went_transmit(p, now, q, Some(paths[n]), ev_data(e));
-            quictls::qsg::polls::lemma_polls_transmit(p, now, q, Some(paths[n]), ev_data(e));
-            assert(q.h3s.conn.ld.grew(p.h3s.conn.ld)) by {
-                reveal(ld_polled);
-            }
-            quic::api_spec::ld_run::lemma_grew_trans(p.h3s.conn.ld, q.h3s.conn.ld, r);
-        } else if p != q {
-            quictls::qsg::went::lemma_went_transmit(p, now, q, None, Seq::empty());
-            quictls::qsg::polls::lemma_polls_transmit(p, now, q, None, Seq::empty());
-            assert(q.h3s.conn.ld.grew(p.h3s.conn.ld)) by {
-                reveal(ld_polled);
-            }
-            quic::api_spec::ld_run::lemma_grew_trans(p.h3s.conn.ld, q.h3s.conn.ld, r);
-        }
-    }
-}
-
-/// The poll that took step `v` of an open connection's transmit: it reports and fires nothing, and gives a lot up only where
-/// it sends a datagram, before the first of its packets.
+/// Step `v` of the history that state `top` of a transmit's chain left, `top` one of an open connection or one that sent
+/// more than closes: the poll that took it reports and fires nothing, and gives a lot up only where it sends a datagram,
+/// before the first of its packets (RFC 9002 §6.2.4).
 #[verifier::spinoff_prover]
-proof fn lemma_step_poll(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, v: int) -> (n: int)
+proof fn lemma_step_poll(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, top: int, v: int) -> (n: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        chain[0].h3s.conn.ld.steps.len() <= v < new.slots[c].q.h3s.conn.ld.steps.len(),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        rec_at(old.slots[c].q.h3s.conn, now),
+        0 <= top <= new.hist.len() - old.hist.len() + 1,
+        top <= new.hist.len() - old.hist.len() ==> ran(chain, top),
+        top == new.hist.len() - old.hist.len() + 1 ==> chain[top].h3s.conn.v_phase_spec() is Open,
+        chain[0].h3s.conn.ld.steps.len() <= v,
     ensures
-        0 <= n <= new.hist.len() - old.hist.len(),
-        ran(chain, n),
-        ({
-            let r = new.slots[c].q.h3s.conn.ld;
+        chain[top].h3s.conn.ld.grew(chain[0].h3s.conn.ld),
+        v < chain[top].h3s.conn.ld.steps.len() ==> {
+            let r = chain[top].h3s.conn.ld;
+            &&& 0 <= n <= new.hist.len() - old.hist.len()
+            &&& ran(chain, n)
             &&& !(r.steps[v].act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto)
             &&& r.steps[v].act is Evicted ==> n < new.hist.len() - old.hist.len() && sents(r.steps.take(v)) == sents(chain[n].h3s.conn.ld.steps)
-        }),
+        },
+    decreases top,
 {
     let (n0, kk) = (old.hist.len() as int, new.hist.len() - old.hist.len());
-    let r = new.slots[c].q.h3s.conn.ld;
-    assert(chain[kk + 1] == new.slots[c].q);
-    let n = lemma_poll_of(chain, v, kk + 1);
-    let (p, q) = (chain[n], chain[n + 1]);
-    lemma_chain_open(old, c, now, new, chain, paths, n);
-    lemma_chain_open(old, c, now, new, chain, paths, n + 1);
-    if n < kk {
-        assert(sent_at(new.hist, n0, old.slots[c], now, paths, chain, n));
-        quictls::qsg::went::lemma_went_transmit(p, now, q, Some(paths[n]), ev_data(new.hist[n0 + n]));
+    if top == 0 {
+        quic::api_spec::ld_run::lemma_grew_refl(chain[0].h3s.conn.ld);
+        return 0;
+    }
+    let (m, p, q) = (top - 1, chain[top - 1], chain[top]);
+    assert(chain[0] == old.slots[c].q);
+    // the state before is an open one
+    if m < kk {
+        assert(sent_at(new.hist, n0, old.slots[c], now, paths, chain, m));
+    }
+    lemma_rooms_chain(old, c, now, new, chain, paths, m);
+    let out = if m < kk { ev_data(new.hist[n0 + m]) } else { Seq::empty() };
+    let path = if m < kk { Some(paths[m]) } else { None };
+    if m == kk && p == q {
+        assert(ran(chain, m));
+        return lemma_step_poll(old, c, now, new, chain, paths, m, v);
+    }
+    lemma_rec_transmit(p, now, q, path, out);
+    assert(ran(chain, m));
+    let n = lemma_step_poll(old, c, now, new, chain, paths, m, v);
+    quictls::qsg::polls::lemma_polls_transmit(p, now, q, path, out);
+    let (a, b) = (p.h3s.conn.ld, q.h3s.conn.ld);
+    assert(ld_polled(a, b, p.h3s.conn.v_peer_mad_spec(), path is None));
+    assert(b.grew(a) && forall|u: int| a.steps.len() <= u < b.steps.len() ==> !((#[trigger] b.steps[u]).act is Acked) && !(b.steps[u].act is Lost) && !(b.steps[u].act is Pto)
+        && (b.steps[u].act is Evicted ==> sents(b.steps.take(u)) == sents(a.steps) && path is Some)) by {
+        reveal(ld_polled);
+        reveal(quic::api_spec::ld_run::unevicted);
+    }
+    quic::api_spec::ld_run::lemma_grew_trans(chain[0].h3s.conn.ld, a, b);
+    if v < a.steps.len() {
+        assert(b.steps[v] == a.steps[v] && b.steps.take(v) =~= a.steps.take(v)) by {
+            reveal(LdRun::grew);
+            assert(b.steps.subrange(0, a.steps.len() as int) == a.steps);
+            assert(b.steps.subrange(0, a.steps.len() as int)[v] == b.steps[v]);
+        }
+        n
     } else {
-        quictls::qsg::went::lemma_went_transmit(p, now, q, None, Seq::empty());
+        assert(a.steps.len() >= chain[0].h3s.conn.ld.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        m
     }
-    assert(p.h3s.conn.ld.steps.len() >= chain[0].h3s.conn.ld.steps.len()) by {
-        lemma_chain_grew(old, c, now, new, chain, paths, n);
-        reveal(LdRun::grew);
-    }
-    assert(r.steps[v] == q.h3s.conn.ld.steps[v] && r.steps.take(v) =~= q.h3s.conn.ld.steps.take(v)) by {
-        reveal(LdRun::grew);
-        let z = q.h3s.conn.ld.steps;
-        assert(r.steps.subrange(0, z.len() as int) == z);
-        assert(r.steps.subrange(0, z.len() as int)[v] == r.steps[v]);
-    }
-    n
 }
 
-/// RFC 9002 §6.2.4: a transmit of an open connection gives a lot up only before the first packet of a datagram it sends.
+/// RFC 9002 §6.2.4: the history that state `top` of an open connection's transmit left gives a lot up only before the first
+/// packet of a datagram sent.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_unit_lots(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_unit_lots(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, top: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         units[i] matches Unit::Transmit { slot, .. } && slot == c,
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ({
+            let (old, new) = (run[i], run[i + 1]);
+            let chain = chain_of(old, c, units[i]->Transmit_now, new).0;
+            &&& 0 <= top <= new.hist.len() - old.hist.len() + 1
+            &&& top <= new.hist.len() - old.hist.len() ==> ran(chain, top)
+            &&& top == new.hist.len() - old.hist.len() + 1 ==> chain[top].h3s.conn.v_phase_spec() is Open
+        }),
     ensures
         ({
+            let (old, new) = (run[i], run[i + 1]);
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let j = w.who[c];
-            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld);
+            let (e, r) = (old.slots[c].q.h3s.conn.ld, chain_of(old, c, units[i]->Transmit_now, new).0[top].h3s.conn.ld);
             let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
             &&& r.grew(e)
             &&& crate::home_fired::lots_between(r, e.steps.len() as int, xs)
@@ -358,15 +336,15 @@ pub(crate) proof fn lemma_unit_lots(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     lemma_unit_sent_acts(h, cfg, run, units, i, c);
     assert(w2.ls[j].acts == a + xs);
     assert(w2.ls[j].acts.skip(a.len() as int) =~= xs);
-    let r = new.slots[c].q.h3s.conn.ld;
+    let r = chain[top].h3s.conn.ld;
     assert(chain[0] == q0);
-    lemma_chain_open(old, c, now, new, chain, paths, 0);
+    let _ = lemma_step_poll(old, c, now, new, chain, paths, top, o);
     lemma_chain_count(old, c, now, new, chain, paths, a, x, gs, 0);
     assert forall|v: int| o <= v < r.steps.len() implies {
         &&& !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto)
         &&& r.steps[v].act is Evicted ==> exists|m: int| 0 <= m < xs.len() && crate::home_fired::cnt(r, v) - crate::home_fired::cnt(r, o) == #[trigger] marks_in(xs, true, m)
     } by {
-        let n = lemma_step_poll(old, c, now, new, chain, paths, v);
+        let n = lemma_step_poll(old, c, now, new, chain, paths, top, v);
         if r.steps[v].act is Evicted {
             lemma_chain_count(old, c, now, new, chain, paths, a, x, gs, n);
             lemma_flights_cat(new.hist, a, xs.take(n));
@@ -374,45 +352,8 @@ pub(crate) proof fn lemma_unit_lots(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             assert(a + xs.take(0) =~= a);
             assert(crate::home_fired::cnt(r, o) == sents(q0.h3s.conn.ld.steps).len()) by {
                 reveal(LdRun::grew);
-                lemma_chain_grew(old, c, now, new, chain, paths, kk + 1);
                 assert(r.steps.take(o) =~= q0.h3s.conn.ld.steps);
             }
-        }
-    }
-    assert(r.grew(q0.h3s.conn.ld)) by {
-        lemma_chain_grew(old, c, now, new, chain, paths, kk + 1);
-    }
-}
-
-/// The history of each state of an open connection's chain grew from the first's.
-proof fn lemma_chain_grew(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, n: int)
-    requires
-        sends_chain(old, c, now, new, chain, paths),
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        0 <= n <= new.hist.len() - old.hist.len() + 1,
-    ensures
-        chain[n].h3s.conn.ld.grew(chain[0].h3s.conn.ld),
-    decreases n,
-{
-    let kk = new.hist.len() - old.hist.len();
-    if n == 0 {
-        quic::api_spec::ld_run::lemma_grew_refl(chain[0].h3s.conn.ld);
-    } else {
-        lemma_chain_grew(old, c, now, new, chain, paths, n - 1);
-        lemma_chain_open(old, c, now, new, chain, paths, n - 1);
-        lemma_chain_open(old, c, now, new, chain, paths, n);
-        let (p, q) = (chain[n - 1], chain[n]);
-        if n - 1 < kk {
-            assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, n - 1));
-            quictls::qsg::polls::lemma_polls_transmit(p, now, q, Some(paths[n - 1]), ev_data(new.hist[old.hist.len() + n - 1]));
-        } else if p != q {
-            quictls::qsg::polls::lemma_polls_transmit(p, now, q, None, Seq::empty());
-        }
-        if p != q {
-            assert(q.h3s.conn.ld.grew(p.h3s.conn.ld)) by {
-                reveal(ld_polled);
-            }
-            quic::api_spec::ld_run::lemma_grew_trans(chain[0].h3s.conn.ld, p.h3s.conn.ld, q.h3s.conn.ld);
         }
     }
 }
