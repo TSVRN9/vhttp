@@ -425,7 +425,7 @@ pub open spec fn work_at(vt: SpecServer, v4: SpecServer, now: u64, pool: Seq<u8>
     let n = vt.hist.len() as int;
     let z = v4.hist.len() as int;
     &&& z >= n && v4.hist.take(n) == vt.hist
-    &&& t.pumped matches Some(c) ==> pump_less(vt, v4, c) && pump_quick(vt, v4, c) && exists|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_half(vt, v4, now, c, rnd, vs, due)
+    &&& t.pumped matches Some(c) ==> pump_less(vt, v4, c) && pump_quick(vt, v4, c) && exists|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_from(vt, v4, now, c, rnd, vs, due)
     &&& t.starved ==> starved(pool, vt.route, None)
     &&& if t.src is Datagram {
         z > n && v4.hist[n] is Recv && all_sent(v4.hist, n + 1, z)
@@ -584,6 +584,7 @@ pub proof fn lemma_turn_tied(
         assert(pump_chain(observed(v0, v4), vt, v4, c, rnd, vs));
         if vm != vt {
             crate::dropped::lemma_pump_less_before(vt, vm, v4, c);
+            crate::dropped::lemma_pump_quick_before(vt, vm, v4, c);
         }
         crate::dropped::lemma_pump_less_before(v2, vt, v4, c);
         crate::dropped::lemma_pump_quick_before(v2, vt, v4, c);
