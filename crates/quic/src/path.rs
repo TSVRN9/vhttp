@@ -543,6 +543,7 @@ pub open spec fn trace_answered(t: Seq<AmpEv>) -> bool {
 /// A challenge was started only where one had been answered before. A connection with one path keeps this: the handshake that
 /// validates the path shows its 1200 bytes (§14.1), so no second validation is due there (§8.2.1), and there is no other address to
 /// ask. So it starts none at all (`lemma_unasked`).
+#[verifier::opaque]
 spec fn quiet(t: Seq<AmpEv>) -> bool {
     forall|i: int| 0 <= i < t.len() && #[trigger] t[i] is Started ==> trace_answered(t.take(i))
 }
@@ -555,6 +556,7 @@ proof fn lemma_quiet_push(t: Seq<AmpEv>, e: AmpEv)
     ensures
         quiet(t.push(e)),
 {
+    reveal(quiet);
     let u = t.push(e);
     assert forall|i: int| 0 <= i < u.len() && #[trigger] u[i] is Started implies trace_answered(u.take(i)) by {
         if i < t.len() {
@@ -577,6 +579,7 @@ proof fn lemma_unasked(t: Seq<AmpEv>)
         forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Started) && !(t[i] is Asked) && !(t[i] is Answered),
     decreases t.len(),
 {
+    reveal(quiet);
     if t.len() > 0 {
         let d = t.drop_last();
         let n = d.len() as int;
@@ -1517,6 +1520,7 @@ impl Paths {
             assert(r.ids() =~= seq![first]);
             r.lemma_index(0);
             assert(r.lone_quiet()) by {
+                reveal(quiet);
                 assert(r.paths@[0]@.amp_trace.len() == 0);
             }
             assert forall|q: PathId| #[trigger] r.has(q) implies q == first by {
@@ -2526,20 +2530,22 @@ impl Paths {
         if !failed {
             self.note_validated(id);
         }
+        // One borrow of the entry: each `at_mut` is one more table for Z3.
+        let e = self.paths.at_mut(i);
         if cur {
-            self.paths.at_mut(i).challenge = None;
-        } else if !wide && !self.paths.index(i).challenge_owed {
-            if let Some((d, _, padded)) = self.paths.index(i).challenge {
+            e.challenge = None;
+        } else if !wide && !e.challenge_owed {
+            if let Some((d, _, padded)) = e.challenge {
                 if !padded {
-                    self.paths.at_mut(i).past.push((d, false));
-                    self.paths.at_mut(i).challenge = None;
+                    e.past.push((d, false));
+                    e.challenge = None;
                 }
             }
         }
-        self.paths.at_mut(i).amp.answered(Ghost(data));
-        self.paths.at_mut(i).state = PathState::Validated;
-        self.paths.at_mut(i).mtu_ok = wide;
-        self.paths.at_mut(i).mtu_failed = failed;
+        e.amp.answered(Ghost(data));
+        e.state = PathState::Validated;
+        e.mtu_ok = wide;
+        e.mtu_failed = failed;
         proof {
             let t = a.paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
