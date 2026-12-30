@@ -66,6 +66,9 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    and `home_lots` answer for. Item 1 takes that premise away.
 
 ## Checked (8b514da77, then at 7ee5bec05 (with shell/home_log and shell/home_ack) `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
+- At 8a430cdb9, seeds 0-4: `quictls/qsg::went`, `shell/home_unit`, `home_look`, `home_log`, `home_run`, `home_rtt`, `home_fired`, `home_tidy`.
+  Seed 0: the shell modules that use their lemmas. `cargo test -p quic -p quictls -p shell`, textgate and duvet pass. Red as before:
+  proof-callers (`lemma_counted_upto`; the list is over `MAX_UNCALLED`).
 - Seeds 0-4: `quic/api_spec::one_due`, `quic/api_spec::one_lot`, `shell/home_look`, `shell/units`, `shell/critic`.
 - `shell` whole crate once, seed 0 (the merge of cl-lotarm is over most of it): two proofs that merge broke, both mended
   (`units::sat_Units_transmit`, which now asks the connection's `conn_inv`, and `critic::lemma_open_findings`' guard, which did not ask `r.mad`).
