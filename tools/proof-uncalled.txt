@@ -104,3 +104,5 @@ shell::lemma_road_ours	an arm of gone_ok for a client that moved, over the road 
 shell::lemma_road_stop	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_road_timer_at	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_views_rtts	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
+shell::lemma_road_transmit	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
+shell::lemma_rtts_step	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
