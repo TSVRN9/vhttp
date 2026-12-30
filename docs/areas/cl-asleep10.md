@@ -18,6 +18,13 @@ Takes over from cl-asleep8 (`docs/areas/cl-asleep8.md`), at its tip 6358d63b9. p
   No exec code changed. What is left in the arm: a client that sends an ID again with a *higher* Retire Prior To. RFC 9000
   does not say that is an error, and the server then has no ID to send with.
 
+- **`token_came`: the token was given no later than the datagram came.** It now asks for a datagram `h[n]` and a
+  NEW_CONNECTION_ID taken at or before `n` that gave the token in its last 16 bytes (`master::gone::{token_given_by, token_came}`,
+  RFC 9000 §10.3.1). Before, a token given after the datagram counted. The same datagram counts, since its tail is compared
+  after its packets are read. quic's packet log has no place in the history, so the run keeps the fact from the unit that drains
+  the connection (`gone::{tok_unit, tok_since}`, `Else::tok`), and `gone_told::{lemma_token_told, lemma_tok_came}` puts it in the
+  acts. No server bug, no change in quic.
+
 ## Checks (items 1 and 2, at fb5246365)
 
 Module runs, seeds 0 to 4, all pass: `quic` `conn::{frame_stop, rx_frames, rx, rx_ev, cids, rec_ack}`, `rfc_conn`, `rfc_tokens`,
@@ -29,3 +36,10 @@ The cheap gates pass but three, which are red the same way on the base 6358d63b9
 For the reviewer, what reads differently: `master::gone::asked_path` asks for the newest challenge to the address; `repeats_at`
 asks `none_asked`; `amps::amp_told` has `newest_held`; quic's `frame_ends`, `frame_judged` and `again_at` ask that the frame raise
 Retire Prior To. Each makes the statement stronger. No exec code changed, no server bug found.
+
+## Checks (item 3, at 97cf4ad1c)
+
+Seeds 0 to 4, all pass: `shell` `gone`, `gone_told`, `gone_held`, `gone_kept`, `gone_lift`, `gone_pn`, `over_why`,
+`shut_silent`, `master::gone` and their direct users. `uses_held::lemma_held_run` was over the cap on the base already
+(8.26M); it is split in three, at most 7.73M on the five seeds. `cargo test` of quic, quictls, shell and os passes. The same
+three gates are red as on the base. No crate was run whole. `gone::lemma_state_unit`'s datagram arm has its own lemma now.
