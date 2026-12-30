@@ -2117,7 +2117,7 @@ proof fn lemma_calm_other(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         ld_ok(new.slots[c].q.h3s.conn.ld),
         floors(old.slots[c].q.h3s.conn.ld),
         named_got(old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].q.log),
-        mads_by(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, mad),
+        mad == ack_tp_in(old.slots[c].q.log).mad,
     ensures
         ({
             let j = w.who[c];
