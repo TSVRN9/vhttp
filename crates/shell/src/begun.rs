@@ -707,6 +707,10 @@ proof fn lemma_begun_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
         at + 1 < h.len() && h[at + 1] is Sent && retry_made(h, cfg, at + 1),
         dcid_retried(h, at + 1) == initial_of(u->Datagram_d)->Some_0.0,
 {
+    hide(retry_sent);  // handed to `lemma_retry_next` as it is, as are the next three (rlimit)
+    hide(token_of);
+    hide(shell_route);
+    hide(unit_turn);
     hide(route_spec);
     hide(retry_made);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
