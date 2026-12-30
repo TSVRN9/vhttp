@@ -147,3 +147,6 @@ RFC 9000 §10.3.1 lets an endpoint skip the check when a packet of the datagram 
 datagram fails to decrypt, so the first item is what they do too. The other two are deferrals a lawful client does not reach: it sends a
 reset for one connection, behind another's ID only by copying.
 
+
+Checked at 51818da17: the modules changed and those that read their statements, on Z3 seeds 0 to 4, each fn under 8,000,000; `cargo test`. No crate
+was run whole on seeds 1 to 4.
