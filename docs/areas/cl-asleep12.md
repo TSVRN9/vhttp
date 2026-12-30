@@ -28,20 +28,31 @@ Initial and Handshake cases of cl-asleep4 and cl-asleep9, `lives_asleep_rest` as
 
 ## Open: what is left of `lives_asleep_rest`
 
-With its owner:
+With its owner: asleep11 has `owes_wide` of a moved client; asleep13 has `went_still`, `asked_path`, `told_retire_again` and
+the moved client's packet count (arms of `shut_silent::unshown`; asleep10 is done, Ready 71b7ff542).
 
-- asleep10: `asked_path` (the newest challenge to an address has no answer), `told_retire` (of `told_retire_again`: a
-  client that sends an ID again with a higher Retire Prior To), `token_came`. Arms of `shut_silent::unshown`.
-- asleep11: `owes_wide` of a client that moved.
+This branch's, not done:
 
-Nobody's that the task names:
-
+- `token_came`, the last arm of `unshown` that the reset work touches. Its producers are draining connections
+  (`over_why::lemma_drain_told`, `gone_told::lemma_logs_gone` by `token_end`), and a draining one with no CONNECTION_CLOSE of
+  the client's has a `Reset` now (`drain_told`), so those are `closed_by_them` and `ending`. What still needs the arm: a
+  connection `Closed` after it drained by a token, whose logs show only the token (`gone::over_told`'s `token_end`). No view
+  there is Draining, and `gone::state_told` does not say that there was one. Route: a flag of `gone::Else` for "drained at
+  an earlier view" that `over_told` asks beside `token_end`, with `drain_told` giving `was_reset` at that view.
 - `Close` of a connection that is no longer open and does not drain, with **no close sent**: closing, with a client that
   moved (`uses_held::close_held` wants one that stayed) or no packet number left, or closed.
-- The other arms of `shut_silent::unshown`: a space at `spent_count` that is not `spent`, and `went_still` (the idle
-  timeout, or a close no RFC demands).
 - `Wake` of a connection that is not open, but for the Closed queued one (`cl-closedwake`).
-- Of an open connection, what the premise's text lists as not in hand.
+
+## The width of `reset_shut_ok`
+
+It asks `shut_from`: a reason to close that an RFC gives, and no live act since. An open connection with a reason the server
+MAY close for, not acted on yet, meets that too, and the acts cannot tell the two apart. The history: a datagram whose
+packet has a MAY error (say a NEW_CONNECTION_ID that contradicts an earlier one, §19.15), behind it a frame that retires ID
+`s`, and whose last 16 bytes are the token of `s`. A server that closes at the error never retired `s` and records the
+`Reset`. One that passes the error over processes the frame, retires `s` and must not. Both have the same acts up to the
+`Reset`: the `Opened` of that packet, and nothing owed yet. `must_close` in place of `close_known` would refuse our server
+where it closes for a MAY reason, and asking for the CONNECTION_CLOSE would refuse one the amplification limit holds back.
+In a later datagram the width needs a server that did nothing live at all in between.
 
 ## The `Tick` arm of `order_left` (row mm-quits-settled, the half of a client that stays)
 
