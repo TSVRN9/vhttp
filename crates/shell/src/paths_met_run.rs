@@ -33,6 +33,11 @@ use crate::recs::*;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
+use quic::api_spec::ld_frames::{ld_idle, of_kind, no_frames};
+use quic::api_spec::ld_path::lemma_frames_unlimited;
+use quictls::api_spec::qs_ran::{ack_tp_in, entry_ran, log_ran};
+use quictls::glue::TlsCall;
+use quic::api_spec::ld_run::clamped;
 use crate::wrote::*;
 use quic::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
@@ -673,11 +678,152 @@ proof fn lemma_grown_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             reveal(view_grown);
         }
         lemma_grown_ended(h, cfg, ls, run, units, i, c);
+    } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+        lemma_grown_cut(h, cfg, ls, run, units, i, j);
     } else {
         lemma_put_shape(old, u, new, w, w2, fs, j);
         lemma_put_grown(h, cfg, ls[j], b, xs);
     }
 }
+
+/// ... or was ended by the unit's datagram: the history up to the packet that did marks no path.
+#[verifier::spinoff_prover]
+proof fn lemma_grown_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        grow_ok(h, cfg, ls, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        j < led_of(run, units, i).0.ls.len() ==> view_grown(h, cfg, ls, run, units, i, j),
+        tps_as(led_of(run, units, i).0, ls),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        all_grown(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    let l = ls[j];
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_whole_step(run, units, i);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
+    let (b, g) = (fs[j], whole_of(run, units, i + 1)[j]);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let (e, z, m, m0) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, old.slots[c].addrs);
+    let o = e.steps.len() as int;
+    assert(g == woven(z, m, false, o, b, xs));
+    assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open);
+    assert(slot_grown(h, cfg, ls, run, units, i, c) && all_grown(h, cfg, l, b)) by {
+        reveal(view_grown);
+    }
+    lemma_view_tied(h, cfg, run, units, i, c);
+    lemma_unit_flights(h, cfg, run, units, i, j);
+    assert(flights(h, g) == flights(h, b) + flights(h, xs));
+    assert(ld_ok(z) && o <= z.steps.len() && flights(h, xs).len() == 0 && tied(sents(z.steps), flights(h, g), m)) by {
+        reveal(starts_at);
+    }
+    lemma_cut_marks(old, u->Datagram_now, new, c);
+    lemma_judged_woven(h, z, m, false, o, b, xs, m);
+    lemma_woven_goes(h, z, m, false, o, b, xs, g, false);
+    lemma_woven_flights(h, z, m, false, o, b, xs);
+    lemma_wholes_upto(h, cfg, run, units, i + 1, i + 1);
+    lemma_view_apart(h, cfg, ls, run, units, i + 1, j);
+    assert(z.at(o) == e.now_state() && z.steps.take(o) =~= e.steps) by {
+        reveal(LdRun::grew);
+        assert(o > 0 ==> z.steps.subrange(0, o)[o - 1] == z.steps[o - 1]);
+    }
+    assert(paths_met(h, cfg, l, b, e.now_state(), m0, true)) by {
+        reveal(slot_grown);
+    }
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i + 1);
+    assert(new.slots.contains_key(c));
+    assert(crate::slot_paths::addrs_apart(m)) by {
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    assert(flights(h, b).is_prefix_of(flights(h, g))) by {
+        assert(flights(h, g).take(flights(h, b).len() as int) =~= flights(h, b));
+    }
+    lemma_paths_widen(h, cfg, l, b, g, e, z, m0, m, true);
+    assert forall|q: PathId| #[trigger] m.contains_key(q) && lets_on(z.at(o), path_slot(q)) implies found_on(h, cfg, l, b, xs, m[q], false) by {
+        reveal(paths_met);
+    }
+    lemma_grown_on(h, cfg, l, b, g, xs, z, o, m, false);
+}
+
+/// The history up to the packet that ended the connection goes on from the one before, and no step of it marks a path.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_marks(old: SpecServer, now: u64, new: SpecServer, c: ConnId)
+    requires
+        cut_there(old, now, new, c),
+    ensures
+        marks_last(cut_ld(old, now, new, c), old.slots[c].q.h3s.conn.ld.steps.len() as int),
+{
+    let e = old.slots[c].q.h3s.conn.ld;
+    let z = cut_ld(old, now, new, c);
+    assert(cut_history(old, now, new, c, z));
+    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+    lemma_ran_unlimited(e, z, new.slots[c].q.log.take(k), old.slots[c].q.log.len(), clamped(now, old.slots[c].q.h3s.conn.now));
+    reveal(marks_last);
+}
+
+/// What a log's entries do to a history marks no path.
+proof fn lemma_ran_unlimited(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        log_ran(o, n, b, i, now),
+    ensures
+        o.steps.len() <= n.steps.len(),
+        n.steps.take(o.steps.len() as int) =~= o.steps,
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Limited),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() <= i {
+        lemma_idle_unlimited(o, n);
+    } else {
+        let m = choose|m: LdRun| log_ran(o, m, b.drop_last(), i, now) && #[trigger] entry_ran(m, n, b.drop_last(), b.last(), now);
+        lemma_ran_unlimited(o, m, b.drop_last(), i, now);
+        match b.last() {
+            TlsCall::Got { p, seen, .. } => {
+                lemma_frames_unlimited(m, n, of_kind(p.kind, p.frames), now, ack_tp_in(b.drop_last().take(seen as int)));
+            },
+            _ => {
+                lemma_idle_unlimited(m, n);
+            },
+        }
+        assert(n.steps.take(o.steps.len() as int) =~= o.steps) by {
+            assert forall|v: int| 0 <= v < o.steps.len() implies n.steps[v] == o.steps[v] by {
+                assert(n.steps.take(m.steps.len() as int)[v] == m.steps[v]);
+                assert(m.steps.take(o.steps.len() as int)[v] == o.steps[v]);
+            }
+        }
+        assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Limited) by {
+            if v < m.steps.len() {
+                assert(n.steps.take(m.steps.len() as int)[v] == m.steps[v]);
+            }
+        }
+    }
+}
+
+proof fn lemma_idle_unlimited(o: LdRun, n: LdRun)
+    requires
+        ld_idle(o, n),
+    ensures
+        o.steps.len() <= n.steps.len(),
+        n.steps.take(o.steps.len() as int) =~= o.steps,
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Limited),
+{
+    reveal(ld_idle);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Limited) by {
+        assert(no_frames(n.steps[v].act));
+    }
+}
+
 
 /// ... which polled while the connection was open.
 #[verifier::spinoff_prover]

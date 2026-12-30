@@ -577,6 +577,67 @@ pub proof fn lemma_frames_led(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame
     }
 }
 
+/// No frame's step marks a path: the marks are a poll's own (`ld_marks`).
+pub proof fn lemma_frames_unlimited(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_frames(o, n, xs, now, tp),
+    ensures
+        o.steps.len() <= n.steps.len(),
+        n.steps.take(o.steps.len() as int) =~= o.steps,
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Limited),
+    decreases xs.len(),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() == 0 {
+        reveal(ld_idle);
+    } else {
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_frames_unlimited(o, a, xs.drop_last(), now, tp);
+        match xs.last().1 {
+            SpecFrame::Ack(_) => {
+                let one = seq![xs.last()];
+                assert(ld_frames(a, b, one, now, tp)) by {
+                    reveal_with_fuel(ld_frames, 2);
+                    lemma_idle_refl(a);
+                    lemma_idle_refl(b);
+                    assert(one.drop_last() =~= Seq::<(PacketKind, SpecFrame)>::empty());
+                    assert(one.last() == xs.last());
+                }
+                lemma_frames_led(a, b, one, now, tp);
+                assert forall|i: int| a.steps.len() <= i < b.steps.len() implies !((#[trigger] b.steps[i]).act is Limited) by {
+                    assert(rx_step(b.steps[i].act));
+                }
+                reveal(LdRun::grew);
+            },
+            SpecFrame::PathResponse(_) => {
+                if b != a {
+                    let q = choose|q: u64| #[trigger] did_one(a, b, LdAct::Reset { q });
+                    reveal(did_one);
+                }
+            },
+            _ => {},
+        }
+        reveal(ld_idle);
+        assert(n.steps.take(o.steps.len() as int) =~= o.steps) by {
+            assert forall|i: int| 0 <= i < o.steps.len() implies n.steps[i] == o.steps[i] by {
+                assert(b.steps.take(a.steps.len() as int)[i] == a.steps[i]);
+                assert(n.steps.take(b.steps.len() as int)[i] == b.steps[i]);
+                assert(a.steps.take(o.steps.len() as int)[i] == o.steps[i]);
+            }
+        }
+        assert forall|i: int| o.steps.len() <= i < n.steps.len() implies !((#[trigger] n.steps[i]).act is Limited) by {
+            if i < a.steps.len() {
+                assert(b.steps.take(a.steps.len() as int)[i] == a.steps[i]);
+                assert(n.steps.take(b.steps.len() as int)[i] == b.steps[i]);
+            } else if i < b.steps.len() {
+                assert(n.steps.take(b.steps.len() as int)[i] == b.steps[i]);
+            } else {
+                assert(no_frames(n.steps[i].act));
+            }
+        }
+    }
+}
+
 /// A step of a packet received.
 pub open spec fn rx_step(act: LdAct) -> bool {
     no_frames(act) || act is Named || act is LossTime || act is Lost || super::ld_named::by_ack(act)
