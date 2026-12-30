@@ -996,7 +996,6 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         units[k] is Transmit,
         open_one(run, units, k + 1, c),
         run[k].slots.contains_key(c),
-        sends_calm(h, run, units, k, c),
     ensures
         open_one(run, units, k, c),
         led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
