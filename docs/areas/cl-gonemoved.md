@@ -48,6 +48,8 @@ counts as received is at least what came from its address), by induction over th
 after 16 addresses the statement may say a close fits that the server held. Either the statement counts as the server does from there, or
 it excuses such a client: the coordinator's call.
 
+No proof module changed for this section.
+
 ## Checked
 
 `scripts/quick.sh shell/MOD` passes on seeds 0-4 for `gone_road`, `gone_held`, `gone_paths`, `gone_paths_took`, `gone_first`, `gone_kept`,
