@@ -1191,6 +1191,15 @@ impl RangeSet {
             }
         }
         if k == e - s {
+            proof {
+                assert(c1 <= c_rs() * (ht(t) + 1)) by (nonlinear_arith)
+                    requires
+                        ht(rest) <= ht(t),
+                        c1 <= c_pop() * (ht(t) + 1),
+                        c_pop() == 6,
+                        c_rs() == 100,
+                ;
+            }
             self.t = rest;
             self.n = self.n - 1;
             Ghost(work)
@@ -1202,6 +1211,16 @@ impl RangeSet {
             let (j, Ghost(c2)) = join(None, s + k, e, rest);
             proof {
                 work = work + c2;
+                assert(vstd::math::abs(ht(None::<Box<Node<u64>>>) - ht(rest)) == ht(rest));
+                assert(c1 + c2 <= c_rs() * (ht(t) + 1)) by (nonlinear_arith)
+                    requires
+                        ht(rest) <= ht(t),
+                        c1 <= c_pop() * (ht(t) + 1),
+                        c_pop() == 6,
+                        c_rs() == 100,
+                        c2 <= c_join() * (ht(rest) + 1),
+                        c_join() == 6,
+                ;
                 let p = ((s + k) as u64, e);
                 lemma_join3(Seq::empty(), p, seq(rest), true);
                 assert(seq(j) =~= Seq::<(u64, u64)>::empty() + seq![p] + seq(rest));
@@ -1540,6 +1559,21 @@ impl PieceSet {
             let (j, Ghost(c4)) = cut_out(l, r2, Ghost(t0), Ghost(s), Ghost(e));
             proof {
                 work = work + c4;
+                assert(c1 + c2 + c3 + c4 <= c_rs() * (ht(t) + 1)) by (nonlinear_arith)
+                    requires
+                        ht(r) <= ht(t),
+                        c1 <= c_split6() * (ht(t) + 1),
+                        c2 <= c_first() * (ht(r) + 1),
+                        c_split6() == 37,
+                        c_first() == 1,
+                        c_rs() == 100,
+                        c_join2() == 13,
+                        c3 <= c_pop() * (ht(r) + 1),
+                        c_pop() == 6,
+                        ht(l) <= ht(t),
+                        ht(r2) <= ht(t),
+                        c4 <= c_join2() * (vstd::math::max(ht(l) as int, ht(r2) as int) + 1),
+                ;
                 assert(t0.contains((s, e)));
                 lemma_key_unique(t0, seq(l).len() as int, (s, e));
                 lemma_covers_remove(t0, seq(l).len() as int);
@@ -1556,6 +1590,18 @@ impl PieceSet {
             let (j, Ghost(c3)) = join2(l, r);
             proof {
                 work = work + c3;
+                assert(c1 + c2 + c3 <= c_rs() * (ht(t) + 1)) by (nonlinear_arith)
+                    requires
+                        ht(r) <= ht(t),
+                        c1 <= c_split6() * (ht(t) + 1),
+                        c2 <= c_first() * (ht(r) + 1),
+                        c_split6() == 37,
+                        c_first() == 1,
+                        c_rs() == 100,
+                        c_join2() == 13,
+                        ht(l) <= ht(t),
+                        c3 <= c_join2() * (vstd::math::max(ht(l) as int, ht(r) as int) + 1),
+                ;
             }
             self.t = j;
             (false, Ghost(work))
