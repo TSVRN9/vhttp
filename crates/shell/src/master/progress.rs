@@ -81,14 +81,63 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
-/// either (the packet retired the ID it had there, say), it goes on at an address that was validated and that it can use.
+/// either (the packet retired the ID it had there, say), it goes on at an address that was validated and that it can use. Or the path
+/// failed and the last validated one has no ID (`reverts_past`).
 #[verifier::opaque]
 pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
     let was = current_path(h, cfg, l, a.drop_last());
-    &&& a.len() > 1 && a.last() is Opened && to != x
-    &&& unusable(h, cfg, l, a, x)
-    &&& to == was || validated(h, a, to) && !unusable(h, cfg, l, a, to) && unusable(h, cfg, l, a, was)
+    &&& a.len() > 1 && to != x
+    &&& {
+        ||| a.last() is Opened && unusable(h, cfg, l, a, x) && (to == was || validated(h, a, to) && !unusable(h, cfg, l, a, to)
+            && unusable(h, cfg, l, a, was))
+        ||| reverts_past(h, cfg, l, a, to)
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
+//# more than one destination address.
+/// Validating the connection's path failed, and no ID is left to send to the last validated address with, so it cannot revert there: it goes
+/// to the newest validated address that it has an ID for (`last_homed`), and to no other.
+pub open spec fn reverts_past(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    let x = current_path(h, cfg, l, a);
+    &&& a.len() > 0 && !(a.last() is Opened) && !(a.last() is Gone)
+    &&& reverted_to(h, cfg, l, a, x)
+    &&& last_valid(h, cfg, l, a, a.len()) == Some(x)
+    &&& no_id_for(h, a, x)
+    &&& validated(h, a, to)
+    &&& last_homed(h, cfg, l, a, a.len()) == Some(to)
+}
+
+/// The connection is at `x` since a path it was on failed.
+pub open spec fn reverted_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| 1 < n <= a.len() && path_failed(h, cfg, l, #[trigger] a.take(n), current_path(h, cfg, l, a.take(n - 1)))
+        && forall|m: int| n <= m <= a.len() ==> current_path(h, cfg, l, #[trigger] a.take(m)) == x
+}
+
+/// The address `x` has not failed, and there is an ID to send to it with.
+pub open spec fn revertible(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    !path_failed(h, cfg, l, a, x) && !no_id_for(h, a, x)
+}
+
+/// `last_valid` among the addresses that there is an ID for.
+pub open spec fn last_homed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
+    decreases n,
+{
+    if n == 0 || n > a.len() {
+        None
+    } else if exists|x: Addr| #[trigger] heard_at(h, a, n, x) && revertible(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] heard_at(h, a, n, x) && revertible(h, cfg, l, a, x))
+    } else if exists|x: Addr| #[trigger] validated_by(h, a, n, x) && revertible(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && revertible(h, cfg, l, a, x))
+    } else {
+        last_homed(h, cfg, l, a, (n - 1) as nat)
+    }
 }
 
 /// The connection can send nothing of use to `x`.
