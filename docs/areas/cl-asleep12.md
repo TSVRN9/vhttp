@@ -42,3 +42,9 @@ Nobody's that the task names:
   timeout, or a close no RFC demands).
 - `Wake` of a connection that is not open, but for the Closed queued one (`cl-closedwake`).
 - Of an open connection, what the premise's text lists as not in hand.
+
+## The `Tick` arm of `order_left` (row mm-quits-settled, the half of a client that stays)
+
+Its one ground was `shut_ticks::went_silent`: the datagram that has the server close, retires the client's ID and is its
+stateless reset. It is recorded as `Act::Reset` now, so `drain_told` refutes the view (`shut_ticks::lemma_view_unsaid`).
+`went_silent` is gone and `order_left` asks only of a client that does not stay (mm-rec-paths). Tightening only.

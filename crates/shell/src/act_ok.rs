@@ -133,14 +133,11 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
     act_ok(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
-/// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
+/// Of the order of the acts: what is not proved (carryover mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told
-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && match l.acts[n] {
-        Act::Tick { at } => went_silent(h, l.acts.take(n), at),
-        _ => false,
-    }) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
+    // mm-rec-paths: of a client that does not stay at one address
+    is_turning(l.acts[n]) && !stays(h, l) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -1360,7 +1357,7 @@ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     if stays(h, l) && !quits(l.acts, n) {
         lemma_ruled(h, cfg, l, n);
         reveal(ruled);
-    } else if stays(h, l) && l.acts[n] is Tick && !went_silent(h, l.acts.take(n), l.acts[n]->Tick_at) {
+    } else if stays(h, l) && l.acts[n] is Tick {
         lemma_tick_shut(h, cfg, l, n);
     } else if stays(h, l) && (l.acts[n] is Sent || l.acts[n] is Opened) {
         crate::quits_told::lemma_quits_at(h, cfg, l, n);
@@ -1376,7 +1373,6 @@ proof fn lemma_tick_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         quits(l.acts, n),
         0 <= n < l.acts.len(),
         l.acts[n] is Tick,
-        !went_silent(h, l.acts.take(n), l.acts[n]->Tick_at),
     ensures
         may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
