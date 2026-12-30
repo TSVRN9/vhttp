@@ -165,7 +165,7 @@ pub proof fn lemma_next_pathed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSe
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
             let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n));
             whole_next(old, u, new, w, w2, fs)[j] == if on_road(old, new, c) {
-                pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+                strayed(old, u, new, c, pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)))
             } else {
                 a
             }

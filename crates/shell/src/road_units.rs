@@ -655,6 +655,7 @@ pub proof fn lemma_whole_calm(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
     requires
         b.len() > 0,
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !strays(old, u, new, c),
         forall|i: int| 0 <= i < xs.len() ==> calm(h, frames_in(h, b), #[trigger] xs[i], x),
     ensures
         calms(h, frames_in(h, b), b, whole_one(old, u, new, c, b, xs), x),
@@ -766,6 +767,7 @@ proof fn lemma_said_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         units[k] matches Unit::Slot { c: d } ==> run[k].slots.contains_key(d),
         open_one(run, units, k + 1, c),
         run[k].slots.contains_key(c),
+        road(run[k + 1], c) == road(run[k], c),
     ensures
         open_one(run, units, k, c),
         led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
@@ -1115,6 +1117,7 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         open_one(run, units, k + 1, c),
         run[k].slots.contains_key(c),
         sends_calm(h, run, units, k, c),
+        units[k] is Transmit,
     ensures
         open_one(run, units, k, c),
         led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
