@@ -139,18 +139,24 @@ pub open spec fn heard_between(b: Seq<Act>, x: Pkt, y: Pkt) -> bool {
     exists|t: int, pn: u64| 0 <= t <= b.len() && #[trigger] heard_ack(b.take(t), x.k, pn) && x.pn < pn < y.pn && !is_lost(b.take(t), x.k, x.pn)
 }
 
-/// Packets `x` and `y` are records `u` and `v` of the lost batch `b`, and show persistent congestion by its floor and its round trip.
-pub open spec fn shown_in(b: SpecRecBatch, x: Pkt, y: Pkt, u: int, v: int) -> bool {
+/// Packets `x` and `y` are records `u` and `v` of the lost batch `b`, both of epoch `e` of path `q`, and show persistent congestion by
+/// its floor and its round trip.
+pub open spec fn shown_on(b: SpecRecBatch, q: PathId, e: u32, x: Pkt, y: Pkt, u: int, v: int) -> bool {
     let (s, t) = (b.records[u], b.records[v]);
     &&& b.lost && b.space == sp(x.k)
     &&& 0 <= u < v < b.records.len()
     &&& in_order(b.records)
     &&& s.pn == x.pn && t.pn == y.pn
-    &&& s.path == 0 && s.ack_eliciting && !s.path_datagram && s.epoch == 0
-    &&& t.path == 0 && t.ack_eliciting && !t.path_datagram && t.epoch == 0
+    &&& s.path == q && s.ack_eliciting && !s.path_datagram && s.epoch == e
+    &&& t.path == q && t.ack_eliciting && !t.path_datagram && t.epoch == e
     &&& b.floor < s.time
-    &&& t.time - s.time > est_dur(b.est, 0, b.mad)
+    &&& t.time - s.time > est_dur(b.est, q, b.mad)
     &&& forall|w: int| u < w <= v ==> !(#[trigger] b.records[w]).acked_before
+}
+
+/// ... on the connection's first path.
+pub open spec fn shown_in(b: SpecRecBatch, x: Pkt, y: Pkt, u: int, v: int) -> bool {
+    shown_on(b, 0, 0, x, y, u, v)
 }
 
 /// ... sent after the path's first sample.
@@ -164,9 +170,14 @@ pub open spec fn awaited(r: LdRun, i: int, x: Pkt, y: Pkt) -> bool {
     q.len() > 0 && q[0].next > 0 && q[0].space >= 2 && sampled_in(r, i, q[0], x, y)
 }
 
-/// The records taken of the lost batch `c` of a discardable space show persistent congestion, judged by the state `s`.
+/// The records that the takes before this one judged on path `q` of the lost batch `c` show persistent congestion, by the state `s`.
+pub open spec fn declared_before(s: LdState, c: SpecRecBatch, q: PathId) -> bool {
+    c.lost && pc_declared(pc_before(c, q), q, s.v.cc[q], pc_rtt(s.v.rtt[q], c.floor), est_dur(c.est, q, c.mad))
+}
+
+/// ... on the first path, where the 1-RTT space's are judged at the last.
 pub open spec fn shown_before(s: LdState, c: SpecRecBatch) -> bool {
-    c.lost && c.space < 2 && pc_declared(pc_before(c, 0), 0, s.v.cc[0], pc_rtt(s.v.rtt[0], c.floor), est_dur(c.est, 0, c.mad))
+    c.space < 2 && declared_before(s, c, 0)
 }
 
 /// The acts `a` counted persistent congestion on the path to `x` after they had lost every packet of the batch `c`.
@@ -365,8 +376,72 @@ proof fn lemma_told_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, x:
     }
 }
 
-/// A step that takes nothing shows nothing new in the batch begun.
+/// What step `i` keeps of path `q`, as a pump does, for the lost batch `c`: its epoch, and its first sample, or one taken after each of
+/// the batch's packets.
+pub open spec fn path_kept(r: LdRun, i: int, q: PathId, c: SpecRecBatch) -> bool {
+    let (s, t) = (r.at(i).v, r.at(i + 1).v);
+    &&& s.cc[q].epoch == t.cc[q].epoch
+    &&& s.rtt[q].first_sample_time is Some ==> t.rtt[q].first_sample_time == s.rtt[q].first_sample_time
+    &&& s.rtt[q].first_sample_time is None ==> (t.rtt[q].first_sample_time matches Some(f) ==> forall|w: int|
+        0 <= w < c.records.len() ==> (#[trigger] c.records[w]).time <= f)
+}
+
+/// What a step that keeps the path shows of the batch begun, the state before it showed.
 #[verifier::spinoff_prover]
+proof fn lemma_declared_back(r: LdRun, i: int, q: PathId)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.backlog.len() > 0,
+        path_kept(r, i, q, r.at(i).v.backlog[0]),
+        declared_before(r.at(i + 1), r.at(i).v.backlog[0], q),
+    ensures
+        declared_before(r.at(i), r.at(i).v.backlog[0], q),
+{
+    let c = r.at(i).v.backlog[0];
+    let (s, t) = (r.at(i), r.at(i + 1));
+    let dur = est_dur(c.est, q, c.mad);
+    let (before, rt, rt2) = (pc_before(c, q), pc_rtt(s.v.rtt[q], c.floor), pc_rtt(t.v.rtt[q], c.floor));
+    if s.v.rtt[q].first_sample_time is Some {
+        lemma_declared_same(before, q, t.v.cc[q], s.v.cc[q], rt2, rt, dur);
+    } else if t.v.rtt[q].first_sample_time is Some {
+        lemma_fit(r, i);
+        assert(c.next <= c.records.len()) by {
+            reveal(rec_inv);
+        }
+        let (u, v) = choose|u: int, v: int|
+            0 <= u < v < before.len() && pc_eligible(#[trigger] before[u], q, t.v.cc[q], rt2) && pc_eligible(#[trigger] before[v], q, t.v.cc[q], rt2)
+                && before[v].time - before[u].time > dur && forall|w: int| u < w <= v ==> !(#[trigger] before[w]).acked_before;
+        assert(before[u] == c.records[u]);
+        assert(false);
+    } else {
+        assert(rt2.first_sample_time is None);
+        assert(false);
+    }
+}
+
+/// On the only path of a run that was not reset, a step keeps it.
+proof fn lemma_first_path_kept(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        unreset(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].lost,
+    ensures
+        path_kept(r, i, 0, r.at(i).v.backlog[0]),
+{
+    lemma_unreset(r, 0, i);
+    lemma_unreset(r, 0, i + 1);
+    if r.at(i).v.rtt[0].first_sample_time is Some {
+        lemma_first_kept(r, i, 0);
+    } else if r.at(i + 1).v.rtt[0].first_sample_time is Some {
+        lemma_late_sample(r, i, 0);
+    }
+}
+
+/// A step that takes nothing shows nothing new in the batch begun.
 proof fn lemma_shown_back(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -378,30 +453,8 @@ proof fn lemma_shown_back(r: LdRun, i: int)
     ensures
         shown_before(r.at(i), r.at(i).v.backlog[0]),
 {
-    let c = r.at(i).v.backlog[0];
-    let (s, t) = (r.at(i), r.at(i + 1));
-    lemma_unreset(r, 0, i);
-    lemma_unreset(r, 0, i + 1);
-    let dur = est_dur(c.est, 0, c.mad);
-    let (before, rt, rt2) = (pc_before(c, 0), pc_rtt(s.v.rtt[0], c.floor), pc_rtt(t.v.rtt[0], c.floor));
-    if s.v.rtt[0].first_sample_time is Some {
-        lemma_first_kept(r, i, 0);
-        lemma_declared_same(before, 0, t.v.cc[0], s.v.cc[0], rt2, rt, dur);
-    } else if t.v.rtt[0].first_sample_time is Some {
-        lemma_late_sample(r, i, 0);
-        lemma_fit(r, i);
-        assert(c.next <= c.records.len()) by {
-            reveal(rec_inv);
-        }
-        let (u, v) = choose|u: int, v: int|
-            0 <= u < v < before.len() && pc_eligible(#[trigger] before[u], 0, t.v.cc[0], rt2) && pc_eligible(#[trigger] before[v], 0, t.v.cc[0], rt2)
-                && before[v].time - before[u].time > dur && forall|w: int| u < w <= v ==> !(#[trigger] before[w]).acked_before;
-        assert(before[u] == c.records[u]);
-        assert(false);
-    } else {
-        assert(rt2.first_sample_time is None);
-        assert(false);
-    }
+    lemma_first_path_kept(r, i);
+    lemma_declared_back(r, i, 0);
 }
 
 /// A step that takes nothing leaves the batch begun first.
@@ -1091,6 +1144,39 @@ proof fn lemma_one_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Ac
     (u, y1, z1)
 }
 
+/// A take that judges path `q` declares what two packets taken show there, where the takes before it showed nothing: at every take, but
+/// on the first path of the 1-RTT space at the last. The path's state at the take is named (`path_kept`, the epoch and the sample).
+#[verifier::spinoff_prover]
+proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, u: int, v: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        takes_judged(r.at(i), r.steps[i].act),
+        r.at(i).v.backlog[0].space >= 2 && q == 0 ==> r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
+        v <= r.at(i).v.backlog[0].next,
+        !declared_before(r.at(i), r.at(i).v.backlog[0], q) || r.at(i).v.backlog[0].space >= 2 && q == 0,
+        shown_on(r.at(i).v.backlog[0], q, e, y, z, u, v),
+        path_kept(r, i, q, r.at(i).v.backlog[0]),
+        r.at(i + 1).v.cc[q].epoch == e,
+        r.at(i + 1).v.rtt[q].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
+    ensures
+        declares(r.at(i), r.steps[i].act, r.at(i + 1).v, q),
+{
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    let c = r.at(i).v.backlog[0];
+    let w = r.at(i + 1).v;
+    assert(!pc_declared(pc_before(c, q), q, w.cc[q], pc_rtt(w.rtt[q], c.floor), est_dur(c.est, q, c.mad))) by {
+        if c.space >= 2 && q == 0 {
+            assert(pc_before(c, q) =~= Seq::<SpecRecord>::empty());
+        } else if pc_declared(pc_before(c, q), q, w.cc[q], pc_rtt(w.rtt[q], c.floor), est_dur(c.est, q, c.mad)) {
+            assert(c.lost);
+            lemma_declared_back(r, i, q);
+        }
+    }
+    theorem_judged(r, i, q, r.at(i + 1).v, y.k, u, v);
+}
+
 /// The step that takes a packet at which the batch is judged, the two among those taken and none shown before, declares persistent
 /// congestion for them, by the batch's `max_ack_delay`.
 #[verifier::spinoff_prover]
@@ -1111,20 +1197,9 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, u: int, v: int)
 {
     lemma_unreset(r, 0, i);
     lemma_unreset(r, 0, i + 1);
-    lemma_at(r, i);
-    lemma_fit(r, i);
-    let c = r.at(i).v.backlog[0];
-    let w = r.at(i + 1).v;
-    assert(!pc_declared(pc_before(c, 0), 0, w.cc[0], pc_rtt(w.rtt[0], c.floor), est_dur(c.est, 0, c.mad))) by {
-        if c.space < 2 && pc_declared(pc_before(c, 0), 0, w.cc[0], pc_rtt(w.rtt[0], c.floor), est_dur(c.est, 0, c.mad)) {
-            assert(c.lost);
-            lemma_shown_taken(r, i);
-        }
-        if c.space >= 2 {
-            assert(pc_before(c, 0) =~= Seq::<SpecRecord>::empty());
-        }
-    }
-    theorem_judged(r, i, 0, r.at(i + 1).v, y.k, u, v);
+    assert(r.at(i).v.backlog[0].lost);
+    lemma_first_path_kept(r, i);
+    lemma_declares_on(r, i, 0, 0, y, z, u, v);
 }
 
 /// What a take shows of the records before it, by the state after, it showed before.
