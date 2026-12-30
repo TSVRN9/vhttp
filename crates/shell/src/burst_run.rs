@@ -649,8 +649,8 @@ proof fn lemma_written_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServ
         burst(h, cfg, l, strayed(old, u, new, c, roaded(old, new, c, g, n)), false) == burst(h, cfg, l, g, false),
         forall|s: LdState| #[trigger] keys_as(h, cfg, l, strayed(old, u, new, c, roaded(old, new, c, g, n)), s) ==> keys_as(h, cfg, l, g, s),
 {
-    let t = roaded(old, new, c, g, n);
     hide(roaded);
+    let t = roaded(old, new, c, g, n);
     lemma_roaded_keys(h, cfg, l, old, new, c, g, n);
     lemma_roaded_burst(h, cfg, l, old, new, c, g, n);
     lemma_strayed_spent(h, cfg, l, old, u, new, c, t);
