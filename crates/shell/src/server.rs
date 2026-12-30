@@ -3805,7 +3805,52 @@ fn serve_again<'a, U: Units<'a>>(
             assert(part@ == zeroed(RAND_POOL as nat));
         }
     }
-    (false, run, units)
+    // the redraw left due is recorded where the pool as it was drawn says why
+    let ghost mut rk = run@;
+    let ghost mut uk = units@;
+    proof {
+        if let Some(c) = touched {
+            if slot_due(v3, c, now) {
+                let (rs, us) = lemma_left_due(v3, run@, units@, pool@, q0);
+                rk = rs;
+                uk = us;
+            }
+        }
+    }
+    (false, Ghost(rk), Ghost(uk))
+}
+
+/// A redraw left due: where the turn's pool, as drawn, holds a bad candidate, a `Unit::Deferred` records it (nothing moves).
+proof fn lemma_left_due(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        explained(v, run, units),
+        at_draw(v.hist, run, units, 2, p, m),
+        v.slots.dom().len() <= MAX_CONNS,
+    ensures
+        explained(v, r.0, r.1),
+        ran(run, units, r.0, r.1, None),
+        at_draw(v.hist, r.0, r.1, 2, p, m),
+{
+    lemma_ran_refl(v, run, units);
+    reveal(at_draw);
+    let q = choose|q: int| #[trigger] crate::draws::draw_by(v.hist, run, units, q, 2, p, m);
+    let p0 = choose|p0: Seq<u8>| crate::theorem::half_at(v.hist, q, true, p0) && #[trigger] crate::theorem::drawn_pool(p, p0);
+    if crate::theorem::some_bad(p0, v.route) {
+        assert(pool_drawn(v.hist, p0));
+        assert(admitted_ok(v, v));
+        lemma_quiet_same(v.hist);
+        lemma_explained_len(v, run, units);
+        lemma_unit_preserves_deferred(v, run, units, p0, v);
+        let w = Unit::Deferred { pool: p0 };
+        let (r, u) = (run.push(v), units.push(w));
+        lemma_ran_push(v, run, units, w, v, None);
+        lemma_taken_rest(run, units, w, v);
+        lemma_kept_draw(v.hist, run, units, v.hist, r, u);
+        lemma_draw_on(v.hist, run, units, v.hist, r, u, 2, 2, p, p, m);
+        (r, u)
+    } else {
+        (run, units)
+    }
 }
 
 /// A fresh part's four draws are new to the table, as `unit_turn` says it of the timer's.

@@ -176,9 +176,13 @@ Left:
   equal to another (the `c2` clause of `id_draw_repeated`), or in the table, which `turn_lives::lemma_table_known` splits into an ID
   drawn before (`id_draw_repeated`), a live client's first ID or one this turn's datagram brings (`client_id_drawn`). Both excuses
   cover it; no behaviour change and no RCA.
-  - A skip leaves no unit in the run. Add a ghost one, `Unit::Skipped { c, pool }` (`unit_ok`: `new == old` and
-    `!part_fresh(again_of(pool), old.route)`; `pool_drawn`), recorded by `serve_again`, and count it in `redue` as a refusal is:
-    `unheard_since` from it, `lemma_unheard_repeats` for it. `Unit::Deferred` will not do: it asks `starved` (over `DRAW_K` bad).
+  - The record (done): `server::serve_again` notes a redraw left due as a `Unit::Deferred` of the turn's pool as drawn, where that
+    pool holds a bad candidate (`theorem::some_bad`, `server::lemma_left_due`). `unit_step` of `Deferred` now also admits `some_bad`
+    for `starved`; either way `new == old`.
+  - Still to show: a skip always has `some_bad` (the record is made only then). With no timer served the pool is the one drawn, so
+    the bad candidate of its second part is one of it. With another slot's timer served that part is fresh (`lemma_again_after`).
+  - Then count it in `redue` as a refusal is (`short` after a `Deferred` with `some_bad`): `unheard_since` from it, and
+    `lemma_unheard_repeats` gives the excuse from `bad_cand`.
   - Then `short ==> unheard_since` at every turn boundary (not inside a turn: the datagram arms before `serve_again`). `run_ok` asks
     it at the clock read, `server.rs` keeps it over `turn` and `part`. For a slot not touched in the turn the unit leaves `q` as it was;
     for the touched one `serve_again` serves or skips whatever is due, and `v_due_kept` says one not due was short, unheard, before.

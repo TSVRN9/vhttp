@@ -184,7 +184,8 @@ pub enum Unit {
     /// history does not move.
     Slot { c: ConnId },
     /// A due timer or a backlog step `turn` left for a later turn because its pool held no fresh CIDs to draw
-    /// (SCT-R10, `starved`): nothing moves.
+    /// (SCT-R10, `starved`), or the redraw its work's unit armed, left due because the part of the pool it would draw
+    /// from holds a bad candidate (`some_bad`, `server::serve_again`): nothing moves.
     Deferred { pool: Seq<u8> },
     /// A datagram dropped for that reason (UDP loss, RFC 9000 §12.2's datagrams carry no delivery promise): its
     /// receipt is recorded, nothing else moves.
@@ -1037,7 +1038,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
         Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
-        Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
+        Unit::Deferred { pool } => (starved(pool, old.route, None) || some_bad(pool, old.route)) && new == old,
         Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && shell_route(old, d, from)
             is NewInitial && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
@@ -2712,6 +2713,11 @@ pub open spec fn bad_cand(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>, c: int)
 /// sure to give distinct CIDs new to the table and to `od`.
 pub open spec fn starved(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>) -> bool {
     vstd::set_lib::set_int_range(0, n_cands()).filter(|c: int| bad_cand(p, t, od, c)).len() > DRAW_K
+}
+
+/// One of the pool's candidates is bad for the table: in it already, or another candidate too.
+pub open spec fn some_bad(p: Seq<u8>, t: SpecTable) -> bool {
+    exists|c: int| 0 <= c < n_cands() && #[trigger] bad_cand(p, t, None, c)
 }
 
 /// Byte `i` of a pool lies in a CID range.
