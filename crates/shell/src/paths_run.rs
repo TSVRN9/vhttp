@@ -978,6 +978,32 @@ proof fn lemma_quiet_rtt_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r:
     }
 }
 
+/// `lemma_quiet_rtt_told` of the acts as written.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_rtt_written(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, e: LdRun, r: LdRun, m: Map<PathId, Addr>,
+    tx: bool, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        quiet_at(h, e, r, m, tx, b, xs),
+        rtt_told(h, cfg, l, b, e.now_state(), m),
+    ensures
+        rtt_told(h, cfg, l, strayed(old, u, new, c, woven(r, m, tx, e.steps.len() as int, b, xs)), r.now_state(), m),
+{
+    hide(woven);
+    hide(strayed);
+    let w = woven(r, m, tx, e.steps.len() as int, b, xs);
+    lemma_quiet_rtt_told(h, cfg, l, e, r, m, tx, b, xs);
+    crate::paths_carry::lemma_strayed_same(h, cfg, l, old, u, new, c, w);
+    let y = strayed(old, u, new, c, w);
+    let s = r.now_state();
+    assert(rtt_told(h, cfg, l, y, s, m)) by {
+        reveal(rtt_told);
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies s.v.rtt.contains_key(path_slot(p)) && s.v.cc.contains_key(path_slot(p))
+            && s.v.rtt[path_slot(p)] == rtt(h, cfg, l, y, m[p]) by {
+            assert(rtt(h, cfg, l, y, m[p]) == rtt(h, cfg, l, w, m[p]));
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_quiet_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
@@ -997,8 +1023,7 @@ pub proof fn lemma_quiet_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
     let b = whole_of(run, units, i)[j];
     reveal(rtt_view);
-    lemma_quiet_rtt_told(h, cfg, ls[j], e, r, m, units[i] is Transmit, b, xs);
-    crate::paths_carry::lemma_strayed_same(h, cfg, ls[j], run[i], units[i], run[i + 1], c, woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs));
+    lemma_quiet_rtt_written(h, cfg, ls[j], run[i], units[i], run[i + 1], c, e, r, m, units[i] is Transmit, b, xs);
 }
 
 } // verus!
