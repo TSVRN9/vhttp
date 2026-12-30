@@ -93,18 +93,27 @@ pub open spec fn unarmed_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecCon
 
 /// The path the connection of slot `c` is on has address `y`, is validated, and waits for no challenge not sent. So its second
 /// validation is done, or out, or failed (`paths_wide::lemma_wide_left`).
-pub open spec fn second_done(v: SpecServer, c: ConnId, y: Addr) -> bool {
+pub open spec fn second_done(v: SpecServer, c: ConnId, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr) -> bool {
     let ps = v.slots[c].q.h3s.conn.paths.paths;
     let p = ps.active_spec();
     &&& v.slots[c].addrs.contains_key(p) && v.slots[c].addrs[p] == y
-    &&& ps.has(p) && ps.path(p).state is Validated && !ps.path(p).owed
+    &&& ps.has(p) && ps.path(p).state is Validated && (ps.path(p).owed ==> fit_tied(v, c, g, cfg, l, a, y))
+}
+
+/// Where the acts say a datagram may go to `y`, the server's connection says a PATH frame fits its active path: a connection ID,
+/// a record, a packet number, and 1200 bytes within the window and the burst. A tie between the acts and the state that no
+/// invariant gives a client that moved (docs/areas/cl-asleep11.md).
+pub open spec fn fit_tied(v: SpecServer, c: ConnId, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr) -> bool {
+    room_on(g, cfg, l, a, y) && tracked(g, cfg, l, a) < N_DATA && !spent(g, cfg, l, a) ==> v.slots[c].q.h3s.conn.v_path_fits(
+        v.slots[c].q.h3s.conn.paths.paths.active_spec(),
+    )
 }
 
 /// A second challenge (`master::owes_wide`) of the path the connection is on, where nothing else would have it owe a challenge:
 /// owed by no open connection whose second validation is `second_done` (`lemma_wide_done`).
 pub open spec fn wide_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
     &&& d matches Duty::Challenge(y)
-    &&& until_tick(l, n) matches Some(a) && !owes_challenge(h.take(n), cfg, l, a) && !owes_left(h.take(n), cfg, l, a, y) && second_done(v, c, y)
+    &&& until_tick(l, n) matches Some(a) && !owes_challenge(h.take(n), cfg, l, a) && !owes_left(h.take(n), cfg, l, a, y) && second_done(v, c, h.take(n), cfg, l, a, y)
 }
 
 /// Life `l` is ending, lapsed, or without a path, by its acts until the clock read `h[n]`.
@@ -1131,7 +1140,65 @@ proof fn lemma_wide_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
     lemma_view_sound(h, cfg, run, units, i, c);
     lemma_view_within(h, cfg, run, units, ls, i, c, j);
     crate::paths_wide::lemma_wide_left(h, g, cfg, ms[j], run, units, i, c);
+    let p = v.slots[c].q.h3s.conn.paths.paths.active_spec();
+    if v.slots[c].q.h3s.conn.paths.paths.path(p).owed {
+        lemma_clocked_unit(h, cfg, run, units, i);
+        let slept = choose|slept: Option<Option<u64>>| #[trigger] crate::settled::clocked_ok(run[i], slept);
+        crate::settled::lemma_sent_slot(v, slept, c);
+        assert(v.slots[c].q.h3s.conn.v_paths_out() && crate::dropped::slot_sound(v.slots[c].q)) by {
+            reveal(crate::settled::slot_sent);
+            reveal(crate::settled::owes_none);
+        }
+        let len = units.len() as int;
+        assert(lives_are(run, units, ls)) by {
+            reveal(told_ok);
+        }
+        assert(led_of(run, units, len).0.ls == ls) by {
+            reveal(lives_are);
+        }
+        assert(tps_as(led_of(run, units, len).0, ms));
+        lemma_tps_back(h, cfg, run, units, ms, i, len);
+        lemma_run_len(h, cfg, run, units);
+        lemma_cut(h, cfg, run, units, i);
+        lemma_cut_lives(run, units, i, i);
+        let (r2, u2) = cut(run, units, i);
+        assert(owing(h, cfg, ms[j], n, timer_of(v, c), d));
+        assert(debt(g, cfg, ms[j], a, timer_of(v, c), d) && able(g, cfg, ms[j], a, d)) by {
+            reveal(owing);
+        }
+        lemma_wide_went(g, cfg, ms, r2, u2, i, c, a, d);
+    }
     lemma_wide_owing(h, cfg, ms[j], n, timer_of(v, c), a, d);
+}
+
+/// A challenge drawn went out: where the connection may send it (`able`) and the ties hold, the poll before the clock read sent it.
+/// `g` is the history as it stood then, `run` and `units` the run cut there.
+#[verifier::spinoff_prover]
+proof fn lemma_wide_went(g: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, a: Seq<Act>, d: Duty)
+    requires
+        d is Challenge,
+        server_ok_run(g, cfg, run, units),
+        0 <= i <= units.len(),
+        tps_as(led_of(run, units, i).0, ms),
+        led_of(run, units, i).0.who.contains_key(c),
+        a == whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i].slots[c].q.h3s.conn.v_paths_out(),
+        crate::dropped::slot_sound(run[i].slots[c].q),
+        run[i].slots[c].q.h3s.conn.paths.paths.has(run[i].slots[c].q.h3s.conn.paths.paths.active_spec()),
+        ({
+            let l = ms[led_of(run, units, i).0.who[c]];
+            &&& fit_tied(run[i], c, g, cfg, l, a, d->Challenge_0)
+            &&& debt(g, cfg, l, a, timer_of(run[i], c), d) && able(g, cfg, l, a, d)
+        }),
+    ensures
+        !run[i].slots[c].q.h3s.conn.paths.paths.path(run[i].slots[c].q.h3s.conn.paths.paths.active_spec()).owed,
+{
+    hide(server_ok_run);
+    let conn = run[i].slots[c].q.h3s.conn;
+    crate::home_road::lemma_view_phase_any(g, cfg, ms, run, units, i, c);
+    crate::home_road::lemma_slot_inv(run[i].slots[c].q);
+    quic::api_spec::road::lemma_challenge_gone(conn, conn.paths.paths.active_spec());
 }
 
 /// `owing`'s arm of a challenge, where none of its three grounds holds.
