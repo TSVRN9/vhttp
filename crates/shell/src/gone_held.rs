@@ -79,7 +79,7 @@ pub open spec fn closed_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 // The two lives: with loss recovery's acts and without
 // =====================================================================================================================
 
-proof fn lemma_same_born(t: Life, z: Life)
+pub(crate) proof fn lemma_same_born(t: Life, z: Life)
     requires
         same_life(t, z),
         t.acts.len() > 0,
@@ -424,7 +424,7 @@ proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
 /// The close did not fit: the slot was found held back at view `p`, on its first path, however the client moved; `ts` are the lives, `z` the
 /// whole one.
 #[verifier::spinoff_prover]
-proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p: int, i: int, c: ConnId,
+pub(crate) proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p: int, i: int, c: ConnId,
     j: int, x: Addr, s: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -558,7 +558,7 @@ proof fn lemma_acts_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
 
 /// The slot that was dropped at view `i` was either found held back before, or its timer ran out by itself from an open connection.
 #[verifier::spinoff_prover]
-proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, c: ConnId, j: int, a: Seq<Act>)
+pub(crate) proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, c: ConnId, j: int, a: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),
         one_clock(h),
@@ -716,7 +716,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 
 /// A period as long as the whole packet's, from the packet on, was over.
 #[verifier::spinoff_prover]
-proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
+pub(crate) proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
@@ -736,7 +736,7 @@ proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
 }
 
 /// What `took_last` leaves after the packet.
-proof fn lemma_quiet_after(a: Seq<Act>, s: int)
+pub(crate) proof fn lemma_quiet_after(a: Seq<Act>, s: int)
     requires
         took_last(a, s),
         forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent),
@@ -818,7 +818,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 
 /// The wait for the client ran out, after the packet.
 #[verifier::spinoff_prover]
-proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
+pub(crate) proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
@@ -837,7 +837,7 @@ proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
     crate::gone_closed::lemma_waited_stays(h, cfg, l, s, n);
 }
 
-proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
+pub(crate) proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 1,
         0 < s < l.acts.drop_last().len(),
