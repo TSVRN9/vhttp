@@ -958,7 +958,6 @@ pub(crate) proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         0 <= j < led_of(run, units, k).0.ls.len(),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
         viewed_tls(h, cfg, run, units, ls, k, c, j),
 {
@@ -977,7 +976,6 @@ proof fn lemma_view_of_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         0 <= j < led_of(run, units, k).0.ls.len(),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
         ({
             let (f, q) = (whole_of(run, units, k)[j], run[k].slots[c].q);
@@ -990,11 +988,11 @@ proof fn lemma_view_of_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let n = units.len() as int;
     let w = led_of(run, units, k).0;
     let (fs, q) = (whole_of(run, units, k), run[k].slots[c].q);
-    lemma_stayed_at(h, cfg, run, units, ls, k, n, j, x);
+    crate::resting::lemma_tps_back(h, cfg, run, units, ls, k, n);
     lemma_read_seen(h, cfg, run, units, k);
     lemma_led_heard(h, cfg, run, units, k);
     assert(ls[j].tp == w.ls[j].tp);
-    lemma_before_unit(h, cfg, ls[j], run[k], w, fs, c, x);
+    crate::home_unit::lemma_before_unit_tls(h, cfg, ls[j], run[k], w, fs, c);
     assert(slot_told(run[k].hist, run[k].cfg, w.ls[j], q)) by {
         reveal(heard_ok);
     }
@@ -1010,7 +1008,6 @@ pub(crate) proof fn lemma_view_of_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         0 <= j < led_of(run, units, k).0.ls.len(),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
         ({
             let f = whole_of(run, units, k)[j];
