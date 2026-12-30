@@ -71,14 +71,22 @@ pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
     requires
         server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        open_carried_upto(h, cfg, ls, run, units, units.len() as int),
         0 <= m <= units.len(),
         dg_left(h, cfg, ls, run, units),
-        lasting_views(h, cfg, ls, run, units),
         road_upto(h, cfg, ls, run, units, m),
     ensures
         dg_held_upto(h, cfg, ls, run, units, m),
+    decreases m,
 {
     hide(server_ok_run);
+    if m > 0 {
+        assert(road_upto(h, cfg, ls, run, units, m - 1)) by {
+            reveal(road_upto);
+        }
+        lemma_dg_road(h, cfg, ls, run, units, m - 1);
+    }
     reveal(dg_held_upto);
     assert forall|i: int, c: ConnId|
         0 <= i < m && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
@@ -88,7 +96,9 @@ proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         assert(open_one(run, units, i, c));
         assert(lasting_new(h, cfg, ls, run, units, i, c)) by {
             assert(open_led(run, units, i, c));
-            reveal(lasting_views);
+            lemma_upto_less(h, cfg, ls, run, units, i, m - 1);
+            lemma_upto_less(h, cfg, ls, run, units, i, units.len() as int);
+            crate::paths_lasts::lemma_lasting_at(h, cfg, ls, run, units, i, c);
         }
         assert(road_view(h, cfg, ls, run, units, i, c)) by {
             reveal(road_upto);
@@ -167,7 +177,6 @@ pub proof fn lemma_rtts_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         tps_as(led_of(run, units, units.len() as int).0, ls),
         open_carried_upto(h, cfg, ls, run, units, units.len() as int),
         dg_left(h, cfg, ls, run, units),
-        lasting_views(h, cfg, ls, run, units),
     ensures
         rtts_step(h, cfg, ls, run, units),
 {

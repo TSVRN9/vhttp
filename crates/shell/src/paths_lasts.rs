@@ -16,7 +16,8 @@ use crate::paths_counted::lemma_apart_prefix;
 use crate::paths_lasting::{lemma_tab_step_lasting, tagged, vouched};
 use crate::paths_quiet::{epochs_kept, from_old, lemma_since_step, mild, same_sent, since};
 use crate::paths_run::{lasting_views, lemma_batch_known, lemma_rtt_cong, lemma_tps_upto, lemma_was_open, open_led, rtt_told};
-use crate::paths_all::{dg_held, lemma_apart_at_view, lemma_carried_upto, lemma_held_upto, news_lasting, open_carried};
+use crate::paths_all::{dg_held, dg_held_upto, lemma_apart_at_view, lemma_carried_upto, lemma_held_upto, lemma_upto_less, news_lasting, open_carried,
+    open_carried_upto};
 use crate::paths_heard::{dg_case, lasting_new};
 use crate::paths_carry::carried;
 use crate::paths_q::{of_queue, queue_ok, rec_fate};
@@ -2840,13 +2841,14 @@ proof fn lemma_lasting_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// Every open slot keeps `view_lasts` at every view: `lemma_lasting_born` where a unit made it, `lemma_lasting_next` over every other.
+/// It asks for `dg_held` of the units before the view alone, so `rtts_step` can have it at the view it has reached.
 #[verifier::spinoff_prover]
 proof fn lemma_lasts_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        dg_held(h, cfg, ls, run, units),
-        open_carried(h, cfg, ls, run, units),
+        dg_held_upto(h, cfg, ls, run, units, k),
+        open_carried_upto(h, cfg, ls, run, units, k),
         0 <= k <= units.len(),
         open_led(run, units, k, c),
     ensures
@@ -2862,24 +2864,63 @@ proof fn lemma_lasts_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         if led_of(run, units, i).0.who.contains_key(c) {
             lemma_was_open(h, cfg, run, units, i, c);
             lemma_tps_upto(h, cfg, ls, run, units, i);
+            lemma_upto_less(h, cfg, ls, run, units, i, k);
             lemma_lasts_upto(h, cfg, ls, run, units, i, c);
-            assert(news_lasting(h, cfg, ls, run, units, i)) by {
-                assert forall|a: int, d: ConnId|
-                    0 <= a < i && a < units.len() && led_of(run, units, a).0.who.contains_key(d) && open_led(run, units, a + 1, d) && dg_case(run, units, a, d)
-                        && carried(h, cfg, ls, run, units, a, d) implies #[trigger] lasting_new(h, cfg, ls, run, units, a, d) by {
-                    lemma_was_open(h, cfg, run, units, a, d);
-                    lemma_lasts_upto(h, cfg, ls, run, units, a, d);
-                    reveal(view_lasts);
-                    reveal(lasting_slot);
-                }
-            }
-            lemma_held_upto(h, cfg, ls, run, units, i);
             lemma_carried_upto(h, cfg, ls, run, units, i, c);
             lemma_lasting_next(h, cfg, ls, run, units, i, c);
         } else {
             lemma_lasting_born(h, cfg, ls, run, units, i, c);
         }
     }
+}
+
+/// No window of the life at view `k` lasts anew unshown.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_lasting_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        dg_held_upto(h, cfg, ls, run, units, k),
+        open_carried_upto(h, cfg, ls, run, units, k),
+        0 <= k <= units.len(),
+        open_led(run, units, k, c),
+    ensures
+        all_lasting(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+{
+    hide(server_ok_run);
+    lemma_lasts_upto(h, cfg, ls, run, units, k, c);
+    reveal(view_lasts);
+    reveal(lasting_slot);
+}
+
+/// `dg_held` of the run, with what it says of the views before (`paths_all::news_lasting`).
+#[verifier::spinoff_prover]
+proof fn lemma_held_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        dg_held(h, cfg, ls, run, units),
+        open_carried(h, cfg, ls, run, units),
+        0 <= k <= units.len(),
+    ensures
+        dg_held_upto(h, cfg, ls, run, units, k),
+        open_carried_upto(h, cfg, ls, run, units, k),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > 0 {
+        lemma_held_all(h, cfg, ls, run, units, k - 1);
+    }
+    assert(news_lasting(h, cfg, ls, run, units, k)) by {
+        assert forall|a: int, d: ConnId|
+            0 <= a < k && a < units.len() && led_of(run, units, a).0.who.contains_key(d) && open_led(run, units, a + 1, d) && dg_case(run, units, a, d)
+                && carried(h, cfg, ls, run, units, a, d) implies #[trigger] lasting_new(h, cfg, ls, run, units, a, d) by {
+            lemma_was_open(h, cfg, run, units, a, d);
+            lemma_upto_less(h, cfg, ls, run, units, a, k - 1);
+            lemma_lasting_at(h, cfg, ls, run, units, a, d);
+        }
+    }
+    lemma_held_upto(h, cfg, ls, run, units, k);
 }
 
 /// `lasting_views` of every run.
@@ -2896,9 +2937,8 @@ pub proof fn lemma_lasting_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     hide(server_ok_run);
     assert forall|k: int, c: ConnId| 0 <= k <= units.len() && #[trigger] open_led(run, units, k, c) implies all_lasting(h, cfg, ls[led_of(run, units, k).0.who[c]],
         whole_of(run, units, k)[led_of(run, units, k).0.who[c]]) by {
-        lemma_lasts_upto(h, cfg, ls, run, units, k, c);
-        reveal(view_lasts);
-        reveal(lasting_slot);
+        lemma_held_all(h, cfg, ls, run, units, k);
+        lemma_lasting_at(h, cfg, ls, run, units, k, c);
     }
 }
 
