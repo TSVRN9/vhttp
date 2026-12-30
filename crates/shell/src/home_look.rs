@@ -640,6 +640,31 @@ pub proof fn lemma_looked_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>
     }
 }
 
+/// Acts that lose and send nothing keep a list looked.
+pub proof fn lemma_looked_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        looked(h, cfg, l, a),
+        forall|e: int| 0 <= e < b.len() ==> !((#[trigger] b[e]) is Lost) && !(b[e] is Sent),
+    ensures
+        looked(h, cfg, l, a + b),
+{
+    assert forall|e: int| 0 <= e < b.len() implies !((#[trigger] b[e]) is Sent) by {}
+    lemma_no_pkts(h, a, b);
+    assert forall|e: int| 0 <= e < b.len() implies !((#[trigger] b[e]) is Lost) by {}
+    assert forall|m: int, j: int| 0 <= j < pkts(h, a + b).len() && #[trigger] loses(a, m, pkts(h, a + b)[j]) implies j < pkts(h, a).len() by {}
+    assert forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, a + b, m, n, pkts(h, a + b)[i], pkts(h, a + b)[j])]
+        0 <= i < pkts(h, a + b).len() && 0 <= j < pkts(h, a + b).len() && loses(a + b, m, pkts(h, a + b)[i]) && loses(a + b, n, pkts(h, a + b)[j])
+            && pkts(h, a + b)[i].k == pkts(h, a + b)[j].k && (m < a.len()) != (n < a.len()) implies !one_look(h, cfg, l, a + b, m, n, pkts(h, a + b)[i], pkts(h, a + b)[j]) by {
+        if m >= a.len() {
+            assert((a + b)[m] == b[m - a.len()]);
+        }
+        if n >= a.len() {
+            assert((a + b)[n] == b[n - a.len()]);
+        }
+    }
+    lemma_looked_block(h, cfg, l, a, b);
+}
+
 /// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.
 pub proof fn lemma_looked_look(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires

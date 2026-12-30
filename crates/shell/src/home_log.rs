@@ -882,6 +882,8 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
     ensures
         g.plain(g.n0 as int, g.laid(g.n0 as int)),
         g.level(g.n0 as int, g.laid(g.n0 as int), e.steps.len() as int),
+        g.laid(g.n0 as int) == join(g.b, run_acts(g.r, g.addrs, g.o, e.steps.len() as int)),
+        forall|v: int| g.o <= v < e.steps.len() ==> !((#[trigger] g.r.steps[v]).act is Lost) && !(g.r.steps[v].act is Evicted),
 {
     let (k, j, o) = (g.n0 as int, e.steps.len() as int, g.o);
     let s = g.r.steps;
@@ -901,6 +903,19 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
         if v >= g.m.steps.len() {
             reveal(ld_idle);
             assert(no_frames(e.steps[v].act));
+        }
+    }
+    assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Lost) && !(s[v].act is Evicted) by {
+        reveal(Rx::rx_runs);
+        reveal(lossless);
+        if v >= g.m.steps.len() {
+            reveal(ld_idle);
+            assert(no_frames(e.steps[v].act));
+        } else {
+            assert(g.m.steps[v] == s[v]) by {
+                reveal(quic::api_spec::ld_run::LdRun::grew);
+                assert(g.r.steps.take(g.m.steps.len() as int)[v] == s[v]);
+            }
         }
     }
     lemma_nameds_on(s, o, j);
@@ -1099,6 +1114,191 @@ pub proof fn lemma_unit_level(g: Rx)
     }
     assert(run_acts(g.r, g.addrs, len, len) =~= Seq::<Act>::empty());
     assert(a + Seq::<Act>::empty() =~= a);
+}
+
+// =====================================================================================================================
+// What one look lost
+// =====================================================================================================================
+
+/// Steps that lose nothing put no loss.
+proof fn lemma_lossless_acts(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+    requires
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted),
+        0 <= i,
+    ensures
+        forall|u: int| 0 <= u < run_acts(r, addrs, i, j).len() ==> !((#[trigger] run_acts(r, addrs, i, j)[u]) is Lost),
+    decreases j - i,
+{
+    if j <= i || j <= 0 || j > r.steps.len() {
+    } else {
+        lemma_lossless_acts(r, addrs, i, j - 1);
+        let w = j - 1;
+        let act = r.steps[w].act;
+        assert(!(act is Lost) && !(act is Evicted));
+        let y = step_acts(r.at(w), act, r.steps[w].to, addrs);
+        assert forall|u: int| 0 <= u < y.len() implies !((#[trigger] y[u]) is Lost) by {
+            if act is Pump && u > 0 {
+                let v = r.at(w).v;
+                let t = r.steps[w].to.v;
+                let b = v.backlog[0];
+                let q = crate::woven::persist_acts(t, b, addrs, b.records.len() as int);
+                lemma_persists_only(t, b, addrs, b.records.len() as int);
+                assert(y[u] == q[u - 1]);
+            }
+        }
+    }
+}
+
+proof fn lemma_persists_only(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
+    ensures
+        forall|u: int| 0 <= u < crate::woven::persist_acts(v, b, addrs, n).len() ==> (#[trigger] crate::woven::persist_acts(v, b, addrs, n)[u]) is Persist,
+    decreases n,
+{
+    if n > 0 {
+        lemma_persists_only(v, b, addrs, n - 1);
+    }
+}
+
+/// The unit's datagram keeps a looked list looked: what a packet's ACK frames lost of one space by one frame has only losses between, and
+/// no other entry loses (`master::lost_together`'s second arm).
+#[verifier::spinoff_prover]
+pub proof fn lemma_level_looked(g: Rx, k: int, e: LdRun)
+    requires
+        g.rx_runs(),
+        g.begun(),
+        g.cut(k, e),
+        crate::home_look::looked(g.h, g.cfg, g.l, g.b),
+    ensures
+        crate::home_look::looked(g.h, g.cfg, g.l, g.laid(k)),
+    decreases k,
+{
+    hide(tls::server::spec_on_crypto);
+    assert(g.n0 <= k) by {
+        reveal(Rx::cut);
+    }
+    assert(0 <= g.o) by {
+        reveal(Rx::rx_runs);
+    }
+    if k == g.n0 {
+        lemma_level_first(g, e);
+        if g.b.len() > 0 {
+            let j = e.steps.len() as int;
+            let ys = run_acts(g.r, g.addrs, g.o, j);
+            lemma_lossless_acts(g.r, g.addrs, g.o, j);
+            lemma_steps_rec(g.r, g.addrs, g.o, j);
+            assert forall|u: int| 0 <= u < ys.len() implies !((#[trigger] ys[u]) is Lost) && !(ys[u] is Sent) by {
+                assert(is_rec(ys[u]));
+            }
+            crate::home_look::lemma_looked_add(g.h, g.cfg, g.l, g.b, ys);
+        }
+        return;
+    }
+    let w = k - 1;
+    let d = lemma_cut_prev(g, w, e);
+    lemma_level_looked(g, w, d);
+    lemma_level(g, w, d);
+    lemma_xs_at(g, w);
+    if !kept(g.log[w]) {
+        assert(g.laid(k) == g.laid(w));
+        return;
+    }
+    let (a, i, j) = (g.laid(w), d.steps.len() as int, e.steps.len() as int);
+    let x = g.all()[g.xs(w).len() as int];
+    let y = moved(a, x);
+    let ys = run_acts(g.r, g.addrs, i, j);
+    let b = a.push(y);
+    assert(g.r.grew(e)) by {
+        reveal(Rx::cut);
+    }
+    lemma_steps_kept(d, e, g.r);
+    assert(g.o <= i && i <= g.r.steps.len() && sync(g.h, g.cfg, g.l, a, g.r.at(i), g.z(), g.x) && nameds(g.r.steps.take(i)) == nameds(g.r.steps.take(g.o))
+        + marks_in(g.all(), false, g.xs(w).len() as int) && (a.len() == 0 ==> forall|v: int| 0 <= v < i ==> no_frames((#[trigger] g.r.steps[v]).act))) by {
+        reveal(Rx::level);
+    }
+    lemma_put_plain(g, w, a);
+    lemma_entry_count(g, w, d, e);
+    lemma_laid_next(g, w, d, e);
+    assert(g.laid(k) == b + ys);
+    lemma_steps_rec(g.r, g.addrs, i, j);
+    assert(!(y is Lost) && !(y is Sent));
+    let mut idle = !(g.log[w] is Got);
+    if g.log[w] is Got {
+        let p = g.log[w]->Got_p;
+        let tp = ack_tp_in(g.log.take(w).take(g.log[w]->Got_seen as int));
+        lemma_got_home(g, w);
+        assert(g.r.grew(e) && ld_ok(g.r) && homed(g.r, g.z()) && one_addr(g.addrs, g.p, g.x) && homebody(g.h, a, g.x)) by {
+            reveal(Rx::rx_runs);
+            reveal(Rx::plain);
+        }
+        lemma_grew_trans(d, e, g.r);
+        assert(took(g.r, d, e, y, g.now, tp));
+        lemma_slot_addr(g);
+        lemma_grew_refl(d);
+        lemma_before(d, d, g.r);
+        lemma_before(d, e, g.r);
+        if exists|v: int| 0 <= v < p.frames.len() && (#[trigger] p.frames[v]) is Ack {
+            if a.len() == 0 {
+                lemma_steps_kept(d, d, g.r);
+                let xs = of_kind(p.kind, p.frames);
+                assert forall|v: int| 0 <= v < d.steps.len() implies no_frames((#[trigger] d.steps[v]).act) by {
+                    assert(g.r.steps[v] == d.steps[v]);
+                }
+                lemma_first_ackless(d, e, xs, g.now, tp);
+                let v = choose|v: int| 0 <= v < p.frames.len() && (#[trigger] p.frames[v]) is Ack;
+                assert(xs[v].1 is Ack);
+            }
+            lemma_stands(g, w, a, i);
+            lemma_got_tp(g, w, a);
+            lemma_clock_same(g, i);
+            crate::home_ack::lemma_packet_looked(g.h, g.cfg, g.l, a, y, g.r, d, e, g.addrs, g.p, g.x, g.now, tp);
+        } else {
+            lemma_packet_quiet(g.h, g.cfg, g.l, a, y, g.r, d, e, g.addrs, g.z(), g.x, g.now, tp);
+            lemma_idle_lossless(g, d, e);
+            lemma_lossless_acts(g.r, g.addrs, i, j);
+            lemma_looked_entry(g.h, g.cfg, g.l, a, y, ys);
+        }
+    } else {
+        assert(ld_idle(d, e));
+        lemma_idle_lossless(g, d, e);
+        lemma_lossless_acts(g.r, g.addrs, i, j);
+        lemma_looked_entry(g.h, g.cfg, g.l, a, y, ys);
+    }
+}
+
+/// An entry's act and steps that lose nothing.
+proof fn lemma_looked_entry(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>)
+    requires
+        crate::home_look::looked(h, cfg, l, a),
+        !(y is Lost) && !(y is Sent),
+        forall|u: int| 0 <= u < ys.len() ==> !((#[trigger] ys[u]) is Lost) && is_rec(ys[u]),
+    ensures
+        crate::home_look::looked(h, cfg, l, a.push(y) + ys),
+{
+    let z = seq![y] + ys;
+    assert forall|u: int| 0 <= u < z.len() implies !((#[trigger] z[u]) is Lost) && !(z[u] is Sent) by {
+        if u > 0 {
+            assert(z[u] == ys[u - 1]);
+            assert(is_rec(ys[u - 1]));
+        }
+    }
+    crate::home_look::lemma_looked_add(h, cfg, l, a, z);
+    assert(a + z =~= a.push(y) + ys);
+}
+
+/// Steps of no frame's lose nothing.
+proof fn lemma_idle_lossless(g: Rx, d: LdRun, e: LdRun)
+    requires
+        ld_idle(d, e),
+        g.r.grew(e),
+    ensures
+        forall|v: int| d.steps.len() <= v < e.steps.len() ==> !((#[trigger] g.r.steps[v]).act is Lost) && !(g.r.steps[v].act is Evicted),
+{
+    assert forall|v: int| d.steps.len() <= v < e.steps.len() implies !((#[trigger] g.r.steps[v]).act is Lost) && !(g.r.steps[v].act is Evicted) by {
+        reveal(ld_idle);
+        reveal(quic::api_spec::ld_run::LdRun::grew);
+        assert(no_frames(e.steps[v].act));
+        assert(g.r.steps.take(e.steps.len() as int)[v] == g.r.steps[v]);
+    }
 }
 
 } // verus!

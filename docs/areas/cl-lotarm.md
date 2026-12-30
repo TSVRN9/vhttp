@@ -50,8 +50,8 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    due packet, or neither can come". Evicted packets that are not due are no `one_look` partner at all.
 2. `looked` and `swept` as an invariant of the home run over every unit (datagram and pump units: the ACK frames' losses have a frame,
    `home_ack::lemma_packet_looked`; a clock read, a packet or a datagram sent ends the window, `lemma_swept_ended`).
-   For datagram and pump units the frame is there: `home_log::lemma_level`'s induction over the log's entries (first, skip, kept), with
-   `lemma_packet_looked` at a `Got` with an ACK frame and `lemma_looked_block` elsewhere.
+   Had for `looked` over a datagram or pump unit's log: `home_log::lemma_level_looked`. Still to show: `swept` after it (where the unit
+   opened a packet, a loss since has a frame, so it spends nothing), and then the induction over the units of a run.
 3. Then the second arm of `lost_together` for `persists_counted`, which gives the pinned lemmas their callers.
 
 ## Checked (8b514da77, then at 438a345cc `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
