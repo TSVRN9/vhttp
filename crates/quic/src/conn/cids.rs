@@ -2383,6 +2383,60 @@ impl Connection {
         }
     }
 
+    /// `rewrite_active` of an ID in use that no fresh one replaces (split from it for the rlimit): another path the connection may send
+    /// on, or a silent close where there is none.
+    #[verifier::spinoff_prover]
+    fn home_or_strand(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
+        requires
+            old(bud).n() >= c_home() + c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+            forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
+            old(self).two_paths(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
+            old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == r,
+            final(self).not_stale(r),
+            final(self).paths.ids() == old(self).paths.ids(),
+            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
+            r == a ==> final(self).phase_spec() is Closed,
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof {
+            reveal(parts::wf_streams);
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
+        if let Some(v) = self.other_home(a, Tracked(bud)) {
+            self.go_home(v);
+            return v;
+        }
+        proof {
+            assert(self.stranded()) by {
+                assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
+            }
+        }
+        self.strand_active(a, cur, Tracked(bud));
+        a
+    }
+
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -2459,17 +2513,10 @@ impl Connection {
             }
             return a;
         }
-        if let Some(v) = self.other_home(a, Tracked(bud)) {
-            self.go_home(v);
-            return v;
-        }
         proof {
-            assert(self.stranded()) by {
-                assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
-            }
+            assert(peer_has_cid(self.peer_cids.entries(), cur@));
         }
-        self.strand_active(a, cur.as_slice(), Tracked(bud));
-        a
+        self.home_or_strand(a, cur.as_slice(), Tracked(bud))
     }
 
     /// A path other than the active `a`: if it holds a retired CID it takes `a`'s when the peer
