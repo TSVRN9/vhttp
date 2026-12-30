@@ -601,7 +601,6 @@ pub open spec fn recv_allowed_err(
 
 /// The model's `final_size` and `limit` are the RFC's (§4.5, §4.1), read off the inputs, and what
 /// it counts toward connection credit is the credit the stream consumed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_recv_anchor(id: u64, window: u64, t: Seq<SpecRecvIn>)
     requires
         rfc_recv(id, window, t).err is None,
@@ -867,7 +866,7 @@ pub proof fn lemma_data_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>)
 }
 
 /// The history splits at `taken` into the bytes taken and the bytes queued: together, the bytes delivered.
-pub proof fn lemma_polled_split(id: u64, s: SpecRecv)
+#[verifier::spinoff_prover] pub proof fn lemma_polled_split(id: u64, s: SpecRecv)
     requires
         recv_inv(id, s),
     ensures

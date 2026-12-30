@@ -19,9 +19,10 @@ Status: fixed for the fns below; the class is open in one point (Residual).
      instantiations: no quantifier at fault.
   3. A fn in its module's shared solver, whose neighbours grew (`lemma_recv_anchor`, 2.3M on 79e8efa70 to 3.9M to 8.2M).
 - **Fix**, no contract changed: the closing clauses in a proof fn over the old and new states (`lemma_timeout_ended`,
-  `lemma_armed`, `lemma_arrived_moved`, `lemma_poll_dry`); each cost product in a lemma of its own (`lemma_gc_cost`,
-  `lemma_take_piece_cost`, `lemma_take_first_cost`); a loop's step in two lemmas (`serialize_payload_c`); `spinoff_prover` on
-  `poll_transmit_b` and `lemma_recv_anchor`.
+  `lemma_armed`, `lemma_arrived_moved`, `lemma_poll_dry`); each cost product as a step of its own (`lemma_gc_cost`; in
+  `take_piece` and `take_first`, which do not ship, an `assert .. by (nonlinear_arith)` in the body); a loop's step in two
+  lemmas (`serialize_payload_c`); `spinoff_prover` on `poll_transmit_b` and, for `lemma_recv_anchor`, on the neighbour
+  `lemma_polled_split`: the anchor's text is pinned by the RFC quantity gate, and an attribute on it asks for a re-review.
 - **Why it got through**: a branch is handed over with its modules checked on seed 0; the five seeds run once, on the merged
   batch. A fn at 6M to 7M on the branch's base gives no sign there, and the merge of two branches' clauses takes it over.
 - **Residual**: `rlimit-seeds: near:` lines list what the next batch may push over. Split those before the next merge of

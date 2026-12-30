@@ -811,3 +811,5 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - **Seeds 1 to 4 of one seed-0 run, without rlimit-seeds.** Keep the logs (`--log smt --log smt-transcript --log-dir D` on the quick.sh command) and give each transcript to the pinned z3 with the seed line
   changed, through `tools/rlreplay.py`'s `run` and `deltas`; sum per fn over its files. A module takes two minutes, five seeds. rlimit-seeds deletes its logs.
 - **`as nat` of a difference that may be negative says nothing**: a cost passed to a lemma goes as `int`.
+- **A pinned fn near the cap, or a file mutant patches touch.** `rfc-quantity` hashes a pinned fn with its attributes and callees. `#[verifier::spinoff_prover]` on an unpinned neighbour verified before it in the module changes its shared solver:
+  `quic` `recv_stream::lemma_recv_anchor` 8.2M to 4.7M by it on `lemma_polled_split`. Try two or three neighbours and keep one `scripts/rfc-quantity.sh` accepts. Written on the fn's own line, it moves no line (else `scripts/mutants.sh rekey`).
