@@ -41,7 +41,12 @@ would have narrowed, as already happens in the Initial and Handshake spaces.
 1. Per-path state across the steps that are no take, from `phase-cl-recpaths8`: `slot_addr(m,q) == to`, epoch and first sample
    of path `q`. A take is done, on any path, with no fact named: it keeps the path's epoch and first sample
    (`home_judged::lemma_pump_keeps`), and what two of the records taken show was declared before or the take's acts have the
-   `Persist` to the path's address (`lemma_declares_on`). recpaths8's tip was not verified when this was written.
+   `Persist` to the path's address (`lemma_declares_on`). Missing, for a step that is no take, on a run of several paths: the
+   records taken of the batch begun show nothing that they did not show before it (a reset raises the path's epoch above
+   theirs; a first sample comes after they were sent; a dropped path has no controller), and `slot_addr(m,q)` stands.
+   `ld_lots::lemma_first_kept` and `lemma_late_sample` have the sample's half for one path only (`homed`, `unreset`).
+   recpaths8 (8df35d637) is not marked verified, and its `dg_held` and `open_carried` are still conditions, so a theorem
+   that rests on them cannot yet drop `persists_counted` without a new premise.
 2. `home_judged`'s invariant on `q`: `shown_in`, `awaited`, `shown_before`, `told_front` and `lemma_ends_declared` take the
    path; off the first path `pc_before` leaves nothing to await.
 3. `home_judged_life`, `home_look` / `home_tidy` and `sent_persisted::lemma_counted_sent_end` of each address used, then
