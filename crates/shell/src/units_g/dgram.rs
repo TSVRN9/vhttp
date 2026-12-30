@@ -2028,7 +2028,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 5 * x_q(0) + quictls::api::mem_qs() + x_draw() + x_finish(),
         ensures
-            r.0 matches Some(x) ==> x == c as u64,
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
             r.0.0 matches Some(x) ==> x == c,

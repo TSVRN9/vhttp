@@ -13,6 +13,8 @@ use crate::judged_run::unit_at;
 use crate::road_held::holds_active;
 use crate::paths_run::lemma_was_open;
 use crate::road_held::{lemma_moved_active, lemma_part_active};
+use quictls::qsg::feds::lemma_feds_reset;
+use quic::h3s_event::AppEvent;
 use crate::road_upto::{lemma_active_address, lemma_seen_time};
 use crate::roads::{lemma_road_facts, road_facts};
 use crate::woven::*;
@@ -563,7 +565,7 @@ pub proof fn lemma_view_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 /// HTTP/3 read and answered.
 #[verifier::opaque]
 pub open spec fn said_only(u: Unit) -> bool {
-    u is Timer || u is Slot || u is Part || u is Deferred || u is Dropped
+    u is Timer || u is Slot || u is Part || u is Deferred || u is Dropped || u is Told
 }
 
 #[verifier::spinoff_prover]
@@ -588,7 +590,7 @@ proof fn lemma_said_moved(h: Seq<Ev>, got: Seq<Fr>, old: SpecServer, u: Unit, ne
     }
     let j = w.who[c];
     let m = moved_next(old, u, new, w);
-    let g = said_next(old, new, m);
+    let g = said_next(old, u, new, m);
     assert(acts_next(old, u, new, w) == g) by {
         reveal(acts_next);
     }
@@ -615,7 +617,7 @@ proof fn lemma_said_moved(h: Seq<Ev>, got: Seq<Fr>, old: SpecServer, u: Unit, ne
     assert(w2.ls[j].acts == g.ls[j].acts);
     let p = conn_in(old, c);
     let q = new.slots[c].q;
-    let at = taken_up(old, new);
+    let at = taken_up(old, u, new);
     let ys = said_acts(p, q, w.ls[j].acts, at);
     assert(g.ls[j].acts == w.ls[j].acts + ys);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
@@ -769,7 +771,7 @@ proof fn lemma_shell_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Slot || units[k] is Part || units[k] is Deferred || units[k] is Dropped,
+        units[k] is Slot || units[k] is Part || units[k] is Deferred || units[k] is Dropped || units[k] is Told,
         unit_step(run[k], units[k], run[k + 1]),
         open_one(run, units, k + 1, c),
         run[k].slots.contains_key(c),
@@ -803,6 +805,13 @@ proof fn lemma_shell_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
                 lemma_part_active(q, end, now, new.slots[c].q);
             }
         },
+        Unit::Told { c: d, d: dg, from, now } => {
+            if d == c {
+                let tail = dg.subrange(dg.len() - 16, dg.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(q, tail, now, new.slots[c].q, ev);
+                lemma_feds_reset(q, tail, now, new.slots[c].q, ev);
+            }
+        },
         _ => {},
     }
     assert(u matches Unit::Slot { c: d } ==> old.slots.contains_key(d)) by {
@@ -817,7 +826,7 @@ pub proof fn lemma_road_shell(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Slot || units[k] is Part || units[k] is Deferred || units[k] is Dropped,
+        units[k] is Slot || units[k] is Part || units[k] is Deferred || units[k] is Dropped || units[k] is Told,
         unit_step(run[k], units[k], run[k + 1]),
         open_one(run, units, k + 1, c),
         run[k].slots.contains_key(c),

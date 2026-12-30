@@ -339,7 +339,7 @@ proof fn lemma_unit_zs(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
     let n = w.ls[j].acts.len() as int;
     let at = took_at(old, u, w, c);
     let xs = logged(old, new, at, n, c);
-    let ys = said_acts(conn_in(old, c), q, m.ls[j].acts, taken_up(old, new));
+    let ys = said_acts(conn_in(old, c), q, m.ls[j].acts, taken_up(old, u, new));
     let v = acts_next(old, u, new, w);
     assert(v.ls.len() == m.ls.len() && v.ls[j].acts == m.ls[j].acts + ys) by {
         reveal(acts_next);
@@ -347,7 +347,7 @@ proof fn lemma_unit_zs(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
     assert(w2.ls[j].acts == v.ls[j].acts);
     let zs = w2.ls[j].acts.skip(n);
     assert(zs =~= xs + ys);
-    lemma_said_kind(conn_in(old, c), q, m.ls[j].acts, taken_up(old, new));
+    lemma_said_kind(conn_in(old, c), q, m.ls[j].acts, taken_up(old, u, new));
     assert(unit_zs(old, new, at, n, c, zs)) by {
         reveal(unit_zs);
         assert(zs == logged(old, new, at, n, c) + ys);

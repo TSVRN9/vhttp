@@ -119,7 +119,7 @@ proof fn lemma_road_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     match units[k] {
         Unit::Observe { .. } => lemma_road_observe(h, cfg, ls, run, units, k, c),
         Unit::Transmit { .. } => lemma_road_transmit(h, cfg, ls, run, units, k, c),
-        Unit::Slot { .. } | Unit::Part { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } => lemma_road_shell(h, cfg, ls, run, units, k, c),
+        Unit::Slot { .. } | Unit::Part { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } | Unit::Told { .. } => lemma_road_shell(h, cfg, ls, run, units, k, c),
         Unit::Timer { .. } => {
             if road(run[k + 1], c) == road(run[k], c) {
                 lemma_road_timer(h, cfg, ls, run, units, k, c);
@@ -262,7 +262,7 @@ proof fn lemma_quiet_xs(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
 {
     let j = w.who[c];
     let m = moved_next(old, u, new, w);
-    let g = said_next(old, new, m);
+    let g = said_next(old, u, new, m);
     assert(acts_next(old, u, new, w) == g) by {
         reveal(acts_next);
     }
@@ -274,7 +274,7 @@ proof fn lemma_quiet_xs(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         let e = leader(m, j);
         assert(m.who.contains_key(e) && m.who[e] == j);
     }
-    let at = taken_up(old, new);
+    let at = taken_up(old, u, new);
     let ss = said_acts(conn_in(old, c), new.slots[c].q, m.ls[j].acts, at);
     assert(g.ls[j].acts == m.ls[j].acts + ss);
     assert(w2.ls[j].acts == g.ls[j].acts);

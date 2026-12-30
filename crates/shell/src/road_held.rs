@@ -283,6 +283,14 @@ pub proof fn lemma_hold_step(old: SpecServer, u: Unit, new: SpecServer)
             lemma_part_active(old.slots[c].q, end, now, new.slots[c].q);
             lemma_hold_one(old, new, c);
         },
+        Unit::Told { c, d, from, now } => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_feds_reset(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            assert(old.slots.contains_key(c));
+            lemma_kept_active(old.slots[c].q, new.slots[c].q);
+            lemma_hold_one(old, new, c);
+        },
         Unit::Observe { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } => {
             assert(new.slots == old.slots);
         },

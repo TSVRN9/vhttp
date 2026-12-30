@@ -123,13 +123,24 @@ pub open spec fn base(old: SpecServer, d: ConnId, p: PathId) -> Seq<(int, Seq<u8
     }
 }
 
+/// Which of the first pool's sets of challenge slices part `j` of a due timer's draw holds (`timer_off(j) / RAND_LEN`).
+pub open spec fn timer_slot(j: int) -> int {
+    if j == 2 {
+        1
+    } else if j == 3 {
+        2
+    } else {
+        0
+    }
+}
+
 /// The offset of the `i`th challenge on path `p` in the turn's draw, of which the unit has part `part` (`drew_at`): the second pool's
-/// datagram draws, then the refed one's (part 1), or a due timer's in the first pool (parts 0 and 2).
+/// datagram draws, then the refed one's (part 1), or a due timer's in the first pool (parts 0, 2 and 3, the slices `timer_off`).
 pub open spec fn spot_of(b: Paths, mid: spec_fn(PathId) -> int, p: PathId, i: int, part: int) -> int {
     if part == 1 {
         RAND_POOL + chal_off(if i < mid(p) { 0 } else { 1 }, b.chals(p)[i].0)
     } else {
-        chal_off(part / 2, b.chals(p)[i].0)
+        chal_off(timer_slot(part), b.chals(p)[i].0)
     }
 }
 
@@ -268,16 +279,16 @@ proof fn lemma_started_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, r:
 }
 
 /// Challenge slice `j` of a due timer's draw was drawn, in the first pool.
-proof fn lemma_timer_slice(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>, j: int)
+proof fn lemma_timer_slice(h: Seq<Ev>, q: int, part: int, conn: Seq<u8>, j: int)
     requires
         h.len() > 0 && h[0] is Start,
-        timer_drew(h, q, again, conn),
+        timer_drew(h, q, part, conn),
         0 <= j < 4,
     ensures
-        drawn_at(h, h.len() as int, Use::Challenge, rand_chal(conn, j), q, chal_off(if again { 1 } else { 0 }, j)),
+        drawn_at(h, h.len() as int, Use::Challenge, rand_chal(conn, j), q, chal_off(timer_slot(part), j)),
 {
-    let m: int = if again { 1 } else { 0 };
-    let start = if again { RAND_LEN as int } else { 0 };
+    let m: int = timer_slot(part);
+    let start = timer_off(part);
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(start, start + RAND_LEN);
     let o = chal_off(m, j);
     assert(RAND_LEN == 129 && N_RANGES == 12);
@@ -301,8 +312,8 @@ proof fn lemma_timer_slice(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>, j: in
 proof fn lemma_timer_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, conn: Seq<u8>, at: (int, int)) -> (mid: spec_fn(PathId) -> int)
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
-        at.1 == 0 || at.1 == 2,
-        timer_drew(old.hist, at.0, at.1 == 2, conn),
+        at.1 == 0 || at.1 == 2 || at.1 == 3,
+        timer_drew(old.hist, at.0, at.1, conn),
         chals_from(a, b, conn, 0, 1),
         forall|p: PathId| #[trigger] a.chals(p) == base(old, d, p),
     ensures
@@ -323,7 +334,7 @@ proof fn lemma_timer_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, conn
     } by {
         assert(a.chals(p) == base(old, d, p));
         assert(RAND_LEN == 129);
-        lemma_timer_slice(old.hist, at.0, at.1 == 2, conn, 0);
+        lemma_timer_slice(old.hist, at.0, at.1, conn, 0);
     }
     assert forall|p: PathId, i: int, q: PathId, j: int| #![trigger b.chals(p)[i], b.chals(q)[j]]
         base(old, d, p).len() <= i < b.chals(p).len() && base(old, d, q).len() <= j < b.chals(q).len() && spot_of(b, mid, p, i, at.1) == spot_of(
@@ -901,7 +912,7 @@ pub proof fn lemma_challenged_step(old: SpecServer, new: SpecServer, w: World, w
     requires
         step_on(old, new, w, w2, ch, b, c, mid),
         b <= b2 <= 4 * new.hist.len(),
-        c is Some ==> rank((mid.1, 1)) < b2,
+        c is Some ==> rank(mid.1) < b2,
     ensures
         chals_told(new, filled(new, w2, ch2, tk), ch2, b2),
         forall|j: int| 0 <= j < w2.ls.len() ==> (#[trigger] w2.ls[j]).chals.submap_of(fill_one(new, w2, ch2, tk, j).chals),
