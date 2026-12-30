@@ -601,7 +601,10 @@ Open, what `sends_settled` and `dg_left`'s two failed arms need:
   unanswered), so that a failed one is a deadline passed; with recpaths5's road step for where the server then goes.
 
 `shell/chal_due.rs`, `lemma_act_asked` (the first half of the other direction, from `asks::asks_told`): an act that sent `d` to a
-path's address, the only one with `d`, is in that path's history with the wait the statement gives it. No caller yet. Owed: a
-history entry with its wait over is one the server has expired or had answered (no new challenge replaces one that waits:
-`Paths::challenge_waits`, which the path's history does not yet say), and recpaths5's road step. Two acts with one data (draws
+path's address, the only one with `d`, is in that path's history with the wait the statement gives it. No caller yet. The path's history now says that
+a sent challenge is not replaced while its time runs (`path_run::val_may`'s `Started` arm; `Paths::start_challenge`,
+`Connection::challenge_path` and `ask_if` ask it of their callers, all of which already did only that: no behaviour changed, so no
+RCA), and `path_run::lemma_still_waits`: an `Asked` with no expiry or answer since is still waited, or was sent short of 1200
+bytes on a path an earlier answer validated. Owed: the shell half (with `worked_run`, an act whose wait is over has an expiry or
+an answer after its `Asked`), that an answered one is a counted answer, and recpaths5's road step. Two acts with one data (draws
 that met) are not covered.
