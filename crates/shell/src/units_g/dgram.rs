@@ -2025,17 +2025,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost v0 = self.v@;
         let tell = self.owner_to_tell(c, d, &from, Tracked(b));
         let (r, passed) = self.existing(c, d, from, now, rnd, Tracked(b));
+        assert(calls_capped::<S, R>() ==> b.asked() <= old(b).asked() + m_receive(d@.len()) + m_tail());
+        assert(self.inv() && self.v@.hist == v0.hist.push(Ev::Recv { now, from, bytes: d@ }));
         let note = if passed {
             tell
         } else {
             None
         };
-        assert(r.0 matches Some(x) ==> x == c);
         assert(told_note(v0, d@, from, r.2@[0], note, self.v@, r.0)) by {
             if let Some((j, path)) = tell {
                 assert(v0.slots.contains_key(j as u64) && j != c);
                 assert(self.v@.slots.contains_key(j as u64) && self.v@.slots[j as u64] == v0.slots[j as u64]);
             }
+            assert(r.0 matches Some(x) ==> x == c);
             lemma_noted(v0, d@, from, r.2@[0], self.v@, c as u64, tell, passed, r.0);
         }
         (r, note)
