@@ -252,6 +252,18 @@ proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
     }
 }
 
+/// A step keeps the two tables' lengths.
+#[verifier::spinoff_prover]
+proof fn lemma_shape_step(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        a.la.len() == 3 && a.next.len() == 3,
+    ensures
+        b.la.len() == 3 && b.next.len() == 3,
+{
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_shape(r: LdRun, n: int)
     requires
         ld_ok(r),
@@ -262,8 +274,11 @@ pub proof fn lemma_shape(r: LdRun, n: int)
 {
     if n > 0 {
         lemma_shape(r, n - 1);
-        reveal(ld_ok);
-        assert(ld_step(r.at(n - 1), r.steps[n - 1].act, r.steps[n - 1].to));
+        assert(ld_step(r.at(n - 1), r.steps[n - 1].act, r.at(n))) by {
+            reveal(ld_ok);
+            assert(r.steps[n - 1].act == r.steps[n - 1].act);
+        }
+        lemma_shape_step(r.at(n - 1), r.steps[n - 1].act, r.at(n));
     }
 }
 
