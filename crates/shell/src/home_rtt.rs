@@ -644,6 +644,7 @@ pub proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: Spec
         lemma_made_unit(h, cfg, ls, old, u, new, w, w2, fs, c);
         lemma_view_mad(h, cfg, ls, old, w, fs, c, x);
         lemma_quiets_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
+        lemma_quiets_tidy(h, cfg, ls[w2.who[c]], old, u, new, w, w2, fs, c, x);
     }
 }
 
@@ -745,8 +746,6 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         stayed(h, w2, w2.who[c], x),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
-        crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int) ==> crate::home_look::tidy_on(h, cfg, ls[w2.who[c]],
-            fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w2.who[c]], x),
 {
     let j = w.who[c];
     let (a, l) = (fs[j], ls[j]);
@@ -769,6 +768,48 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         lemma_quiet_delays(h, cfg, l, old, u, new, c, a);
         lemma_quiet_slot(h, cfg, l, s, n, a, xs, u is Transmit, old.last_now, x);
     }
+}
+
+/// ... and such a unit keeps the acts looked and swept where it gives no packet up.
+#[verifier::spinoff_prover]
+proof fn lemma_quiets_tidy(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        !hears(old, u, new, c),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        0 <= w.who[c] < w.ls.len(),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, w2, w2.who[c], x),
+        home_slot(h, cfg, l, new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
+    ensures
+        crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int) ==> crate::home_look::tidy_on(h, cfg, l,
+            fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w2.who[c]], x),
+{
+    hide(unit_ok);
+    let j = w.who[c];
+    let g = whole_next(old, u, new, w, w2, fs)[j];
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    lemma_more_quiet(old, u, new, w, w2, c);
+    lemma_unit_quiet(old, u, new, c);
+    assert(e.steps.len() <= r.steps.len()) by {
+        reveal(hushed);
+        reveal(LdRun::grew);
+    }
+    assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]) is Lost) by {
+        if !(u is Observe && u->e is Clock) {
+            assert(sent_or_said(xs[v]));
+        }
+    }
+    assert(g.len() > 0 ==> g[0] is Opened || g[0] is Refused) by {
+        reveal(home_slot);
+    }
+    crate::home_log::lemma_quiet_tidy(h, cfg, l, fs[j], xs, r, new.slots[c].addrs, u is Transmit, e.steps.len() as int, x);
 }
 
 /// What the slot has sent, and when it was last called.

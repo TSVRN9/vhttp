@@ -317,6 +317,13 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
     }
 }
 
+/// RFC 9002 §6, §7.6: of the units that bring a slot nothing, only the timer and a poll give a packet of it up.
+#[verifier::opaque]
+pub open spec fn gives_none(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    !(u is Transmit && u->Transmit_slot == c) ==> crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int)
+        || (u is Timer && exists|ev: Seq<AppEvent>| #[trigger] timeout_step(old.slots[c].q, u->Timer_now, u->Timer_rnd.conn, new.slots[c].q, ev))
+}
+
 /// Every other unit is quiet.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -327,10 +334,9 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         quiet_on(old.slots[c], new.slots[c]),
-        // RFC 9002 §6, §7.6: only an ACK, the timer and a poll give a packet up
-        !(u is Transmit && u->Transmit_slot == c) ==> crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int)
-            || (u is Timer && exists|ev: Seq<AppEvent>| #[trigger] timeout_step(old.slots[c].q, u->Timer_now, u->Timer_rnd.conn, new.slots[c].q, ev)),
+        gives_none(old, u, new, c),
 {
+    reveal(gives_none);
     reveal(crate::home_look::loses_none);
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     lemma_quiet_refl(old.slots[c]);
