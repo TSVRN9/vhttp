@@ -107,6 +107,30 @@ proof fn lemma_tick_frames(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     assert(frames_out(h, a) =~= frames_out(h, b));
 }
 
+/// An act that opens nothing answers no challenge.
+pub(crate) proof fn lemma_answered_unopened(h: Seq<Ev>, a: Seq<Act>, e: Act, to: Addr, full: bool)
+    requires
+        !(e is Opened),
+    ensures
+        answered_in(h, a.push(e), to, full) == answered_in(h, a, to, full),
+{
+    reveal(answered_in);
+    let b = a.push(e);
+    if answered_in(h, a, to, full) {
+        let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(h,
+            a.take(i), to, d, full);
+        assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+        assert(answered_by(b[i], d));
+    }
+    if answered_in(h, b, to, full) {
+        let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(b[i], d)] 0 <= i < b.len() && answered_by(b[i], d) && answer_counts(h,
+            b.take(i), to, d, full);
+        assert(i < a.len());
+        assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+        assert(answered_by(a[i], d));
+    }
+}
+
 /// Nor does it validate an address, or carry 1200 bytes to one.
 proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     ensures
@@ -117,7 +141,8 @@ proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     let (p, q) = (since_drop(b, x), since_drop(a, x));
     lemma_tick_frames(h, b, at, x);
     lemma_tick_frames(h, p, at, x);
-    assert(answered_in(h, q, x, false) == answered_in(h, p, x, false));
+    lemma_answered_unopened(h, p, Act::Tick { at }, x, false);
+    lemma_answered_unopened(h, p, Act::Tick { at }, x, true);
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] a[i] == b[i] by {}
     assert(a[b.len() as int] == (Act::Tick { at }));
     if validated(h, b, x) {
@@ -137,15 +162,6 @@ proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
             let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
                 && ev_peer(h[at]) == x);
             assert(a[i] == b[i]);
-        } else {
-            let i = choose|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200
-                && forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x });
-            assert(challenged(h, a, i, x, true));
-            assert(a[i] == b[i]);
-            assert(challenged(h, b, i, x, true));
-            assert forall|m: int| i < m < b.len() implies #[trigger] b[m] != (Act::Dropped { to: x }) by {
-                assert(a[m] == b[m]);
-            }
         }
     }
 }

@@ -356,18 +356,31 @@ proof fn lemma_from_take(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     }
 }
 
-proof fn lemma_no_frames_out(h: Seq<Ev>, a: Seq<Act>)
+/// Acts that send nothing send no challenge, so none is answered.
+proof fn lemma_none_answered(h: Seq<Ev>, a: Seq<Act>, to: Addr, full: bool)
     requires
         forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Sent),
     ensures
-        frames_out(h, a).len() == 0,
+        !answered_in(h, a, to, full),
+{
+    reveal(answered_in);
+    assert forall|i: int| 0 <= i <= a.len() implies (#[trigger] asks_sent_to(h, a.take(i), to)).len() == 0 by {
+        lemma_none_asked(h, a.take(i), to);
+    }
+}
+
+proof fn lemma_none_asked(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Sent),
+    ensures
+        asks_sent_to(h, a, to).len() == 0,
     decreases a.len(),
 {
     if a.len() > 0 {
         assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Sent) by {
             assert(a.drop_last()[i] == a[i]);
         }
-        lemma_no_frames_out(h, a.drop_last());
+        lemma_none_asked(h, a.drop_last(), to);
         assert(!(a[a.len() - 1] is Sent));
     }
 }
@@ -391,8 +404,7 @@ proof fn lemma_one_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) is Sent) by {
         assert(from_one(h, a[i], x));
     }
-    lemma_no_frames_out(h, a);
-    assert(!answered_in(h, a, y, false));
+    lemma_none_answered(h, a, y, false);
     let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == y);
     assert(from_one(h, a[i], x));
 }
