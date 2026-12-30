@@ -26,6 +26,8 @@ use quic::api_spec::ld_sent::elic;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::holds;
 use crate::judged_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::home_cc::lemma_starts_flights;
 use crate::master::*;
 use crate::recs::*;
 use crate::strip::*;
@@ -1472,6 +1474,258 @@ proof fn lemma_steps_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, c0: Seq<Act>, 
         }
     }
     lemma_step_looked(h, cfg, l, c, r, w, fs, m, x);
+}
+
+// =====================================================================================================================
+// A transmit
+// =====================================================================================================================
+
+/// The packets in flight sent before step `v`.
+spec fn cnt(r: LdRun, v: int) -> int {
+    sents(r.steps.take(v)).len() as int
+}
+
+proof fn lemma_cnt_one(r: LdRun, i: int)
+    requires
+        0 <= i < r.steps.len(),
+    ensures
+        cnt(r, i + 1) == cnt(r, i) + if r.steps[i].act is Sent { 1int } else { 0int },
+{
+    let t = r.steps.take(i + 1);
+    assert(t.drop_last() =~= r.steps.take(i));
+    assert(t.last() == r.steps[i]);
+    reveal_with_fuel(sents, 1);
+}
+
+/// Where the `c`th packet in flight is sent: up to there `c` are, and after it more.
+proof fn lemma_nth_cnt(r: LdRun, i: int, c: nat, v: int)
+    requires
+        0 <= i <= v <= r.steps.len(),
+    ensures
+        v <= nth_mark(r.steps, true, i, c) ==> cnt(r, v) - cnt(r, i) <= c,
+        v > nth_mark(r.steps, true, i, c) ==> cnt(r, v) - cnt(r, i) >= c + 1,
+        v == nth_mark(r.steps, true, i, c) && v < r.steps.len() ==> cnt(r, v) - cnt(r, i) == c && r.steps[v].act is Sent,
+    decreases v - i,
+{
+    lemma_nth_in(r.steps, true, i, c);
+    if i == v && i < r.steps.len() {
+        lemma_nth_in(r.steps, true, i + 1, c);
+        if c > 0 {
+            lemma_nth_in(r.steps, true, i + 1, (c - 1) as nat);
+        }
+    }
+    if i < v {
+        lemma_cnt_one(r, i);
+        if !(r.steps[i].act is Sent) {
+            lemma_nth_cnt(r, i + 1, c, v);
+        } else if c == 0 {
+            lemma_sents_grow(r.steps, i + 1, v);
+        } else {
+            lemma_nth_cnt(r, i + 1, (c - 1) as nat, v);
+        }
+    }
+}
+
+proof fn lemma_marks_more(xs: Seq<Act>, i: int, j: int)
+    requires
+        0 <= i <= j <= xs.len(),
+    ensures
+        marks_in(xs, true, i) <= marks_in(xs, true, j),
+    decreases j - i,
+{
+    if i < j {
+        lemma_marks_more(xs, i, j - 1);
+    }
+}
+
+/// Each lot given up is given up before the first packet of a datagram of `xs` (RFC 9002 §6.2.4: a poll that gives one up
+/// sends): the packets sent before it are those of whole datagrams.
+pub closed spec fn lots_between(r: LdRun, o: int, xs: Seq<Act>) -> bool {
+    forall|v: int| o <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Evicted ==> exists|j: int| 0 <= j < xs.len() && cnt(r, v) - cnt(r, o) == #[trigger] marks_in(xs, true, j)
+}
+
+/// So a lot in the `n`th stretch of steps is followed by the `n`th datagram, and by no packet in flight in the stretch.
+proof fn lemma_lot_place(r: LdRun, o: int, xs: Seq<Act>, n: int, v: int)
+    requires
+        0 <= o <= v < stop(r, true, o, xs, n),
+        stop(r, true, o, xs, n) <= r.steps.len(),
+        n > 0 ==> stop(r, true, o, xs, n - 1) <= v,
+        0 <= n <= xs.len(),
+        r.steps[v].act is Evicted,
+        lots_between(r, o, xs),
+    ensures
+        n < xs.len(),
+        quic::api_spec::one_lot::unsent(r, v, stop(r, true, o, xs, n)),
+{
+    let j = choose|j: int| 0 <= j < xs.len() && cnt(r, v) - cnt(r, o) == #[trigger] marks_in(xs, true, j);
+    let e = stop(r, true, o, xs, n);
+    lemma_nth_cnt(r, o, marks_in(xs, true, n), v);
+    if n > 0 {
+        lemma_nth_cnt(r, o, marks_in(xs, true, n - 1), v);
+        if j <= n - 1 {
+            lemma_marks_more(xs, j, n - 1);
+        }
+        assert(j >= n);
+    }
+    lemma_marks_more(xs, n, if j >= n { j } else { n });
+    if j < n {
+        lemma_marks_more(xs, j, n);
+    }
+    assert(cnt(r, v) - cnt(r, o) == marks_in(xs, true, n));
+    assert forall|s: int| v <= s < e implies !((#[trigger] r.steps[s]).act is Sent) by {
+        if r.steps[s].act is Sent {
+            lemma_cnt_one(r, s);
+            lemma_sents_grow(r.steps, v, s);
+            lemma_nth_cnt(r, o, marks_in(xs, true, n), s + 1);
+        }
+    }
+}
+
+/// The acts of the first `n` datagrams are a prefix of what the transmit's weave makes of all.
+proof fn lemma_weave_prefix(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        0 <= n <= xs.len(),
+    ensures
+        weave(r, m, true, o, b, xs, n).is_prefix_of(woven(r, m, true, o, b, xs)),
+    decreases xs.len() - n,
+{
+    let a = weave(r, m, true, o, b, xs, n);
+    if n < xs.len() {
+        lemma_weave_prefix(r, m, o, b, xs, n + 1);
+        let next = weave(r, m, true, o, b, xs, n + 1);
+        assert(a.is_prefix_of(put(a, xs[n])));
+        assert(put(a, xs[n]).is_prefix_of(next));
+    } else {
+        assert(a.is_prefix_of(woven(r, m, true, o, b, xs)));
+    }
+}
+
+/// A datagram sent leaves the acts over: its packets have numbers that no frame named (RFC 9000 §13.1).
+proof fn lemma_over_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, y: Act)
+    requires
+        over(h, cfg, l, a),
+        y is Sent,
+        crate::ruling::risen(h, b, seq![y]),
+        frames_in(h, a) == frames_in(h, b),
+    ensures
+        over(h, cfg, l, a.push(y)),
+        frames_in(h, a.push(y)) == frames_in(h, a),
+{
+    let (d, e) = (a.push(y), seq![y]);
+    let n = pkts(h, a).len();
+    crate::ruling::lemma_unopened_push(h, cfg, l, a, y);
+    crate::ruling::lemma_pkts_sent(h, a, y);
+    assert(d.drop_last() =~= a);
+    assert(frames_in(h, d) =~= frames_in(h, a));
+    reveal(over);
+    reveal(crate::ruling::risen);
+    assert forall|j: int| 0 <= j < pkts(h, d).len() && (#[trigger] pkts(h, d)[j]).counts && !crate::decided::decided(d, pkts(h, d)[j].k, pkts(h, d)[j].pn)
+        implies fated(h, cfg, l, d, pkts(h, d)[j]) is None by {
+        if j < n {
+            let p = pkts(h, a)[j];
+            assert(pkts(h, d)[j] == p);
+            assert(crate::decided::decided(a, p.k, p.pn) ==> crate::decided::decided(d, p.k, p.pn)) by {
+                if is_acked(a, p.k, p.pn) {
+                    let u = choose|u: int| 0 <= u < a.len() && ((#[trigger] a[u]) matches Act::Acked { k, pn } && k == p.k && pn == p.pn);
+                    assert(d[u] == a[u]);
+                }
+                if is_lost(a, p.k, p.pn) {
+                    let u = choose|u: int| 0 <= u < a.len() && ((#[trigger] a[u]) matches Act::Lost { k, pn, .. } && k == p.k && pn == p.pn);
+                    assert(d[u] == a[u]);
+                }
+            }
+        } else {
+            assert(pkts(h, d)[j] == pkts(h, e)[j - n]);
+            assert(crate::ruling::unnamed(h, b, pkts(h, e)[j - n]));
+            crate::ruling::lemma_fated_unnamed(h, cfg, l, a, pkts(h, d)[j]);
+        }
+    }
+}
+
+/// RFC 9002 §6.2.4, §7.6: a transmit that gives lots up leaves the acts looked and swept: each lot has its datagram after it.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent,
+        over(h, cfg, l, b),
+        crate::home_look::looked(h, cfg, l, b),
+        crate::home_look::swept(h, cfg, l, b),
+        b.len() > 0,
+        b[0] is Opened || b[0] is Refused,
+        crate::ruling::risen(h, b, xs),
+        homebody(h, woven(r, m, true, o, b, xs), x),
+        apart_all(pkts(h, woven(r, m, true, o, b, xs))),
+        forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto),
+        lots_between(r, o, xs),
+        forall|v: int| o <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Evicted && r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None
+            ==> top_named(frames_in(h, b), r.steps[v].act->Evicted_k) is None,
+        0 <= n <= xs.len(),
+    ensures
+        ({
+            let a = weave(r, m, true, o, b, xs, n);
+            &&& crate::home_look::looked(h, cfg, l, a)
+            &&& over(h, cfg, l, a)
+            &&& frames_in(h, a) == frames_in(h, b)
+            &&& a.len() > 0 && a[0] == b[0]
+            &&& n == xs.len() ==> crate::home_look::swept(h, cfg, l, a)
+        }),
+    decreases n,
+{
+    let fs = flights(h, b) + flights(h, xs);
+    let j = stop(r, true, o, xs, n);
+    let g = woven(r, m, true, o, b, xs);
+    let a = weave(r, m, true, o, b, xs, n);
+    lemma_far(h, r, true, o, b, xs, m, n);
+    lemma_starts_flights(h, r, true, o, b, xs, m, n);
+    lemma_flights_marks(h, xs, n);
+    lemma_weave_prefix(r, m, o, b, xs, n);
+    crate::home::lemma_home_take(h, a, g, x);
+    crate::act_ok::lemma_pkts_prefix(h, g, a.len() as int);
+    assert(g.take(a.len() as int) =~= a);
+    assert(all_judged(h, b) && agrees(b, r, o)) by {
+        reveal(starts_at);
+    }
+    // the list that the stretch of steps follows
+    let (c0, i0) = if n == 0 {
+        (b, o)
+    } else {
+        lemma_weave_looked(h, cfg, l, r, m, o, b, xs, x, n - 1);
+        (put(weave(r, m, true, o, b, xs, n - 1), xs[n - 1]), stop(r, true, o, xs, n - 1))
+    };
+    assert(a == c0 + run_acts(r, m, i0, j));
+    assert(c0.is_prefix_of(a));
+    crate::home::lemma_home_take(h, c0, a, x);
+    crate::act_ok::lemma_pkts_prefix(h, a, c0.len() as int);
+    assert(a.take(c0.len() as int) =~= c0);
+    assert(apart_all(pkts(h, c0)));
+    if n == 0 {
+        assert(xs.take(0) =~= Seq::<Act>::empty());
+        assert(flights(h, b) + flights(h, xs.take(0)) =~= flights(h, b));
+    } else {
+        let (p, y) = (weave(r, m, true, o, b, xs, n - 1), xs[n - 1]);
+        lemma_judged_weave(h, r, m, true, o, b, xs, m, n - 1);
+        lemma_far(h, r, true, o, b, xs, m, n - 1);
+        lemma_flights_marks(h, xs, n - 1);
+        lemma_flights_put(h, p, y);
+        lemma_judged_put(h, p, y);
+        assert(y is Sent && !is_rec(y));
+        assert(c0 =~= p.push(y));
+        assert(flights(h, c0) =~= flights(h, b) + flights(h, xs.take(n)));
+        assert(p.take(p.len() as int) =~= p);
+        crate::home_look::lemma_looked_send(h, cfg, l, p, y, p.len() as int);
+        crate::home_look::lemma_swept_ended(h, cfg, l, c0);
+        crate::ruling::lemma_risen_at(h, b, xs, n - 1);
+        lemma_over_sent(h, cfg, l, p, b, y);
+    }
+    assert(flights(h, c0) =~= flights(h, b) + flights(h, xs.take(n)));
+    assert(sent_by(h, c0, r, j, fs, m)) by {
+        assert(flights(h, c0).is_prefix_of(fs));
+    }
+    assert forall|v: int| i0 <= v < j && (#[trigger] r.steps[v]).act is Evicted implies quic::api_spec::one_lot::unsent(r, v, j) && n < xs.len() by {
+        lemma_lot_place(r, o, xs, n, v);
+    }
+    lemma_steps_looked(h, cfg, l, c0, r, m, fs, x, i0, j, j);
 }
 
 /// A packet in flight is one that the acts sent, counted, and of which they decided nothing.

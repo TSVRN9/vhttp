@@ -290,7 +290,7 @@ pub open spec fn risen(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>) -> bool {
 }
 
 /// The packets of a datagram sent come after those before it (split from `lemma_rulings_sent` for the rlimit).
-proof fn lemma_pkts_sent(h: Seq<Ev>, a: Seq<Act>, y: Act)
+pub(crate) proof fn lemma_pkts_sent(h: Seq<Ev>, a: Seq<Act>, y: Act)
     ensures
         pkts(h, a.push(y)) == pkts(h, a) + pkts(h, seq![y]),
 {
