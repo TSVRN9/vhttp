@@ -19,6 +19,11 @@ Takes over from cl-asleep4 (`docs/areas/cl-asleep4.md`, merged here with phase-s
   Not used by `unshown` yet. What it leaves of `owes_wide`: through an answered padded challenge, `carried_full` contradicts "every
   challenge to `x` was narrow"; through a Handshake packet from `x` it does not. That case needs a path the handshake validated to have
   had no narrow challenge.
+  Read off the code, not proved: no server bug, and the statement needs no change. `quic` migrates only on a 1-RTT packet
+  (`conn/cids.rs` `after_one_rtt`), none of which is read before the handshake completes, and no Handshake packet opens after. So a
+  path the handshake validated has its narrow challenges, if any, on a later entry of the table (the first one forgotten), which is
+  not `mtu_ok` by that packet. The lemma to state: a path history with a `Validated` has no `Asked` unpadded.
+- `paths_heard::lemma_from_unit` under the cap (no `hide` in it; it read 8.29M in the whole crate after this merge).
 - `gone_home` under the cap (every `hide` out of `lemma_addrs_from` and `lemma_addrs_home`; seeds 0-4, largest 7.76M).
 
 ## Open
