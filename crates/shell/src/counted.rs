@@ -358,6 +358,60 @@ pub proof fn lemma_held_claims(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<Path
     }
 }
 
+/// What counts at any address is eight bytes, the data of a challenge (a path's challenges are the sends to its address).
+pub proof fn lemma_counted_eight(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>, to: Addr, y: Seq<u8>) -> (d: [u8; 8])
+    requires
+        crate::asks::asks_told(h, a, c, m),
+        c.paths.paths.wf(),
+        forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> c.paths.paths.has(p),
+        counted_at(h, a, to, y, false),
+    ensures
+        d@ == y,
+{
+    let ps = c.paths.paths;
+    ps.lemma_wf();
+    let s = asks_sent_to(h, a, to);
+    let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == y && (false ==> s[k].1);
+    if exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == to {
+        let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to;
+        reveal(crate::asks::asks_told);
+        assert(crate::asks::asks_data(h, a, m[p]).len() == s.len());
+        assert(asked_data(tr(ps, p)).len() > 0);
+        assert(ps.ever(p));
+        let e = asked_data(tr(ps, p));
+        assert(crate::asks::asks_data(h, a, m[p]) == e);
+        assert(crate::asks::asks_data(h, a, m[p])[k] == s[k].0);
+        lemma_asked_eight(tr(ps, p), k)
+    } else {
+        lemma_asks_frames(h, a, to, k);
+        let i = choose|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).peer == to && frames_out(h, a)[i].f
+            == quic::frame::SpecFrame::PathChallenge(y);
+        lemma_hit_at(frames_out(h, a), quic::frame::SpecFrame::PathChallenge(y), to, i);
+        reveal(crate::asks::asks_told);
+        arbitrary()
+    }
+}
+
+/// Each challenge of a history carried eight bytes.
+proof fn lemma_asked_eight(t: Seq<quic::amp::AmpEv>, k: int) -> (d: [u8; 8])
+    requires
+        0 <= k < asked_data(t).len(),
+    ensures
+        d@ == asked_data(t)[k],
+    decreases t.len(),
+{
+    let r = asked_data(t.drop_last());
+    if k < r.len() {
+        assert(asked_data(t)[k] == r[k]);
+        lemma_asked_eight(t.drop_last(), k)
+    } else {
+        match t.last() {
+            quic::amp::AmpEv::Asked { data, .. } => data,
+            _ => arbitrary(),
+        }
+    }
+}
+
 /// The server's sole taker of an answer is where it counts (RFC 9000 §8.2.1): the address was sent the data, and no other was.
 pub proof fn lemma_sole_counts(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>, p: PathId, d: [u8; 8])
     requires

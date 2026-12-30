@@ -13,7 +13,6 @@ use crate::lives::*;
 use crate::master::*;
 use crate::paths_all::*;
 use crate::paths_heard::{dg_case, dg_of, lasting_new, new_case};
-use crate::paths_valid::answers_kept;
 use crate::paths_run::{lasting_views, open_led, rtt_told, rtt_view};
 use crate::paths_unit::{roads_kept, Dg};
 use crate::pathed::road;
@@ -56,7 +55,6 @@ pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
             && carried(h, cfg, ls, run, units, i, c) ==> {
             let g = #[trigger] dg_of(cfg, ls, run, units, h, i, c);
-            &&& answers_kept(h, run, units, i, c)
             &&& forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> entry_left(g, k)
             &&& path_failed(h, cfg, g.l, g.b, road(run[i], c)) ==> road(run[i], c) == current_path(h, cfg, g.l, g.b)
         }
@@ -78,7 +76,7 @@ proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     reveal(dg_held_upto);
     assert forall|i: int, c: ConnId|
         0 <= i < m && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
-            && carried(h, cfg, ls, run, units, i, c) implies answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+            && carried(h, cfg, ls, run, units, i, c) implies roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
         && lasting_new(h, cfg, ls, run, units, i, c) by {
         crate::paths_run::lemma_was_open(h, cfg, run, units, i, c);
         assert(open_one(run, units, i, c));
@@ -106,7 +104,6 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         road_view(h, cfg, ls, run, units, i, c),
         dg_left(h, cfg, ls, run, units),
     ensures
-        answers_kept(h, run, units, i, c),
         roads_kept(dg_of(cfg, ls, run, units, h, i, c)),
 {
     hide(server_ok_run);

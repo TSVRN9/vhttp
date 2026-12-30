@@ -132,7 +132,7 @@ proof fn lemma_state_told(ps: Paths, p: PathId)
 }
 
 /// The table's paths are those the slot has addresses for, no two of the same address.
-proof fn lemma_view_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_view_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < run.len(),
@@ -179,7 +179,6 @@ proof fn lemma_view_valid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[k].slots.contains_key(c),
         open_slot(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
-        answers_kept(h, run, units, k, c),
         run[k].slots[c].q.h3s.conn.paths.paths.wf(),
         addrs_apart(run[k].slots[c].addrs),
         forall|p: PathId| #[trigger] run[k].slots[c].q.h3s.conn.paths.paths.has(p) <==> run[k].slots[c].addrs.contains_key(p),
@@ -258,9 +257,48 @@ proof fn lemma_view_asked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
-/// What its paths take, unvalidated yet, counts.
+/// The acts of a life at a view forgot no path (`amps::amp_told`).
 #[verifier::spinoff_prover]
-proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_view_no_drop(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        no_drop(whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_amps_upto(h, cfg, run, units, k);
+    assert(slot_amp(h, run[k], w, c)) by {
+        reveal(amps_told);
+    }
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    if k == 0 {
+        assert(w.who =~= Map::<ConnId, int>::empty());
+    }
+    lemma_unit_at(h, cfg, run, units, k - 1);
+    assert(world_ok(run[k], w)) by {
+        reveal(unit_at);
+    }
+    let a = whole_of(run, units, k)[j];
+    assert(0 <= j < w.ls.len() && strip(a) == strip(w.ls[j].acts)) by {
+        reveal(wholes);
+    }
+    assert(no_drop(w.ls[j].acts)) by {
+        reveal(amp_told);
+    }
+    crate::paths_load::lemma_no_drop(a, w.ls[j].acts);
+}
+
+/// What its paths take, unvalidated yet, counts; and what counts anywhere is eight bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -271,7 +309,8 @@ proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     ensures
         ({
             let (s, a) = (run[k].slots[c], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
-            crate::counted::takes_counted(h, a, s.q.h3s.conn.paths.paths, s.addrs)
+            &&& crate::counted::takes_counted(h, a, s.q.h3s.conn.paths.paths, s.addrs)
+            &&& forall|x: Addr, y: Seq<u8>| #[trigger] counted_at(h, a, x, y, false) ==> exists|d: [u8; 8]| d@ == y
         }),
 {
     hide(server_ok_run);
@@ -321,6 +360,13 @@ proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             assert(counted_at(h, w.ls[j].acts, x, d@, false));
         }
     }
+    assert forall|x: Addr, y: Seq<u8>| #[trigger] counted_at(h, a, x, y, false) implies exists|d: [u8; 8]| d@ == y by {
+        reveal(amp_told);
+        crate::blind::lemma_blind_asks(h, w.ls[j].acts, x);
+        crate::blind::lemma_blind_asks(h, a, x);
+        assert(counted_at(h, w.ls[j].acts, x, y, false));
+        let d = crate::counted::lemma_counted_eight(h, w.ls[j].acts, q.h3s.conn, m, x, y);
+    }
     reveal(crate::counted::takes_counted);
 }
 
@@ -334,7 +380,6 @@ pub proof fn lemma_view_agree(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         run[k].slots.contains_key(c),
         open_slot(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
-        answers_kept(h, run, units, k, c),
         // a Handshake packet was processed
         run[k].slots[c].q.h3s.conn.spaces.recv_h.received_pns() != Set::<u64>::empty(),
     ensures
@@ -382,11 +427,11 @@ pub proof fn lemma_view_near(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         run[k].slots.contains_key(c),
         open_slot(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
-        answers_kept(h, run, units, k, c),
     ensures
         ({
             let (s, a) = (run[k].slots[c], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
-            near_agree(h, a, s.q.h3s.conn.paths.paths, s.q.h3s.conn.hs.hs_path, s.addrs) && addrs_apart(s.addrs)
+            &&& near_agree(h, a, s.q.h3s.conn.paths.paths, s.q.h3s.conn.hs.hs_path, s.addrs) && addrs_apart(s.addrs)
+            &&& s.q.h3s.conn.paths.paths.wf()
         }),
 {
     hide(server_ok_run);
