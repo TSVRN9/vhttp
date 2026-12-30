@@ -168,6 +168,95 @@ proof fn lemma_heard_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     at
 }
 
+/// From view `m`, of the turn of unit `j`, with nothing logged since: what view `k` last heard is an event of `m`'s history, a part of
+/// its own that holds the turn's draw.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int, m: int, k: int, c: ConnId, q: int) -> (at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        k < units.len(),
+        quiet_from(run, j, m, k, c, q),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.h3s.conn.live.complete,
+        crate::dropped::slot_sound(run[k].slots[c].q),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            let (o, g) = (run[m].hist, run[k].hist);
+            &&& w.who.contains_key(c)
+            &&& part_of(o, g)
+            &&& turn_draw(o, q)
+            &&& o[q] == run[j].hist[q]
+            &&& 0 <= at < o.len()
+            &&& last_heard(w.ls[w.who[c]].acts) == Some(at)
+        }),
+{
+    hide(server_ok_run);
+    reveal(quiet_from);
+    let (o, g) = (run[m].hist, run[k].hist);
+    lemma_views_grow(h, cfg, run, units, j, m);
+    lemma_views_grow(h, cfg, run, units, m, k);
+    crate::taken::lemma_prefix(h, cfg, run, units, j);
+    crate::taken::lemma_prefix(h, cfg, run, units, m);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    assert(o =~= g.take(o.len() as int));
+    assert(run[j].hist =~= o.take(run[j].hist.len() as int));
+    assert(run[j].hist[q] == o[q]);
+    assert(part_of(o, g)) by {
+        reveal(part_of);
+    }
+    lemma_heard_before(h, cfg, run, units, m, k, c)
+}
+
+/// `o` is the history `g` as it was.
+#[verifier::opaque]
+spec fn part_of(o: Seq<Ev>, g: Seq<Ev>) -> bool {
+    o.len() <= g.len() && o == g.take(o.len() as int)
+}
+
+/// From view `m`, which holds the turn's draw `q` as view `j` does, to view `k` nothing was logged, and the slot was there.
+#[verifier::opaque]
+spec fn quiet_from(run: Seq<SpecServer>, j: int, m: int, k: int, c: ConnId, q: int) -> bool {
+    &&& 0 <= j < m <= k
+    &&& turn_draw(run[m].hist, q) && 0 <= q < run[j].hist.len()
+    &&& forall|i: int| m <= i <= k ==> (#[trigger] run[i]).slots.contains_key(c)
+    &&& forall|i: int| m <= i < k ==> !#[trigger] crate::redue::heard(run[i], run[i + 1], c)
+}
+
+/// The view `m` of a redraw left due from which nothing was logged since: it is still of that turn, whose draw its history holds.
+#[verifier::spinoff_prover]
+proof fn lemma_left_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int, c: ConnId) -> (m: int)
+    requires
+        run_ok(h, cfg, run, units),
+        k < units.len(),
+        crate::redue::left_by(run, units, k0, j, k, c),
+    ensures
+        quiet_from(run, j, m, k, c, run[k0].hist.len() + 1int),
+{
+    let q = run[k0].hist.len() + 1int;
+    assert(0 <= k0 && k0 + 2 <= j < k && turn_draw(run[j].hist, q) && units[j] is Deferred && (forall|x: int| k0 <= x <= k ==> (#[trigger] run[x]).slots.contains_key(c))
+        && (forall|i: int| j < i < k ==> #[trigger] crate::redue::heard(run[i], run[i + 1], c) ==> turn_draw(run[i + 1].hist, q))) by {
+        reveal(crate::redue::left_by);
+        reveal(crate::redue::noted);
+        reveal(crate::redue::present);
+    }
+    assert(run.len() == units.len() + 1 && unit_ok(run[j], units[j], run[j + 1])) by {
+        reveal(run_ok);
+    }
+    let m = lemma_last_heard_view(run, units, j, k, c);
+    assert(run[j + 1].hist == run[j].hist);
+    assert(turn_draw(run[m].hist, q)) by {
+        if m > j + 1 {
+            assert(crate::redue::heard(run[m - 1], run[(m - 1) + 1], c));
+        }
+    }
+    assert(quiet_from(run, j, m, k, c, q)) by {
+        reveal(quiet_from);
+    }
+    m
+}
+
 /// What a connection with a redraw left due (`redue::left_by`) last heard: an event of a view still in that turn or before.
 #[verifier::spinoff_prover]
 proof fn lemma_left_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int, c: ConnId) -> (z: (Seq<Ev>, int))
@@ -187,7 +276,7 @@ proof fn lemma_left_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             let w = led_of(run, units, k).0;
             let a = w.ls[w.who[c]].acts;
             &&& w.who.contains_key(c)
-            &&& o.len() <= run[k].hist.len() && o == run[k].hist.take(o.len() as int)
+            &&& part_of(o, run[k].hist)
             &&& turn_draw(o, q)
             &&& o[q] == run[j].hist[q]
             &&& 0 <= at < o.len()
@@ -195,34 +284,11 @@ proof fn lemma_left_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }),
 {
     hide(server_ok_run);
-    reveal(crate::redue::left_by);
-    reveal(crate::redue::noted);
-    reveal(crate::redue::present);
+    hide(run_ok);
     let q = run[k0].hist.len() + 1int;
-    // the last packet was logged in a view of the turn, or before
-    let m = lemma_last_heard_view(run, units, j, k, c);
-    let g = run[k].hist;
-    crate::taken::lemma_prefix(h, cfg, run, units, j);
-    assert(unit_ok(run[j], units[j], run[j + 1])) by {
-        reveal(server_ok_run);
-    }
-    assert(run[j + 1].hist == run[j].hist);
-    assert(turn_draw(run[m].hist, q)) by {
-        if m > j + 1 {
-            assert(crate::redue::heard(run[m - 1], run[(m - 1) + 1], c));
-        }
-    }
-    let o = run[m].hist;
-    lemma_views_grow(h, cfg, run, units, j, m);
-    lemma_views_grow(h, cfg, run, units, m, k);
-    crate::taken::lemma_prefix(h, cfg, run, units, m);
-    crate::taken::lemma_prefix(h, cfg, run, units, k);
-    assert(o =~= g.take(o.len() as int));
-    assert(run[j].hist =~= o.take(run[j].hist.len() as int));
-    assert(run[j].hist[q] == o[q]);
-    assert forall|i: int| m <= i <= k implies (#[trigger] run[i]).slots.contains_key(c) by {}
-    let at = lemma_heard_before(h, cfg, run, units, m, k, c);
-    (o, at)
+    let m = lemma_left_view(h, cfg, run, units, k0, j, k, c);
+    let at = lemma_turn_heard(h, cfg, run, units, j, m, k, c, q);
+    (run[m].hist, at)
 }
 
 /// An ID in the table when a redraw was left due was drawn before the turn, or is the first ID of a life alive at the turn's draw.
@@ -361,6 +427,9 @@ pub proof fn lemma_left_excused(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     let q = run[k0].hist.len() + 1int;
     let p = crate::io::first_of(run[j].hist[q]->Rand_bytes);
     let (o, at) = lemma_left_heard(h, cfg, run, units, k0, j, k, c);
+    assert(o.len() <= run[k].hist.len() && o == run[k].hist.take(o.len() as int)) by {
+        reveal(part_of);
+    }
     let g = run[k].hist;
     crate::taken::lemma_prefix(h, cfg, run, units, k);
     let w = led_of(run, units, k).0;
