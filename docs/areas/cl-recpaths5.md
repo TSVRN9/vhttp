@@ -183,3 +183,17 @@ Checked at dcc2f70fc: `quick.sh quictls/{one_short,pkts_run} shell/road_dgram` s
   `paths_run::lemma_quiet_facts` and `paths_all::lemma_quiet_start` state the unit's acts through `strayed(..)`.
 - **`gone_closed`**: `lemma_gone_packet` and `lemma_moved_packet` were over the limit before this change too; fixed as your 111af380c does.
   `paths_kept.rs`, `road_units.rs` and `woven.rs` conflict with `phase-cl-recpaths7` at 127e3b00c.
+
+## The failing timer's road step: what it takes (read on phase-cl-recpaths7 0ad9dfffc, nothing proved)
+
+That head has the fixed deadlines (a34efbb58). A timer that fails the server's path needs, at the view before it:
+
+1. **The path has failed in the acts** (`path_failed(.., road)`): of an expired challenge `d` of path `p`, an `Act::Sent` to `p`'s address
+   with `d`; `waits_until` at that act no later than the deadline the server stored; no answer to `d` among `frames_in`; and `p` not
+   validated by another 1200-byte challenge's answer. This is the list in docs/areas/cl-pathact.md, "Not proved: `path_ok`'s
+   `too_small`", items 1-5. It is an invariant over the run (each timed challenge of each path has such an act), not a fact of the timer.
+2. **The server falls back to where the acts do**: `paths.last_validated` is `master::last_valid`'s address where that one has an ID, and
+   `reverted_to`'s otherwise (the `Act::Path` that `woven::strayed` writes, not yet shown allowed by `path_ok`).
+
+So the piece to state first is the invariant of 1, beside `road_upto` and `rtts_upto`, with its step over `Transmit` (the only unit that
+times a challenge).
