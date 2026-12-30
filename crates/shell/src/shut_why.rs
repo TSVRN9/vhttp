@@ -44,26 +44,24 @@ pub open spec fn drained_unsaid(h: Seq<Ev>, v: quic::api_spec::conn_view::SpecCo
     )
 }
 
-/// At view `m` slot `c`, there ever since, had begun to close or drain, or a timer ended it, as no later view says of it.
+/// At view `m` slot `c`, there ever since, had begun to close or drain, or a timer, the retiring of its IDs or its numbers ended it, as no later view says of it.
 #[verifier::opaque]
 pub open spec fn went_at(run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId) -> bool {
     stays(run, c, m, k) && ({
         ||| m < k && !no_more(run[m].slots[c].q) && times_out(run[m], units[m], run[m + 1], c)
         ||| m < k && run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing
         ||| drained_unsaid(run[m].hist, run[m].slots[c].q.h3s.conn)
+        ||| retire_end(run[m].slots[c].q.h3s.conn)
+        ||| m < k && run[m].slots[c].q.h3s.conn.v_phase_spec() is Open && run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(
+            run[m + 1].slots[c].q.h3s.conn)
     })
-}
-
-/// The last packet it took has us retire connection IDs of the client's (`retire_end`, less the second path).
-pub open spec fn retired_last(v: quic::api_spec::conn_view::SpecConn) -> bool {
-    v.rx_log.len() > 0 && quic::rfc_conn::pkt_retires(v.rx_log.last())
 }
 
 /// Why a connection that drains or is over at view `k` got so, its life `a` there.
 #[verifier::opaque]
 pub open spec fn gone_for(run: Seq<SpecServer>, units: Seq<Unit>, a: Seq<Act>, k: int, c: ConnId) -> bool {
     let v = run[k].slots[c].q.h3s.conn;
-    ||| peer_end(v) || closed_sent(v) || retired_last(v) || spent_all(v.out_log)
+    ||| peer_end(v) || closed_sent(v)
     ||| was_reset(a)
     ||| exists|m: int| 0 <= m <= k && #[trigger] went_at(run, units, m, k, c)
 }
@@ -174,6 +172,7 @@ proof fn lemma_token_drained(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
 #[verifier::spinoff_prover]
 proof fn lemma_gone_new(run: Seq<SpecServer>, units: Seq<Unit>, y: Seq<Act>, i: int, c: ConnId)
     requires
+        0 <= i,
         unit_ok(run[i], units[i], run[i + 1]),
         !run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
@@ -189,6 +188,13 @@ proof fn lemma_gone_new(run: Seq<SpecServer>, units: Seq<Unit>, y: Seq<Act>, i: 
     if v.v_phase_spec() is Draining {
         assert(quictls::resets::peer_closed(c0, v));
         assert(pkt_closes(v.rx_log[v.rx_log.len() - 1]));
+    }
+    if v.v_phase_spec() is Closed {
+        reveal(quictls::resets::last_retires);
+        reveal(went_at);
+        assert(retire_end(v));
+        assert(stays(run, c, i + 1, i + 1));
+        assert(went_at(run, units, i + 1, i + 1, c));
     }
 }
 
@@ -227,8 +233,14 @@ proof fn lemma_gone_now(run: Seq<SpecServer>, units: Seq<Unit>, y: Seq<Act>, i: 
             assert(stays(run, c, k, k));
             assert(went_at(run, units, k, k, c));
         }
+    } else if p.v_phase_spec() is Open && v.v_phase_spec() is Closed && !closed_sent(v) {
+        assert(went_at(run, units, i, k, c));
     } else if times_out(run[i], units[i], run[k], c) {
         assert(went_at(run, units, i, k, c));
+    }
+    if retire_end(v) {
+        assert(stays(run, c, k, k));
+        assert(went_at(run, units, k, k, c));
     }
 }
 
@@ -249,7 +261,6 @@ proof fn lemma_gone_carry(run: Seq<SpecServer>, units: Seq<Unit>, x: Seq<Act>, y
     let k = i + 1;
     let (p, v) = (run[i].slots[c].q.h3s.conn, run[k].slots[c].q.h3s.conn);
     assert(v.rx_log == p.rx_log);
-    quic::api_spec::numbered::lemma_spent_grown(p.out_log, v.out_log);
     if closed_sent(p) {
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(p);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
