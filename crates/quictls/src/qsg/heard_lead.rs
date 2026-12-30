@@ -1,6 +1,5 @@
 //! The call that ended an open connection and took several packets: its history is that of the entries before the last packet's, then some
-//! first frames of that packet (`lemma_lead_last`), and of those entries only a packet with an ACK frame or a PATH_RESPONSE decides anything
-//! (`lemma_around_one`). So the closing or draining period that began there (RFC 9000 §10.2) has a round trip that these give (RFC 9002 §5).
+//! first frames of that packet (`lemma_lead_last`). So the closing or draining period that began there (RFC 9000 §10.2) has a round trip that these give (RFC 9002 §5).
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
 use vstd::prelude::*;
 
@@ -23,125 +22,9 @@ use crate::glue::TlsCall;
 
 verus! {
 
-/// No frame of the packet is one that loss recovery acts on (RFC 9002 A.7; RFC 9000 §9.4).
-pub open spec fn deaf_frames(fs: Seq<SpecFrame>) -> bool {
-    forall|i: int| 0 <= i < fs.len() ==> !((#[trigger] fs[i]) is Ack) && !(fs[i] is PathResponse)
-}
-
-proof fn lemma_frames_deaf(o: LdRun, n: LdRun, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: quic::api::recovery::AckTp)
-    requires
-        ld_frames(o, n, of_kind(k, fs), now, tp),
-        deaf_frames(fs),
-    ensures
-        ld_idle(o, n),
-    decreases fs.len(),
-{
-    reveal_with_fuel(ld_frames, 1);
-    let xs = of_kind(k, fs);
-    if fs.len() > 0 {
-        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, xs.drop_last(), now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
-        assert(xs.drop_last() =~= of_kind(k, fs.drop_last()));
-        assert(deaf_frames(fs.drop_last())) by {
-            assert forall|i: int| 0 <= i < fs.drop_last().len() implies !((#[trigger] fs.drop_last()[i]) is Ack) && !(fs.drop_last()[i] is PathResponse) by {
-                assert(fs.drop_last()[i] == fs[i]);
-            }
-        }
-        assert(!(fs[fs.len() - 1] is Ack) && !(fs[fs.len() - 1] is PathResponse));
-        lemma_frames_deaf(o, a, k, fs.drop_last(), now, tp);
-        lemma_idle_cat(o, b, n);
-    }
-}
-
 /// What the client's parameters were when the datagram of an entry after `b` was taken up, `seen` entries in.
 pub open spec fn quictls_tp(b: Seq<TlsCall>, seen: nat) -> quic::api::recovery::AckTp {
     crate::api_spec::qs_ran::ack_tp_in(b.take(seen as int))
-}
-
-/// Entries whose packets are all deaf took no step that a frame decides.
-proof fn lemma_ran_deaf_all(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
-    requires
-        log_ran(o, n, b, i, now),
-        forall|v: int| i <= v < b.len() && (#[trigger] b[v]) is Got ==> deaf_frames(b[v]->Got_p.frames),
-    ensures
-        ld_idle(o, n),
-    decreases b.len(),
-{
-    reveal_with_fuel(log_ran, 1);
-    if b.len() > i {
-        let c = b.drop_last();
-        let m = choose|m: LdRun| log_ran(o, m, c, i, now) && #[trigger] entry_ran(m, n, c, b.last(), now);
-        assert forall|v: int| i <= v < c.len() && (#[trigger] c[v]) is Got implies deaf_frames(c[v]->Got_p.frames) by {
-            assert(c[v] == b[v]);
-        }
-        lemma_ran_deaf_all(o, m, c, i, now);
-        if b.last() is Got {
-            assert(b[b.len() - 1] == b.last());
-            lemma_frames_deaf(m, n, b.last()->Got_p.kind, b.last()->Got_p.frames, now, quictls_tp(c, b.last()->Got_seen));
-        }
-        lemma_idle_cat(o, m, n);
-    }
-}
-
-/// The steps around the `k`th entry's, the only one that a frame may decide.
-proof fn lemma_around(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64) -> (r: (LdRun, LdRun))
-    requires
-        log_ran(o, n, b, i, now),
-        i <= k < b.len(),
-        b[k] is Got,
-        deaf_but(b, i as int, k),
-    ensures
-        ld_idle(o, r.0),
-        entry_ran(r.0, r.1, b.take(k), b[k], now),
-        ld_idle(r.1, n),
-    decreases b.len(),
-{
-    reveal_with_fuel(log_ran, 1);
-    let c = b.drop_last();
-    let m = choose|m: LdRun| log_ran(o, m, c, i, now) && #[trigger] entry_ran(m, n, c, b.last(), now);
-    if k == b.len() - 1 {
-        assert forall|v: int| i <= v < c.len() && (#[trigger] c[v]) is Got implies deaf_frames(c[v]->Got_p.frames) by {
-            assert(c[v] == b[v]);
-        }
-        lemma_ran_deaf_all(o, m, c, i, now);
-        assert(b.take(k) =~= c);
-        lemma_idle_refl(n);
-        (m, n)
-    } else {
-        assert(c[k] == b[k]);
-        assert(deaf_but(c, i as int, k)) by {
-            assert forall|v: int| i <= v < c.len() && v != k && (#[trigger] c[v]) is Got implies deaf_frames(c[v]->Got_p.frames) by {
-                assert(c[v] == b[v]);
-            }
-        }
-        let r = lemma_around(o, m, c, i, k, now);
-        assert(c.take(k) =~= b.take(k));
-        if b.last() is Got {
-            assert(b[b.len() - 1] == b.last());
-            lemma_frames_deaf(m, n, b.last()->Got_p.kind, b.last()->Got_p.frames, now, quictls_tp(c, b.last()->Got_seen));
-        }
-        lemma_idle_cat(r.1, m, n);
-        r
-    }
-}
-
-/// The packets that the entries of `b` from the `i`th on took, but for the `k`th's, are so.
-pub open spec fn deaf_but(b: Seq<TlsCall>, i: int, k: int) -> bool {
-    forall|v: int| i <= v < b.len() && v != k && (#[trigger] b[v]) is Got ==> deaf_frames(b[v]->Got_p.frames)
-}
-
-/// The history of the entries up to a call's `b`, split at the `k`th: the steps of no other's packet did a frame decide.
-pub proof fn lemma_around_one(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64) -> (r: (LdRun, LdRun))
-    requires
-        log_ran(o, n, b, i, now),
-        i <= k < b.len(),
-        b[k] is Got,
-        deaf_but(b, i as int, k),
-    ensures
-        ld_idle(o, r.0),
-        ld_frames(r.0, r.1, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames), now, quictls_tp(b.take(k), b[k]->Got_seen)),
-        ld_idle(r.1, n),
-{
-    lemma_around(o, n, b, i, k, now)
 }
 
 /// The steps around those of the last packet, the `k`th entry's.

@@ -276,6 +276,8 @@ pub mod gone_alike;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
+pub mod gone_spaced;
+#[cfg(verus_keep_ghost)]
 pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
