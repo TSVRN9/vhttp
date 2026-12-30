@@ -267,14 +267,19 @@ pub proof fn lemma_counted_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, pa: Paths,
         assert(asks_sent_to(h, b, x) == asks_sent_to(h, a, x));
         assert(counted_at(h, a, x, d@, false));
     }
+    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && pa.has(p) && #[trigger] recent(pa.path(p), d) implies counted_at(h, b, m[p], d@, false) by {
+        assert(asks_sent_to(h, b, m[p]) == asks_sent_to(h, a, m[p]));
+        assert(counted_at(h, a, m[p], d@, false));
+    }
 }
 
-/// ... and of another table whose paths take nothing new, and have sent what they had.
+/// ... and of another table whose paths take nothing new, and have sent what they had and no more.
 pub proof fn lemma_counted_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, pb: Paths, m: Map<PathId, Addr>)
     requires
         takes_counted(h, a, pa, m),
         forall|p: PathId, d: [u8; 8]| m.contains_key(p) && #[trigger] quic::path::takes(pb.path(p), d) ==> quic::path::takes(pa.path(p), d),
         forall|p: PathId, d: [u8; 8]| m.contains_key(p) && pa.has(p) && #[trigger] recent(pa.path(p), d) ==> pb.has(p) && recent(pb.path(p), d),
+        forall|p: PathId, d: [u8; 8]| m.contains_key(p) && pb.has(p) && #[trigger] recent(pb.path(p), d) ==> pa.has(p) && recent(pa.path(p), d),
     ensures
         takes_counted(h, a, pb, m),
 {
@@ -287,6 +292,9 @@ pub proof fn lemma_counted_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, pb: Paths, 
         && recent(pb.path(p), d) by {
         let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == x && pa.has(p) && recent(pa.path(p), d);
         assert(pb.has(p) && recent(pb.path(p), d));
+    }
+    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && pb.has(p) && #[trigger] recent(pb.path(p), d) implies counted_at(h, a, m[p], d@, false) by {
+        assert(pa.has(p) && recent(pa.path(p), d));
     }
 }
 
@@ -306,10 +314,11 @@ proof fn lemma_hit_at(fs: Seq<Fr>, f: quic::frame::SpecFrame, x: Addr, i: int)
     }
 }
 
-/// What counts at any address is what a path of `m` there sent among its newest (RFC 9000 §8.2.1: the data an answer is told
-/// by).
+/// What counts at any address is what a path of `m` there sent among its newest, and what a path sent among its newest counts
+/// at its address (RFC 9000 §8.2.1: the data an answer is told by).
 pub open spec fn claims_told(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>) -> bool {
-    forall|x: Addr, d: [u8; 8]| #[trigger] counted_at(h, a, x, d@, false) ==> exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == x && pa.has(p) && recent(pa.path(p), d)
+    &&& forall|x: Addr, d: [u8; 8]| #[trigger] counted_at(h, a, x, d@, false) ==> exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == x && pa.has(p) && recent(pa.path(p), d)
+    &&& forall|p: PathId, d: [u8; 8]| m.contains_key(p) && pa.has(p) && #[trigger] recent(pa.path(p), d) ==> counted_at(h, a, m[p], d@, false)
 }
 
 /// ... as it is at each view (`asks::asks_told`: a path's challenges are the sends to its address, in order, and no address
@@ -342,6 +351,63 @@ pub proof fn lemma_held_claims(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<Path
                 == quic::frame::SpecFrame::PathChallenge(d@);
             lemma_hit_at(frames_out(h, a), quic::frame::SpecFrame::PathChallenge(d@), x, i);
             reveal(crate::asks::asks_told);
+        }
+    }
+    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && ps.has(p) && #[trigger] recent(ps.path(p), d) implies counted_at(h, a, m[p], d@, false) by {
+        lemma_counted_path(h, a, c, m, p, d);
+    }
+}
+
+/// What counts at any address is eight bytes, the data of a challenge (a path's challenges are the sends to its address).
+pub proof fn lemma_counted_eight(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>, to: Addr, y: Seq<u8>) -> (d: [u8; 8])
+    requires
+        crate::asks::asks_told(h, a, c, m),
+        c.paths.paths.wf(),
+        forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> c.paths.paths.has(p),
+        counted_at(h, a, to, y, false),
+    ensures
+        d@ == y,
+{
+    let ps = c.paths.paths;
+    ps.lemma_wf();
+    let s = asks_sent_to(h, a, to);
+    let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == y && (false ==> s[k].1);
+    if exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == to {
+        let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to;
+        reveal(crate::asks::asks_told);
+        assert(crate::asks::asks_data(h, a, m[p]).len() == s.len());
+        assert(asked_data(tr(ps, p)).len() > 0);
+        assert(ps.ever(p));
+        let e = asked_data(tr(ps, p));
+        assert(crate::asks::asks_data(h, a, m[p]) == e);
+        assert(crate::asks::asks_data(h, a, m[p])[k] == s[k].0);
+        lemma_asked_eight(tr(ps, p), k)
+    } else {
+        lemma_asks_frames(h, a, to, k);
+        let i = choose|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).peer == to && frames_out(h, a)[i].f
+            == quic::frame::SpecFrame::PathChallenge(y);
+        lemma_hit_at(frames_out(h, a), quic::frame::SpecFrame::PathChallenge(y), to, i);
+        reveal(crate::asks::asks_told);
+        arbitrary()
+    }
+}
+
+/// Each challenge of a history carried eight bytes.
+proof fn lemma_asked_eight(t: Seq<quic::amp::AmpEv>, k: int) -> (d: [u8; 8])
+    requires
+        0 <= k < asked_data(t).len(),
+    ensures
+        d@ == asked_data(t)[k],
+    decreases t.len(),
+{
+    let r = asked_data(t.drop_last());
+    if k < r.len() {
+        assert(asked_data(t)[k] == r[k]);
+        lemma_asked_eight(t.drop_last(), k)
+    } else {
+        match t.last() {
+            quic::amp::AmpEv::Asked { data, .. } => data,
+            _ => arbitrary(),
         }
     }
 }
@@ -441,47 +507,6 @@ pub proof fn lemma_held_counts(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: 
 pub open spec fn datas_apart(pa: Paths) -> bool {
     forall|p: PathId, r: PathId, d: [u8; 8]| p != r && pa.has(p) && pa.has(r) && #[trigger] quic::path::takes(pa.path(p), d)
         ==> !#[trigger] quic::path::takes(pa.path(r), d)
-}
-
-/// The converse of `takes_counted`: what counts for an address the acts have not validated, the path there takes.
-#[verifier::opaque]
-pub open spec fn counted_taken(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>) -> bool {
-    forall|p: PathId, y: Seq<u8>| m.contains_key(p) && !validated(h, a, m[p]) && #[trigger] answer_counts(h, a, m[p], y, false)
-        ==> exists|d: [u8; 8]| d@ == y && #[trigger] quic::path::takes(pa.path(p), d)
-}
-
-/// ... as it does at each view (`asks::asks_told`: the path's challenges are the sends to its address, in order).
-pub proof fn lemma_held_takes(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, y: Seq<u8>) -> (d: [u8; 8])
-    requires
-        amp_told(h, o, j, n, a, q, m),
-        q.h3s.conn.paths.paths.wf(),
-        q.h3s.conn.paths.paths.has(p),
-        m.contains_key(p),
-        !validated(h, a, m[p]),
-        !quic::amp::validated_in(tr(q.h3s.conn.paths.paths, p)),
-        answer_counts(h, a, m[p], y, false),
-    ensures
-        d@ == y,
-        quic::path::takes(q.h3s.conn.paths.paths.path(p), d),
-{
-    reveal(amp_told);
-    let ps = q.h3s.conn.paths.paths;
-    ps.lemma_wf();
-    ps.lemma_val(p);
-    let x = ps.path(p);
-    assert(ps.has(p) && ps.ever(p));
-    assert(quic::path::path_ok(x));
-    reveal(path_ran);
-    let t = x.amp_trace;
-    assert(tr(ps, p) == t);
-    let s = asks_sent_to(h, a, m[p]);
-    let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == y;
-    assert(crate::asks::asks_data(h, a, m[p]) == quic::api_spec::chals_by::asked_data(t)) by {
-        reveal(crate::asks::asks_told);
-    }
-    assert(crate::asks::asks_data(h, a, m[p]).len() == s.len());
-    assert(crate::asks::asks_data(h, a, m[p])[k] == s[k].0);
-    lemma_newest_taken(x, k)
 }
 
 } // verus!

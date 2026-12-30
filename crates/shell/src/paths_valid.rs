@@ -1,6 +1,6 @@
 //! An address that a path of the slot's table validated is `master::validated` by the acts of its life, at every view
 //! (`lemma_paths_valid`): however often the client moved (row mm-rec-paths, docs/areas/cl-recpaths.md). And the converse
-//! (`lemma_paths_same`), but where the server's path for an answered address no longer had the challenge (`answers_kept`).
+//! (`lemma_paths_same`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -12,6 +12,8 @@ use crate::judged_run::{lemma_unit_at, unit_at};
 use crate::lives::*;
 use crate::heard_step::heard_ok;
 use crate::roads::{open_slot, opened_on};
+use crate::slot_paths::addrs_apart;
+use quic::path::Paths;
 use crate::master::*;
 use crate::slot_paths::{lemma_slots_on_paths, slot_on_paths, slots_on_paths};
 use crate::strip::*;
@@ -387,18 +389,12 @@ pub open spec fn newly_answered(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Uni
 }
 
 /// ... and the path for `to` had the challenge: it is validated, or a PATH_RESPONSE that unit `i` logged has data that the path
-/// still answers for (`path::takes`; no other path had the same eight random bytes).
+/// still answers for (`path::takes`), of which it was the sole taker (`path::sole_taker`).
 pub open spec fn holds_answer(old: SpecServer, new: SpecServer, c: ConnId, to: Addr) -> bool {
     let (a, s) = (old.slots[c].q.h3s.conn, new.slots[c]);
     let b = s.q.h3s.conn;
     exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == to && (validated_in(tr(b.paths.paths, p)) || exists|d: [u8; 8]|
-        b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d) && !quic::conn::other_takes(a.paths.paths, p, d))
-}
-
-/// No answer was lost, before view `k`: each PATH_RESPONSE that first validated an address in the acts answered a challenge that
-/// the server's path for it still held. It can fail where a path abandoned more than `path::MAX_PAST` validations (row mm-past-full).
-pub open spec fn answers_kept(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
-    forall|i: int, to: Addr| 0 <= i < k && #[trigger] newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to)
+        b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d) && quic::path::sole_taker(a.paths.paths, p, d))
 }
 
 /// What a step does to the connection of slot `c`: each path's history goes on; nothing reopens; and what it logged, it did as
@@ -848,10 +844,10 @@ proof fn lemma_told_answer(old: SpecServer, new: SpecServer, c: ConnId, to: Addr
     let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
     let m2 = new.slots[c].addrs;
     let p = choose|p: PathId| #[trigger] m2.contains_key(p) && m2[p] == to && (validated_in(tr(b.paths.paths, p)) || exists|d: [u8; 8]|
-        b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d) && !quic::conn::other_takes(a.paths.paths, p, d));
+        b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d) && quic::path::sole_taker(a.paths.paths, p, d));
     if !validated_in(tr(b.paths.paths, p)) {
         let d = choose|d: [u8; 8]| b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d)
-            && !quic::conn::other_takes(a.paths.paths, p, d);
+            && quic::path::sole_taker(a.paths.paths, p, d);
         assert(b.rx_log.len() > a.rx_log.len());
         assert(b.paths.paths.state_spec(p) is Validated) by {
             reveal(takes_fed);
@@ -907,21 +903,6 @@ proof fn lemma_amp_rs(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
         s.slots[c].q.h3s.conn.rs is Some,
 {
     reveal(amp_told);
-}
-
-/// The premise of `answers_kept`, at unit `i`.
-proof fn lemma_answered_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
-    requires
-        run[i].slots.contains_key(c),
-        run[i + 1].slots.contains_key(c),
-        newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to),
-    ensures
-        ({
-            let j = led_of(run, units, i + 1).0.who[c];
-            let (x, y) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
-            !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(run[i], run[i + 1], c, to)
-        }),
-{
 }
 
 /// A slot's connection has its recovery.
@@ -1058,6 +1039,296 @@ proof fn lemma_told_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c:
     lemma_told_cases(h, old, new, c, x, y, path, to);
 }
 
+/// The first act past `x` that validated `to`, by a PATH_RESPONSE: the act, its data, and that the data counted for `to` as `x`
+/// ends, the acts between having sent nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_answer_new(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, p: SpecConn, to: Addr) -> (r: (int, Seq<u8>))
+    requires
+        x.len() <= y.len(),
+        y.take(x.len() as int) == x,
+        no_drop(y),
+        !validated(h, x, to),
+        validated(h, y, to),
+        !hs_from(h, y, to),
+        crate::roads::heard_alone(x, y, p),
+    ensures
+        x.len() <= r.0 < y.len(),
+        y[r.0] is Opened,
+        answered_by(y[r.0], r.1),
+        answer_counts(h, x, to, r.1, false),
+        p.paths.paths.wf(),
+{
+    crate::amps::lemma_since_all(y, to);
+    assert(answered_in(h, y, to, false));
+    reveal(answered_in);
+    let (z, d) = choose|z: int, d: Seq<u8>| #![trigger answered_by(y[z], d)] 0 <= z < y.len() && answered_by(y[z], d) && answer_counts(h, y.take(z), to, d, false);
+    assert(no_drop(x)) by {
+        assert forall|i: int| 0 <= i < x.len() implies !((#[trigger] x[i]) is Dropped) by {
+            assert(x[i] == y[i]) by {
+                assert(y.take(x.len() as int)[i] == y[i]);
+            }
+        }
+    }
+    if z < x.len() {
+        assert(y.take(x.len() as int)[z] == y[z]);
+        assert(x.take(z) =~= y.take(z)) by {
+            assert forall|i: int| 0 <= i < z implies x.take(z)[i] == y.take(z)[i] by {
+                assert(y.take(x.len() as int)[i] == y[i]);
+            }
+        }
+        assert(answered_by(x[z], d) && answer_counts(h, x.take(z), to, d, false));
+        assert(answered_in(h, x, to, false));
+        crate::amps::lemma_since_all(x, to);
+        assert(validated(h, x, to));
+    }
+    assert(y[z] is Opened);
+    reveal(crate::roads::heard_alone);
+    let w = y.take(z);
+    assert(no_drop(w)) by {
+        assert forall|i: int| 0 <= i < w.len() implies !((#[trigger] w[i]) is Dropped) by {
+            assert(w[i] == y[i]);
+        }
+    }
+    assert forall|t: Addr| #[trigger] asks_sent_to(h, w, t) == asks_sent_to(h, x, t) by {
+        lemma_asks_unsent(h, x, y, z, t);
+    }
+    reveal(counted_elsewhere);
+    assert(counted_at(h, x, to, d, false)) by {
+        assert(asks_sent_to(h, w, to) == asks_sent_to(h, x, to));
+    }
+    assert(!counted_elsewhere(h, x, to, d)) by {
+        if counted_elsewhere(h, x, to, d) {
+            let t = choose|t: Addr| t != to && #[trigger] counted_at(h, since_drop(x, t), t, d, false);
+            crate::amps::lemma_since_all(x, t);
+            crate::amps::lemma_since_all(w, t);
+            assert(asks_sent_to(h, w, t) == asks_sent_to(h, x, t));
+            assert(counted_at(h, since_drop(w, t), t, d, false));
+            assert(counted_elsewhere(h, w, to, d));
+        }
+    }
+    (z, d)
+}
+
+/// Acts that send no datagram add no challenge sent.
+proof fn lemma_asks_unsent(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, z: int, to: Addr)
+    requires
+        x.len() <= z <= y.len(),
+        y.take(x.len() as int) == x,
+        forall|i: int| x.len() <= i < y.len() ==> !((#[trigger] y[i]) is Sent),
+    ensures
+        asks_sent_to(h, y.take(z), to) == asks_sent_to(h, x, to),
+    decreases z,
+{
+    if z == x.len() {
+        assert(y.take(z) == x);
+    } else {
+        lemma_asks_unsent(h, x, y, z - 1, to);
+        assert(y.take(z) =~= y.take(z - 1).push(y[z - 1]));
+        crate::counted::lemma_asks_unsent_push(h, y.take(z - 1), y[z - 1], to);
+    }
+}
+
+/// What the table before a unit says of an answer that counts for `to` then: a path for `to` sent the data among its newest, and
+/// no other path did (`counted::claims_told`).
+#[verifier::spinoff_prover]
+proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>, to: Addr, d: [u8; 8]) -> (p: PathId)
+    requires
+        crate::counted::takes_counted(h, a, pa, m),
+        no_drop(a),
+        addrs_apart(m),
+        forall|x: PathId| #[trigger] pa.has(x) <==> m.contains_key(x),
+        answer_counts(h, a, to, d@, false),
+    ensures
+        m.contains_key(p),
+        m[p] == to,
+        pa.has(p),
+        quic::path::recent(pa.path(p), d),
+        !quic::path::sent_elsewhere(pa, p, d),
+{
+    assert(crate::counted::claims_told(h, a, pa, m)) by {
+        reveal(crate::counted::takes_counted);
+    }
+    assert(counted_at(h, a, to, d@, false));
+    let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && pa.has(p) && quic::path::recent(pa.path(p), d);
+    if quic::path::sent_elsewhere(pa, p, d) {
+        let r = choose|r: PathId| r != p && #[trigger] pa.has(r) && quic::path::recent(pa.path(r), d);
+        assert(m.contains_key(r));
+        assert(counted_at(h, a, m[r], d@, false));
+        assert(m[r] != to);
+        crate::amps::lemma_since_all(a, m[r]);
+        assert(counted_at(h, since_drop(a, m[r]), m[r], d@, false));
+        reveal(counted_elsewhere);
+        assert(counted_elsewhere(h, a, to, d@));
+    }
+    p
+}
+
+/// A packet of the log that has the data `d` in a PATH_RESPONSE.
+proof fn lemma_logged_resp(a: SpecConn, b: SpecConn, o: Act, path: PathId, d: Seq<u8>)
+    requires
+        o is Opened,
+        answered_by(o, d),
+        exists|x: int| a.rx_log.len() <= x < b.rx_log.len() && (#[trigger] b.rx_log[x]).p == o->Opened_p && b.rx_log[x].path == path,
+    ensures
+        forall|e: [u8; 8]| #[trigger] e@ == d ==> got_resp(a, b, e),
+        b.rx_log != a.rx_log,
+{
+    let x = choose|x: int| a.rx_log.len() <= x < b.rx_log.len() && (#[trigger] b.rx_log[x]).p == o->Opened_p && b.rx_log[x].path == path;
+    assert(quic::api_spec::conn_fed::answers(b.rx_log[x], d));
+}
+
+/// What the unit's connection `b` took, of a path that the table before (`a`) had as the sole taker of the data: its path holds it
+/// still, or is validated.
+#[verifier::spinoff_prover]
+proof fn lemma_table_holds(a: SpecConn, b: SpecConn, p: PathId, d: [u8; 8])
+    requires
+        takes_fed(a, b),
+        trs_lawful(b),
+        a.paths.paths.has(p),
+        b.paths.paths.has(p),
+        quic::path::recent(a.paths.paths.path(p), d),
+        !quic::path::sent_elsewhere(a.paths.paths, p, d),
+    ensures
+        validated_in(tr(b.paths.paths, p)) || quic::path::takes(b.paths.paths.path(p), d) && quic::path::sole_taker(a.paths.paths, p, d),
+{
+    let (x, y) = (a.paths.paths, b.paths.paths);
+    reveal(takes_fed);
+    assert(quic::conn::chal_same(quic::conn::known_path(x, p), y.path(p)));
+    assert(y.wf()) by {
+        reveal(trs_lawful);
+    }
+    y.lemma_wf();
+    assert(quic::path::path_ok(y.path(p)));
+    if !validated_in(tr(y, p)) {
+        assert(!(y.state_spec(p) is Validated));
+        crate::paths_resp::lemma_recent_taken(y, p, d);
+    }
+}
+
+/// The unit's table holds the answer, of the acts `x` of a life as the unit began and `y` as it ended: an address that `y` first
+/// validated by a PATH_RESPONSE, the table before (`counted::takes_counted`) has at that address among the newest sent and at no
+/// other; a path never validated takes each of those (`chals_by::lemma_newest_taken`); and no challenge was sent in the unit
+/// (`roads::heard_alone`).
+#[verifier::spinoff_prover]
+proof fn lemma_held_answer(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: ConnId, to: Addr, x: Seq<Act>, path: PathId, o: Act, d: Seq<u8>)
+    requires
+        no_drop(x),
+        answer_counts(h, x, to, d, false),
+        o is Opened,
+        answered_by(o, d),
+        exists|v: int| old.slots[c].q.h3s.conn.rx_log.len() <= v < new.slots[c].q.h3s.conn.rx_log.len() && (#[trigger] new.slots[c].q.h3s.conn.rx_log[v]).p
+            == o->Opened_p && new.slots[c].q.h3s.conn.rx_log[v].path == path,
+        crate::counted::takes_counted(h, x, old.slots[c].q.h3s.conn.paths.paths, old.slots[c].addrs),
+        forall|a: Addr, y: Seq<u8>| #[trigger] counted_at(h, x, a, y, false) ==> exists|e: [u8; 8]| e@ == y,
+        addrs_apart(old.slots[c].addrs),
+        forall|p: PathId| #[trigger] old.slots[c].q.h3s.conn.paths.paths.has(p) <==> old.slots[c].addrs.contains_key(p),
+        forall|p: PathId| #[trigger] new.slots[c].q.h3s.conn.paths.paths.has(p) <==> new.slots[c].addrs.contains_key(p),
+        new.slots[c].q.h3s.conn.rx_log != old.slots[c].q.h3s.conn.rx_log ==> takes_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn) && trs_lawful(
+            new.slots[c].q.h3s.conn),
+        crate::recs::addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+    ensures
+        holds_answer(old, new, c, to),
+{
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    let (m, m2) = (old.slots[c].addrs, new.slots[c].addrs);
+    assert(counted_at(h, x, to, d, false)) by {
+        reveal(answer_counts);
+    }
+    let e = choose|e: [u8; 8]| e@ == d;
+    assert(e@ == d);
+    lemma_logged_resp(a, b, o, path, d);
+    assert(got_resp(a, b, e));
+    let p = lemma_answer_table(h, x, a.paths.paths, m, to, e);
+    assert(m2.contains_key(p) && m2[p] == to && b.paths.paths.has(p));
+    lemma_table_holds(a, b, p, e);
+}
+
+/// The packet that act `z` of the unit opened, as the connection logged it.
+proof fn lemma_opened_at(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: SpecConn, b: SpecConn, m: Map<PathId, Addr>, path: PathId, z: int)
+    requires
+        opened_on(h, x, y, a, b, m, path),
+        x.len() <= z < y.len(),
+        y[z] is Opened,
+    ensures
+        exists|v: int| a.rx_log.len() <= v < b.rx_log.len() && (#[trigger] b.rx_log[v]).p == y[z]->Opened_p && b.rx_log[v].path == path,
+{
+}
+
+/// What unit `i`'s step did to the connection of slot `c`, and its addresses.
+#[verifier::spinoff_prover]
+proof fn lemma_step_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i + 1], c),
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        ({
+            let (a, b) = (run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn);
+            b.rx_log != a.rx_log ==> takes_fed(a, b) && trs_lawful(b)
+        }),
+        crate::recs::addrs_grew(run[i].slots[c].addrs, run[i + 1].slots[c].addrs),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
+    lemma_slot_stash(h, cfg, run, units, i, c);
+    lemma_slot_rs(h, cfg, run, units, i, c);
+    lemma_turn_of(h, cfg, run, units, i);
+    lemma_told_facts(old, u, new, c);
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    assert((b.rx_log != a.rx_log ==> takes_fed(a, b) && trs_lawful(b)) && crate::recs::addrs_grew(old.slots[c].addrs, new.slots[c].addrs)) by {
+        reveal(told_facts);
+    }
+}
+
+/// ... of unit `i` of a run.
+#[verifier::spinoff_prover]
+proof fn lemma_step_answer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i + 1], c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+    ensures
+        ({
+            let j = led_of(run, units, i + 1).0.who[c];
+            let (x, y) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
+            !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(run[i], run[i + 1], c, to)
+        }),
+{
+    let j = led_of(run, units, i + 1).0.who[c];
+    let (x, y) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
+    if !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) {
+        let path = crate::roads::lemma_new_from(h, cfg, run, units, i, c);
+        let (old, new) = (run[i], run[i + 1]);
+        let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+        lemma_step_fed(h, cfg, run, units, i, c);
+        crate::paths_agree::lemma_view_no_drop(h, cfg, run, units, i + 1, c);
+        let (z, d) = lemma_answer_new(h, x, y, a, to);
+        let o = y[z];
+        lemma_opened_at(h, x, y, a, b, new.slots[c].addrs, path, z);
+        assert(no_drop(x)) by {
+            assert forall|v: int| 0 <= v < x.len() implies !((#[trigger] x[v]) is Dropped) by {
+                assert(y.take(x.len() as int)[v] == y[v]);
+            }
+        }
+        crate::paths_agree::lemma_view_keys(h, cfg, run, units, i, c);
+        crate::paths_agree::lemma_view_keys(h, cfg, run, units, i + 1, c);
+        crate::paths_agree::lemma_view_counts(h, cfg, run, units, i, c);
+        lemma_held_answer(h, old, new, c, to, x, path, o, d);
+    }
+}
+
 /// ... at views `i` and `i + 1`.
 #[verifier::spinoff_prover]
 proof fn lemma_told_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
@@ -1069,7 +1340,6 @@ proof fn lemma_told_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
         led_of(run, units, i + 1).0.who.contains_key(c),
-        newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to),
         validated(h, whole_of(run, units, i)[led_of(run, units, i + 1).0.who[c]], to) ==> path_told(run[i], c, to),
         validated(h, whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], to),
     ensures
@@ -1088,7 +1358,8 @@ proof fn lemma_told_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_slot_stash(h, cfg, run, units, i, c);
     lemma_slot_rs(h, cfg, run, units, i, c);
     lemma_turn_of(h, cfg, run, units, i);
-    lemma_answered_at(h, run, units, i, c, to);
+    lemma_step_answer(h, cfg, run, units, i, c, to);
+    assert(!validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(old, new, c, to));
     lemma_told_at(h, old, u, new, c, x, y, path, to);
 }
 
@@ -1102,7 +1373,6 @@ proof fn lemma_told_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[k].slots.contains_key(c),
         open_slot(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
-        answers_kept(h, run, units, k, c),
         validated(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], to),
     ensures
         path_told(run[k], c, to),
@@ -1133,10 +1403,8 @@ proof fn lemma_told_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             }
             lemma_open_before(run[i], run[i + 1], c);
             if validated(h, whole_of(run, units, i)[w2.who[c]], to) {
-                assert(answers_kept(h, run, units, i, c));
                 lemma_told_upto(h, cfg, run, units, i, c, to);
             }
-            assert(newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to));
             lemma_told_step(h, cfg, run, units, i, c, to);
         }
     }
@@ -1162,8 +1430,7 @@ proof fn lemma_told_valid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// At view `k` of an open slot, the acts and its path table validate the same addresses: `to` is `master::validated` by the
-/// whole acts of the life exactly when the path for `to` is validated (or was), but where the server lost an answer
-/// (`answers_kept`; row mm-past-full).
+/// whole acts of the life exactly when the path for `to` is validated (or was).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
@@ -1172,7 +1439,6 @@ pub proof fn lemma_paths_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         run[k].slots.contains_key(c),
         open_slot(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
-        answers_kept(h, run, units, k, c),
     ensures
         forall|to: Addr| #[trigger] validated(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], to) <==> path_told(run[k], c, to),
 {

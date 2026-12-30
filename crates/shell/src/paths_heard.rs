@@ -49,7 +49,6 @@ use quictls::api_spec::qs_link::pkts_told;
 #[cfg(verus_keep_ghost)]
 use quictls::one_short::short_at_end;
 use crate::paths_agree::{lemma_view_agree, lemma_view_near, shook};
-use crate::paths_valid::answers_kept;
 use crate::roads::open_slot;
 use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]
@@ -1226,7 +1225,6 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             let j = led_of(run, units, i).0.who[c];
             view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
         }),
-        answers_kept(h, run, units, i, c),
         roads_kept(dg_of(cfg, ls, run, units, h, i, c)),
         lasting_new(h, cfg, ls, run, units, i, c),
         pg_queue(h, run, units, i, c),
@@ -1274,6 +1272,7 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     if new_case(run, units, i, c) {
         lemma_dg_new_agree(h, cfg, ls, run, units, i, c);
     }
+    assert(g.state(g.n0 as int).1.wf());
     lemma_all_held(g);
 }
 
@@ -1319,7 +1318,6 @@ proof fn lemma_dg_new_agree(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
         new_case(run, units, i, c),
         open_slot(run[i], c),
-        answers_kept(h, run, units, i, c),
         split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
             dg_of(cfg, ls, run, units, h, i, c)),
     ensures

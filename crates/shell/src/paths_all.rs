@@ -25,7 +25,6 @@ use crate::paths_packet::*;
 use crate::paths_quiet::*;
 use crate::paths_run::*;
 use crate::paths_unit::roads_kept;
-use crate::paths_valid::answers_kept;
 use crate::paths_win::win_all;
 use crate::recs::{flights, tied};
 use crate::theorem::*;
@@ -61,7 +60,7 @@ pub open spec fn win_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: i
 pub open spec fn dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
         0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
-            && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+            && carried(h, cfg, ls, run, units, i, c) ==> roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
 }
 
 /// A unit that hears a datagram otherwise (a pump of the one kept, a datagram on a new path that did not move the connection) keeps `carried`, and the controller's
@@ -103,7 +102,7 @@ pub proof fn lemma_news(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 pub open spec fn dg_held_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool {
     forall|i: int, c: ConnId|
         0 <= i < n && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
-            && carried(h, cfg, ls, run, units, i, c) ==> answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+            && carried(h, cfg, ls, run, units, i, c) ==> roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
             && lasting_new(h, cfg, ls, run, units, i, c)
 }
 
@@ -391,7 +390,7 @@ proof fn lemma_carried_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         lemma_quiet_carried(h, cfg, ls, run, units, i, c);
     } else if dg_case(run, units, i, c) {
         let g = dg_of(cfg, ls, run, units, h, i, c);
-        assert(answers_kept(h, run, units, i, c) && roads_kept(g) && lasting_new(h, cfg, ls, run, units, i, c));
+        assert(roads_kept(g) && lasting_new(h, cfg, ls, run, units, i, c));
         lemma_was_open(h, cfg, run, units, i, c);
         assert(view_all(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state(),
             run[i].slots[c].addrs)) by {

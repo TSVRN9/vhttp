@@ -11,10 +11,8 @@ use crate::home_unit::hears;
 use quictls::one_short::short_at_end;
 use crate::lives::*;
 use crate::master::*;
-use crate::paths_agree::pkt_kept;
 use crate::paths_all::*;
 use crate::paths_heard::{dg_case, dg_of, lasting_new, new_case};
-use crate::paths_valid::answers_kept;
 use crate::paths_run::{lasting_views, open_led, rtt_told, rtt_view};
 use crate::paths_unit::{roads_kept, Dg};
 use crate::pathed::road;
@@ -41,17 +39,14 @@ verus! {
 
 /// What `road_view` before a datagram does not say of its packets, of entry `k`: where the path the acts were on as it arrived
 /// had failed validation already (elsewhere `calm_road::lemma_calm_road` says it), the acts before the entry have the connection
-/// there still; and of a 1-RTT packet no answer is lost at any of its frames (row mm-past-full).
+/// there still.
 pub open spec fn entry_left(g: Dg, k: int) -> bool {
-    &&& path_failed(g.h, g.cfg, g.l, g.b, current_path(g.h, g.cfg, g.l, g.b)) ==> current_path(g.h, g.cfg, g.l, g.laid(k)) == current_path(g.h, g.cfg, g.l, g.b)
-    &&& g.log[k]->Got_p.kind is OneRtt ==> pkt_kept(g.h, g.laid(k), moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.state(k).0,
-        g.state(k).1, g.hs, g.path, g.now, ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int)))
+    path_failed(g.h, g.cfg, g.l, g.b, current_path(g.h, g.cfg, g.l, g.b)) ==> current_path(g.h, g.cfg, g.l, g.laid(k)) == current_path(g.h, g.cfg, g.l, g.b)
 }
 
 /// Open (row mm-rec-paths), of each datagram heard on a path the slot had:
-/// - no answer lost (`answers_kept`, and `entry_left`'s second part);
 /// - the deadline of a path's validation has passed by the datagram's time, the server's timers not having seen it: the path
-///   the acts are on, which failed, stays theirs over the datagram's entries (`entry_left`'s first part);
+///   the acts are on, which failed, stays theirs over the datagram's entries (`entry_left`);
 /// - a path the acts already hold failed before the datagram, the server's timers not having seen it (`road_view`'s second case),
 ///   is the one the acts are on.
 #[verifier::opaque]
@@ -60,7 +55,6 @@ pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
             && carried(h, cfg, ls, run, units, i, c) ==> {
             let g = #[trigger] dg_of(cfg, ls, run, units, h, i, c);
-            &&& answers_kept(h, run, units, i, c)
             &&& forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> entry_left(g, k)
             &&& path_failed(h, cfg, g.l, g.b, road(run[i], c)) ==> road(run[i], c) == current_path(h, cfg, g.l, g.b)
         }
@@ -90,7 +84,7 @@ pub(crate) proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ru
     reveal(dg_held_upto);
     assert forall|i: int, c: ConnId|
         0 <= i < m && i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
-            && carried(h, cfg, ls, run, units, i, c) implies answers_kept(h, run, units, i, c) && roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
+            && carried(h, cfg, ls, run, units, i, c) implies roads_kept(#[trigger] dg_of(cfg, ls, run, units, h, i, c))
         && lasting_new(h, cfg, ls, run, units, i, c) by {
         crate::paths_run::lemma_was_open(h, cfg, run, units, i, c);
         assert(open_one(run, units, i, c));
@@ -120,7 +114,6 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         road_view(h, cfg, ls, run, units, i, c),
         dg_left(h, cfg, ls, run, units),
     ensures
-        answers_kept(h, run, units, i, c),
         roads_kept(dg_of(cfg, ls, run, units, h, i, c)),
 {
     hide(server_ok_run);

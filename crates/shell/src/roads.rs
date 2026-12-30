@@ -389,6 +389,7 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         // the active path is one the table holds, before and after
         old.slots[c].q.h3s.conn.paths.paths.has(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
         new.slots[c].q.h3s.conn.paths.paths.has(new.slots[c].q.h3s.conn.paths.paths.active_spec()),
+        old.slots[c].q.h3s.conn.paths.paths.wf(),
 {
     hide(came_along);
     let (s, n) = (old.slots[c], new.slots[c]);
@@ -406,6 +407,9 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         }
         lemma_active_held(s.q.h3s.conn);
         lemma_active_held(n.q.h3s.conn);
+        assert(s.q.h3s.conn.paths.paths.wf()) by {
+            reveal(trs_lawful);
+        }
         lemma_feds_receive(s.q, d, path, now, rnd, n.q, ev);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, Some(path), d.len());
@@ -430,6 +434,9 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         }
         lemma_active_held(s.q.h3s.conn);
         lemma_active_held(n.q.h3s.conn);
+        assert(s.q.h3s.conn.paths.paths.wf()) by {
+            reveal(trs_lawful);
+        }
         lemma_feds_pump(s.q, now, rnd, n.q, ev, prog);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, stash_path(s.q), 0);
@@ -447,7 +454,19 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     }
 }
 
-/// Every packet the unit put into the life is of its datagram.
+/// No entry of a log is a datagram sent.
+proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    ensures
+        forall|t: int| 0 <= t < log_acts(log, n, k, at, r, m).len() ==> !((#[trigger] log_acts(log, n, k, at, r, m)[t]) is Sent),
+    decreases k,
+{
+    reveal_with_fuel(log_acts, 1);
+    if !(k <= n || k <= 0) {
+        lemma_log_unsent(log, n, k - 1, at, r, m);
+    }
+}
+
+/// Every packet the unit put into the life is of its datagram, and a unit that heard put no datagram sent there.
 #[verifier::spinoff_prover]
 proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
     requires
@@ -461,6 +480,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             let a = whole_next(old, u, new, w, w2, fs)[j];
             &&& fs[j].len() <= a.len() && a.take(fs[j].len() as int) == fs[j]
             &&& forall|i: int| fs[j].len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> hears(old, u, new, c) && a[i]->Opened_at == unit_ix(old, u, w, c)
+            &&& hears(old, u, new, c) ==> forall|i: int| fs[j].len() <= i < a.len() ==> !((#[trigger] a[i]) is Sent)
         }),
 {
     let j = w.who[c];
@@ -475,7 +495,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     let on = hears(old, u, new, c);
     let ix = unit_ix(old, u, w, c);
-    let q = |y: Act| y is Opened ==> on && y->Opened_at == ix;
+    let q = |y: Act| (y is Opened ==> on && y->Opened_at == ix) && (on ==> !(y is Sent));
     assert(0 <= o <= r.steps.len()) by {
         reveal(LdRun::grew);
     }
@@ -487,6 +507,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
                 let ys = heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, ix, draw_ix(old.hist));
                 lemma_log_at(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
                 assert(xs == ys + ss);
+                lemma_log_unsent(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
                 if i < ys.len() {
                     assert(xs[i] == ys[i]);
                 } else {
@@ -843,6 +864,12 @@ pub open spec fn opened_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, p: SpecConn, q:
     }
 }
 
+/// Acts `b` past `a` that opened a packet sent no datagram, and the connection `p` they started from had its table.
+#[verifier::opaque]
+pub open spec fn heard_alone(a: Seq<Act>, b: Seq<Act>, p: SpecConn) -> bool {
+    (exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened) ==> p.paths.paths.wf() && forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Sent)
+}
+
 /// ... of one unit, by what it goes by.
 #[verifier::spinoff_prover]
 proof fn lemma_new_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> (path: PathId)
@@ -856,8 +883,10 @@ proof fn lemma_new_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         whole_next(old, u, new, w, w2, fs)[w.who[c]].take(fs[w.who[c]].len() as int) == fs[w.who[c]],
         opened_on(h, fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn,
             new.slots[c].addrs, path),
+        heard_alone(fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.slots[c].q.h3s.conn),
 {
     hide(came_along);
+    reveal(heard_alone);
     reveal(road_facts);
     lemma_both_lead(h, old, u, new, w, w2, c);
     crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
@@ -923,6 +952,8 @@ pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             == whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
         opened_on(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]],
             run[k].slots[c].q.h3s.conn, run[k + 1].slots[c].q.h3s.conn, run[k + 1].slots[c].addrs, path),
+        heard_alone(whole_of(run, units, k)[led_of(run, units, k).0.who[c]], whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]],
+            run[k].slots[c].q.h3s.conn),
 {
     hide(server_ok_run);
     hide(run_ok);

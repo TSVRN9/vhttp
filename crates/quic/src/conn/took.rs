@@ -477,6 +477,7 @@ impl Connection {
             b.phase_spec() == o.phase_spec(),
             b.out_log() == o.out_log(),
             o.wf(),
+            b.paths.wf(),
             paths_idle(o.paths, b.paths),
             c.phase_spec() is Open ==> streams_took(o.streams, b.streams, Seq::empty()),
             b.paths.ids() == o.paths.ids(),
@@ -523,6 +524,7 @@ impl Connection {
         requires
             b.took_all(o, path, len, ps, e),
             b.wf(),
+            c.paths.wf(),
             b.phase_spec() is Open,
             c.lc == b.lc,
             c.streams == b.streams,
