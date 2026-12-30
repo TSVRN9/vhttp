@@ -292,6 +292,8 @@ pub proof fn lemma_chal_transmit(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Ac
         starts(h, cfg, l, b, old.slots[c].q, old.slots[c].addrs, now),
     ensures
         chal_told(h, cfg, l, woven(r, new.slots[c].addrs, true, o, b, xs), new.slots[c].q.h3s.conn.paths.paths, new.slots[c].addrs),
+        // nor do they open a packet
+        went(h, b, woven(r, new.slots[c].addrs, true, o, b, xs), now),
 {
     let s0 = old.slots[c];
     let m = s0.addrs;
@@ -314,6 +316,9 @@ pub proof fn lemma_chal_transmit(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Ac
         assert(w == a + run_acts(r, m, stop(r, true, o, xs, k), r.steps.len() as int));
         assert(w.take(a.len() as int) =~= a);
     }
+    let s = stop(r, true, o, xs, k);
+    crate::chal_went::lemma_run_sendish(h, r, m, s, r.steps.len() as int, now);
+    crate::chal_went::lemma_went_add(h, b, a, run_acts(r, m, s, r.steps.len() as int), now);
     let q = new.slots[c].q;
     assert(chain.last() == q);
     assert(chal_told(h, cfg, l, a, chain[k].h3s.conn.paths.paths, m)) by {

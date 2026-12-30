@@ -675,3 +675,58 @@ Seen on the way: `left_behind` is opaque, without it `lemma_road_late` costs 60M
 
 Checked at 64d9fc6ee, seed 0: `shell/{road_late,road_joined,road_dgram,paths_join,act_ok,assembly}`, cargo test, textgate, stub-gate,
 deps-gate, escape-gate, comment_gate, proof-callers. Seeds 1-4 and the whole crate are the integrator's.
+
+## recpaths10: `chal_told` over a `Transmit` unit
+
+Built (no premise added, no ensures weakened): `shell/chal_unit.rs`, `lemma_chal_transmit`: at a view where the path the acts are
+on is settled (`chal_went::settled_on`: not failed) and `starts` holds (round trips told, the active path the acts'
+`current_path`, the peer's `max_ack_delay`, `chal_told`), the unit's whole acts keep `chal_told`. `chal_poll.rs`: what one poll
+is to a connection (a challenge comes only of the connection as it was; no poll takes an RTT sample). `chal_went.rs`: what a
+transmit adds to the acts does not move a challenge's wait, with no `sends_calm` premise. `lemma_chal_send` now asks only the
+wait at the send, and only of a datagram with a challenge.
+
+`hide`s cost here (verus-proof-techniques move 14): all of chal_unit's were over 150% and under 11% with none. `dev.sh` on one
+fn strips the idle ones, so it read 8.9% where the module read 150%.
+
+Left: items (2) to (4) above. (3) waits on the failing timer's road step.
+
+### Items (2): `chal_told` at every view (`shell/chal_run.rs`)
+
+`lemma_chals_upto`: `chal_told` at every view of a run, from `road_upto`, `rtts_upto` and the open `sends_settled`. Per unit it is
+`lemma_chals_step` (takes `road_upto`, `rtts_upto`, `chals_upto` and `sends_settled_at` of the one view), so a joint induction with
+the road step can call it. A unit that sends nothing keeps it (`chal_kept`), a connection born in a unit has no challenge, a
+transmit keeps it (`chal_unit`). No premise added, no ensures weakened; no caller yet.
+
+Open, what `sends_settled` and `dg_left`'s two failed arms need:
+- at a view where the acts hold the current path failed, the server's timer has not yet failed it. `wake::worked_run` covers a
+  datagram's and a backlog's unit, not a transmit's;
+- the other direction of `chal_told`: each challenge the acts wait on is one the server still times (`Asked` in the path's history,
+  unanswered), so that a failed one is a deadline passed; with recpaths5's road step for where the server then goes.
+
+`shell/chal_due.rs`, `lemma_act_asked` (the first half of the other direction, from `asks::asks_told`): an act that sent `d` to a
+path's address, the only one with `d`, is in that path's history with the wait the statement gives it. No caller yet. The path's history now says that
+a sent challenge is not replaced while its time runs (`path_run::val_may`'s `Started` arm; `Paths::start_challenge`,
+`Connection::challenge_path` and `ask_if` ask it of their callers, all of which already did only that: no behaviour changed, so no
+RCA), and `path_run::lemma_still_waits`: an `Asked` with no expiry or answer since is still waited, or was sent short of 1200
+bytes on a path an earlier answer validated. Owed: the shell half (with `worked_run`, an act whose wait is over has an expiry or
+an answer after its `Asked`), that an answered one is a counted answer, and recpaths5's road step. Two acts with one data (draws
+that met) are not covered.
+
+Checked: `quick.sh quic` (whole, seed 0); `quic/path`, `quic/api_spec::path_run`, `quic/conn/cids.rs` seeds 0-4 with `dev.sh`;
+`quick.sh` on `shell/{amps,mtu_acts,paths_valid,home_used,home_full,home_room,chal_wait,chal_due}`; `cargo test --workspace`;
+textgate. Whole `shell` not run here.
+
+`chal_due::lemma_wait_over` is the shell half: where the connection has served its due timers and the statement's wait for an act
+is over, the path's history ended that challenge after its `Asked` (`ended_after`: given up, replaced once over, or answered), or
+it went short of 1200 bytes on a path an earlier answer validated. No caller yet. Owed for `dg_left`'s failed arms: an answer in
+the history is one the acts count (`taken_for`); an expiry moves the server where the acts go (recpaths5's road step).
+
+### Answered in the history, counted by the acts (read, not proved)
+
+`taken_for` needs every `Answered(d)` of a path's history to be an answer the acts count (`master::answer_counts`: `d` among the
+newest `MAX_PAST + 1` sent to the address, and sent to no other). `amps::lemma_fed_valid` proves it for the answer that first
+validates a path only (`chals_by::lemma_first_answer`, which asks `!validated_in`). For a later one the window is in doubt:
+`past_trim` drops by count, not by age, so a kept challenge stays while later ones are answered and not kept, and the server may
+then take an answer to one more than `MAX_PAST + 1` sends old. Whether a run reaches that where it matters (a path not yet
+confirmed for 1200 bytes, whose later challenges all go in 1200 and confirm it when answered) is not shown either way. It is the
+next thing to settle for `dg_left`'s failed arms, as a lemma of `quic`'s history or as a fix.

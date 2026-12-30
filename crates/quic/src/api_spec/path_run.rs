@@ -80,6 +80,8 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
         AmpEv::Answered(x) => (!v.owed && (v.challenge matches Some(c) && c.0 == x)) || past_has(v.past, x),
         AmpEv::Expired { now, .. } => !v.owed && v.challenge is Some && now >= val_expiry(v),
+        // A challenge that went and whose time runs is not replaced (§8.2.3: its answer is still taken).
+        AmpEv::Started { now, .. } => !v.owed && v.challenge is Some ==> now >= val_expiry(v),
         _ => true,
     }
 }
@@ -564,6 +566,42 @@ pub proof fn theorem_expired_rfc9000_8_2_4(t: Seq<AmpEv>, n: int) -> (i: int)
     assert(asked_at(t.take(n), i, val_run(t.take(n)).challenge->0));
     assert(t.take(n)[i] == t[i]);
     i
+}
+
+/// The challenge sent at `s` of `t` still waits, no event since having had its answer or a clock at which its time was over;
+/// or, sent short of 1200 bytes, it was dropped for an earlier answer that validated the path (§8.2.1).
+pub proof fn lemma_still_waits(t: Seq<AmpEv>, s: int)
+    requires
+        run_may(t),
+        0 <= s < t.len(),
+        t[s] is Asked,
+        forall|e: int| s < e < t.len() ==> (#[trigger] t[e] matches AmpEv::Expired { now, .. } ==> now < spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))),
+        forall|e: int| s < e < t.len() ==> (#[trigger] t[e] matches AmpEv::Started { now, .. } ==> now < spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))),
+        forall|e: int| s < e < t.len() ==> (#[trigger] t[e] matches AmpEv::Answered(x) ==> x != t[s]->Asked_data),
+    ensures
+        ({
+            let v = val_run(t);
+            ||| !v.owed && v.challenge == Some((t[s]->Asked_data, spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us)), t[s]->Asked_padded))
+            ||| !t[s]->Asked_padded && v.state is Validated
+        }),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    assert(val_may(val_run(d), t.last()));
+    if s < t.len() - 1 {
+        assert forall|e: int| s < e < d.len() implies (#[trigger] d[e] matches AmpEv::Expired { now, .. } ==> now < spec_sat_add(d[s]->Asked_now, spec_sat3(d[s]->Asked_pto_us))) by {
+            assert(d[e] == t[e]);
+        }
+        assert forall|e: int| s < e < d.len() implies (#[trigger] d[e] matches AmpEv::Started { now, .. } ==> now < spec_sat_add(d[s]->Asked_now, spec_sat3(d[s]->Asked_pto_us))) by {
+            assert(d[e] == t[e]);
+        }
+        assert forall|e: int| s < e < d.len() implies (#[trigger] d[e] matches AmpEv::Answered(x) ==> x != d[s]->Asked_data) by {
+            assert(d[e] == t[e]);
+        }
+        assert(d[s] == t[s]);
+        lemma_still_waits(d, s);
+        assert(t[t.len() - 1] == t.last());
+    }
 }
 
 /// Of a path not confirmed to carry 1200 bytes: a challenge that is out on it, validated, went in that size; and only such a
