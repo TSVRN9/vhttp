@@ -350,7 +350,7 @@ proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
         given_up(h, cfg, l, a, x),
         !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x),
 {
-    assert(challenged(h, a, n, x, false));
+    assert(ask_met(h, a, n, x, false));
 }
 
 /// Where the acts have the connection once validating the address `x` it was at failed.
@@ -431,9 +431,9 @@ pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 
 /// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
 pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false)
+    &&& 0 <= n < a.len() && ask_met(h, a, n, x, false)
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
 }
 
 /// The one address that was validated, by act `i - 1`, is the last.

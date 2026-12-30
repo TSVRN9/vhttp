@@ -275,19 +275,21 @@ proof fn lemma_quiet_unanswered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, i: int
     requires
         quiet(h, b, e, x),
         0 <= i < b.len() + 1,
-        challenged(h, b.push(e), i, x, true),
+        ask_met(h, b.push(e), i, x, true),
     ensures
         i < b.len(),
-        challenged(h, b, i, x, true),
+        ask_met(h, b, i, x, true),
 {
     let a = b.push(e);
     lemma_quiet_frames(h, b, e, x);
+    crate::counted::lemma_taken_same(h, b, e, x);
     if i == b.len() {
         assert(a[i] == e);
         let ps = e->Sent_ps;
         let k = choose|k: int| 0 <= k < frames_of(0, x, ps).len() && ((#[trigger] frames_of(0, x, ps)[k]).f matches SpecFrame::PathChallenge(d)
-            && (times_in(frames_in(h, a), SpecFrame::PathResponse(d)) > 0) == true);
+            && taken_for(h, a, x, d) == true);
         assert(frames_of(0, x, ps)[k].f is PathChallenge);
+        crate::counted::lemma_taken_silent(h, b, x, frames_of(0, x, ps)[k].f->PathChallenge_0);
         assert(false);
     } else {
         assert(a[i] == b[i]);
@@ -299,12 +301,12 @@ proof fn lemma_quiet_silent(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, t:
     requires
         quiet(h, b, e, x),
         0 <= n < b.len(),
-        forall|i: int| n < i < b.len() ==> !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t),
+        forall|i: int| n < i < b.len() ==> !#[trigger] ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t),
     ensures
-        forall|i: int| n < i < b.push(e).len() ==> !#[trigger] challenged(h, b.push(e), i, x, true) && !came_from(h, b.push(e), i, x, t),
+        forall|i: int| n < i < b.push(e).len() ==> !#[trigger] ask_met(h, b.push(e), i, x, true) && !came_from(h, b.push(e), i, x, t),
 {
     let a = b.push(e);
-    assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] challenged(h, b.push(e), i, x, true) && !came_from(
+    assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] ask_met(h, b.push(e), i, x, true) && !came_from(
         h,
         b.push(e),
         i,
@@ -319,18 +321,18 @@ proof fn lemma_quiet_at(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, i: int
     requires
         quiet(h, b, e, x),
         0 <= n < i < b.len() + 1,
-        forall|m: int| n < m < b.len() ==> !#[trigger] challenged(h, b, m, x, true) && !came_from(h, b, m, x, t),
+        forall|m: int| n < m < b.len() ==> !#[trigger] ask_met(h, b, m, x, true) && !came_from(h, b, m, x, t),
     ensures
-        !challenged(h, b.push(e), i, x, true),
+        !ask_met(h, b.push(e), i, x, true),
         !came_from(h, b.push(e), i, x, t),
 {
     let a = b.push(e);
-    if challenged(h, a, i, x, true) {
+    if ask_met(h, a, i, x, true) {
         lemma_quiet_unanswered(h, b, e, x, i);
     }
     if i < b.len() {
         assert(a[i] == b[i] && a.take(i + 1) =~= b.take(i + 1));
-        assert(!challenged(h, b, i, x, true));
+        assert(!ask_met(h, b, i, x, true));
         assert(!came_from(h, b, i, x, t));
     } else {
         assert(a[i] == e);
@@ -346,7 +348,7 @@ proof fn lemma_quiet_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: Ac
     ensures
         failed_by(h, cfg, l, b.push(e), n, x),
 {
-    hide(challenged);
+    hide(ask_met);
     hide(waits_until);
     hide(validated);
     hide(carried_full);
@@ -368,11 +370,11 @@ proof fn lemma_quiet_keeps(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int)
     requires
         quiet(h, b, e, x),
         0 <= n < b.len(),
-        challenged(h, b, n, x, false),
+        ask_met(h, b, n, x, false),
     ensures
-        challenged(h, b.push(e), n, x, false),
+        ask_met(h, b.push(e), n, x, false),
 {
-    lemma_quiet_frames(h, b, e, x);
+    crate::counted::lemma_taken_same(h, b, e, x);
     assert(b.push(e)[n] == b[n]);
 }
 
@@ -381,11 +383,11 @@ proof fn lemma_failed_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
         failed_by(h, cfg, l, a, n, x),
     ensures
         0 <= n < a.len(),
-        challenged(h, a, n, x, false),
+        ask_met(h, a, n, x, false),
         ({
             let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
             &&& t <= time_of(h, a)
-            &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+            &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
             &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
         }),
 {
@@ -402,10 +404,10 @@ proof fn lemma_quiet_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e
         path_failed(h, cfg, l, b.push(e), x),
 {
     if !path_failed(h, cfg, l, b.push(e), x) {
-        assert forall|n: int| 0 <= n < b.len() && #[trigger] challenged(h, b, n, x, false) && {
+        assert forall|n: int| 0 <= n < b.len() && #[trigger] ask_met(h, b, n, x, false) && {
             let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
             &&& t <= time_of(h, b)
-            &&& forall|i: int| n < i < b.len() ==> !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t)
+            &&& forall|i: int| n < i < b.len() ==> !#[trigger] ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t)
             &&& !validated(h, b, x) || !carried_full(h, b, x) && ev_data(h[b[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
         } implies false by {
             lemma_failed_is(h, cfg, l, b, n, x);
