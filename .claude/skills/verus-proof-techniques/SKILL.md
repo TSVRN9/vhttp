@@ -825,3 +825,8 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - An `ensures` under a `let` block cost three times the same clauses written out (102% against 47%). When asserts of each clause pass and the
   postcondition does not, write the clauses out.
 - Items added to a module can push an unrelated, stable lemma of it over on two seeds. Put the new family in a module of its own.
+- A thin wrapper (a `choose`, then two calls) over `server_ok_run` and `run_ok` took over 150% with `hide(server_ok_run); hide(run_ok)` and 10%
+  with no hide (`shell::gone_road::lemma_road_view`).
+- `hide(f)` of a `f` that is opaque-unable or already `#[verifier::opaque]` (`lives_are`, `gone_closed::stays`, `same_life`, `life_timed`, `ticks_ok`)
+  can panic Verus with "use of undeclared variable fuel%..": delete the hide.
+- A new module of proofs only needs `#[cfg(verus_keep_ghost)]` on its `mod` line, or plain `cargo build` cannot resolve its imports.
