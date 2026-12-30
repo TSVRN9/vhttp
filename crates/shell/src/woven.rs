@@ -13,7 +13,9 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{lemma_pathed_strip, on_road, pathed, road};
+use crate::pathed::{lemma_pathed_strip, lemma_turned_decided, lemma_turned_judged, lemma_turned_last, on_road, pathed, road, turned};
+#[cfg(verus_keep_ghost)]
+use crate::decided::{agrees, all_judged, lemma_agrees_as};
 use crate::recs::*;
 #[cfg(verus_keep_ghost)]
 use crate::recovered::{chain_of, chain_rec, Rec};
@@ -565,6 +567,25 @@ pub proof fn lemma_strayed_strip(old: SpecServer, u: Unit, new: SpecServer, c: C
         assert(y.drop_last() =~= g);
         assert(y.take(g.len() as int) =~= g);
         assert(y[0] == g[0]);
+    }
+}
+
+/// ... and it is judged, the history agreeing as before.
+pub proof fn lemma_strayed_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    requires
+        all_judged(h, g),
+    ensures
+        all_judged(h, strayed(old, u, new, c, g)),
+        forall|r: LdRun, m: int| #[trigger] agrees(g, r, m) ==> agrees(strayed(old, u, new, c, g), r, m),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let to = road(new, c);
+        lemma_turned_last(g, g.len() as int, to);
+        lemma_turned_judged(h, g, g.len() as int, to);
+        lemma_turned_decided(h, g, g.len() as int, to);
+        assert forall|r: LdRun, m: int| #[trigger] agrees(g, r, m) implies agrees(g.push(Act::Path { to }), r, m) by {
+            lemma_agrees_as(g, turned(g, g.len() as int, to), r, m);
+        }
     }
 }
 
