@@ -617,3 +617,13 @@ textgate. Whole `shell` not run here.
 is over, the path's history ended that challenge after its `Asked` (`ended_after`: given up, replaced once over, or answered), or
 it went short of 1200 bytes on a path an earlier answer validated. No caller yet. Owed for `dg_left`'s failed arms: an answer in
 the history is one the acts count (`taken_for`); an expiry moves the server where the acts go (recpaths5's road step).
+
+### Answered in the history, counted by the acts (read, not proved)
+
+`taken_for` needs every `Answered(d)` of a path's history to be an answer the acts count (`master::answer_counts`: `d` among the
+newest `MAX_PAST + 1` sent to the address, and sent to no other). `amps::lemma_fed_valid` proves it for the answer that first
+validates a path only (`chals_by::lemma_first_answer`, which asks `!validated_in`). For a later one the window is in doubt:
+`past_trim` drops by count, not by age, so a kept challenge stays while later ones are answered and not kept, and the server may
+then take an answer to one more than `MAX_PAST + 1` sends old. Whether a run reaches that where it matters (a path not yet
+confirmed for 1200 bytes, whose later challenges all go in 1200 and confirm it when answered) is not shown either way. It is the
+next thing to settle for `dg_left`'s failed arms, as a lemma of `quic`'s history or as a fix.
