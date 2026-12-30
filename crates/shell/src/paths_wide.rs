@@ -57,7 +57,6 @@ pub proof fn lemma_path_wide(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
         q.h3s.conn.paths.paths.path(p).mtu_ok,
         m.contains_key(p),
     ensures
-        carried_full(h, a, m[p]),
         answered_full(h, a, m[p]) || none_narrow(h, a, m[p]),
 {
     reveal(amp_told);
@@ -82,10 +81,6 @@ pub proof fn lemma_path_wide(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
                 }
             }
         }
-        let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
-        assert(rx_at(h, a, l[k], m));
-        let u = choose|u: int| 0 <= u < a.len() && is_hs_from(h, #[trigger] a[u], m[p]);
-        assert(a[u] is Opened);
     } else {
         let d = t[i]->Answered_0;
         let e = choose|e: int| 0 <= e < t.take(i).len() && (#[trigger] t.take(i)[e] matches AmpEv::Asked { data, padded, .. } && data == d && padded);
@@ -149,18 +144,14 @@ proof fn lemma_answered_full(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, x: Addr, v: in
         asked_full(h, a, d, x),
         0 <= v < frames_in(h, a).len(),
         frames_in(h, a)[v].f == SpecFrame::PathResponse(d),
-        no_drop(a),
     ensures
-        carried_full(h, a, x),
+        answered_full(h, a, x),
 {
     let u = choose|u: int| 0 <= u < a.len() && asks_in(h, #[trigger] a[u], d, x);
     let (at, sent) = (a[u]->Sent_at, a[u]->Sent_ps);
     let i = choose|i: int| 0 <= i < frames_of(0, x, sent).len() && (#[trigger] frames_of(0, x, sent)[i]).f == SpecFrame::PathChallenge(d);
     lemma_counted(frames_in(h, a), SpecFrame::PathResponse(d), v);
     assert(challenged(h, a, u, x, true));
-    assert forall|w: int| u < w < a.len() implies #[trigger] a[w] != (Act::Dropped { to: x }) by {
-        assert(!(a[w] is Dropped));
-    }
 }
 
 /// A frame that is there is counted.
@@ -237,32 +228,6 @@ proof fn lemma_blind_narrow(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
     }
 }
 
-/// `carried_full` reads nothing that loss recovery's acts add.
-proof fn lemma_blind_full(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
-    requires
-        strip(a) == strip(b),
-        no_drop(a),
-        carried_full(h, a, x),
-    ensures
-        carried_full(h, b, x),
-{
-    if exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
-        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
-        let n = lemma_place(b, a, i);
-        assert(b[n] is Opened);
-    } else {
-        assert(answered_full(h, a, x));
-        lemma_blind_answered(h, a, b, x);
-        let n = choose|n: int| 0 <= n < b.len() && #[trigger] challenged(h, b, n, x, true) && ev_data(h[b[n]->Sent_at]).len() >= 1200;
-        assert forall|w: int| n < w < b.len() implies #[trigger] b[w] != (Act::Dropped { to: x }) by {
-            if b[w] is Dropped {
-                let u = lemma_place(a, b, w);
-                assert(a[u] is Dropped);
-            }
-        }
-    }
-}
-
 /// A padded challenge answered, or none narrow: the address is not `owes_wide`.
 proof fn lemma_not_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
@@ -300,6 +265,7 @@ proof fn lemma_slot_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& no_drop(w.ls[j].acts)
         }),
 {
+    hide(server_ok_run);
     let w = led_of(run, units, k).0;
     if k == 0 {
         assert(w.who =~= Map::<ConnId, int>::empty());
@@ -321,10 +287,18 @@ proof fn lemma_slot_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(0 <= j < w.ls.len() && strip(fs[j]) == strip(w.ls[j].acts)) by {
         reveal(wholes);
     }
-    assert(no_drop(w.ls[j].acts)) by {
-        reveal(amp_told);
-    }
+    lemma_amp_no_drop(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, run[k].slots[c].q, run[k].slots[c].addrs);
     j
+}
+
+/// A life whose paths are told forgot none (apart for the rlimit).
+proof fn lemma_amp_no_drop(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>)
+    requires
+        amp_told(h, o, j, n, a, q, m),
+    ensures
+        no_drop(a),
+{
+    reveal(amp_told);
 }
 
 /// At view `k`, of the whole acts of slot `c`'s life: each path of its table that carries 1200 bytes has its address `carried_full`.
@@ -339,18 +313,15 @@ pub proof fn lemma_paths_wide(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     ensures
         ({
             let (a, ps, m) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs);
-            forall|p: PathId| #[trigger] m.contains_key(p) && ps.has(p) && ps.path(p).mtu_ok ==> carried_full(h, a, m[p]) && forall|l: Life|
-                !#[trigger] owes_wide(h, cfg, l, a, m[p])
+            forall|p: PathId| #[trigger] m.contains_key(p) && ps.has(p) && ps.path(p).mtu_ok ==> forall|l: Life| !#[trigger] owes_wide(h, cfg, l, a, m[p])
         }),
 {
     let w = led_of(run, units, k).0;
     let j = lemma_slot_acts(h, cfg, run, units, k, c);
     let fs = whole_of(run, units, k);
     let (ps, m) = (run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs);
-    assert forall|p: PathId| #[trigger] m.contains_key(p) && ps.has(p) && ps.path(p).mtu_ok implies carried_full(h, fs[j], m[p]) && forall|l: Life|
-        !#[trigger] owes_wide(h, cfg, l, fs[j], m[p]) by {
+    assert forall|p: PathId| #[trigger] m.contains_key(p) && ps.has(p) && ps.path(p).mtu_ok implies forall|l: Life| !#[trigger] owes_wide(h, cfg, l, fs[j], m[p]) by {
         lemma_path_wide(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, run[k].slots[c].q, m, p);
-        lemma_blind_full(h, w.ls[j].acts, fs[j], m[p]);
         if answered_full(h, w.ls[j].acts, m[p]) {
             lemma_blind_answered(h, w.ls[j].acts, fs[j], m[p]);
         } else {
@@ -389,6 +360,7 @@ proof fn lemma_path_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     let x = choose|x: [u8; 8]| #[trigger] asked_wide(t, x);
     let e = choose|e: int| 0 <= e < t.len() && (#[trigger] t[e] matches AmpEv::Asked { data, padded, .. } && data == x && padded);
     assert(ev_at(h, a, l, p, t[e], m));
+    lemma_full_asked(h, a, x@, m[p]);
     x@
 }
 
@@ -552,6 +524,15 @@ proof fn lemma_answered_within(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, x: Addr)
     let u = choose|u: int| 0 <= u < a.len() && #[trigger] challenged(h, a, u, x, true) && ev_data(h[a[u]->Sent_at]).len() >= 1200;
     assert(within(a[u], g.len() as int));
     assert(g[a[u]->Sent_at] == h[a[u]->Sent_at]);
+    let sent = a[u]->Sent_ps;
+    let i = choose|i: int| 0 <= i < frames_of(0, x, sent).len() && ((#[trigger] frames_of(0, x, sent)[i]).f matches SpecFrame::PathChallenge(d)
+        && times_in(frames_in(h, a), SpecFrame::PathResponse(d)) > 0);
+    let f = SpecFrame::PathResponse(frames_of(0, x, sent)[i].f->PathChallenge_0);
+    let v = lemma_counted_at(frames_in(h, a), f);
+    lemma_came_in(h, a);
+    lemma_came_in(g, a);
+    assert(frames_in(g, a)[v].f == crate::blind::came_in(a)[v]);
+    lemma_counted(frames_in(g, a), f, v);
     assert(challenged(g, a, u, x, true));
 }
 
