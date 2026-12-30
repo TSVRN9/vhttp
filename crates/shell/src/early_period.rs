@@ -100,7 +100,6 @@ proof fn lemma_took_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, p, c)
         }),
 {
-    hide(server_ok_run);
     lemma_lifted(h, cfg, run, units, ts, ls, j, x, i, c);
     lemma_run_first_at(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
     crate::gone_first::lemma_ended_by(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]);
@@ -131,7 +130,6 @@ proof fn lemma_over_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         over_or_why(h, cfg, run, units, ls[j], p, c, s),
 {
-    hide(server_ok_run);
     lemma_took_state(h, cfg, run, units, ts, ls, j, x, i, c, p, m, v);
     if end_of(run, m, c) <= run[p].last_now {
         lemma_took_around(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
@@ -171,7 +169,6 @@ proof fn lemma_over_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         over_or_why(h, cfg, run, units, ls[j], p, c, s),
 {
-    hide(server_ok_run);
     lemma_kept_state(h, cfg, run, units, ts, ls, j, x, i, c, p, m, v);
     if end_of(run, m, c) <= run[p].last_now {
         lemma_lifted(h, cfg, run, units, ts, ls, j, x, i, c);
@@ -238,7 +235,6 @@ pub(crate) proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     ensures
         over_or_why(h, cfg, run, units, ls[j], p, c, s),
 {
-    hide(server_ok_run);
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     lemma_lifted(h, cfg, run, units, ts, ls, j, x, i, c);
     let v = crate::gone_first::lemma_took_blind(a, g, s);
