@@ -489,20 +489,6 @@ pub proof fn lemma_probed_sent(a: crate::path::Paths, b: crate::path::Paths, r: 
     lemma_probed_on(a, b, q);
 }
 
-/// A path with no history is unvalidated: nothing waits.
-pub proof fn lemma_probed_new(p: crate::path::Paths, q: PathId)
-    requires
-        p.wf(),
-        p.has(q),
-        p.amp_trace(q).len() == 0,
-    ensures
-        !path_unprobed(p, q),
-{
-    p.lemma_wf();
-    assert(p.ever(q));
-    assert(crate::path::path_ok(p.path(q)));
-}
-
 /// A datagram leaves a path newly without its second validation only when both of the draws its probes may use are spent
 /// (the other two are the move's, §9.3.3), each on a challenge started (`conn_chals_drawn`). The probe is then owed with the
 /// next packet on the path.

@@ -310,7 +310,7 @@ pub proof fn lemma_wide_left(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, r
         run[k].slots.contains_key(c),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.paths.paths.wf(),
-        // `conn_inv`'s clause of an open connection (`lemma_inv_probed`).
+        // `conn_inv`'s clause of an open connection.
         quic::api_spec::conn_paths::act_probed(run[k].slots[c].q.h3s.conn),
         run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
         run[k].slots[c].q.h3s.conn.paths.paths.has(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
@@ -401,16 +401,6 @@ proof fn lemma_left_wide(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, run: 
     if !by_handshake(g, a, x) {
         lemma_carried_not_owed(h, g, cfg, l, a, x);
     }
-}
-
-/// `conn_inv`'s clause of the second validation (split for the rlimit).
-pub proof fn lemma_inv_probed(v: quic::api_spec::conn_view::SpecConn)
-    requires
-        quic::api::conn::conn_inv(v),
-        v.v_phase_spec() is Open,
-    ensures
-        quic::api_spec::conn_paths::act_probed(v),
-{
 }
 
 /// An active path that waits for no second validation, validated and not shown to carry 1200 bytes, has one out, or one that
