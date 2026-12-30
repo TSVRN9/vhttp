@@ -455,6 +455,43 @@ pub open spec fn seen_at(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, f
     &&& crate::home_rtt::at_home(h, w, fs)
 }
 
+/// What TLS was told by the slot's log, the life's whole acts were told, wherever the client went.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        w.who.contains_key(c),
+        l.tp == w.ls[w.who[c]].tp,
+    ensures
+        tls(h, cfg, l, fs[w.who[c]]) == tls_fold(cfg.chains, l.tp, s.slots[c].q.log),
+        s.slots[c].q.tls.cfg == cfg.chains && s.slots[c].q.tls.tp == l.tp,
+{
+    hide(tls::server::spec_on_crypto);
+    let j = w.who[c];
+    let (a, m, q) = (fs[j], w.ls[j], s.slots[c].q);
+    assert(strip(a) == strip(m.acts) && starts(a)) by {
+        reveal(wholes);
+    }
+    assert(starts(m.acts)) by {
+        assert(ticks_ok(s.hist, m));
+    }
+    lemma_blind(h, a);
+    lemma_blind(h, m.acts);
+    crate::numbers::lemma_numbers_rise(h, m);
+    assert(slot_told(s.hist, s.cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    assert(m.acts.is_prefix_of(m.acts)) by {
+        assert(m.acts.take(m.acts.len() as int) =~= m.acts);
+    }
+    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
+    crate::ran::lemma_tls_told(h, cfg, m, q.log);
+    lemma_blind_tls(h, cfg, l, m, a);
+    lemma_blind_tls(h, cfg, m, m, m.acts);
+}
+
 /// What the acts before a unit say: `a` the whole ones of the life of slot `c`.
 pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
@@ -475,7 +512,8 @@ pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServ
 {
     hide(tls::server::spec_on_crypto);
     let j = w.who[c];
-    let (a, m, q) = (fs[j], w.ls[j], s.slots[c].q);
+    let (a, m) = (fs[j], w.ls[j]);
+    lemma_told_log(h, cfg, l, s, w, fs, c);
     assert(strip(a) == strip(m.acts) && starts(a)) by {
         reveal(wholes);
     }
@@ -489,16 +527,6 @@ pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServ
     lemma_blind(h, a);
     lemma_blind(h, m.acts);
     crate::numbers::lemma_numbers_rise(h, m);
-    assert(slot_told(s.hist, s.cfg, m, q)) by {
-        reveal(heard_ok);
-    }
-    assert(m.acts.is_prefix_of(m.acts)) by {
-        assert(m.acts.take(m.acts.len() as int) =~= m.acts);
-    }
-    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
-    crate::ran::lemma_tls_told(h, cfg, m, q.log);
-    lemma_blind_tls(h, cfg, l, m, a);
-    lemma_blind_tls(h, cfg, m, m, m.acts);
 }
 
 /// Of acts at home, the later ones are.

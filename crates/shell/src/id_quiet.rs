@@ -5,8 +5,8 @@ use vstd::prelude::*;
 use crate::credit::bare;
 use crate::exact::*;
 use crate::woven::*;
-use crate::home_retires::lemma_out_kept;
-use crate::home_streams::{lemma_clear_sent, sent_done};
+use crate::home_rtt::tps_as;
+use crate::moved_ids::lemma_marked_kept;
 use crate::master::*;
 use crate::theorem::*;
 use quic::api_spec::conn_marks::*;
@@ -95,9 +95,16 @@ proof fn lemma_kept_said(h: Seq<Ev>, a: Seq<Act>, s: u64)
 
 /// An ID the connection has in use, sent and not retired, is one of ours by the packets not lost.
 #[verifier::spinoff_prover]
-proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, s: u64)
+proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, s: u64)
     requires
-        sent_done(h, cfg, ls, run, units, k, c, x),
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.tls.hs.phase is Complete,
+        !quic::api::recovery::rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
+        crate::dropped::slot_sound(run[k].slots[c].q),
         quic::cid::local_has_seq(run[k].slots[c].q.h3s.conn.cids.local_cids.active_spec(), s),
         run[k].slots[c].q.h3s.conn.cids.local_cids.pending_spec().len() == 0,
         !frames_of(rx_of(run[k].slots[c].q.h3s.conn.rx_log)).contains(SpecFrame::RetireConnectionId(s)),
@@ -122,18 +129,26 @@ proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         let g = RecFrame::NewConnectionId { seq: s };
         assert(id_out(v.cids.local_cids, s));
         assert(conn_out(v)(Claim::Is(g)));
-        lemma_out_kept(h, cfg, ls, run, units, k, c, x, g);
+        lemma_marked_kept(h, cfg, ls, run, units, k, c, g);
         let carries = |y: Fr| quic::rec_frames::desc_spec(y.f) == Some(g);
         assert(carried_by(h, a, carries));
     }
     lemma_kept_said(h, a, s);
 }
 
-/// So a connection that holds what it wants owes no ID.
+/// So a connection that holds what it wants, with no ID waiting to be sent, owes none, wherever its client went.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
-        sent_done(h, cfg, ls, run, units, k, c, x),
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.tls.hs.phase is Complete,
+        !quic::api::recovery::rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        run[k].slots[c].q.h3s.conn.cids.local_cids.pending_spec().len() == 0,
         !v_wants_id(run[k].slots[c].q.h3s.conn),
     ensures
         !owes_id(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
@@ -144,18 +159,13 @@ pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     let v = q.h3s.conn;
     let (out, got) = (frames_out(h, a), frames_in(h, a));
     crate::home_road::lemma_slot_inv(q);
-    crate::home_road::lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    lemma_clear_sent(q);
+    crate::home_road::lemma_view_phase_any(h, cfg, ls, run, units, k, c);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_owed_clear(v);
-    assert(v.cids.local_cids.pending_spec().len() == 0) by {
-        reveal(quic::cid::cids_clear);
-    }
     assert(quic::api::conn::conn_inv(v)) by {
         reveal(crate::dropped::slot_sound);
     }
     assert(v.hs.peer_tp is Some);
-    crate::home_new::lemma_view_theirs(h, cfg, ls, run, units, k, c, x);
+    crate::moved_ids::lemma_theirs_any(h, cfg, ls, run, units, k, c);
     assert(v.hs.peer_tp->0@ == their_tp(tls(h, cfg, ls[j], a).1)) by {
         reveal(crate::home_new::theirs);
     }
@@ -189,7 +199,7 @@ pub proof fn lemma_unwanted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             let i = choose|i: int| 0 <= i < w.len() && w[i] == s;
             assert(act[i].0 == s);
             assert(quic::cid::local_has_seq(act, s));
-            lemma_one_ours(h, cfg, ls, run, units, k, c, x, s);
+            lemma_one_ours(h, cfg, ls, run, units, k, c, s);
         }
         vstd::set_lib::lemma_len_subset(w.to_set(), ours);
     }

@@ -246,7 +246,14 @@ pub proof fn lemma_again_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lemma_bytes_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_reset::lemma_cuts_quiet(g, cfg, ls, r2, u2, k, c, x);
         if !quic::api_spec::conn_paths::v_wants_id(q.h3s.conn) {
-            crate::id_quiet::lemma_unwanted(g, cfg, ls, r2, u2, k, c, x);
+            crate::home_road::lemma_view_phase(g, cfg, ls, r2, u2, k, c, x);
+            assert(q.tls.hs.phase is Complete && q.h3s.conn.cids.local_cids.pending_spec().len() == 0) by {
+                quic::api_spec::conn_vocab::unfold::lemma_unfold_v_owed_clear(q.h3s.conn);
+                crate::home_road::lemma_slot_inv(q);
+                quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, quic::payload::PacketKind::OneRtt);
+                reveal(quic::cid::cids_clear);
+            }
+            crate::id_quiet::lemma_unwanted(g, cfg, ls, r2, u2, k, c);
         }
     }
 }

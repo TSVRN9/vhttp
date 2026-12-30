@@ -83,10 +83,12 @@ pub open spec fn again_owed(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfi
     &&& until_tick(l, n) matches Some(a) && crate::resting::again_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
-/// A new connection ID where the connection holds all it wants of them: owed by no connection whose client had not moved, queued or not (`lemma_full`).
+/// A new connection ID where the connection holds all it wants of them: owed by no connection that has none waiting to be sent,
+/// wherever its client went (`lemma_new_moved`), and by none whose client had not moved, queued or not (`lemma_full`). One whose
+/// client moved and that has one waiting: no tie says that where the acts find room the server's connection did too.
 pub open spec fn full_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
     &&& d is NewId && !quic::api_spec::conn_paths::v_wants_id(v.slots[c].q.h3s.conn)
-    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
+    &&& v.slots[c].q.h3s.conn.cids.local_cids.pending_spec().len() == 0 || (until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x))
 }
 
 /// A new connection ID of a connection short of one: it has its ground (`redue::marked`), so a draw since it was last heard from was
@@ -855,10 +857,8 @@ proof fn lemma_full(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq
     }
     lemma_acts_now(h, cfg, run, units, ls, ms, i, c, j);
     let a = whole_of(run, units, i)[j];
-    let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
     assert(run[i] == v && run[i].hist == h.take(n));
     lemma_led_longer(h, cfg, run, units, i, j);
-    lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
     let until = timer_of(v, c);
     assert(owed_new(h.take(n), cfg, ms[j], a, until, d)) by {
         reveal(owing);
@@ -866,6 +866,13 @@ proof fn lemma_full(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq
     }
     lemma_new_owed(h.take(n), cfg, ms[j], a, until, d);
     lemma_sent_read(h, cfg, run, units, ls, i, c, j);
+    if v.slots[c].q.h3s.conn.cids.local_cids.pending_spec().len() == 0 {
+        lemma_view_lives(h, cfg, run, units, ls, ms, i);
+        crate::moved_ids::lemma_unwanted_at(h, cfg, run, units, ms, i, c);
+        return;
+    }
+    let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
+    lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
     lemma_new_here(h, cfg, run, units, ls, ms, j, c, i, x);
     reveal(crate::id_quiet::id_still);
 }

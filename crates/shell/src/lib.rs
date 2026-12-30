@@ -649,6 +649,8 @@ pub mod marks;
 #[cfg(verus_keep_ghost)]
 pub mod id_quiet;
 #[cfg(verus_keep_ghost)]
+pub mod moved_ids;
+#[cfg(verus_keep_ghost)]
 pub mod unreplied;
 pub mod woven;
 pub mod worn;
