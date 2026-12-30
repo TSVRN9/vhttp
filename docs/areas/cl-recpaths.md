@@ -747,3 +747,7 @@ For `sends_settled`, also a transmit arm of `wake::worked_run`. Read, not built:
 connection have it (`transmit_step` keeps `v_timers_later`, `wake::ready`); a connection the datagram made has no ensures of its
 timers (`accepted_ok`, `quic::accept_conn`), and `Server::part` on a draw without four new IDs sends without serving.
 
+
+Checked: `quick.sh shell/{road_late,road_joined}` seeds 0-4; `shell/{chal_run,chal_due,chal_unit,assembly}` seed 0; `cargo test
+--workspace`, textgate, stub-gate, deps-gate, escape-gate, comment gate. proof-callers is red on MAX_UNCALLED alone (86 lines, 84
+allowed: recpaths10's two lemmas listed), left to the merge. Whole `shell` not run.
