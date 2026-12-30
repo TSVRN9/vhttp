@@ -298,6 +298,11 @@ proof fn lemma_unit_due(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         Unit::Part { c: e, end, now } => if e == c {
             lemma_part_due(a, end, now, b);
         },
+        Unit::Told { c: e, d, from, now } => if e == c {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_armed_reset(a, tail, now, b, ev);
+        },
         _ => {},
     }
 }
@@ -343,6 +348,12 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, c: Con
         },
         Unit::Part { c: e, end, now } => if e == c {
             lemma_part_due(a, end, now, b);
+        },
+        Unit::Told { c: e, d, from, now } => if e == c {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_armed_reset(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            reveal(v_due);
         },
         _ => {},
     }

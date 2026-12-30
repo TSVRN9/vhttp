@@ -123,12 +123,16 @@ pub proof fn lemma_armed_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: S
     ensures
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
+        // it opens no connection again
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
 {
     reveal(v_armed);
     reveal(v_due);
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, d, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    let m0 = m;
+    quic::api_spec::conn_on::lemma_timed_reset(old.h3s.conn, m0.conn, d, now);
     lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
     lemma_unfold_v_phase_spec(old.h3s.conn);
     lemma_unfold_v_phase_spec(m.conn);

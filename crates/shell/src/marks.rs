@@ -83,6 +83,11 @@ proof fn lemma_unit_tls(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         Unit::Part { c: e, end, now } => if e == c {
             assert(part_step(a, end, now, b));
         },
+        Unit::Told { c: e, d, from, now } => if e == c {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<quic::h3s_event::AppEvent>| #[trigger] quictls::api::qs_reset_step(a, tail, now, b, ev);
+            reveal(quictls::api::qs_reset_step);
+        },
         _ => {},
     }
 }
@@ -94,6 +99,21 @@ proof fn lemma_call_tls(a: SpecQuicServer, b: SpecQuicServer)
         b.tls == a.tls,
 {
     reveal(quictls::api_spec::qs_step::respond_step);
+}
+
+/// A transmit unit and its poll open no connection again.
+pub proof fn lemma_sent_shut(old: SpecServer, c: ConnId, now: u64, m: SpecServer, new: SpecServer)
+    requires
+        crate::theorem::sent_ok(old, c, now, m),
+        crate::units::polled_on(m, c, new),
+        !crate::theorem::conn_open(old.slots[c].q),
+    ensures
+        new.slots.contains_key(c) && !crate::theorem::conn_open(new.slots[c].q),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>| #[trigger] sends_chain(old, c, now, m, chain, paths);
+    lemma_chain_tls(old, c, now, m, chain, paths, chain.len() - 1);
+    let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(m.slots[c].q, new.slots[c].q, out);
+    lemma_armed_poll(m.slots[c].q, new.slots[c].q, out);
 }
 
 proof fn lemma_chain_tls(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>, m: int)
@@ -425,13 +445,30 @@ proof fn lemma_unheard_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 proof fn lemma_aside_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
-        u is Observe || u is Part || u is Transmit || u is Slot || u is Deferred,
+        u is Observe || u is Part || u is Transmit || u is Slot || u is Deferred || u is Told,
         new.slots.contains_key(c),
     ensures
         old.slots.contains_key(c),
         short(new.slots[c].q) ==> short(old.slots[c].q) && new.slots[c].q.h3s.conn.rx_log == old.slots[c].q.h3s.conn.rx_log,
 {
     match u {
+        Unit::Told { c: e, d, from, now } => {
+            assert(old.slots.contains_key(c)) by {
+                if e != c {
+                    assert(new.slots.contains_key(c) <==> old.slots.contains_key(c));
+                }
+            }
+            if e == c {
+                let (a, b) = (old.slots[c].q, new.slots[c].q);
+                let tail = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<quic::h3s_event::AppEvent>| #[trigger] quictls::api::qs_reset_step(a, tail, now, b, ev);
+                lemma_armed_reset(a, tail, now, b, ev);
+                reveal(quictls::resets::quiet);
+                assert(!(b.h3s.conn.v_phase_spec() is Open));
+            } else {
+                assert(new.slots[c] == old.slots[c]);
+            }
+        },
         Unit::Part { c: e, end, now } => {
             assert(old.slots.contains_key(c)) by {
                 if e != c {
@@ -536,7 +573,8 @@ proof fn lemma_aside_stretch(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: 
     requires
         run.len() == units.len() + 1,
         0 <= a <= b < run.len(),
-        forall|i: int| a <= i < b ==> unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot || units[i] is Deferred),
+        forall|i: int| a <= i < b ==> unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot || units[i] is Deferred
+            || units[i] is Told),
         run[b].slots.contains_key(c),
         short(run[b].slots[c].q),
     ensures
@@ -561,7 +599,8 @@ pub proof fn lemma_marked_aside(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         run.len() == units.len() + 1,
         server_ok_run(h, cfg, run, units),
         0 <= i0 <= i1 < run.len(),
-        forall|i: int| i0 <= i < i1 ==> unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot || units[i] is Deferred),
+        forall|i: int| i0 <= i < i1 ==> unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot || units[i] is Deferred
+            || units[i] is Told),
         marked(run, units, i0),
     ensures
         marked(run, units, i1),
@@ -952,7 +991,9 @@ pub proof fn lemma_half_noted(vt: SpecServer, v3: SpecServer, v4: SpecServer, no
         crate::compose::ran(run0, units0, run3, units3, Some(t)),
         crate::compose::ran(run3, units3, run4, units4, None),
         run3.last() == v3,
-        crate::flushed::others_kept(vt, touched, v4),
+        // a connection the turn changed and left open is the work's
+        forall|c: ConnId| #[trigger] v4.slots.contains_key(c) && vt.slots.contains_key(c) && v4.slots[c] != vt.slots[c]
+            && crate::theorem::conn_open(v4.slots[c].q) ==> touched == Some(c),
         work_noted(vt, v4, now, due, served, touched, p, run3, units3, run4, units4),
         !due ==> crate::draws::turn_on(vt.hist, v3.hist),
         touched is Some && vt.slots.contains_key(touched->Some_0) ==> no_issue(run3, units3, units0.len() as int, units3.len() as int),
@@ -961,7 +1002,6 @@ pub proof fn lemma_half_noted(vt: SpecServer, v3: SpecServer, v4: SpecServer, no
 {
     reveal(half_noted);
     reveal(work_noted);
-    reveal(crate::flushed::others_kept);
     assert forall|c: ConnId| #[trigger] vt.slots.contains_key(c) && wait_over(v4, c, now) && (due ==> served is Some) && v4.slots[c]
         != vt.slots[c] implies !due && exists|j: int| #[trigger] work_record(vt, p, units0.len() as int, run4, units4, j) by {
         assert(touched == Some(c));
@@ -1358,7 +1398,8 @@ pub proof fn lemma_quiet_no_issue(v: SpecServer, run: Seq<SpecServer>, units: Se
         explained(v, run, units),
         0 <= a,
         forall|i: int| a <= i < units.len() ==> (#[trigger] units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot
-            || units[i] is Deferred),
+            || units[i] is Deferred
+            || units[i] is Told),
     ensures
         no_issue(run, units, a, units.len() as int),
 {
@@ -1417,7 +1458,7 @@ pub proof fn lemma_asided_marked(run0: Seq<SpecServer>, units0: Seq<Unit>, run: 
             reveal(crate::compose::explained);
         }
         assert forall|i: int| i0 <= i < i1 implies unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part
-            || units[i] is Transmit || units[i] is Slot || units[i] is Deferred) by {
+            || units[i] is Transmit || units[i] is Slot || units[i] is Deferred || units[i] is Told) by {
             assert(unit_ok(run[i], units[i], run[i + 1])) by {
                 reveal(server_ok_run);
             }

@@ -94,6 +94,7 @@ proof fn lemma_free_step(o: Connection, n: Connection)
 {
     // An ended connection is armed, whatever it is short of.
     reveal(crate::api_spec::conn_paths::v_armed);
+    reveal(crate::api_spec::conn_paths::v_due);
     lemma_bridge_phase_spec();
     lemma_bridge_out_log();
     lemma_backlog3(o.crx_i, o.crx_h, o.crx_1);
