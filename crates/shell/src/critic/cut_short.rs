@@ -13,6 +13,8 @@ use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
 use quic::codes::PROTOCOL_VIOLATION;
 #[cfg(verus_keep_ghost)]
+use quic::conn::CLOSE_DATAGRAM_MAX;
+#[cfg(verus_keep_ghost)]
 use quic::datagram::SpecOutPacket;
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
@@ -243,6 +245,27 @@ pub proof fn lemma_silent_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_none_unsaid(h, cfg, l, a, t);
     lemma_nothing_due(h, cfg, l, a);
     crate::critic::clauses::lemma_gone_must(h, cfg, l, a, at);
+}
+
+/// A path forgotten and come back to is counted anew, and no more than that excused: with room for the close by what came since, the state
+/// that goes unsaid is refused as before.
+pub proof fn lemma_room_since_forgotten_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, t: int, k: int)
+    requires
+        a.len() > 0,
+        forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n)),
+        !hs_complete(h, cfg, l, a),
+        time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        last_tick(a) == Some(t),
+        0 <= k < a.len() && a[k] == (Act::Dropped { to: current_path(h, cfg, l, a) }),
+        bytes_to(h, a, current_path(h, cfg, l, a)) + CLOSE_DATAGRAM_MAX <= 3 * bytes_since(h, cfg, l, a, t as nat, current_path(h, cfg, l, a)),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at }),
+{
+    assert(near_case(h, cfg, l, a, t as nat)) by {
+        reveal(near_case);
+    }
+    lemma_silent_with_room_rejects(h, cfg, l, a, at, t);
 }
 
 #[verifier::spinoff_prover]

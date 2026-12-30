@@ -989,8 +989,9 @@ pub open spec fn shut_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// As of the first `n` events a CONNECTION_CLOSE may go to `to`: 292 bytes hold one in an Initial and a Handshake packet, with the longest IDs.
+/// What came is counted since the path there was last forgotten (`bytes_since`).
 pub open spec fn close_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
-    validated(h, a, to) || bytes_to(h, a, to) + CLOSE_DATAGRAM_MAX <= 3 * bytes_from(h, cfg, l, n, to)
+    validated(h, a, to) || bytes_to(h, a, to) + CLOSE_DATAGRAM_MAX <= 3 * bytes_since(h, cfg, l, a, n, to)
 }
 
 /// `x` was known when the turn that drew the pool `h[at]` began: drawn as an ID in an earlier turn, or a client's first choice,

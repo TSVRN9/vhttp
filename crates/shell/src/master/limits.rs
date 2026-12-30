@@ -36,6 +36,36 @@ pub open spec fn bytes_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: 
     }
 }
 
+/// The event from which what came from `from` counts again, by the acts `a`: the clock read of the turn that last forgot its path, 0 if
+/// none did.
+pub open spec fn forgot_at(a: Seq<Act>, from: Addr) -> nat
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        0
+    } else if a.last() == (Act::Dropped { to: from }) {
+        match last_tick(a) {
+            Some(t) if t >= 0 => t as nat,
+            _ => 0,
+        }
+    } else {
+        forgot_at(a.drop_last(), from)
+    }
+}
+
+/// `bytes_from` since the path to `from` was last forgotten (`Act::Dropped`), as `challenges_to` counts: a server that no longer has the
+/// path knows nothing of what came on it (RFC 9000 §9.3 leaves the number of paths kept to it), and §8.1 is a limit, not a duty to send.
+pub open spec fn bytes_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, from: Addr) -> nat {
+    let all = bytes_from(h, cfg, l, n, from);
+    let k = forgot_at(a, from);
+    let before = bytes_from(h, cfg, l, if k < n { k } else { n }, from);
+    if before <= all {
+        (all - before) as nat
+    } else {
+        0
+    }
+}
+
 /// The bytes received from `from`, in the first `n` events, in the datagrams of which the connection opened a packet by `a`: they are the
 /// connection's beyond doubt, and from an address the client has used.
 pub open spec fn bytes_opened(h: Seq<Ev>, a: Seq<Act>, n: nat, from: Addr) -> nat
