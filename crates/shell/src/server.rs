@@ -4137,6 +4137,7 @@ proof fn lemma_drain_timer_ran(v2: SpecServer, now: u64, c: ConnId, v3: SpecServ
     ensures
         timer_ran(v2, now, Some(c), vd),
 {
+    reveal(crate::wake::served_calm);
     reveal(crate::units_g::transmit::drain_ok);
     reveal(crate::units_g::transmit::ready_kept);
 }
@@ -4679,7 +4680,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
             now,
         )),
         r0.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
-        timer_ran(v2, now, r0.0, old(u).view()) ==> (r0.0 matches Some(c) && redraw_calm(final(u).view().slots[c].q, now)),
+        timer_ran(v2, now, r0.0, old(u).view()) ==> (r0.0 is Some && crate::wake::served_calm(r0.0, final(u).view(), now)),
         X_TURN() - final(b).n() <= half_cost(true, v2.size, r.2@),
         x_half_max() <= final(b).n(),
         flushed(run@, units@, run@.len() - 1) ==> flushed(r.0@, r.1@, r.0@.len() - 1),
@@ -4792,6 +4793,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
         r.5 ==> units@.len() < r.3@.len() && units@.len() < r.2@.len() && r.2@[units@.len() as int] == old(u).view() && r.3@[units@.len() as int]
             == (Unit::Deferred { pool: old(pool)@ }),
         r.0 matches Some(d) ==> (now < u64::MAX ==> timer_quiet(final(u).view(), d, now)),
+        crate::wake::served_calm(r.0, final(u).view(), now),
         r.0 is Some ==> units_frame(old(u).view(), final(u).view(), r.0),
 {
     reveal(half_one);
@@ -4821,6 +4823,9 @@ fn first_half<'a, U: Units<'a>, I: Io>(
             lemma_kept_draw(v2.hist, run@, units@, v2.hist, run@, units@);
             lemma_draw_on(v2.hist, run@, units@, v2.hist, run@, units@, 0, 1, p0, p0, more@);
         }
+        proof {
+            reveal(crate::wake::served_calm);
+        }
         return (None, false, run, units, Ghost(0), false);
     }
     assert(timer_due(v2, now));
@@ -4848,6 +4853,9 @@ fn first_half<'a, U: Units<'a>, I: Io>(
             assert(run4[units@.len() as int] == run4.take(rt.len() as int)[units@.len() as int]);
             assert(units4[units@.len() as int] == units4.take(ut.len() as int)[units@.len() as int]);
         }
+    }
+    proof {
+        reveal(crate::wake::served_calm);
     }
     (t, clash, Ghost(run4), Ghost(units4), Ghost(out), t.is_none())
 }
@@ -4954,7 +4962,7 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
         out == sent_since(v2, v4),
         out <= out_max(),
         now < u64::MAX && timer_ran(v2, now, r.0, v3) ==> (r.0 matches Some(c) && slot_due(v2, c, now) && timer_quiet(v4, c, now)),
-        timer_ran(v2, now, r.0, v3) ==> (r.0 matches Some(c) && redraw_calm(v4.slots[c].q, now)),
+        timer_ran(v2, now, r.0, v3) ==> (r.0 is Some && crate::wake::served_calm(r.0, v4, now)),
         r.0 is Some ==> units_frame(v2, v4, r.0),
 {
     reveal(timer_half);
@@ -4962,6 +4970,8 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
     match r.0 {
         Some(c) => {
             let m = lemma_sent_polled(v3, c, now, v4);
+            crate::marks::lemma_sent_redraw(v3, c, now, m, v4);
+            reveal(crate::wake::served_calm);
             lemma_sent_ok_max(v3, c, now, m);
             lemma_frame_join(v2, v3, v4, Some(c));
         },
@@ -5010,6 +5020,7 @@ fn serve_again<'a, U: Units<'a>>(
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         served is Some ==> due && spare_part(v2, vt, pool@, q0),
         served matches Some(d) ==> vt.slots.contains_key(d),
+        crate::wake::served_calm(served, vt, now),
         served is Some && (touched matches Some(c) && vt.slots.contains_key(c)) ==> cids_after(vt.route, old(u).view().route, q0),
         !due ==> crate::draws::as_drawn(old(u).view().hist, pool@),
     ensures
@@ -5029,7 +5040,7 @@ fn serve_again<'a, U: Units<'a>>(
             ==> !slot_due(old(u).view(), served->Some_0, now)),
         !r.0 ==> (touched matches Some(c) ==> slot_due(old(u).view(), c, now) ==> !part_fresh(again_of(pool@), old(u).view().route)),
         r.0 && now < u64::MAX ==> ready(final(u).view().slots[touched->Some_0].q, now),
-        r.0 ==> redraw_calm(final(u).view().slots[touched->Some_0].q, now),
+        r.0 ==> crate::wake::served_calm(touched, final(u).view(), now),
         r.0 ==> final(u).view().size <= old(u).view().size + size_step(),
         old(b).n() - final(b).n() <= x_spare() + if r.0 { x_timer(old(u).view().size) } else { 0 },
         U::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
@@ -5122,7 +5133,7 @@ spec fn again_said(v3: SpecServer, vm: SpecServer, now: u64, touched: Option<Con
     &&& !again ==> vm == v3 && skip_noted(v3, now, touched, served, vt, due, p, run, units, runm, unitsm) && (touched is Some ==> slot_due(
         v3, touched->Some_0, now) ==> !part_fresh(again_of(p), v3.route))
     &&& again && now < u64::MAX ==> touched is Some && ready(vm.slots[touched->Some_0].q, now)
-    &&& again ==> touched is Some && redraw_calm(vm.slots[touched->Some_0].q, now)
+    &&& again ==> touched is Some && crate::wake::served_calm(touched, vm, now)
 }
 
 /// A redraw left due: where the turn's pool, as drawn, holds a bad candidate, a `Unit::Deferred` records it (nothing moves).
@@ -5699,6 +5710,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         served is Some ==> timer_due(v2, now) && spare_part(v2, vt, pool@, q0),
         served matches Some(d) ==> vt.slots.contains_key(d),
+        crate::wake::served_calm(served, vt, now),
         served is Some && (touched matches Some(c) && vt.slots.contains_key(c)) ==> cids_after(vt.route, old(u).view().route, q0),
         !timer_due(v2, now) ==> crate::draws::as_drawn(old(u).view().hist, pool@),
         unit_tied(vt, now, q0, tn, touched, old(u).view()),
@@ -6004,6 +6016,7 @@ fn second_half<'a, U: Units<'a>, I: Io>(
         served is Some && !clash ==> spare_part(v2, old(u).view(), pool@, old(more)@),
         served is Some || clash ==> timer_due(v2, now),
         served matches Some(c) ==> old(u).view().slots.contains_key(c),
+        crate::wake::served_calm(served, old(u).view(), now),
         !timer_due(v2, now) ==> crate::draws::as_drawn(old(u).view().hist, pool@),
     ensures
         kept(*old(io), *final(io)),
@@ -6368,7 +6381,8 @@ proof fn lemma_halves_left(v0: SpecServer, v2: SpecServer, vt: SpecServer, v4: S
             == (Unit::Deferred { pool: p }),
         served is Some ==> units_frame(v2, vt, served),
         now < u64::MAX ==> (served matches Some(d) ==> timer_quiet(vt, d, now)),
-        served matches Some(d) ==> vt.slots.contains_key(d) && redraw_calm(vt.slots[d].q, now),
+        served matches Some(d) ==> vt.slots.contains_key(d),
+        crate::wake::served_calm(served, vt, now),
         !timer_due(v2, now) ==> pw == p,
         crate::redue::half_noted(vt, v4, now, timer_due(v2, now), served, pw, ut.len() as int, r, u),
     ensures
@@ -6470,7 +6484,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
         U::capped() ==> turn_asked(v0.hist, final(u).view().hist, final(b).asked()),
         flushed(r.1@, r.2@, r.1@.len() - 1),
         // the redraws whose wait is over are recorded or were so before (RFC 9000 §5.1.1)
-        now < u64::MAX ==> crate::redue::turn_left(r.1@, r.2@, run@.len() - 3, r.2@.len() as int, now),
+        crate::redue::turn_left(r.1@, r.2@, run@.len() - 3, r.2@.len() as int, now),
 {
     hide(units_inv);
     hide(turn_events_ok);
@@ -6525,10 +6539,8 @@ fn halves<'a, U: Units<'a>, I: Io>(
         last = lemma_late_both(vt, v4, now, q0, runt, unitst, run4, units4, last0, late, timer_due(v2, now), dgrams_next, next2);
         lemma_halves_whole((v0, v2, vt, v4), run4, units4, now, (din, out1, out2, k), e1, e2, (bt, b.n(), at1, b.asked()), p0, q0, served, at, U::capped());
         lemma_halves_fair(v0.backlog, dgrams_next, timer_due(v0, now), last, v4.backlog, next2);
-        if now < u64::MAX {
-            assert(crate::redue::turn_left(run4, units4, run@.len() - 3, units4.len() as int, now)) by {
-                lemma_halves_left(v0, v2, vt, v4, now, e1, p0, q0, served, late, run@, units@, runt, unitst, run4, units4, last, pool@);
-            }
+        assert(crate::redue::turn_left(run4, units4, run@.len() - 3, units4.len() as int, now)) by {
+            lemma_halves_left(v0, v2, vt, v4, now, e1, p0, q0, served, late, run@, units@, runt, unitst, run4, units4, last, pool@);
         }
     }
     (held, Ghost(run4), Ghost(units4), (next2, late), Ghost(last), Ghost(vt), Ghost(runt), Ghost(unitst))

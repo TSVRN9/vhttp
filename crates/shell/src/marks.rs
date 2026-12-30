@@ -19,7 +19,7 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::redraw::*;
-use crate::wake::redraw_calm;
+use crate::wake::served_calm;
 
 verus! {
 
@@ -940,12 +940,13 @@ pub proof fn lemma_work_noted(vt: SpecServer, v3: SpecServer, vm: SpecServer, vd
             &&& served is Some ==> !vt.slots.contains_key(touched->Some_0)
             &&& !due ==> crate::theorem::spare_bad(p, v3.route)
         }),
-        again ==> touched is Some && redraw_calm(vm.slots[touched->Some_0].q, now),
+        again ==> touched is Some && served_calm(touched, vm, now),
         touched matches Some(c) ==> crate::units_g::transmit::drain_ok(vm, c, vd) && crate::units::sent_polled(vd, c, now, v4),
         crate::compose::ran(runm, unitsm, r0, r1, None),
     ensures
         work_noted(vt, v4, now, due, served, touched, p, run, units, r0, r1),
 {
+    reveal(served_calm);
     reveal(work_noted);
     if touched is Some && vt.slots.contains_key(touched->Some_0) && wait_over(v4, touched->Some_0, now) && (due ==> served is Some) {
         let c = touched->Some_0;
@@ -1083,12 +1084,14 @@ pub proof fn lemma_turn_left(v0: SpecServer, v2: SpecServer, vt: SpecServer, now
         late ==> units.len() < ut.len() && units.len() < rt.len() && rt[units.len() as int] == v2 && ut[units.len() as int]
             == (Unit::Deferred { pool: p }),
         served is Some ==> units_frame(v2, vt, served),
-        served is Some ==> vt.slots.contains_key(served->Some_0) && redraw_calm(vt.slots[served->Some_0].q, now),
+        served is Some ==> vt.slots.contains_key(served->Some_0),
+        served_calm(served, vt, now),
         !due ==> pw == p,
         half_noted(vt, r.last(), now, due, served, pw, ut.len() as int, r, u),
     ensures
         turn_left(r, u, run.len() - 3, u.len() as int, now),
 {
+    reveal(served_calm);
     reveal(turn_left);
     let k0 = run.len() - 3;
     lemma_ran_prefix(run, units, rt, ut, None);

@@ -23,6 +23,10 @@ use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::{conn_ended, qs_inv, qs_reset_step};
+#[cfg(verus_keep_ghost)]
+use quictls::api::{qs_count_step, qs_poll_cids_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::respond_step;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units_g::tail_view::{tail_chain, tail_done};
 #[cfg(verus_keep_ghost)]  // a spec type: erased in a plain build
@@ -121,6 +125,44 @@ pub open spec fn pump_quick(a: SpecServer, b: SpecServer, c: ConnId) -> bool {
     a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && b.slots.contains_key(c) ==> !swept_out(
         a.slots[c].q,
     ) && swept_out(b.slots[c].q)
+}
+
+/// No call of the shell's on a connection arms a redraw or moves its wait (the CID poll, a retire, a count, a response).
+pub proof fn lemma_chain_calm(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, t: u64, i: int)
+    requires
+        tail_chain(names, qs, ts, c),
+        0 <= i < qs.len(),
+        crate::wake::redraw_calm(qs[0], t),
+    ensures
+        crate::wake::redraw_calm(qs[i], t),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_calm(names, qs, ts, c, t, i - 1);
+        assert(route_by_poll(qs[i - 1], qs[i - 1 + 1], c, ts[i - 1], ts[i - 1 + 1]));
+        lemma_call_calm(qs[i - 1], qs[i], t);
+    }
+}
+
+proof fn lemma_call_calm(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+    requires
+        shell_moved(a, b),
+        crate::wake::redraw_calm(a, t),
+    ensures
+        crate::wake::redraw_calm(b, t),
+{
+    if exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) {
+        let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
+        quictls::redraw::lemma_armed_poll(a, b, out);
+    } else if qs_retire_step(a, b) {
+        quictls::redraw::lemma_armed_retire(a, b);
+    } else if qs_count_step(a, b) {
+        quictls::redraw::lemma_armed_count(a, b);
+    } else {
+        let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), quic::h3_server_api::SendError>|
+            #[trigger] respond_step(a, id, resp, fin, b, ev, r);
+        quictls::redraw::lemma_armed_respond(a, id, resp, fin, b, ev, r);
+    }
 }
 
 /// `tail_left` of the calls `qs`: no one of them leaves more, and together they retire and sweep a closed connection (`tail_done`).
