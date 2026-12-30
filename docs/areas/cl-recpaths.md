@@ -391,3 +391,19 @@ seed; with the whole crate loaded (`quick.sh`) each is under it.
 A pump enters no packet behind a 1-RTT one (`quictls::pkts_run::lemma_pump_short`, recpaths5's, from phase-cl-recpaths5 dcc2f70fc;
 `shell` `paths_heard::lemma_pg_short`), so `calm_road` says of a kept datagram what it says of a delivered one. Left in `dg_left`: no answer
 lost (`answers_kept`, `pkt_kept`), and the two arms of a path already failed (`path_failed`).
+
+## `dg_left`: the server keeps every answer the acts count (9e0cbd062)
+
+A path now takes the answers to its newest nine sent challenges (`path::PAST_CAP`, `Past::trim`; RCA
+docs/rca/2026-12-30-an-answer-counted-and-dropped.md). Before, with none out, it took eight, and `answers_kept` was false of a run.
+`dg_left` asks what it asked. What is left, in order:
+
+1. Run invariant, the converse of `counted::takes_counted`: `answer_counts(h, a, m[p], d, false) && !validated(h, a, m[p])` ==>
+   `takes(path(p), d)` (and with `full`, `takes_wide`), at every open view. It goes beside `takes_counted` in `frame_agree` and
+   `near_agree`; with it `answers_kept` and `pkt_kept` go.
+2. The path-failed arms need three things, none of them there: (a) each sent challenge's stored deadline,
+   `Asked_now + spec_sat3(Asked_pto_us)`, at most `waits_until` of its act (`conn::close::chal_pto_spec` is the same maximum, so
+   with `rtts_upto` and `road_view` at the send it is equality, which is also premise (2) of `mtu_acts::lemma_too_small`); (b)
+   `unit_turn` of a datagram and a pump saying that the connection has no deadline due (the server serves the timer first since
+   80ba8180d, but the run relation does not say so; `Server::part` is no datagram unit); (c) the road step of a timer that fails a
+   path (recpaths5).
