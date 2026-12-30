@@ -232,3 +232,7 @@ Whole `shell`, seeds 0-4: every proof passes. `quic/api_spec::path_heard`, `quic
 `woven::strays` holds keeps `road_view` (the `Act::Path` is last); the arm that goes to `last_validated` needs that to be `last_valid`. Owed: `chal_told` (recpaths10's induction), `unmet` from a
 run (no counted answer while the path still times the challenge; nothing since that keeps the address from failing), and the second half
 (the server falls back where `last_valid` does).
+
+`chal_expired::lemma_unmet_kept`: `unmet` holds on over an act that opens no packet, forgets no path, does not send the data again and
+is no answered challenge. Left of `unmet` from a run: that act by act over the units that receive nothing; its start at the send;
+units that receive a datagram (they need recpaths9's clause that no deadline is due); and `Act::Dropped`.

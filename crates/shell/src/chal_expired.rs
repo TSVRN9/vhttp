@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 
 use crate::chal_wait::chal_told;
+use crate::counted::{lemma_answered_push, lemma_taken_same};
 use crate::master::*;
 use crate::theorem::{Addr, Ev, SpecConfig};
 use quic::api_spec::path_heard::tr;
@@ -26,6 +27,58 @@ pub open spec fn unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
         &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
+    }
+}
+
+/// Putting at the end an act that opens no packet and forgets no path leaves the address validated, or not, as it was.
+proof fn lemma_valid_still(h: Seq<Ev>, a: Seq<Act>, e: Act, x: Addr)
+    requires
+        !(e is Opened) && !(e is Dropped),
+    ensures
+        validated(h, a.push(e), x) == validated(h, a, x),
+        carried_full(h, a.push(e), x) == carried_full(h, a, x),
+{
+    let b = a.push(e);
+    assert(b.drop_last() =~= a);
+    assert(since_drop(h, b, x) == since_drop(h, a, x).push(e));
+    lemma_answered_push(h, since_drop(h, a, x), e, x, false);
+    lemma_answered_push(h, since_drop(h, a, x), e, x, true);
+    assert forall|i: int| 0 <= i < a.len() implies b[i] == #[trigger] a[i] by {}
+    assert(b[a.len() as int] == e);
+}
+
+/// `unmet` holds on over an act that opens no packet, forgets no path, does not send the data again and is no answered
+/// challenge: what a unit that receives nothing writes.
+pub proof fn lemma_unmet_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act, x: Addr, d: Seq<u8>)
+    requires
+        unmet(h, cfg, l, a, x, d),
+        !(e is Opened) && !(e is Dropped),
+        !asks_at(h, a.push(e), a.len() as int, d, x),
+        !ask_met(h, a.push(e), a.len() as int, x, true),
+    ensures
+        unmet(h, cfg, l, a.push(e), x, d),
+{
+    hide(waits_until);
+    let b = a.push(e);
+    lemma_taken_same(h, a, e, x);
+    lemma_valid_still(h, a, e, x);
+    assert forall|n: int| #[trigger] asks_at(h, b, n, d, x) implies {
+        let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
+        &&& forall|i: int| n < i < b.len() ==> !#[trigger] ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t)
+        &&& !validated(h, b, x) || !carried_full(h, b, x) && ev_data(h[b[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
+    } by {
+        assert(n < a.len());
+        assert(b[n] == a[n] && b.take(n) =~= a.take(n));
+        assert(asks_at(h, a, n, d, x));
+        let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+        assert forall|i: int| n < i < b.len() implies !#[trigger] ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t) by {
+            if i < a.len() {
+                assert(b[i] == a[i] && b.take(i + 1) =~= a.take(i + 1));
+                assert(!ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t));
+            } else {
+                assert(b[i] == e);
+            }
+        }
     }
 }
 
