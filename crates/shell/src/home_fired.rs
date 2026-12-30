@@ -1302,7 +1302,7 @@ proof fn lemma_unsent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
         crate::home_look::swept(h, cfg, l, b),
         // one lot at most (`quic::api_spec::one_lot`), and what else a poll does before it sends
         forall|u: int, v: int| o.steps.len() <= u < v < r.steps.len() && (#[trigger] r.steps[u]).act is Evicted ==> !((#[trigger] r.steps[v]).act is Evicted),
-        forall|v: int| o.steps.len() <= v < r.steps.len() ==> (#[trigger] r.steps[v]).act is Evicted || r.steps[v].act is Pump,
+        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto),
     ensures
         ({
             let c = b + run_acts(r, m, o.steps.len() as int, i);
@@ -1340,9 +1340,12 @@ proof fn lemma_unsent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
         }
         lemma_over_more(h, cfg, l, c, y);
     } else {
-        assert(r.steps[w].act is Pump);
         assert(controls(y)) by {
-            lemma_pump_controls(r.at(w), r.steps[w].act, r.steps[w].to, m);
+            if r.steps[w].act is Pump {
+                lemma_pump_controls(r.at(w), r.steps[w].act, r.steps[w].to, m);
+            } else {
+                assert(y =~= Seq::<Act>::empty());
+            }
         }
         lemma_controls_keep(h, cfg, l, c, y, x);
         if forall|v: int| n <= v < i ==> !((#[trigger] r.steps[v]).act is Evicted) {

@@ -62,9 +62,14 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
      second eviction (`theorem_one_lot`), and no timer unit before a clock read, at an early transmit by `order::timers_first`, at a
      ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that.
    - Had for that: `home_fired::lemma_unsent_looked`, the steps of a poll before its first `Sent` keep the acts `looked`, and
-     `swept` until a lot is given up. It asks: the unit's start stands, looked, swept and `over`; only `Evicted` and `Pump`
-     steps before the send, one `Evicted` at most. Not had: those of a transmit unit (from `went` and `theorem_one_lot`), the
-     weave from the first `Sent` on, the transmit that sends nothing, and the run's invariant across the schedule.
+     `swept` until a lot is given up. It asks: the unit's start stands, looked, swept and `over`; no `Sent`, `Acked`, `Lost` or
+     `Pto` step (`quic::api_spec::ld_fits::poll_act` has none of the last three); one `Evicted` step at most.
+   - That last premise is too strong for a space with no ACK yet: `evict_n` is 1 there and `theorem_one_lot` allows the next
+     one, up to three rounds a poll. Such a packet is not `due_lost` (no packet after it is named), so those lots keep the list
+     `swept`. It needs: `top_named` of the acts' frames is `None` where recovery's `la` is (had for 1-RTT from `sync`; not for the
+     spaces before it).
+   - Not had besides: the premises for a transmit unit, the weave from the first `Sent` on, the transmit that sends nothing,
+     and the run's invariant across the schedule.
 2. `persists_counted` itself. The second arm is had from the run, under `sends_keep`: `home_tidy::lemma_tidy_upto`, then
    `home_look::lemma_seen_looked` turns `persistent_seen` of a life's whole acts into `home_judged::seen_in_run`, the form `home_excepted`
    and `home_lots` answer for. Item 1 takes that premise away.
