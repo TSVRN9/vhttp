@@ -29,3 +29,10 @@ G1 and G2 are one in the proofs: `given_elsewhere` without `given_to_another`. T
 3. `answers` takes a datagram that a later owner takes to `ends_in_given` (`tokens_here::lemma_taken_here`), so no answer is owed for it.
 
 The route table's own account at every view (`token_lives::lemma_tokens_given`) has no caller now; `tools/proof-uncalled.txt` says why it stays.
+
+## Lessons
+
+- A change of where the shell sends a datagram shows up far from the unit: a lemma that matched on `route_spec` (the table's answer) where the unit goes by
+  `theorem::shell_route` (`shut_silent`, `gone_kept`, `begun`, `answers`, `critic::silent`). Run every module that names either, and `dispatch_ok`.
+- `own_reset::lemma_open_led` passed seed 0 and ran past the limit on seed 4 (or the other way round), a lemma whose body was one call. Asserting each
+  precondition first did not make it stable; calling `lemma_open_unit` from the caller, after a short lemma for the facts, did (seeds 0-4).
