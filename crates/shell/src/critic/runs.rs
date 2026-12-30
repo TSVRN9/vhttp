@@ -192,6 +192,9 @@ proof fn lemma_vn_explained(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq<u8
     assert(tokens_synced(v)) by {
         reveal(tokens_synced);
     }
+    assert(crate::wake::worked_run(v, Unit::Datagram { d, from, now: read, rnd }, new)) by {
+        reveal(crate::wake::routed_run);
+    }
     lemma_unit_preserves_datagram(v, run, units, d, from, read, rnd, new);
     lemma_explained_server_ok(new, run.push(new), units.push(Unit::Datagram { d, from, now: read, rnd }));
 }

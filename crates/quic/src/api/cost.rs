@@ -76,9 +76,10 @@ pub open spec fn x_free_closed() -> nat {
 /// data a path keeps (`path::Past`, 80 bytes a path of 16); the glue's queue (`H3S_PENDING_BYTES`) gave them up, so `mem_h3s` and
 /// `mem_qs` stay. Raised by 1280
 /// bytes (2026-12-30) for the data a path keeps of the challenges it sent (`path::Path::sent`, a second `Past` a path of 16), from the
-/// glue's queue again.
+/// glue's queue again. Raised by 128 bytes (2026-12-30) where the two records meet on a path (`Path::heard` and `Path::sent`: a
+/// slot is 8 bytes more), from the glue's queue.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x43_B000
+    0x43_B080
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -161,7 +162,7 @@ pub proof fn lemma_conn_cost_values()
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
         x_bstep() == 0x15_0000,
-        conn_mem_cap() == 0x43_B000,
+        conn_mem_cap() == 0x43_B080,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,

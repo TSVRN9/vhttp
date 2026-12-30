@@ -2536,6 +2536,7 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         at_draw(v.hist, run, units, 2, p, p0),
         drawn_pool(m2, p0),
         slots_sound(v),
+        t.pumped is Some ==> timers_run(v, c, now),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
@@ -2551,6 +2552,13 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
     lemma_quiet_same(v.hist);
     if t.pumped is Some {
         lemma_draw_unit(v.hist, run, units, 2, p, p0, u, 1, p, m2, vs[0]);
+    }
+    if t.pumped is Some {
+        // the step moved the backlog's head and no other
+        assert(worked_run(v, u, vs[0])) by {
+            reveal(head_pumped);
+            reveal(moved_run);
+        }
     }
     let r = if t.pumped is Some {
         lemma_unit_preserves_pump(v, run, units, now, rnd, vs[0]);
@@ -2587,6 +2595,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         slots_sound(v),
         routes_held(v),
         tokens_synced(v),
+        forall|x: ConnId| route_spec(v.route, d) == quic::route::SpecRoute::Existing(x) ==> #[trigger] timers_run(v, x, now),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
@@ -2613,6 +2622,9 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_draw_unit(v.hist, run, units, 2, p, p0, u, 1, p, m2, vs[0]);
     let r = if dispatch_ok(v, d, from, now, rnd, vs[0]) {
         lemma_dgram_taken(v, d, p0, m2);
+        assert(worked_run(v, u, vs[0])) by {
+            reveal(routed_run);
+        }
         lemma_unit_preserves_datagram(v, run, units, d, from, now, rnd, vs[0]);
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Datagram { d, from, now, rnd }), c, vs)
     } else {
@@ -2713,6 +2725,7 @@ fn backlog_step<'a, U: Units<'a>>(
         old(u).view().backlog.len() > 0,
         !(dgrams_next@ && held),
         dgrams_next@ ==> nothing_came(ask@),
+        timers_run(old(u).view(), old(u).view().backlog[0], now),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
@@ -3488,6 +3501,8 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         old(b).n() >= x_datagram(MAX_RECV as nat, n_max()),
         len <= MAX_RECV,
         dgrams_next@ || old(u).view().backlog.len() == 0,
+        forall|x: ConnId| route_spec(old(u).view().route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(x)
+            ==> #[trigger] timers_run(old(u).view(), x, now),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
@@ -3825,6 +3840,11 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         tokens_synced(old(u).view()),
         old(b).n() >= x_datagram(MAX_RECV as nat, n_max()),
         dgrams_next || old(u).view().backlog.len() == 0 ==> held is Some || nothing_came(ask),
+        // the connection the work is for had its due timers served (`wake::worked_run`)
+        old(u).view().backlog.len() > 0 && !(dgrams_next && held is Some) ==> timers_run(old(u).view(), old(u).view().backlog[0], now),
+        !(old(u).view().backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _)) ==> forall|x: ConnId|
+            route_spec(old(u).view().route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(x)
+            ==> #[trigger] timers_run(old(u).view(), x, now)),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -4728,6 +4748,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
         !timer_due(old(u).view(), now) ==> final(u).view() == old(u).view(),
         r.0 is Some || r.1 ==> timer_due(old(u).view(), now),
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
+        r.0 matches Some(c) ==> timers_run(final(u).view(), c, now),
         r.1 ==> pools_clash(old(pool)@, more@),
         x_half_max() + 2 * x_spare() <= final(b).n(),
         flushed(run@, units@, run@.len() - 1) ==> flushed(r.2@, r.3@, r.2@.len() - 1),
@@ -5840,6 +5861,7 @@ fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tr
         final(u).wf(),
         r.0 ==> slot_due(old(u).view(), c, now) && !part_fresh(part@, old(u).view().route),
         r.1 is None ==> final(u).view() == old(u).view(),
+        !r.0 ==> timers_run(final(u).view(), c, now),
         r.1 matches Some(d) ==> ahead_ran(old(u).view(), final(u).view(), now, part@, c, r.2@) && d == c && !r.0,
         old(b).n() - final(b).n() <= x_spare() + if r.1 is Some { x_timer(old(u).view().size) } else { 0 },
         U::capped() ==> final(b).asked() <= old(b).asked() + if r.1 is Some { m_timer() } else { 0 },
@@ -5848,6 +5870,9 @@ fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tr
         u.lemma_wf();
     }
     if !u.due(c, now) {
+        proof {
+            lemma_armed_run(u.view(), c, now);
+        }
         return (false, None, Ghost(Seq::empty()));
     }
     if !u.spare(part, Tracked(b)) {
@@ -5932,9 +5957,11 @@ fn unit_ahead<'a, U: Units<'a>>(
         pool@.len() == RAND_POOL,
         served is Some ==> spare_part(v2, old(u).view(), pool@, q),
         served matches Some(c) ==> old(u).view().slots.contains_key(c),
+        served matches Some(c) ==> timers_run(old(u).view(), c, now),
         old(b).n() >= 2 * x_spare() + x_timer(old(u).view().size),
     ensures
         final(u).wf(),
+        !r.0 ==> (r.2@ matches Some(c) ==> timers_run(final(u).view(), c, now)),
         // only a turn whose first half served no slot is put off
         r.0 ==> served is None && final(u).view() == old(u).view() && r.1 is None && timer_due(old(u).view(), now),
         r.1 is None ==> final(u).view() == old(u).view(),
@@ -6020,6 +6047,10 @@ fn work_one<'a, U: Units<'a>, I: Io>(
         ran_ahead is None ==> old(u).view() == vt,
         ran_ahead matches Some(d) ==> aimed == Some(d) && old(u).view().slots.contains_key(d),
         flushed_but(runp, unitsp, runp.len() - 1, ran_ahead),
+        aimed matches Some(d) ==> timers_run(old(u).view(), d, now),
+        !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _)) ==> forall|x: ConnId|
+            route_spec(vt.route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(x)
+            && #[trigger] vt.slots.contains_key(x) ==> aimed == Some(x)),
         tokens_synced(old(u).view()),
         vt.backlog.len() > 0 ==> old(u).view().backlog.len() > 0 && old(u).view().backlog[0] == vt.backlog[0],
         ran_ahead matches Some(d) ==> (vt.backlog.len() == 0 && old(u).view().backlog.len() > 0 ==> old(u).view().backlog[0] == d),
@@ -6073,6 +6104,20 @@ fn work_one<'a, U: Units<'a>, I: Io>(
     let ghost backlogged = vt.backlog.len() > 0 && !(dgrams_next && held is Some);
     proof {
         u.lemma_wf();
+        // the connection the unit is for is the one aimed at, whose timers were served
+        if let Some((len, _)) = held {
+            if !(vp.backlog.len() > 0 && !(dgrams_next && held is Some)) {
+                let dg = rx@.subrange(0, len as int);
+                assert forall|x: ConnId| route_spec(vp.route, dg) == quic::route::SpecRoute::Existing(x)
+                    implies #[trigger] timers_run(vp, x, now) by {
+                    if let Some(d) = ran_ahead {
+                        lemma_route_ahead(vt, vp, d, dg);
+                    } else if vp.slots.contains_key(x) {
+                        assert(vt.slots.contains_key(x));
+                    }
+                }
+            }
+        }
     }
     let (touched, held2, Ghost(run3), Ghost(units3), Ghost(din), next2, Ghost(tn)) = one_unit(
         u,
@@ -6177,6 +6222,10 @@ fn work_half<'a, U: Units<'a>, I: Io>(
         ran_ahead matches Some(d) ==> keys_held(vt.route, old(u).view().route, d),
         ran_ahead is Some ==> timer_due(vt, now),
         aimed matches Some(d) ==> vt.slots.contains_key(d),
+        aimed matches Some(d) ==> timers_run(old(u).view(), d, now),
+        !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _)) ==> forall|x: ConnId|
+            route_spec(vt.route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(x)
+            && #[trigger] vt.slots.contains_key(x) ==> aimed == Some(x)),
         vt.backlog.len() > 0 && !(dgrams_next && held is Some) ==> aimed == Some(vt.backlog[0]),
         !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _)) ==> (aimed matches Some(d)
             ==> route_spec(vt.route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(d))),
@@ -6479,6 +6528,10 @@ fn after_half<'a, U: Units<'a>, I: Io>(
         ran_ahead matches Some(d) ==> aimed == Some(d) && served != Some(d) && ahead_ran(vt, old(u).view(), now, ahead_of(pool@), d, vs),
         ran_ahead is None ==> old(u).view() == vt,
         aimed matches Some(d) ==> vt.slots.contains_key(d),
+        aimed matches Some(d) ==> timers_run(old(u).view(), d, now),
+        !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _)) ==> forall|x: ConnId|
+            route_spec(vt.route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(x)
+            && #[trigger] vt.slots.contains_key(x) ==> aimed == Some(x)),
         vt.backlog.len() > 0 && !(dgrams_next && held is Some) ==> aimed == Some(vt.backlog[0]),
         !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _)) ==> (aimed matches Some(d)
             ==> route_spec(vt.route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(d))),
@@ -6601,6 +6654,7 @@ fn second_half<'a, U: Units<'a>, I: Io>(
         served is Some || clash ==> timer_due(v2, now),
         !timer_due(v2, now) ==> !timer_due(old(u).view(), now),
         served matches Some(c) ==> old(u).view().slots.contains_key(c),
+        served matches Some(c) ==> timers_run(old(u).view(), c, now),
         drawn_pool(pool@, p0),
     ensures
         kept(*old(io), *final(io)),

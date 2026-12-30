@@ -606,3 +606,16 @@ recpaths5: they keep the failing timer's road step; this branch takes `dg_left`,
 recpaths8 narrows `challenged` to answers got after the challenge (docs/rca/2026-12-30-an-answer-before-its-challenge.md): at that
 merge `taken_for` takes the act's index too.
 
+
+## recpaths9: the connection worked for has no deadline due (`wake::worked_run`)
+
+Item (b) of `dg_left` item 2 is built, as a conjunct of `run_ok` beside `unit_turn` and no premise: a datagram's unit and a
+backlog's have the due timers of the connection they work for served in the view before (`timers_run`: none but the ACKs' at or
+before `now`; nothing at the clock's last value). The datagram's connection is the one its route names, the backlog's the one the
+unit moved. The server's loop proves it from `unit_ahead` and the first half's served slot; `dg_left` can use it for the
+`road_view` failed arm once a timer that fails a path has its road step (recpaths5). `server::part_work` reads over 8,000,000 in
+`dev.sh`'s cut copy (on the base too) and is under it in `quick.sh`, seeds 0-4.
+
+Left of item (a), the deadline bound: recpaths5's draft `chal_told` (docs/areas/cl-recpaths5.md, last section), with `taken_for`
+for `answers_since`, in the joint induction beside `road_upto` and `rtts_upto`; its step over `Transmit` needs the round trips
+told at the send and the server's active path the acts' `current_path` (no deadline due, above, and the timer's road step).
