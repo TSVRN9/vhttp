@@ -803,3 +803,12 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   150% over five seeds with the lemmas' `forall`s in the exec body, at most 77% after. A rotation that regroups four sequences: the `=~=` in a lemma of its own (`lemma_regroup`; `rot_r` over 150% to under 35%).
 - **textgate counts a ghost `Box::new` as an allocation site** (`MAX_ASKS` is full): a recursive ghost datatype holds its children in a `Seq` (`enum Sh { Nil, Node(Seq<Sh>, int) }`), not in `Box`es. It costs seed stability; see above.
 - **Disk full:** `DEVFAST_HOME=/dev/shm/x` moves dev.sh's copy to RAM, `CARGO_TARGET_DIR` does it for quick.sh (about 1 GB each for quic).
+
+## A lemma call with history hypotheses in an exec fn (cl-newid5)
+- **Find the dear statement by cutting the body**: `assume(false)` after each statement in turn, `dev.sh CRATE/MOD/FN` each time (in a second
+  worktree, never committed). `server::tell_sweep` stood at 87% and one call, `wire::lemma_tally_sent`, was 77 points of it: its
+  `h1.take(..) == h0` and `forall|i| h1[i] is Sent` were proved in the exec fn's context. A lemma of the case at hand with no such
+  hypothesis (`lemma_tally_quiet`, the history the same) took it to 64%.
+- **An exec fn with many postconditions over a big callee contract**: one proof fn that requires the callee's ensures and ensures the
+  fn's (`lemma_datagram_done`: 89% to 48% and 46%; `lemma_sweep_done`: 56% and 32%). `hide`s in the exec body made it worse (over 150%).
+- **A wrapper predicate over many conjuncts** can run out where each conjunct proves (`moved_ids`): state the requires directly.
