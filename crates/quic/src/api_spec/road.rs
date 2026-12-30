@@ -456,6 +456,26 @@ pub proof fn lemma_echoes_gone(v: SpecConn)
     lemma_unfold_v_path_fits(v, id);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To enable path validation, an endpoint sends a PATH_CHALLENGE frame
+//# to the peer.
+/// A poll that found nothing more to send left no PATH_CHALLENGE drawn and unsent on a path where it fits.
+pub proof fn lemma_challenge_gone(v: SpecConn, id: PathId)
+    requires
+        v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.v_paths_out(),
+        v.paths.paths.has(id),
+        v.v_path_fits(id),
+    ensures
+        !v.paths.paths.path(id).owed,
+{
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_paths_out(v);
+    lemma_unfold_v_path_owes(v, id);
+}
+
 /// So a poll that found nothing more to send left no frame owed that may go in a 1-RTT packet.
 pub proof fn lemma_owed_gone(v: SpecConn)
     requires
