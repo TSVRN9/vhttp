@@ -87,18 +87,8 @@ proof fn lemma_validated_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     }
     lemma_since_all(a, to);
     lemma_since_all(b, to);
-    if answered_in(h, a, to) {
-        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, a)[i], frames_in(h, a)[j]]
-            0 <= i < frames_out(h, a).len() && 0 <= j < frames_in(h, a).len() && frames_out(h, a)[i].peer == to && (frames_out(h, a)[i].f matches SpecFrame::PathChallenge(x)
-                && frames_in(h, a)[j].f == SpecFrame::PathResponse(x));
-        let x = frames_out(h, a)[i].f->PathChallenge_0;
-        lemma_more_acts(h, a, b, to);
-        assert(crate::amps::asked_to(h, a, x, to));
-        let u = choose|u: int| 0 <= u < frames_out(h, b).len() && (#[trigger] frames_out(h, b)[u]).peer == to && frames_out(h, b)[u].f
-            == SpecFrame::PathChallenge(x);
-        lemma_in_prefix(h, a, b);
-        assert(frames_in(h, b)[j] == frames_in(h, a)[j]);
-        assert(answered_in(h, b, to));
+    if answered_in(h, a, to, false) {
+        crate::counted::lemma_answered_more(h, a, b, to, false);
     } else {
         let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
             && ev_peer(h[at]) == to);
@@ -241,7 +231,7 @@ proof fn lemma_valid_lawful(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
         let t = tr(q.h3s.conn.paths.paths, p);
         reveal(trs_lawful);
         assert(amp_ok(tr(q.h3s.conn.paths.paths, p)) && run_may(tr(q.h3s.conn.paths.paths, p)));
-        lemma_path_valid(h, w.owner, j, s.hist.len() as int, w.ls[j].acts, q, m, p, t);
+        lemma_path_valid(h, w.owner, j, s.hist.len() as int, w.ls[j].acts, q, m, p);
     }
 }
 
@@ -752,11 +742,9 @@ proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
         }
         assert(m.contains_key(p) && validated_in(tr(b.paths.paths, p)));
     } else {
-        assert(answered_in(h, la, to));
-        let (x, y) = choose|x: int, y: int| #![trigger frames_out(h, la)[x], frames_in(h, la)[y]]
-            0 <= x < frames_out(h, la).len() && 0 <= y < frames_in(h, la).len() && frames_out(h, la)[x].peer == to && (frames_out(h, la)[x].f matches SpecFrame::PathChallenge(d)
-                && frames_in(h, la)[y].f == SpecFrame::PathResponse(d));
-        let d = frames_out(h, la)[x].f->PathChallenge_0;
+        assert(answered_in(h, la, to, false));
+        let d = crate::counted::lemma_answered_asked(h, la, to, false);
+        let x = choose|x: int| 0 <= x < frames_out(h, la).len() && (#[trigger] frames_out(h, la)[x]).peer == to && frames_out(h, la)[x].f == SpecFrame::PathChallenge(d);
         lemma_hit_at(frames_out(h, la), x);
         reveal(asks_told);
         if m.contains_key(0) && m[0] == to {

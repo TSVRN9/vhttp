@@ -910,17 +910,34 @@ pub proof fn lemma_came_in(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-pub proof fn lemma_came_strip(a: Seq<Act>)
+pub proof fn lemma_blind_asks(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
-        came_in(strip(a)) == came_in(a),
+        asks_sent_to(h, strip(a), to) == asks_sent_to(h, a, to),
     decreases a.len(),
 {
     if a.len() > 0 {
+        lemma_blind_asks(h, a.drop_last(), to);
         let b = strip(a.drop_last());
-        lemma_came_strip(a.drop_last());
         assert(b.push(blank(a.last())).drop_last() =~= b);
-        assert(came_in(a.drop_last()) + Seq::<SpecFrame>::empty() =~= came_in(a.drop_last()));
+        assert(asks_sent_to(h, a.drop_last(), to) + Seq::<(Seq<u8>, bool)>::empty() =~= asks_sent_to(h, a.drop_last(), to));
     }
+}
+
+/// An answer that counted in `a` counts in `b`.
+pub proof fn lemma_blind_answered(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr, full: bool)
+    requires
+        strip(a) == strip(b),
+        answered_in(h, a, to, full),
+    ensures
+        answered_in(h, b, to, full),
+{
+    reveal(answered_in);
+    let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(
+        h, a.take(i), to, d, full);
+    let n = lemma_place(b, a, i);
+    assert(answered_by(b[n], d));
+    lemma_blind_asks(h, a.take(i), to);
+    lemma_blind_asks(h, b.take(n), to);
 }
 
 /// An address validated by `a` is by `b`.
@@ -936,20 +953,9 @@ pub proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
         let n = lemma_place(b, a, i);
         assert(b[n] is Opened);
     } else {
-        let (s, t) = (since_drop(a, to), since_drop(b, to));
         lemma_blind_to(h, a, to);
         lemma_blind_to(h, b, to);
-        lemma_blind_out(h, s);
-        lemma_blind_out(h, t);
-        lemma_came_strip(s);
-        lemma_came_strip(t);
-        lemma_came_in(h, s);
-        lemma_came_in(h, t);
-        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, s)[i], frames_in(h, s)[j]]
-            0 <= i < frames_out(h, s).len() && 0 <= j < frames_in(h, s).len() && frames_out(h, s)[i].peer == to && (frames_out(h, s)[i].f matches
-                SpecFrame::PathChallenge(x) && frames_in(h, s)[j].f == SpecFrame::PathResponse(x));
-        assert(frames_out(h, t)[i] == frames_out(h, s)[i]);
-        assert(frames_in(h, t)[j].f == frames_in(h, s)[j].f);
+        lemma_blind_answered(h, since_drop(a, to), since_drop(b, to), to, false);
     }
 }
 

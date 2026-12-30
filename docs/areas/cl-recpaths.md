@@ -383,3 +383,16 @@ Checked at 9be4cc40b (session cl-lastviews): the changed modules and their direc
 textgate. Failing gates, the same on 17124acb7: check-quotes (`ld_heard.rs:484`), rfc-quantity (`paths_unit::Dg::first`), proof-callers (over MAX_UNCALLED,
 same uncalled names), carryovers (roadmap cell). Not run: phase-srv-int is not merged (115 commits ahead, conflicts in cids.rs and gone_*.rs), no crate whole,
 no ct-check (no exec code changed), no requirements ratchet (shallow clone).
+
+## Merge of cl-pathact (adce03942) and cl-recpaths6 (157781cab) into cl-recpaths-dgleft: WIP, not Ready
+
+The recovery proofs are on pathact's counting rule: `frame_agree` and `near_agree` say `counted::takes_counted`,
+`lemma_cut_valid` speaks of `answer_counts`, and `gone_closed::lemma_moved_packet` takes `gone_first::took_whole`, as
+`lemma_gone_packet` does (`gone_took` says nothing of the packets `took_far` adds; no caller).
+
+Checked: seed 0 of the changed modules of quic and quictls, and of every shell module that failed there, after its fix;
+cargo test of quic, quictls and shell; textgate.
+
+Open: over 8,000,000 rlimit on seed 0, in files that are the same as cl-recpaths6's: `paths_lasts::lemma_unit_calm` (fails in
+a cut copy), `paths_lasts::lemma_walk_flight`, `gone_lead::lemma_led_why` and `lemma_led_run`, `gone_tls::lemma_there` and
+`lemma_there_over`, `paths_q_ack::lemma_ack_queue_step`. Seeds 1 to 4 are not run.

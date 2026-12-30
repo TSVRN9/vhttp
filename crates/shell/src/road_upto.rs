@@ -115,38 +115,21 @@ proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
 {
     let a = b.push(Act::Tick { at });
     let (p, q) = (since_drop(b, x), since_drop(a, x));
-    lemma_tick_frames(h, b, at, x);
-    lemma_tick_frames(h, p, at, x);
-    assert(answered_in(h, q, x) == answered_in(h, p, x));
+    assert(a.drop_last() =~= b);
+    assert(q == p.push(Act::Tick { at }));
+    crate::counted::lemma_answered_push(h, p, Act::Tick { at }, x, false);
+    crate::counted::lemma_answered_push(h, p, Act::Tick { at }, x, true);
+    assert forall|d: Seq<u8>| !#[trigger] answered_by(Act::Tick { at }, d) by {}
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] a[i] == b[i] by {}
     assert(a[b.len() as int] == (Act::Tick { at }));
-    if validated(h, b, x) {
-        if !answered_in(h, p, x) {
-            let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
-                && ev_peer(h[at]) == x);
-            assert(a[i] == b[i]);
-        }
-    }
-    if validated(h, a, x) && !answered_in(h, q, x) {
-        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
-            && ev_peer(h[at]) == x);
+    let hs = |s: Seq<Act>| exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
+    if hs(a) {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
         assert(a[i] == b[i]);
     }
-    if carried_full(h, a, x) {
-        if exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
-            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
-                && ev_peer(h[at]) == x);
-            assert(a[i] == b[i]);
-        } else {
-            let i = choose|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200
-                && forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x });
-            assert(challenged(h, a, i, x, true));
-            assert(a[i] == b[i]);
-            assert(challenged(h, b, i, x, true));
-            assert forall|m: int| i < m < b.len() implies #[trigger] b[m] != (Act::Dropped { to: x }) by {
-                assert(a[m] == b[m]);
-            }
-        }
+    if hs(b) {
+        let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
+        assert(a[i] == b[i]);
     }
 }
 
@@ -184,6 +167,7 @@ pub(crate) open spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
 }
 
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         0 <= n < a.len(),

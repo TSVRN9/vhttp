@@ -40,6 +40,9 @@ pub mod shut_why;
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod mtu_acts;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod news;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -195,6 +198,8 @@ pub mod paths_fated;
 pub mod paths_walk;
 #[cfg(verus_keep_ghost)]
 pub mod paths_win;
+#[cfg(verus_keep_ghost)]
+pub mod counted;
 #[cfg(verus_keep_ghost)]
 pub mod paths_resp;
 #[cfg(verus_keep_ghost)]

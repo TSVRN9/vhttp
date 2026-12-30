@@ -62,37 +62,15 @@ proof fn lemma_calm_grows(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
     lemma_calm_frames(h, b, a);
     lemma_since_more(b, a, x);
     let (sb, sa) = (since_drop(b, x), since_drop(a, x));
-    if answered_in(h, sb, x) {
-        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, sb)[i], frames_in(h, sb)[j]]
-            0 <= i < frames_out(h, sb).len() && 0 <= j < frames_in(h, sb).len() && frames_out(h, sb)[i].peer == x && (frames_out(h, sb)[i].f matches SpecFrame::PathChallenge(d)
-                && frames_in(h, sb)[j].f == SpecFrame::PathResponse(d));
-        let d = frames_out(h, sb)[i].f->PathChallenge_0;
-        crate::amps::lemma_more_acts(h, sb, sa, x);
-        assert(crate::amps::asked_to(h, sb, d, x));
-        let u = choose|u: int| 0 <= u < frames_out(h, sa).len() && (#[trigger] frames_out(h, sa)[u]).peer == x && frames_out(h, sa)[u].f
-            == SpecFrame::PathChallenge(d);
-        crate::paths_valid::lemma_in_prefix(h, sb, sa);
-        assert(frames_in(h, sa)[j] == frames_in(h, sb)[j]);
-        assert(answered_in(h, sa, x));
+    if answered_in(h, sb, x, false) {
+        crate::counted::lemma_answered_more(h, sb, sa, x, false);
+    }
+    if answered_in(h, sb, x, true) {
+        crate::counted::lemma_answered_more(h, sb, sa, x, true);
     }
     if exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
         let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
         assert(a[i] == b[i]);
-    }
-    if exists|i: int| 0 <= i < b.len() && #[trigger] challenged(h, b, i, x, true) && ev_data(h[b[i]->Sent_at]).len() >= 1200
-        && forall|m: int| i < m < b.len() ==> #[trigger] b[m] != (Act::Dropped { to: x }) {
-        let i = choose|i: int| 0 <= i < b.len() && #[trigger] challenged(h, b, i, x, true) && ev_data(h[b[i]->Sent_at]).len() >= 1200
-            && forall|m: int| i < m < b.len() ==> #[trigger] b[m] != (Act::Dropped { to: x });
-        assert(a[i] == b[i]);
-        lemma_challenged_more(h, b, a, i, x);
-        assert forall|m: int| i < m < a.len() implies #[trigger] a[m] != (Act::Dropped { to: x }) by {
-            if m < b.len() {
-                assert(a[m] == b[m]);
-            } else {
-                assert(calm_act(h, x, a[m]));
-            }
-        }
-        assert(challenged(h, a, i, x, true));
     }
 }
 

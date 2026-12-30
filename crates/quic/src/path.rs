@@ -2332,6 +2332,8 @@ impl Paths {
         requires
             old(self).wf(),
             old(self).has(id),
+            // §8.2.1: nothing limits what goes to a validated address.
+            old(self).path(id).state is Validated ==> padded,
         ensures
             final(self).wf(),
             r is Some <==> old(self).path(id).owed,

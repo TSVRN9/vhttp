@@ -334,15 +334,17 @@ proof fn lemma_one_flight(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, big: Seq<A
     }
 }
 
-/// A record in flight after calm steps is tagged: it was in flight at the view, or left since and no packet of `b` is it.
+/// ... one record of them.
 #[verifier::spinoff_prover]
-proof fn lemma_walk_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
-    big: Seq<Act>, p: int, mad: u64, j: int)
+proof fn lemma_walk_record(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, j: int,
+    k: PacketKind, y: int)
     requires
         grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
         e.steps.len() <= j <= p,
+        0 <= y < r.at(j).fl[sp(k)].len(),
     ensures
-        flight_tags(h, b, r, e.now_state().v.cc, r.at(j)),
+        vouched(h, b, r, e.now_state().v.cc, k, r.at(j).fl[sp(k)][y]),
 {
     let o = e.steps.len() as int;
     let cc = e.now_state().v.cc;
@@ -355,38 +357,55 @@ proof fn lemma_walk_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: Ld
         reveal(grounds);
         reveal(tags_at);
     }
-    assert forall|k: PacketKind, y: int| 0 <= y < r.at(j).fl[sp(k)].len() implies vouched(h, b, r, cc, k, #[trigger] r.at(j).fl[sp(k)][y]) by {
-        let z = r.at(j).fl[sp(k)][y];
-        assert(from_old(r, o, j, k, z)) by {
+    let z = r.at(j).fl[sp(k)][y];
+    assert(from_old(r, o, j, k, z)) by {
+        reveal(since);
+    }
+    if exists|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z) {
+        let x = choose|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z);
+        assert(vouched(h, b, r, cc, k, r.at(o).fl[sp(k)][x]));
+        lemma_vouched_same(h, b, r, cc, k, r.at(o).fl[sp(k)][x], z);
+    } else {
+        let n = choose|n: int| sents(r.steps.take(o)).len() <= n < sents(r.steps.take(j)).len() && (#[trigger] sents(r.steps.take(j))[n]).0 == k
+            && same_sent(sents(r.steps.take(j))[n].1, z) && r.at(j).v.cc.contains_key(z.path) && z.epoch == r.at(j).v.cc[z.path].epoch && z.time
+            <= r.at(j).clock;
+        lemma_sents_grow(r.steps, j, r.steps.len() as int);
+        assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+        assert(sents(r.steps.take(j))[n] == sents(r.steps)[n]);
+        assert(cc.contains_key(z.path) && z.epoch == cc[z.path].epoch) by {
+            reveal(grounds);
+    reveal(tags_at);
+            reveal(rtt_told);
             reveal(since);
+            assert(m0.contains_key(sents(r.steps)[n].1.path));
+            assert(z.path < 16u64 ==> z.path % 16u64 == z.path) by {
+                assert(forall|w: u64| w < 16u64 ==> #[trigger] (w % 16u64) == w);
+            }
+            reveal(addrs_apart);
         }
-        if exists|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z) {
-            let x = choose|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z);
-            assert(vouched(h, b, r, cc, k, r.at(o).fl[sp(k)][x]));
-            lemma_vouched_same(h, b, r, cc, k, r.at(o).fl[sp(k)][x], z);
-        } else {
-            let n = choose|n: int| sents(r.steps.take(o)).len() <= n < sents(r.steps.take(j)).len() && (#[trigger] sents(r.steps.take(j))[n]).0 == k
-                && same_sent(sents(r.steps.take(j))[n].1, z) && r.at(j).v.cc.contains_key(z.path) && z.epoch == r.at(j).v.cc[z.path].epoch && z.time
-                <= r.at(j).clock;
-            lemma_sents_grow(r.steps, j, r.steps.len() as int);
-            assert(r.steps.take(r.steps.len() as int) =~= r.steps);
-            assert(sents(r.steps.take(j))[n] == sents(r.steps)[n]);
-            assert(cc.contains_key(z.path) && z.epoch == cc[z.path].epoch) by {
-                reveal(grounds);
+        assert forall|x: int, i: int| #[trigger] placed(h, b, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn
+            == z.pn implies false by {
+            lemma_one_flight(h, r, m, big, x, n);
+        }
+    }
+}
+
+/// A record in flight after calm steps is tagged: it was in flight at the view, or left since and no packet of `b` is it.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, j: int)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+        e.steps.len() <= j <= p,
+    ensures
+        flight_tags(h, b, r, e.now_state().v.cc, r.at(j)),
+{
+    assert forall|k: PacketKind, y: int| 0 <= y < r.at(j).fl[sp(k)].len() implies vouched(h, b, r, e.now_state().v.cc, k, #[trigger] r.at(j).fl[sp(k)][y]) by {
+        lemma_walk_record(h, cfg, l, e, r, m, m0, b, big, p, mad, j, k, y);
+    }
+    assert(e.now_state().v.cc == r.at(e.steps.len() as int).v.cc && b.is_prefix_of(big)) by {
+        reveal(grounds);
         reveal(tags_at);
-                reveal(rtt_told);
-                reveal(since);
-                assert(m0.contains_key(sents(r.steps)[n].1.path));
-                assert(z.path < 16u64 ==> z.path % 16u64 == z.path) by {
-                    assert(forall|w: u64| w < 16u64 ==> #[trigger] (w % 16u64) == w);
-                }
-                reveal(addrs_apart);
-            }
-            assert forall|x: int, i: int| #[trigger] placed(h, b, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn
-                == z.pn implies false by {
-                lemma_one_flight(h, r, m, big, x, n);
-            }
-        }
     }
 }
 
@@ -2072,9 +2091,9 @@ pub open spec fn view_lasts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     &&& lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
 }
 
-/// The steps of a unit before its first packet: a unit that hears, up to where the frames are heard; another, all of them.
+/// ... a unit that hears.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (p: int)
+proof fn lemma_unit_calm_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (p: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -2087,6 +2106,7 @@ proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let j = led_of(run, units, i).0.who[c];
             lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
         }),
+        hears(run[i], units[i], run[i + 1], c),
     ensures
         ({
             let j = led_of(run, units, i).0.who[c];
@@ -2127,42 +2147,252 @@ proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(lasting_slot);
     }
     lemma_good_ordered(s.q);
-    if hears(old, u, new, c) {
-        assert(s.q.h3s.conn.rs is Some) by {
-            lemma_unit_before(h, old, u, new, w, w2, c);
-            reveal(unit_at);
-            reveal(crate::recs::conn_rec);
-            assert(w.who.contains_key(c));
-        }
-        crate::home_fired::lemma_heard_ran(old, u, new, c);
-        assert(!(u is Transmit)) by {
-            reveal(hears);
-        }
-        let p = lemma_calm_heard(s, n, old.last_now);
-        assert(marks_in(xs, false, 0) == 0);
-        assert(calm_kinds(r, o, p, mad)) by {
-            reveal(calm_kinds);
-        }
-        p
-    } else {
-        lemma_unit_quiet(old, u, new, c);
-        assert(acts_as(w2, acts_next(old, u, new, w))) by {
-            reveal(led_next);
-        }
-        crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
-        assert(all_said(xs)) by {
-            assert forall|v: int| 0 <= v < xs.len() implies even_act(#[trigger] xs[v]) by {
-                if !(u is Observe && u->e is Clock) {
-                    assert(crate::home_run::sent_or_said(xs[v]));
-                }
+    assert(s.q.h3s.conn.rs is Some) by {
+        lemma_unit_before(h, old, u, new, w, w2, c);
+        reveal(unit_at);
+        reveal(crate::recs::conn_rec);
+        assert(w.who.contains_key(c));
+    }
+    crate::home_fired::lemma_heard_ran(old, u, new, c);
+    assert(!(u is Transmit)) by {
+        reveal(hears);
+    }
+    let p = lemma_calm_heard(s, n, old.last_now);
+    assert(marks_in(xs, false, 0) == 0);
+    assert(calm_kinds(r, o, p, mad)) by {
+        reveal(calm_kinds);
+    }
+    p
+}
+
+/// A unit that hears nothing changes nothing that is read, and its acts are only said.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        unit_ok(old, u, new),
+        acts_as(w2, acts_next(old, u, new, w)),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !hears(old, u, new, c),
+    ensures
+        crate::home_unit::quiet_on(old.slots[c], new.slots[c]),
+        all_said(w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+{
+    let j = w.who[c];
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_unit_quiet(old, u, new, c);
+    crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
+    assert(all_said(xs)) by {
+        assert forall|v: int| 0 <= v < xs.len() implies even_act(#[trigger] xs[v]) by {
+            if !(u is Observe && u->e is Clock) {
+                assert(crate::home_run::sent_or_said(xs[v]));
             }
         }
-        lemma_calm_quiet(e, r, s.q.log, mad);
-        assert(calm_kinds(r, o, r.steps.len() as int, mad)) by {
-            reveal(calm_kinds);
-        }
-        assert(n.q.log == s.q.log);
-        r.steps.len() as int
+    }
+}
+
+/// ... the unit, as the walk of the run has it.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_unit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+        !hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            &&& world_ok(old, w)
+            &&& w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c]
+            &&& unit_ok(old, u, new)
+            &&& old.slots.contains_key(c) && new.slots.contains_key(c)
+            &&& new.slots[c].q.h3s.conn.v_phase_spec() is Open
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_was_open(h, cfg, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+}
+
+/// ... its acts: calm steps, only said, and the log as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_acts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+        !hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            &&& crate::home_unit::quiet_on(run[i].slots[c], run[i + 1].slots[c])
+            &&& all_said(xs)
+            &&& run[i + 1].slots[c].q.log == run[i].slots[c].q.log
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_quiet_unit(h, cfg, ls, run, units, i, c);
+    assert(acts_as(w2, acts_next(run[i], units[i], run[i + 1], w))) by {
+        reveal(led_next);
+    }
+    lemma_unit_said(run[i], units[i], run[i + 1], w, w2, c);
+}
+
+/// What such a unit leaves of loss recovery: calm steps, under the MAD that was read.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+        !hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld);
+            let log = run[i].slots[c].q.log;
+            &&& calm(e, r)
+            &&& floors(e)
+            &&& named_got(e.now_state(), log)
+            &&& mads_by(r, e.steps.len() as int, ack_tp_in(log).mad)
+            &&& all_said(xs)
+            &&& run[i + 1].slots[c].q.log == log
+        }),
+{
+    hide(server_ok_run);
+    let s = run[i].slots[c];
+    let e = s.q.h3s.conn.ld;
+    lemma_was_open(h, cfg, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    lemma_quiet_acts(h, cfg, ls, run, units, i, c);
+    lemma_log_good(h, cfg, ls, run, units, i, c);
+    lemma_log_good(h, cfg, ls, run, units, i + 1, c);
+    assert(floors(e) && named_got(e.now_state(), s.q.log)) by {
+        reveal(lasting_slot);
+    }
+    lemma_good_ordered(s.q);
+}
+
+/// ... and another.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_calm_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (p: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+        !hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld);
+            let mad = ack_tp_in(run[i].slots[c].q.log).mad;
+            let o = e.steps.len() as int;
+            &&& r.grew(e)
+            &&& o <= p <= r.steps.len()
+            &&& calm_kinds(r, o, p, mad)
+            &&& floors(r)
+            &&& named_got(r.now_state(), run[i + 1].slots[c].q.log)
+            &&& unpumped(r, p)
+            &&& all_said(xs) || p <= stop(r, units[i] is Transmit, o, xs, 0)
+            &&& !hears(run[i], units[i], run[i + 1], c) ==> p == r.steps.len() && all_said(xs)
+        }),
+{
+    hide(server_ok_run);
+    lemma_quiet_facts(h, cfg, ls, run, units, i, c);
+    let (s, n) = (run[i].slots[c], run[i + 1].slots[c]);
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let mad = ack_tp_in(s.q.log).mad;
+    lemma_calm_quiet(e, r, s.q.log, mad);
+    assert(calm_kinds(r, e.steps.len() as int, r.steps.len() as int, mad)) by {
+        reveal(calm_kinds);
+    }
+    r.steps.len() as int
+}
+
+/// The steps of a unit before its first packet: a unit that hears, up to where the frames are heard; another, all of them.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (p: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld);
+            let mad = ack_tp_in(run[i].slots[c].q.log).mad;
+            let o = e.steps.len() as int;
+            &&& r.grew(e)
+            &&& o <= p <= r.steps.len()
+            &&& calm_kinds(r, o, p, mad)
+            &&& floors(r)
+            &&& named_got(r.now_state(), run[i + 1].slots[c].q.log)
+            &&& unpumped(r, p)
+            &&& all_said(xs) || p <= stop(r, units[i] is Transmit, o, xs, 0)
+            &&& !hears(run[i], units[i], run[i + 1], c) ==> p == r.steps.len() && all_said(xs)
+        }),
+{
+    hide(server_ok_run);
+    if hears(run[i], units[i], run[i + 1], c) {
+        lemma_unit_calm_heard(h, cfg, ls, run, units, i, c)
+    } else {
+        lemma_unit_calm_quiet(h, cfg, ls, run, units, i, c)
     }
 }
 
