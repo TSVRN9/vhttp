@@ -272,9 +272,29 @@ Packet by packet, recovery's estimate before a packet of the closing datagram is
 (`lemma_space_since`), so the acts judge this ACK frame as recovery did. No statement of the master theorem changed, no server code changed.
 
 Still excused, two ACKs of one space in that datagram (`closed_led`, `closed_by_tls`): `woven::whole_one` gives a connection that a
-datagram ended no recovery acts (`put_all`). The change is to weave that call's history there as it does for a connection that stays open;
-every conjunct of `story::accounted_by` over the whole acts whose proof takes the ended case as `put_all` then needs it of the woven acts
-(the modules that name `put_all` or `ending_unit`, about thirty). Not started.
+datagram ended no recovery acts (`put_all`). Only two Initial or two Handshake packets can be such a pair: a 1-RTT packet takes the rest
+of its datagram (RFC 9000 §12.2; not looked for as a proved fact).
+
+### What weaving the cut call needs (tried, not committed)
+
+The change itself is one branch in `whole_one`, before the `put_all` one: `else if u is Datagram && ending_unit(old, new, c)` gives
+`woven(q.ld, new.slots[c].addrs, false, o, b, xs)`; `lemma_one_strip` needs `lemma_woven_strip` of it. `judged_run::lemma_put_shape` then
+needs `!cuts_here(..)` (led, a datagram, `ending_unit`). `scripts/dev.sh` of that (it checks only the nearest users) fails these:
+
+| Fn | What it lacks |
+|---|---|
+| `judged_run::lemma_life_judged` | `starts_at` of `new.ld` after a cut call (as `lemma_open_starts`, `lemma_end_starts`) |
+| `acked_run::lemma_life_named` | `begins_at` of it (as `lemma_open_begins`, `lemma_end_begins`): `Named` steps stop at the closing frame |
+| `linked_all::lemma_hushed_life` | `sent_hushed` of the woven acts (as `lemma_hushed_open` with no datagram sent) |
+| `placed::lemma_fits_one` | the branch only (`lemma_fits_weave`, `lemma_fits_join`; no new fact) |
+| `paths_counted::lemma_life_shut`, `paths_kept::lemma_next_quiet` | the counted and kept clauses over the cut call's `Acked`, `Lost` acts (as `lemma_life_open`) |
+| `home_rtt::lemma_life_home`, `home_end::lemma_right_closed`, `home_fired::lemma_due_upto`, `home_room::lemma_roomy_upto`, `home_lasting::lemma_lasting_closed`, `home_used::lemma_shut_met` | each one's invariant over the woven acts of a cut call; the open case takes its facts from `conn_ran`, a cut call gives `conn_cut` |
+| `fits_run::lemma_fits_other`, `quits_told::lemma_whole_put`, `shut_ticks::{lemma_whole_put, lemma_next_put}` | a cut branch, or a contract that excludes it and a caller that handles it |
+| `gone_kept::lemma_ender_whole` | states `put_all` of the ending datagram. It is what `gone_lead`, `gone_tls`, `gone_first` and `gone_kept` read the closed period from, so their periods have to be restated over the woven acts (`gone_ended::lemma_cut_sync` gives the round trip there) |
+
+The list is not the whole of it: a fn fails only when its own text is checked, so users of the contracts that change come after.
+History facts a cut call has already: `gone_ended::lemma_ran_led` (nothing sent) and `gone_took::lemma_frames_mute` (the last packet's first
+frames) under `log_cut`; `gone_took::lemma_stands_on`.
 
 Checked: `quick.sh` on `shell/{gone_lead,gone_spaced,gone_idle}` and `quictls/qsg::heard_lead`; seeds 0-4 by `dev.sh` of `gone_lead`,
 `gone_spaced` (dearest: `lemma_left_say`, 71.5% of 8M on seed 3; `lemma_call_close` is split, it was at 93%). Not run: a whole crate, ct-check.
