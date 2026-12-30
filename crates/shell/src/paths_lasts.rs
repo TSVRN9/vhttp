@@ -2190,7 +2190,6 @@ proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let j = w.who[c];
     let fs = whole_of(run, units, i);
     lemma_was_open(h, cfg, run, units, i, c);
-    lemma_open_any(h, cfg, run, units, i, c);
     let (s, n) = (old.slots[c], new.slots[c]);
     let (e, r, l) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, ls[j]);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
