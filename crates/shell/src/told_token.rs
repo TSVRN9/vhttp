@@ -33,7 +33,7 @@ pub open spec fn counts_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {
 /// and takes it there.
 pub open spec fn told_pair(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<(ConnId, ConnId)> {
     match (route_spec(s.route, d), token_owner(s, d, from)) {
-        (SpecRoute::Existing(b), Some(j)) if b != j && s.slots.contains_key(b) && s.slots.contains_key(j) && holds_addr(s.slots[j], from)
+        (SpecRoute::Existing(b), Some(j)) if d.len() >= 21 && b != j && s.slots.contains_key(b) && s.slots.contains_key(j) && holds_addr(s.slots[j], from)
             && conn_open(s.slots[j].q) && counts_token(s.slots[j], d, from) => Some((b, j)),
         _ => None,
     }

@@ -912,12 +912,17 @@ pub open spec fn x_take_scan() -> nat {
     (MAX_PATHS as nat) * (ADDR_CMP as nat + x_q(0))
 }
 
-/// The owners' lookup is within the router's share.
+/// The owners' lookup, its path scan included, is within the router's share and a scan's.
 proof fn lemma_owner_room()
     ensures
-        OWNER_LOOKUP as nat <= x_rt(),
+        OWNER_LOOKUP as nat <= x_rt() + x_take_scan(),
 {
-    assert(OWNER_LOOKUP as nat <= x_rt()) by (compute);
+    lemma_envelope_values();
+    assert(OWNER_LOOKUP == 11739 + TAKE_SCAN) by (compute);
+    assert(TAKE_SCAN == MAX_PATHS * (ADDR_CMP + quic::api::conn::X_TAKES)) by (compute);
+    vstd::arithmetic::mul::lemma_mul_inequality((ADDR_CMP + quic::api::conn::X_TAKES) as int, ADDR_CMP + x_q(0), MAX_PATHS as int);
+    vstd::arithmetic::mul::lemma_mul_is_commutative((ADDR_CMP + quic::api::conn::X_TAKES) as int, MAX_PATHS as int);
+    vstd::arithmetic::mul::lemma_mul_is_commutative(ADDR_CMP + x_q(0), MAX_PATHS as int);
 }
 
 /// The first path of slot `g` that has the address `from` and on which `tail` is a token it takes (RFC 9000 §10.3.1): `counts_token` in exec.
@@ -1609,7 +1614,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(b).asked() <= old(b).asked(),
             self.v@.slots.contains_key(c as u64),
             r is Some == takes_token(self.v@.slots[c as u64], d, *from),
-            r matches Some(p) ==> self.v@.slots[c as u64].addrs.contains_key(p as u64) && self.v@.slots[c as u64].addrs[p as u64] == *from,
+            r matches Some(p) ==> self.v@.slots[c as u64].addrs.contains_key(p as u64) && self.v@.slots[c as u64].addrs[p as u64] == *from
+                && self.v@.slots[c as u64].q.v_conn_spec().v_reset_matches_on(tail@, p as u64),
     {
         proof {
             reveal(takes_token);
@@ -1677,7 +1683,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(b).asked() <= old(b).asked(),
             r is None ==> forall|j: ConnId| !#[trigger] taker(self.v@, d, *from, j),
             r matches Some((j, p)) ==> j < MAX_CONNS && self.slots@[j as int] is Some && first_taker(self.v@, d, *from, j as u64)
-                && self.v@.slots[j as u64].addrs.contains_key(p as u64) && self.v@.slots[j as u64].addrs[p as u64] == *from,
+                && self.v@.slots[j as u64].addrs.contains_key(p as u64) && self.v@.slots[j as u64].addrs[p as u64] == *from
+                && self.v@.slots[j as u64].q.v_conn_spec().v_reset_matches_on(tail@, p as u64),
     {
         proof {
             reveal(super::owners::held_ok);
@@ -2006,7 +2013,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_owner_room();
         }
         let tail = last16(d);
-        let (j, _) = match self.token_owner(&tail, from, Ghost(d@), Tracked(b)) {
+        let (j, path) = match self.token_owner(&tail, from, Ghost(d@), Tracked(b)) {
             Some(o) => o,
             None => {
                 proof {
@@ -2049,21 +2056,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         if g.q.has_records(Tracked(b)) {
             return None;
         }
-        let r = taking_path(g, from, &tail, Ghost(sl), Tracked(b));
         proof {
             let t = d@.subrange(d@.len() - 16, d@.len() as int);
             assert(tail@ == t);
             reveal(holds_addr);
+            assert(sl.addrs.contains_key(path as u64) && sl.addrs[path as u64] == *from);
         }
-        match r {
-            Some(path) => {
-                proof {
-                    assert(sl.addrs.contains_key(path as u64) && sl.addrs[path as u64] == *from);
-                }
-                Some((j, path))
-            },
-            None => None,
-        }
+        Some((j, path))
     }
 
     /// `existing`, and who is to be told of the datagram afterwards (`told_note`).
