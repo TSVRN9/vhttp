@@ -32,7 +32,10 @@ Takes over from cl-asleep6 (`docs/areas/cl-asleep6.md`). The branch starts at it
 `dev.sh`, seeds 0-4: `quic` `path`, `api_spec::path_run`, `conn::{accept, parts, api_lemmas, cids, hist, rx, rx_gone, timers,
 tx_build, tx_commit}`; `shell` `amps`, `paths_wide`. Seed 0 by module run: every `shell` module that reads `amp_told`. `cargo test` of
 quic, quictls and shell; textgate, deps, cost-charge, exec-callers, ask-sites, gates-wired, stub, requirements, duvet, acceptance ok.
-Red as before this branch: proof-callers (recpaths', see cl-asleep6) and check-quotes (the `rfc_scope` scope lines). Not run: crates
+Item 2, seeds 0-4 by module run: `quic` `cid`, `cid_evict`, `conn::{cids, rx_frames, frame_stop}`, `rfc_conn`, `rfc_tokens`; `quictls` `resets`, `ends`; `shell`
+`gone`, `gone_told`, `blind_gone`, `shut_silent`. Seed 0: `quic` `conn::{rx, rec_ack, api_impl}`, `conn_vocab::{sat, critic}` and the `shell` users of what
+changed. `requirements`, check-quotes and duvet are ok; the ratchet walk cannot run in a shallow clone.
+Red as before this branch: proof-callers (recpaths', see cl-asleep6). Not run: crates
 whole, mutants, ct-check.
 
 ## Open
@@ -41,7 +44,7 @@ whole, mutants, ct-check.
 - What `told_retire_again` still holds: a client that sends a NEW_CONNECTION_ID again (a lawful retransmission of a lost frame, or a
   reuse) in the packet that leaves the server without an ID. Closing it needs a fact about what the server held before that packet: a
   frame that was processed before has already retired what it asks to retire.
-- `api_spec::conn_vocab::sat::lemma_sat_open_inv_zd` is over the cap by `dev.sh` both at the start of this work and now.
+- `dev.sh` reads `api_spec::conn_vocab::sat::lemma_sat_open_inv_zd` over the cap, at the start of this work and now; the module run passes it.
 - `paths_wide::lemma_paths_wide` still waits for its caller (`owes_wide`, cl-asleep7).
 
 ## For the reviewer
