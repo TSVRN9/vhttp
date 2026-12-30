@@ -2025,7 +2025,6 @@ proof fn lemma_there_rest(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         tps_as(led_of(run, units, units.len() as int).0, ls),
         ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
         unit_ok(run[m], units[m], run[m + 1]),
-        !(units[m] is Observe) && !(units[m] is Timer),
         run[m + 1].last_now == run[m].last_now,
         hears(run[m], units[m], run[m + 1], c),
         viewed_tls(h, cfg, run, units, ls, m, c, j),
@@ -2037,15 +2036,14 @@ proof fn lemma_there_rest(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
         agree(whole_of(run, units, m + 1)[j], a),
         homebody(h, whole_of(run, units, m + 1)[j], x),
-        0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
+        0 <= e <= whole_of(run, units, m + 1)[j].len(),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000 || their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1)
-            == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
-        !(units[m] is Transmit),
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+        !(units[m] is Transmit),
+        !(units[m] is Timer),
 {
     hide(server_ok_run);
     lemma_before_call(h, cfg, run, units, ls, m, c, j, x);
@@ -2102,8 +2100,6 @@ pub(crate) proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     }
     lemma_whole_home(h, l, f1, x);
     lemma_failed_there(h, cfg, l, f1, e);
-    assert(ls[j].acts == whole_of(run, units, units.len() as int)[j]);
-    assume(false);
     lemma_there_rest(h, cfg, run, units, ls, m, c, j, x, e, a);
 }
 
