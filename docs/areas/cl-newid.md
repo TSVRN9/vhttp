@@ -174,3 +174,9 @@ Left:
   - Then: `!part_fresh` + `routes_held` ==> a candidate is in the table ==> a drawn ID (`id_draw_repeated`) or a live client's first ID
     (`client_id_drawn`; check the table drops it with the life). Work-pool IDs cannot clash (`clashes`, the turn does nothing then).
 - *the excuse*: `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, `full_duty` goes.
+
+Checked at 6344f8472: quick.sh on seeds 0-4 on the changed modules (quic `api::conn`, `conn::bridge`, `conn::api_lemmas`, `conn::api_impl`,
+`api_spec::conn_vocab::sat`; quictls `redraw`, `qsg::ops`, `qsg::born_unkeyed`, `qsg::born_rtt`; shell `theorem`, `compose`, `server`,
+`new_ids`, `redue`, `master_proof`, `turn_lives`, `units`, `gone_tls`, `units_g::impl_units`), the direct users with dev.sh on seed 0,
+cargo test, the text gates, mutants.sh check. Red and not of this branch: carryovers and the requirements ratchet (shallow clone). Not run:
+whole crates, mutants, ct-check, ct-binary, interop, gate-demos. `shell::gone_tls::lemma_over_grown` sits at 94.5% on seed 0.
