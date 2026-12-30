@@ -344,6 +344,19 @@ impl Streams {
 }
 
 
+/// `gc_b`'s cost: the look at the entry, and `c_gc` for the one it removes, if it does.
+proof fn lemma_gc_cost(d: nat, spent: int)
+    requires
+        d == 0 && spent <= c_swap() || d == 1 && spent <= c_swap() + c_gc(),
+    ensures
+        spent <= c_swap() + d * c_gc(),
+{
+    assert(d * c_gc() == if d == 0 { 0 } else { c_gc() }) by (nonlinear_arith)
+        requires
+            d == 0 || d == 1,
+    ;
+}
+
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
 impl Streams {
     #[verifier::spinoff_prover]
@@ -452,13 +465,12 @@ impl Streams {
                 lemma_gc(s0, *self, i as int, e);
                 lemma_gc_flight(s0, *self, i as int);
                 lemma_gc_pending(s0, *self, i as int);
-                // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
                 assert(s0.n_entries() == self.n_entries() + 1);
-                assert(b0 - bud.n() <= c_swap() + (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
-                    requires
-                        s0.n_entries() - self.n_entries() == 1,
-                        b0 - bud.n() <= c_swap() + c_gc(),
-                ;
+                lemma_gc_cost(1, b0 - bud.n());
+            }
+        } else {
+            proof {
+                lemma_gc_cost(0, b0 - bud.n());
             }
         }
         proof {

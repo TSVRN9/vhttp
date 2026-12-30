@@ -552,6 +552,36 @@ pub fn serialize_frame_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<
     assert(out@ =~= start + spec_frame_bytes(f@));
 }
 
+/// `serialize_payload_c`'s loop before frame `i`: the frame is well formed and its bytes are the next of the payload
+/// (`full`), of which `out` holds the part before it.
+proof fn lemma_payload_at(fs: Seq<SpecFrame>, i: int, k: PacketKind, full: Seq<u8>, out: Seq<u8>)
+    requires
+        0 <= i < fs.len(),
+        frames_sendable(fs, k),
+        full == out + spec_frames_bytes(fs.skip(i)),
+    ensures
+        frame_wf(fs[i]),
+        full.len() == out.len() + spec_frames_bytes(fs.skip(i)).len(),
+        spec_frames_bytes(fs.skip(i)) == spec_frame_bytes(fs[i]) + spec_frames_bytes(fs.skip(i + 1)),
+{
+    assert(fs.skip(i).skip(1) =~= fs.skip(i + 1));
+    assert(fs.skip(i)[0] == fs[i]);
+}
+
+/// ... and after it.
+proof fn lemma_payload_put(fs: Seq<SpecFrame>, i: int, full: Seq<u8>, before: Seq<u8>, out: Seq<u8>)
+    requires
+        0 <= i < fs.len(),
+        full == before + spec_frames_bytes(fs.skip(i)),
+        spec_frames_bytes(fs.skip(i)) == spec_frame_bytes(fs[i]) + spec_frames_bytes(fs.skip(i + 1)),
+        out == before + spec_frame_bytes(fs[i]),
+    ensures
+        full == out + spec_frames_bytes(fs.skip(i + 1)),
+{
+    let fb = spec_frame_bytes(fs[i]);
+    assert(before + (fb + spec_frames_bytes(fs.skip(i + 1))) =~= (before + fb) + spec_frames_bytes(fs.skip(i + 1)));
+}
+
 /// `serialize_payload` into `out`'s free slots: at most 8 units per byte.
 pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
@@ -589,21 +619,12 @@ pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>
         decreases frames.len() - i,
     {
         proof {
-            assert(fs.skip(i as int).skip(1) =~= fs.skip(i as int + 1));
-            assert(fs.skip(i as int)[0] == fs[i as int]);
-            assert(frame_wf(fs[i as int]));
-            assert((start + all).len() == out@.len() + spec_frames_bytes(fs.skip(i as int)).len());
-            assert(spec_frames_bytes(fs.skip(i as int)) == spec_frame_bytes(fs[i as int]) + spec_frames_bytes(
-                fs.skip(i as int + 1),
-            ));
+            lemma_payload_at(fs, i as int, k, start + all, out@);
         }
         let ghost before = out@;
         serialize_frame_c(&frames[i], out, Tracked(bud));
         proof {
-            let fb = spec_frame_bytes(fs[i as int]);
-            assert(before + (fb + spec_frames_bytes(fs.skip(i as int + 1))) =~= (before + fb) + spec_frames_bytes(
-                fs.skip(i as int + 1),
-            ));
+            lemma_payload_put(fs, i as int, start + all, before, out@);
         }
         i += 1;
     }

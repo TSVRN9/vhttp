@@ -3342,9 +3342,7 @@ impl Connection {
         }
         let ghost s1 = *self;
         proof {
-            assert(Connection::moved_stamp(o, s1)) by { reveal(Connection::moved_stamp); }
-            Connection::lemma_retired_same(o, s1);
-            assert(Connection::ended_less(o, s1));
+            assert(s1.wf()) by { reveal(parts::wf_parts); }
         }
         let t = self.now;
         let pto0 = self.pto();
@@ -3355,22 +3353,109 @@ impl Connection {
             self.fail_paths(t, pto0, Tracked(bud));
         }
         proof {
-            assert(s2.peer_cids == o.peer_cids) by { reveal(Connection::moved_phase); }
-            assert(self.local_cids == o.local_cids) by { reveal(Connection::moved_stamp); reveal(Connection::moved_phase); reveal(Connection::moved_paths); }
-            assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, *self, *self, now); }
-            assert(Connection::moved_open(*self, *self)) by { reveal(Connection::moved_open); }
-            Connection::lemma_timeout_frame(o, s1, s2, *self, *self);
-            assert(pto0 == o.pto_spec());
-            if self.lc.phase_spec() is Closed && self.paths == o.paths {
-                crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), self.now, Seq::empty());
-            }
-            if !(self.lc.phase_spec() is Open) {
-                assert(self.pto_spec() == pto0);
-                self.lemma_timers_weaken(t, now);
-            }
-            Connection::lemma_proved_step(o, *self);
+            Connection::lemma_timeout_ended(o, s1, s2, *self, now, pto0);
         }
         (pto0, Ghost(s2))
+    }
+
+    /// What `timeout_ends` leaves, from its two steps' contracts: the clock set (`s1`), `timeout_phase` to `s2`, then
+    /// `fail_paths` unless `s2` is Closed. Split from it for the rlimit.
+    proof fn lemma_timeout_ended(o: Connection, s1: Connection, s2: Connection, c: Connection, now: u64, pto0: u64)
+        requires
+            o.wf(),
+            o.settled(),
+            s1 == (Connection { now: if now > o.now { now } else { o.now }, ..o }),
+            s1.wf(),
+            pto0 == s1.pto_spec(),
+            // `timeout_phase` at `s1.now`.
+            s2.peer_cids.retire_unacked_spec() == s1.peer_cids.retire_unacked_spec(),
+            Connection::ended_less(s1, s2),
+            Connection::n9_kept(s1, s2),
+            Connection::moved_phase(s1, s2),
+            Connection::streams_opened(s1, s2),
+            s2.streams == s1.streams || s2.streams is None,
+            s2.wf(),
+            s2.out_log() == s1.out_log(),
+            s2.frames_kept(s1),
+            s2.paths == s1.paths,
+            s2.clocks_kept(s1),
+            s2.crypto_same(s1),
+            s2.lc == s1.lc || s2.lc.phase_spec() is Closed,
+            s2.lc.phase_spec() is Closed && !(s1.lc.phase_spec() is Closed) ==> s1.deadline_passed(s1.now),
+            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), s1.now) && later(s2.hs_term(), s1.now),
+            s1.lc.phase_spec() is Open && !s1.complete && s1.now >= s1.hs_dl ==> s2.lc.phase_spec() is Closed,
+            !(s2.lc.phase_spec() is Open) ==> s2.lc.phase_spec() is Closed || later(s2.lc.deadline_spec(), s1.now),
+            (s1.lc.phase_spec() is Closing || s1.lc.phase_spec() is Draining) && (s1.lc.deadline_spec() matches Some(d) && s1.now >= d) ==> s2.lc.phase_spec() is Closed,
+            s1.lc.phase_spec() is Open && s1.idle_term() is Some && s1.now >= s1.idle_term()->0 ==> !(s2.lc.phase_spec() is Open),
+            Connection::rs_kept(s1, s2),
+            // `fail_paths`, or nothing.
+            s2.lc.phase_spec() is Closed ==> c == s2,
+            !(s2.lc.phase_spec() is Closed) ==> {
+                &&& c.peer_cids.retire_unacked_spec() == s2.peer_cids.retire_unacked_spec()
+                &&& Connection::n9_kept(s2, c)
+                &&& Connection::moved_paths(s2, c)
+                &&& Connection::streams_opened(s2, c)
+                &&& c.streams == s2.streams || c.streams is None
+                &&& c.wf()
+                &&& c.out_log() == s2.out_log()
+                &&& c.frames_kept(s2)
+                &&& c.clocks_kept(s2)
+                &&& c.crypto_same(s2)
+                &&& c.lc == s2.lc || c.lc.phase_spec() is Closed
+                &&& Connection::reverted(s2, c)
+                &&& c.paths.active_spec() != s2.paths.active_spec() || c.lc != s2.lc ==> expired(s2.paths.path(s2.paths.active_spec()), s1.now)
+                &&& expired(s2.paths.path(s2.paths.active_spec()), s1.now) ==> usable(c.paths.path(c.paths.active_spec())) || c.lc.phase_spec() is Closed
+                &&& forall|q: PathId| #[trigger] c.paths.has(q) && timed(c.paths.path(q)) ==> s1.now < expiry(c.paths.path(q))
+                &&& crate::api_spec::path_heard::paths_step(s2.paths, c.paths, crate::api_spec::path_heard::PathWhy::Timer(pto0), s1.now, Seq::empty())
+                &&& Connection::rs_kept(s2, c)
+            },
+        ensures
+            Connection::ended_less(o, c),
+            Connection::moved_timeout(o, c),
+            Connection::streams_opened(o, c),
+            c.streams == o.streams || c.streams is None,
+            c.wf(),
+            c.settled(),
+            c.out_log() == o.out_log(),
+            c.owed_kept(o),
+            c.timed_out(o, now),
+            c.now == if now > o.now { now } else { o.now },
+            c.rs == o.rs,
+            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
+            !(c.lc.phase_spec() is Open) ==> c.timers_later(now),
+            c.crypto_same(o),
+            Connection::rs_kept(o, c),
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), c.now, Seq::empty()),
+            c.paths.ids() == o.paths.ids(),
+            Connection::n9_kept(o, c),
+            c.peer_cids.retire_unacked_spec() == o.peer_cids.retire_unacked_spec(),
+            c.local_cids == o.local_cids,
+            pto0 == s2.pto_spec(),
+            Connection::moved_paths(s2, c) || c == s2,
+            c.frames_kept(s2),
+            c.clocks_kept(s2),
+            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), c.now) && later(s2.hs_term(), c.now),
+            c.lc == s2.lc || c.lc.phase_spec() is Closed,
+            c.lc.phase_spec() is Open ==> forall|q: PathId| #[trigger] c.paths.has(q) && timed(c.paths.path(q)) ==> c.now < expiry(c.paths.path(q)),
+    {
+        let t = s1.now;
+        assert(Connection::moved_stamp(o, s1)) by { reveal(Connection::moved_stamp); }
+        Connection::lemma_retired_same(o, s1);
+        assert(Connection::ended_less(o, s1));
+        assert(s2.peer_cids == o.peer_cids) by { reveal(Connection::moved_phase); }
+        assert(c.local_cids == o.local_cids) by { reveal(Connection::moved_stamp); reveal(Connection::moved_phase); reveal(Connection::moved_paths); }
+        assert(c.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, c, c, now); }
+        assert(Connection::moved_open(c, c)) by { reveal(Connection::moved_open); }
+        Connection::lemma_timeout_frame(o, s1, s2, c, c);
+        assert(pto0 == o.pto_spec());
+        if c.lc.phase_spec() is Closed && c.paths == o.paths {
+            crate::api_spec::path_heard::lemma_step_same(o.paths, o.paths, crate::api_spec::path_heard::PathWhy::Timer(o.pto_spec()), c.now, Seq::empty());
+        }
+        if !(c.lc.phase_spec() is Open) {
+            assert(c.pto_spec() == pto0);
+            c.lemma_timers_weaken(t, now);
+        }
+        Connection::lemma_proved_step(o, c);
     }
 
     /// An open connection's steps 3 and 6 keep what `timeout_ends` left (`timeout_fired_b`).

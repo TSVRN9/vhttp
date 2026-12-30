@@ -1131,6 +1131,39 @@ proof fn lemma_life_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
 }
 
+/// Life `j` before the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_held_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        counted_at(h, cfg, ls, whole_of(run, units, i)),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+    ensures
+        counted_held(h, cfg, ls[j], whole_of(run, units, i)[j]),
+{
+    hide(server_ok_run);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    assert(whole_of(run, units, i).len() == led_of(run, units, i).0.ls.len()) by {
+        reveal(wholes);
+    }
+    lemma_counted_of(h, cfg, ls, whole_of(run, units, i), j);
+}
+
+/// Datagrams sent are none of the controller's.
+proof fn lemma_sent_uncounted(xs: Seq<Act>, k: int)
+    requires
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+        0 <= k <= xs.len(),
+    ensures
+        no_counted(xs),
+        no_counted(xs.skip(k)),
+{
+    assert forall|v: int| 0 <= v < xs.len() - k implies !((#[trigger] xs.skip(k)[v]) is Counted) by {
+        assert(xs.skip(k)[v] == xs[k + v]);
+    }
+}
+
 /// Life `j` after a unit that leaves it none.
 #[verifier::spinoff_prover]
 proof fn lemma_life_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -1150,59 +1183,23 @@ proof fn lemma_life_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         }),
 {
     hide(server_ok_run);
-    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let (w, w2, b) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]);
     let y = crate::ending_home::lemma_ending_split(h, cfg, run, units, i, c);
     let j = w.who[c];
-    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, fs[j], ls[j]);
-    let m = a.len() as int;
-    let xs = a2.skip(m);
-    lemma_tps_prev(h, cfg, ls, run, units, i);
-    lemma_wholes_upto(h, cfg, run, units, i, i);
-    assert(fs.len() == w.ls.len()) by {
-        reveal(wholes);
-    }
-    lemma_counted_of(h, cfg, ls, fs, j);
-    assert(no_counted(xs)) by {
-        assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]) is Counted) by {
-            assert(xs[v] is Sent);
-        }
-    }
+    let m = w.ls[j].acts.len() as int;
+    let xs = w2.ls[j].acts.skip(m);
     if y.n <= m {
-        lemma_held_puts(h, cfg, l, b, xs);
+        lemma_held_before(h, cfg, ls, run, units, i, j);
+        lemma_sent_uncounted(xs, 0);
+        lemma_held_puts(h, cfg, ls[j], b, xs);
     } else {
         let k = y.n - m;
-        let (zs, us) = (xs.take(k), xs.skip(k));
-        let e = run[i].slots[c].q.h3s.conn.ld;
-        let o = e.steps.len() as int;
-        crate::home_tally::lemma_home_tally(h, cfg, ls, run, units, i, c);
-        quic::api_spec::ld_run::lemma_grew_refl(e);
-        quic::api_spec::ld_after::lemma_before(e, e, y.r);
-        assert(given_too(h, cfg, l, b, y.r.at(o))) by {
-            reveal(given_too);
+        assert(j < w2.ls.len()) by {
+            lemma_led_step(h, cfg, run, units, i);
         }
-        assert(0 <= o <= y.r.steps.len()) by {
-            reveal(LdRun::grew);
-        }
-        assert(all_still(zs)) by {
-            assert forall|v: int| 0 <= v < zs.len() implies still(#[trigger] zs[v]) by {
-                assert(zs[v] == xs[v]);
-                assert(xs[v] is Sent);
-            }
-        }
-        assert(new_acts(zs)) by {
-            reveal(new_acts);
-            assert forall|v: int| 0 <= v < zs.len() implies !((#[trigger] zs[v]) is Counted) by {
-                assert(zs[v] == xs[v]);
-            }
-        }
-        lemma_may(h, cfg, l, y.r, true, o, b, zs);
-        lemma_held_woven(h, cfg, l, y.r, y.addrs, true, o, b, zs);
-        assert(no_counted(us)) by {
-            assert forall|v: int| 0 <= v < us.len() implies !((#[trigger] us[v]) is Counted) by {
-                assert(us[v] == xs[k + v]);
-            }
-        }
-        lemma_held_puts(h, cfg, l, woven(y.r, y.addrs, true, o, b, zs), us);
+        lemma_held_ended(h, cfg, ls, run, units, i, c, y, xs.take(k));
+        lemma_sent_uncounted(xs, k);
+        lemma_held_puts(h, cfg, ls[j], woven(y.r, y.addrs, true, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, b, xs.take(k)), xs.skip(k));
     }
 }
 
