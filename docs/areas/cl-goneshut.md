@@ -246,3 +246,8 @@ ct-check. `gone_lead::lemma_call_close` is at 93% of the limit on seed 2.
 Checked at ec772c6f6 (a held-back close, the client sending more and the server sleeping after it). Its author's `quick.sh` runs on the new
 and changed modules and seeds 0-4 are of this same tree; here the cheap gates and `cargo test --workspace` pass. Not run: whole crates,
 ct-check.
+
+Checked at 1d7f6615a (row echo-held-records, step 1 only: `quic` proves at most one sent-packet record carries HANDSHAKE_DONE, and none while it
+is owed). `quick.sh` on the changed `quic` modules, `quictls/{api,qsg::tls_tp}` and `shell/home_held`, the cheap gates and
+`cargo test --workspace` pass. Not run: whole crates, seeds here, ct-check. The row stays open: the close needs `accounted_by` weaker for one
+ground, ruled by the coordinator and not merged (the task forbids weakening the statement; the owner has been asked).
