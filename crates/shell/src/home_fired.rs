@@ -1285,7 +1285,8 @@ proof fn lemma_over_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: S
     }
 }
 
-/// RFC 9002 §6.2.4: a poll's steps before it sends: the acts stay looked, and swept until the poll gives a lot up.
+/// RFC 9002 §6.2.4: a poll's steps before it sends: the acts stay looked, and swept until the poll gives up a lot of a space
+/// with an acknowledgment. Such a lot is the poll's last (`quic::api_spec::one_lot`); a space without one has no packet due.
 #[verifier::spinoff_prover]
 proof fn lemma_unsent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, o: LdRun, r: LdRun, m: Map<PathId, Addr>, x: Addr, i: int)
     requires
@@ -1300,15 +1301,19 @@ proof fn lemma_unsent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
         over(h, cfg, l, b),
         crate::home_look::looked(h, cfg, l, b),
         crate::home_look::swept(h, cfg, l, b),
-        // one lot at most (`quic::api_spec::one_lot`), and what else a poll does before it sends
-        forall|u: int, v: int| o.steps.len() <= u < v < r.steps.len() && (#[trigger] r.steps[u]).act is Evicted ==> !((#[trigger] r.steps[v]).act is Evicted),
+        // what else a poll does before it sends
         forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto),
+        // recovery has no largest acknowledged number where the acts have none
+        forall|v: int| o.steps.len() <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Evicted && r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None
+            ==> top_named(frames_in(h, b), r.steps[v].act->Evicted_k) is None,
     ensures
         ({
             let c = b + run_acts(r, m, o.steps.len() as int, i);
             &&& crate::home_look::looked(h, cfg, l, c)
             &&& over(h, cfg, l, c)
-            &&& (forall|v: int| o.steps.len() <= v < i ==> !((#[trigger] r.steps[v]).act is Evicted)) ==> crate::home_look::swept(h, cfg, l, c)
+            &&& frames_in(h, c) == frames_in(h, b)
+            &&& (forall|v: int| o.steps.len() <= v < i && (#[trigger] r.steps[v]).act is Evicted ==> r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None)
+                ==> crate::home_look::swept(h, cfg, l, c)
         }),
     decreases i,
 {
@@ -1331,14 +1336,34 @@ proof fn lemma_unsent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
         reveal(stands);
     }
     if r.steps[w].act is Evicted {
-        assert(forall|v: int| n <= v < w ==> !((#[trigger] r.steps[v]).act is Evicted));
-        lemma_looked_lot(h, cfg, l, c, r, p, w, m, x);
-        assert forall|u: int| 0 <= u < y.len() implies !((#[trigger] y[u]) is Opened) by {}
-        assert(pkts(h, c + y) == pkts(h, c)) by {
-            assert forall|u: int| 0 <= u < y.len() implies is_rec(#[trigger] y[u]) by {}
-            lemma_rec_pkts(h, c, y);
+        let k = r.steps[w].act->Evicted_k;
+        // a lot of a space with an acknowledgment is the last one
+        assert forall|v: int| n <= v < w && (#[trigger] r.steps[v]).act is Evicted implies r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None by {
+            if r.at(v).la[sp(r.steps[v].act->Evicted_k)] is Some {
+                quic::api_spec::one_lot::theorem_one_lot_a_send_rfc9002_6_2(r, v, w);
+            }
         }
+        lemma_looked_lot(h, cfg, l, c, r, p, w, m, x);
+        assert forall|u: int| 0 <= u < y.len() implies is_rec(#[trigger] y[u]) && y[u] is Lost && y[u]->Lost_k == k by {}
+        lemma_rec_pkts(h, c, y);
+        lemma_time_rec(h, c, y);
         lemma_over_more(h, cfg, l, c, y);
+        if r.at(w).la[sp(k)] is None {
+            let z = c + y;
+            crate::home_look::lemma_losses_mute(h, cfg, l, c, y, x);
+            lemma_home_path(h, cfg, l, c, x);
+            assert(homebody(h, z, x)) by {
+                lemma_paused_stands(h, b, o, r, m, x, i);
+                reveal(stands);
+            }
+            assert(z[0] == c[0]);
+            lemma_home_path(h, cfg, l, z, x);
+            assert forall|j: int| 0 <= j < pkts(h, z).len() && (#[trigger] pkts(h, z)[j]).k == k && pkts(h, z)[j].counts
+                && crate::home_look::due_now(h, cfg, l, z, pkts(h, z)[j]) implies crate::decided::decided(z, k, pkts(h, z)[j].pn) by {
+                assert(z.take(z.len() as int) =~= z);
+            }
+            crate::home_look::lemma_swept_look(h, cfg, l, c, y, k);
+        }
     } else {
         assert(controls(y)) by {
             if r.steps[w].act is Pump {
@@ -1347,9 +1372,11 @@ proof fn lemma_unsent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
                 assert(y =~= Seq::<Act>::empty());
             }
         }
+        assert forall|u: int| 0 <= u < y.len() implies is_rec(#[trigger] y[u]) by {}
+        lemma_time_rec(h, c, y);
         lemma_controls_keep(h, cfg, l, c, y, x);
-        if forall|v: int| n <= v < i ==> !((#[trigger] r.steps[v]).act is Evicted) {
-            assert forall|v: int| n <= v < w implies !((#[trigger] r.steps[v]).act is Evicted) by {}
+        if forall|v: int| n <= v < i && (#[trigger] r.steps[v]).act is Evicted ==> r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None {
+            assert forall|v: int| n <= v < w && (#[trigger] r.steps[v]).act is Evicted implies r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None by {}
         }
     }
 }
