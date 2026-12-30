@@ -872,6 +872,41 @@ proof fn lemma_passed(v: SpecServer, m: SpecServer, c: ConnId, passed: bool)
     reveal(passed_by);
 }
 
+/// `existing_told`'s note: who `owner_to_tell` found, kept where the datagram passed the connection by.
+proof fn lemma_told_note(
+    v: SpecServer,
+    d: Seq<u8>,
+    from: Addr,
+    c: usize,
+    m: SpecServer,
+    tell: Option<(usize, usize)>,
+    passed: bool,
+    note: Option<(usize, usize)>,
+    end: SpecServer,
+    x: Option<ConnId>,
+)
+    requires
+        c < MAX_CONNS,
+        match tell {
+            Some((j, path)) => crate::told_token::told_pair(v, d, from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d.len() >= 21
+                && v.slots[j as u64].addrs.contains_key(path as u64) && v.slots[j as u64].addrs[path as u64] == from
+                && crate::theorem::conn_open(v.slots[j as u64].q)
+                && v.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64)
+                && v.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0 && crate::theorem::none_waiting(v.slots[j as u64].q),
+            None => crate::told_token::told_pair(v, d, from) matches Some((a, y)) ==> v.slots.contains_key(y)
+                && (v.slots[y].q.h3s.conn.v_events_spec().len() > 0 || !crate::theorem::none_waiting(v.slots[y].q)),
+        },
+        settled(m, c as u64),
+        passed == passed_by(v, c as u64, m),
+        note == (if passed { tell } else { None }),
+        units_frame(v, end, Some(c as u64)),
+        x matches Some(y) ==> y == c,
+    ensures
+        told_note(v, d, from, m, note, end, x),
+{
+    reveal(passed_by);
+}
+
 /// What `on_datagram` says of who is to be told (`Unit::Told`): `note` is `(j, path)` with `j` due by `tell_due` of the view before and
 /// the view `m` the delivery left, or nothing when none is due; `j` is as it was at the unit's end `end`.
 pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, note: Option<(usize, usize)>, end: SpecServer, c: Option<ConnId>) -> bool {
@@ -2082,11 +2117,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             None
         };
         proof {
-            if let Some((j, path)) = tell {
-                assert(v0.slots.contains_key(j as u64) && j != c);
-                assert(r.0 matches Some(x) ==> x == c);
-                assert(self.v@.slots.contains_key(j as u64) && self.v@.slots[j as u64] == v0.slots[j as u64]);
-            }
+            lemma_told_note(v0, d@, from, c, r.2@[0], tell, passed, note, self.v@, r.0);
         }
         (r, note)
     }
