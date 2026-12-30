@@ -27,3 +27,9 @@ All also ask `gone_paths::rtts_told` and `ends_road`, and `gone::gone_took`.
 - The TLS and birth arms (`closed_by_tls`, `closed_at_birth`): they read `rtt(x)` through `home_rtt::stayed`, which asks every datagram of the life to
   come from `x`. A moved client needs that chain (`gone_tls`, `born_shut`) restated over the current path.
 - Retired IDs (`unretired`) come from `gone_home::lemma_unretired`, of one address.
+
+## Checked
+
+`scripts/quick.sh shell/{gone_road,gone_held,gone_paths,gone_idle,gone_stop}` pass on seeds 0-4; `cargo test --workspace` and the comment gate pass.
+Red: `proof-callers` (the new arms have no caller until the road premises are proved), and `textgate`'s neighbours that are red without this branch's
+code (`check-quotes` in `quic/api_spec/ld_heard.rs`, `rfc-quantity` on `paths_unit::Dg::first`, `carryovers.sh` stops on this machine).
