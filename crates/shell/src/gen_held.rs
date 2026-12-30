@@ -422,21 +422,7 @@ proof fn lemma_held_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     } else {
         assert(hi <= hi2);
         if let Unit::Transmit { slot, now } = u {
-            assert(sent_ok(old, slot, now, new));
-            assert(w.who.contains_key(slot)) by {
-                assert(old.slots.dom().contains(slot));
-                assert(w.who.dom().contains(slot));
-            }
-            assert(w2.who == w.who && forall|j: int| 0 <= j < w.ls.len() ==> (#[trigger] w2.ls[j]).acts == if j == w.who[slot] {
-                w.ls[j].acts + chain_acts(old, slot, now, new)
-            } else {
-                w.ls[j].acts
-            }) by {
-                reveal(led_next);
-                crate::h3_told::lemma_moved(old, u, new, w);
-                reveal(moved_next);
-            }
-            lemma_held_transmit(old, slot, now, new, w, w2, hi, hi2);
+            lemma_held_sent_unit(old, u, new, place_of(run, units, i), led_of(run, units, i), w, w2, hi, hi2);
         } else {
             assert(w2.who == acts_next(old, u, new, w).who && forall|c: ConnId| #[trigger] w2.who.contains_key(c) && old.slots.contains_key(c) ==> w2.who[c]
                 == w.who[c]) by {
@@ -446,6 +432,41 @@ proof fn lemma_held_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             lemma_held_others(old, u, new, w, w2, hi, hi2);
         }
     }
+}
+
+/// The transmit unit of one slot.
+#[verifier::spinoff_prover]
+proof fn lemma_held_sent_unit(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: crate::wrote::Led, w: World, w2: World, hi: int, hi2: int)
+    requires
+        u is Transmit,
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        world_ok(new, w2),
+        slots_led(old, w),
+        slots_led(new, w2),
+        w == r.0,
+        w2 == led_next(old, u, new, at, r).0,
+        all_held(old, w, hi),
+        hi <= hi2,
+    ensures
+        all_held(new, w2, hi2),
+{
+    let (slot, now) = (u->Transmit_slot, u->Transmit_now);
+    assert(sent_ok(old, slot, now, new));
+    assert(w.who.contains_key(slot)) by {
+        assert(old.slots.dom().contains(slot));
+        assert(w.who.dom().contains(slot));
+    }
+    assert(w2.who == w.who && forall|j: int| 0 <= j < w.ls.len() ==> (#[trigger] w2.ls[j]).acts == if j == w.who[slot] {
+        w.ls[j].acts + chain_acts(old, slot, now, new)
+    } else {
+        w.ls[j].acts
+    }) by {
+        reveal(led_next);
+        crate::h3_told::lemma_moved(old, u, new, w);
+        reveal(moved_next);
+    }
+    lemma_held_transmit(old, slot, now, new, w, w2, hi, hi2);
 }
 
 /// A transmit unit, every slot.
