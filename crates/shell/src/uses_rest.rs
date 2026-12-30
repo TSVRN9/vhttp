@@ -92,9 +92,9 @@ pub open spec fn full_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig
 }
 
 /// A new connection ID of a connection short of one: it has its ground (`redue::marked`), so a draw since it was last heard from was
-/// repeated or matched a live client's first ID (`lemma_grounded`). At the last clock value no timer says a wait is over.
+/// repeated or matched a live client's first ID (`lemma_grounded`).
 pub open spec fn short_duty(v: SpecServer, c: ConnId, d: Duty) -> bool {
-    d is NewId && v.last_now < u64::MAX && crate::redue::short(v.slots[c].q)
+    d is NewId && crate::redue::short(v.slots[c].q)
 }
 
 /// Life `l` is ending, lapsed, or without a path, by its acts until the clock read `h[n]`.

@@ -99,10 +99,25 @@ pub open spec fn ready(q: SpecQuicServer, now: u64) -> bool {
     &&& q.v_conn_spec().v_phase_spec() is Closed || later(qs_kp_deadline(q), now)
 }
 
-/// A timer unit at `now` ran the due slot `c`, still there, its timers but the ACKs' later than `now`.
+/// No redraw of an ID is armed and due at `now` (`redue::wait_over` is false), whatever the clock says: at its last value, too.
+pub open spec fn redraw_calm(q: SpecQuicServer, now: u64) -> bool {
+    q.h3s.conn.v_phase_spec() is Open ==> q.h3s.conn.redraw_at == u64::MAX || q.h3s.conn.redraw_at > now
+}
+
+/// `on_timeout` draws what is due and arms the next draw after a wait, or none where the clock has no later value.
+pub proof fn lemma_timeout_calm(a: SpecQuicServer, now: u64, rand: Seq<u8>, b: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(a, now, rand, b, ev),
+    ensures
+        redraw_calm(b, now),
+{
+    quictls::redraw::lemma_short_timeout(a, now, rand, b, ev);
+}
+
+/// A timer unit at `now` ran the due slot `c`, still there, its timers but the ACKs' later than `now` (before the clock's last value).
 pub open spec fn timer_ran(old: SpecServer, now: u64, r: Option<ConnId>, new: SpecServer) -> bool {
     r matches Some(c) && old.timers.contains_key(c) && old.timers[c] <= now && new.slots.contains_key(c)
-        && ready(new.slots[c].q, now)
+        && redraw_calm(new.slots[c].q, now) && (now < u64::MAX ==> ready(new.slots[c].q, now))
 }
 
 /// What a transmit unit adds: with every other timer later than `now`, a loop that ended (fewer than `MAX_POLLS`

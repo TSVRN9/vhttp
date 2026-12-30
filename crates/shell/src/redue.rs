@@ -120,19 +120,19 @@ pub open spec fn carried(a: SpecServer, b: SpecServer, c: ConnId) -> bool {
 }
 
 /// What a turn from view `i0` to view `i1`, at clock `now`, leaves of the redraws whose wait is over: of a slot it had, one it
-/// left as it was, or one it recorded. At the last clock value no timer says a wait is over.
+/// left as it was, or one it recorded.
 #[verifier::opaque]
 pub open spec fn turn_left(run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int, now: u64) -> bool {
     forall|c: ConnId| #[trigger] run[i1].slots.contains_key(c) && run[i0].slots.contains_key(c) && short(run[i1].slots[c].q)
         && wait_over(run[i1], c, now) ==> carried(run[i0], run[i1], c) || exists|j: int| #[trigger] noted(run, units, i0, j, i1)
 }
 
-/// Slot `c` is open and the wait after a refused draw is over at `now`.
+/// Slot `c` is open and a redraw of its is armed and due at `now` (`conn_paths::v_due`).
 pub open spec fn wait_over(v: SpecServer, c: ConnId, now: u64) -> bool {
     &&& v.slots.contains_key(c)
     &&& v.slots[c].q.h3s.conn.v_phase_spec() is Open
     &&& v.slots[c].q.h3s.conn.redraw_at <= now
-    &&& now < u64::MAX
+    &&& v.slots[c].q.h3s.conn.redraw_at < u64::MAX
 }
 
 /// What a turn's second half leaves, from view `vt` to view `v3` (before the transmit) and `v4`: the work's slot, if its wait is

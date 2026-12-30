@@ -35,6 +35,8 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
         // Nor does it complete a handshake, and the IDs issued stay those recorded.
         new.h3s.conn.live == old.h3s.conn.live,
         new.h3s.conn.cids.local_cids.issued() == new.h3s.conn.cids.issued_g,
+        // No redraw is left due, at any clock: none armed, or armed later than `now`.
+        new.h3s.conn.v_phase_spec() is Open ==> new.h3s.conn.redraw_at == u64::MAX || new.h3s.conn.redraw_at > now,
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -49,6 +51,8 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(m.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(n.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.conn, m.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timers_later(m.conn, now);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_redraw_term(m.conn);
 }
 
 pub proof fn lemma_armed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)

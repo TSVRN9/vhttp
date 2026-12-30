@@ -49,7 +49,7 @@ use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]
 use crate::timers::kle;
 #[cfg(verus_keep_ghost)]
-use crate::wake::{armed, lemma_not_due_ready, lemma_timeout_woken, ready, timer_ran, woken};
+use crate::wake::{armed, lemma_not_due_ready, lemma_timeout_calm, lemma_timeout_woken, ready, redraw_calm, timer_ran, woken};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[allow(unused_imports)]
@@ -1814,9 +1814,11 @@ proof fn lemma_timer_done(v0: SpecServer, s1: SpecServer, v3: SpecServer, cc: Co
         unit_ok(v0, Unit::Timer { now, rnd: rand_of(rnd) }, s1),
         cids_drawn(v0.route, v3.route, rnd, 4),
         now < u64::MAX ==> woken(s1.slots[cc].q, now),
+        redraw_calm(s1.slots[cc].q, now),
 {
     lemma_timer_end(v0, s1, cc, now, rand_of(rnd), ev);
     lemma_cids_drawn(v0.route, v3.route, rnd, 4);
+    lemma_timeout_calm(v0.slots[cc].q, now, rand_of(rnd).conn, s1.slots[cc].q, ev);
     if now < u64::MAX {
         lemma_timeout_woken(v0.slots[cc].q, now, rand_of(rnd).conn, s1.slots[cc].q, ev);
     }
@@ -1836,7 +1838,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             r.0 == Some(c as u64) && r.1@ == c as u64,
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
-            now < u64::MAX ==> timer_ran(old(self).v@, now, r.0, final(self).v@),
+            timer_ran(old(self).v@, now, r.0, final(self).v@),
             cids_drawn(old(self).v@.route, final(self).v@.route, rnd@, 4),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             tail_ok(r, final(self).v@),

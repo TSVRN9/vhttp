@@ -216,10 +216,19 @@ pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
     v_armed(o) ==> v_armed(n)
 }
 
-/// Open and short of an ID only with the redraw due now.
+/// When a redraw due at once is armed, at clock `now`: `u64::MAX` means none armed, so at the clock's last value one before it.
+pub open spec fn v_at_once(now: u64) -> u64 {
+    if now < u64::MAX {
+        now
+    } else {
+        (u64::MAX - 1) as u64
+    }
+}
+
+/// Open and short of an ID only with a redraw armed and due now.
 #[verifier::opaque]
 pub open spec fn v_due(v: SpecConn) -> bool {
-    v.v_phase_spec() is Open && v_wants_id(v) ==> v.redraw_at <= v.now
+    v.v_phase_spec() is Open && v_wants_id(v) ==> v.redraw_at <= v.now && v.redraw_at < u64::MAX
 }
 
 /// What every call but `on_timeout` keeps: it issues no connection ID, leaves a connection due that was so before it, and

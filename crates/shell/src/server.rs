@@ -543,7 +543,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             ran(runt, unitst, run4, units4, Some(last)),
             explained(u.view(), run4, units4),
             run2.len() == s.run@.len() + 2 && run2.last() == v2,
-            now < u64::MAX ==> crate::redue::turn_left(run4, units4, s.run@.len() - 1, units4.len() as int, now),
+            crate::redue::turn_left(run4, units4, s.run@.len() - 1, units4.len() as int, now),
             flushed(run4, units4, run4.len() - 1),
             v2 == (SpecServer { hist: s.view().hist.push(e1).push(e2), last_now: now, ..s.view() }),
             e1 matches Ev::Clock { now: at, .. } && at == now,
@@ -968,7 +968,7 @@ proof fn lemma_stop_marked(sched: Run, v0: SpecServer, run: Seq<SpecServer>, uni
         v0.last_now == v1.last_now,
         explained(v1, run.push(v1), units.push(Unit::Observe { e: Ev::Stop })),
     ensures
-        v1.last_now < u64::MAX ==> crate::redue::marked(run.push(v1), units.push(Unit::Observe { e: Ev::Stop }), run.len() as int),
+        crate::redue::marked(run.push(v1), units.push(Unit::Observe { e: Ev::Stop }), run.len() as int),
 {
     let (r, u) = (run.push(v1), units.push(Unit::Observe { e: Ev::Stop }));
     lemma_woven_last(sched, run, units);
@@ -4421,7 +4421,7 @@ fn timer_step<'a, U: Units<'a>>(
         unit_frame(old(u).view(), final(u).view(), r.0),
         r.0 is Some ==> r.0 == Some(r.2@),
         r.0 is None ==> final(u).view() == old(u).view() && starved(old(pool)@, old(u).view().route, None),
-        r.0 is Some && now < u64::MAX ==> timer_ran(old(u).view(), now, r.0, final(u).view()),
+        r.0 is Some ==> timer_ran(old(u).view(), now, r.0, final(u).view()),
         slot_due(old(u).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         cids_after(old(u).view().route, final(u).view().route, old(pool)@),
@@ -4488,7 +4488,7 @@ proof fn lemma_first_drained(v2: SpecServer, now: u64, c: ConnId, v3: SpecServer
         vd.last_now == v3.last_now,
         vd.size == v3.size,
         vd.route == v3.route,
-        now < u64::MAX && timer_ran(v2, now, Some(c), v3) ==> timer_ran(v2, now, Some(c), vd),
+        timer_ran(v2, now, Some(c), v3) ==> timer_ran(v2, now, Some(c), vd),
 {
     reveal(crate::units_g::transmit::drain_ok);
     lemma_sent_polled(vd, c, now, v4);
@@ -4496,7 +4496,7 @@ proof fn lemma_first_drained(v2: SpecServer, now: u64, c: ConnId, v3: SpecServer
     lemma_kept_grew(v3.backlog, vd.backlog);
     lemma_kept_trans(v2.backlog, v3.backlog, vd.backlog);
     lemma_frame_drained(v2, v2, v3, vd, c);
-    if now < u64::MAX && timer_ran(v2, now, Some(c), v3) {
+    if timer_ran(v2, now, Some(c), v3) {
         lemma_drain_timer_ran(v2, now, c, v3, vd);
     }
 }
@@ -4557,6 +4557,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
             now,
         )),
         r0.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
+        timer_ran(v2, now, r0.0, old(u).view()) ==> (r0.0 matches Some(c) && redraw_calm(final(u).view().slots[c].q, now)),
         X_TURN() - final(b).n() <= half_cost(true, v2.size, r.2@),
         x_half_max() <= final(b).n(),
         flushed(run@, units@, run@.len() - 1) ==> flushed(r.0@, r.1@, r.0@.len() - 1),
@@ -4831,6 +4832,7 @@ proof fn lemma_first_end(v2: SpecServer, now: u64, r: UnitOut, v3: SpecServer, v
         out == sent_since(v2, v4),
         out <= out_max(),
         now < u64::MAX && timer_ran(v2, now, r.0, v3) ==> (r.0 matches Some(c) && slot_due(v2, c, now) && timer_quiet(v4, c, now)),
+        timer_ran(v2, now, r.0, v3) ==> (r.0 matches Some(c) && redraw_calm(v4.slots[c].q, now)),
         r.0 is Some ==> units_frame(v2, v4, r.0),
 {
     reveal(timer_half);
@@ -4905,6 +4907,7 @@ fn serve_again<'a, U: Units<'a>>(
             ==> !slot_due(old(u).view(), served->Some_0, now)),
         !r.0 ==> (touched matches Some(c) ==> slot_due(old(u).view(), c, now) ==> !part_fresh(again_of(pool@), old(u).view().route)),
         r.0 && now < u64::MAX ==> ready(final(u).view().slots[touched->Some_0].q, now),
+        r.0 ==> redraw_calm(final(u).view().slots[touched->Some_0].q, now),
         r.0 ==> final(u).view().size <= old(u).view().size + size_step(),
         old(b).n() - final(b).n() <= x_spare() + if r.0 { x_timer(old(u).view().size) } else { 0 },
         U::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
@@ -4997,6 +5000,7 @@ spec fn again_said(v3: SpecServer, vm: SpecServer, now: u64, touched: Option<Con
     &&& !again ==> vm == v3 && skip_noted(v3, now, touched, served, vt, due, p, run, units, runm, unitsm) && (touched is Some ==> slot_due(
         v3, touched->Some_0, now) ==> !part_fresh(again_of(p), v3.route))
     &&& again && now < u64::MAX ==> touched is Some && ready(vm.slots[touched->Some_0].q, now)
+    &&& again ==> touched is Some && redraw_calm(vm.slots[touched->Some_0].q, now)
 }
 
 /// A redraw left due: where the turn's pool, as drawn, holds a bad candidate, a `Unit::Deferred` records it (nothing moves).
@@ -6226,7 +6230,6 @@ proof fn lemma_halves_left(v0: SpecServer, v2: SpecServer, vt: SpecServer, v4: S
     served: Option<ConnId>, late: bool, run: Seq<SpecServer>, units: Seq<Unit>, rt: Seq<SpecServer>, ut: Seq<Unit>, r: Seq<SpecServer>,
     u: Seq<Unit>, t: Turn, pw: Seq<u8>)
     requires
-        now < u64::MAX,
         crate::marks::turn_start(run, units, v0),
         explained(v2, run, units),
         explained(v4, r, u),
@@ -6242,7 +6245,8 @@ proof fn lemma_halves_left(v0: SpecServer, v2: SpecServer, vt: SpecServer, v4: S
         late ==> units.len() < ut.len() && units.len() < rt.len() && rt[units.len() as int] == v2 && ut[units.len() as int]
             == (Unit::Deferred { pool: p }),
         served is Some ==> units_frame(v2, vt, served),
-        served matches Some(d) ==> timer_quiet(vt, d, now),
+        now < u64::MAX ==> (served matches Some(d) ==> timer_quiet(vt, d, now)),
+        served matches Some(d) ==> vt.slots.contains_key(d) && redraw_calm(vt.slots[d].q, now),
         !timer_due(v2, now) ==> pw == p,
         crate::redue::half_noted(vt, v4, now, timer_due(v2, now), served, pw, ut.len() as int, r, u),
     ensures
