@@ -258,7 +258,7 @@ pub proof fn lemma_room_since_forgotten_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         last_tick(a) == Some(t),
         0 <= k < a.len() && a[k] == (Act::Dropped { to: current_path(h, cfg, l, a) }),
-        bytes_to(h, a, current_path(h, cfg, l, a)) + CLOSE_DATAGRAM_MAX <= 3 * bytes_since(h, cfg, l, a, t as nat, current_path(h, cfg, l, a)),
+        bytes_to(h, a, current_path(h, cfg, l, a)) + CLOSE_DATAGRAM_MAX <= 3 * bytes_close(h, cfg, l, a, t as nat, current_path(h, cfg, l, a)),
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
@@ -266,6 +266,49 @@ pub proof fn lemma_room_since_forgotten_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
         reveal(near_case);
     }
     lemma_silent_with_room_rejects(h, cfg, l, a, at, t);
+}
+
+/// A client that moved: with room for the close by what came from its new address since a packet from there was opened, the state that
+/// goes unsaid is refused, whatever came from there before.
+pub proof fn lemma_room_since_opened_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, t: int, q: int)
+    requires
+        a.len() > 0,
+        forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n)),
+        !hs_complete(h, cfg, l, a),
+        time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        last_tick(a) == Some(t) && t >= 0,
+        current_path(h, cfg, l, a) != ev_peer(h[born(l)]),
+        forgot_at(a, current_path(h, cfg, l, a)) == 0,
+        // `h[q]` is the first datagram from there of which a packet was opened, and since it came came enough
+        opened_from(h, a, current_path(h, cfg, l, a), q) && q < t,
+        forall|k: int| 0 <= k < q ==> !#[trigger] opened_from(h, a, current_path(h, cfg, l, a), k),
+        bytes_to(h, a, current_path(h, cfg, l, a)) + CLOSE_DATAGRAM_MAX <= 3 * (bytes_from(h, cfg, l, t as nat, current_path(h, cfg, l, a))
+            - bytes_from(h, cfg, l, q as nat, current_path(h, cfg, l, a))),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at }),
+{
+    let x = current_path(h, cfg, l, a);
+    lemma_first_opened_is(h, a, x, 0, t as nat, q as nat);
+    assert(near_case(h, cfg, l, a, t as nat)) by {
+        reveal(near_case);
+    }
+    lemma_silent_with_room_rejects(h, cfg, l, a, at, t);
+}
+
+proof fn lemma_first_opened_is(h: Seq<Ev>, a: Seq<Act>, x: Addr, k: nat, n: nat, q: nat)
+    requires
+        k <= q < n,
+        opened_from(h, a, x, q as int),
+        forall|i: int| k <= i < q ==> !#[trigger] opened_from(h, a, x, i),
+    ensures
+        first_opened(h, a, x, k, n) == q,
+    decreases q - k,
+{
+    if k < q {
+        assert(!opened_from(h, a, x, k as int));
+        lemma_first_opened_is(h, a, x, k + 1, n, q);
+    }
 }
 
 #[verifier::spinoff_prover]

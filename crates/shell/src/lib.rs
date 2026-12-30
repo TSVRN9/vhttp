@@ -555,6 +555,9 @@ pub mod heard_out;
 pub mod later;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod later_room;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod early_home;
 #[cfg(verus_keep_ghost)]
 pub mod first_out;

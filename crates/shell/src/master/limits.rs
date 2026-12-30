@@ -66,6 +66,51 @@ pub open spec fn bytes_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
+/// By the acts `a` a packet of the datagram `h[k]`, which came from `from`, was opened.
+pub open spec fn opened_from(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: int) -> bool {
+    &&& 0 <= k < h.len() && h[k] is Recv && ev_peer(h[k]) == from
+    &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && at == k)
+}
+
+/// The first such datagram at `k` or later, `n` if there is none before it.
+pub open spec fn first_opened(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: nat, n: nat) -> nat
+    decreases n - k,
+{
+    if k >= n {
+        n
+    } else if opened_from(h, a, from, k as int) {
+        k
+    } else {
+        first_opened(h, a, from, k + 1, n)
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# For the purposes of
+//# avoiding amplification prior to address validation, servers MUST
+//# count all of the payload bytes received in datagrams that are
+//# uniquely attributed to a single connection.
+/// What `close_fits`, and no other clause, counts as received from `from`. From the address the life began at: `bytes_since`. From any
+/// other: what came from the first datagram of it in which the connection opened a packet (that datagram whole), after the path there
+/// was last forgotten. §8.1 counts every datagram attributed to the connection, those before that one too; a server that has no path to
+/// an address has nowhere to count them, and this follows quinn and ngtcp2, which count a new path from the datagram that makes it. The
+/// limit itself, three times what was received, is the same: a close that fits by this smaller count fits by §8.1's too, and only of
+/// such a one does the statement say that it may not be left unsaid.
+pub open spec fn bytes_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, from: Addr) -> nat {
+    if from == ev_peer(h[born(l)]) {
+        bytes_since(h, cfg, l, a, n, from)
+    } else {
+        let k = forgot_at(a, from);
+        let q = first_opened(h, a, from, if k < n { k } else { n }, n);
+        let (all, before) = (bytes_from(h, cfg, l, n, from), bytes_from(h, cfg, l, q, from));
+        if before <= all {
+            (all - before) as nat
+        } else {
+            0
+        }
+    }
+}
+
 /// The bytes received from `from`, in the first `n` events, in the datagrams of which the connection opened a packet by `a`: they are the
 /// connection's beyond doubt, and from an address the client has used.
 pub open spec fn bytes_opened(h: Seq<Ev>, a: Seq<Act>, n: nat, from: Addr) -> nat

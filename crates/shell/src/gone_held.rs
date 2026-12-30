@@ -9,7 +9,7 @@ use vstd::prelude::*;
 
 use crate::amps::{amp_told, amps_told, path_counts, lemma_amps_upto, slot_amp};
 use crate::amps_low::home_recv;
-use crate::amps_named::{counted_le, counted_within, home_is, lemma_from_counted, lemma_named_counted, lemma_slot_home};
+use crate::amps_named::{counted_le, counted_within, home_is, lemma_from_counted, lemma_named_counted, lemma_slot_home, lemma_view_hist};
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_closed::lemma_home_stays;
@@ -346,6 +346,7 @@ proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= n <= run[p].hist.len(),
     ensures
         bytes_from(h, cfg, ts[j], n as nat, x) <= recv_sum(tr(run[p].slots[c].q.h3s.conn.paths.paths, 0)),
+        ev_peer(h[born(ts[j])]) == x,
 {
     hide(server_ok_run);
     lemma_run_len(h, cfg, run, units);
@@ -379,6 +380,8 @@ proof fn lemma_in_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         0 <= s < a.len() && a[s] is Opened,
     ensures
         0 <= a[s]->Opened_at < run[p].hist.len(),
+        exists|v: int| 0 <= v < led_of(run, units, p).0.ls[j].acts.len() && (#[trigger] led_of(run, units, p).0.ls[j].acts[v]) is Opened
+            && led_of(run, units, p).0.ls[j].acts[v]->Opened_at == a[s]->Opened_at,
 {
     hide(server_ok_run);
     let (b, f) = (led_of(run, units, p).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
@@ -396,6 +399,7 @@ proof fn lemma_quiet_holds(h: Seq<Ev>, hp: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a:
         0 <= s < a.len() && a[s] is Opened,
     ensures
         0 <= a[s]->Opened_at < hp.len(),
+        exists|v: int| 0 <= v < b.len() && (#[trigger] b[v]) is Opened && b[v]->Opened_at == a[s]->Opened_at,
 {
     reveal(quiet_since);
     let v = lemma_place(f, a, s);
@@ -425,7 +429,7 @@ proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
 /// whole one.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p: int, i: int, c: ConnId,
-    j: int, x: Addr, s: int)
+    j: int, x: Addr, s: int, pa: PathId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -442,9 +446,9 @@ pub(crate) proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         stays(run, c, p, i),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         holds_back(run[p], units[p], c),
-        // the server holds the close back on its first path, which goes to `x`
-        run[p].slots[c].addrs.contains_key(0) && run[p].slots[c].addrs[0] == x,
-        lacks_room(tr(run[p].slots[c].q.h3s.conn.paths.paths, 0), CLOSE_DATAGRAM_MAX as nat),
+        // the server holds the close back on a path of the connection's, which goes to `x`
+        run[p].slots[c].addrs.contains_key(pa) && run[p].slots[c].addrs[pa] == x,
+        lacks_room(tr(run[p].slots[c].q.h3s.conn.paths.paths, pa), CLOSE_DATAGRAM_MAX as nat),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         strip(ls[j].acts.drop_last()) == strip(led_of(run, units, i).0.ls[j].acts),
         0 <= s < ls[j].acts.drop_last().len(),
@@ -466,20 +470,176 @@ pub(crate) proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         reveal(world_ok);
     }
     lemma_in_view(h, cfg, run, units, p, i, c, j, a, s);
-    lemma_apart(h, cfg, run, units, p, c);
     lemma_born_at(h, cfg, run, units, ts, j);
-    let tr0 = tr(run[p].slots[c].q.h3s.conn.paths.paths, 0);
-    let e = led_of(run, units, p).0.ls[j].acts;
-    assert(born(ts[j]) == born(z)) by {
-        lemma_same_born(ts[j], z);
-    }
     assert(born(ts[j]) < run[p].hist.len()) by {
         lemma_born_before(h, cfg, run, units, ts, p, i, c, j);
+    }
+    assert(bytes_from(h, cfg, z, t as nat, x) <= bytes_from(h, cfg, z, (o + 1) as nat, x) && bytes_from(h, cfg, z, (o + 1) as nat, x) <= u64::MAX / 4);
+    lemma_slot_home(h, cfg, run, units, ts, p, j, c);
+    let home = ev_peer(h[born(ts[j])]);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, p);
+    let slot = run[p].slots[c];
+    assert(crate::slot_paths::slot_on_paths(slot) && crate::slot_paths::addrs_apart(slot.addrs)) by {
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    assert(slot.addrs.contains_key(0) && slot.addrs[0] == home) by {
+        reveal(home_is);
+    }
+    assert(slot.q.h3s.conn.paths.paths.has(pa)) by {
+        quic::api_spec::conn_paths::lemma_conn_paths(slot.q.h3s.conn);
+        assert(slot.addrs.dom().contains(pa));
+    }
+    if x == home {
+        assert(pa == 0);
+        lemma_unfit_count(h, cfg, run, units, ts, z, p, c, j, x, a, t as nat, o);
+    } else {
+        lemma_unfit_later(h, cfg, run, units, ts, z, p, i, c, j, x, a, t as nat, o, pa);
+    }
+}
+
+/// `lemma_unfit_count` at an address other than the one the life began at.
+#[verifier::spinoff_prover]
+proof fn lemma_unfit_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, z: Life, p: int, i: int, c: ConnId, j: int,
+    x: Addr, a: Seq<Act>, t: nat, o: int, pa: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        ticks_ok(h, ts[j]),
+        ts[j].acts.len() > 0,
+        same_life(ts[j], z),
+        life_timed(h, ts[j]),
+        life_timed(h, z),
+        born(ts[j]) == born(z),
+        0 <= born(ts[j]) < h.len() && h[born(ts[j])] is Recv,
+        ev_peer(h[born(ts[j])]) != x,
+        z.acts == whole_of(run, units, units.len() as int)[j],
+        z.acts.len() > 0 && z.acts.last() is Gone,
+        a == z.acts.drop_last(),
+        0 <= p < i <= units.len(),
+        p < units.len(),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        j < led_of(run, units, p).0.ls.len(),
+        run[p].slots.contains_key(c),
+        holds_back(run[p], units[p], c),
+        crate::amps_low::counting(run[p].slots[c].q),
+        born(ts[j]) < run[p].hist.len(),
+        strip(a) == strip(led_of(run, units, i).0.ls[j].acts),
+        0 <= o < run[p].hist.len(),
+        run[p].slots[c].addrs.contains_key(pa) && run[p].slots[c].addrs[pa] == x,
+        run[p].slots[c].q.h3s.conn.paths.paths.has(pa),
+        lacks_room(tr(run[p].slots[c].q.h3s.conn.paths.paths, pa), CLOSE_DATAGRAM_MAX as nat),
+        !validated(h, a, x),
+        bytes_from(h, cfg, z, t, x) <= bytes_from(h, cfg, z, (o + 1) as nat, x),
+        bytes_from(h, cfg, z, (o + 1) as nat, x) <= u64::MAX / 4,
+    ensures
+        !close_fits(h, cfg, z, a, t, x),
+{
+    hide(server_ok_run);
+    hide(bytes_from);
+    let tr0 = tr(run[p].slots[c].q.h3s.conn.paths.paths, pa);
+    let b = led_of(run, units, p).0.ls[j].acts;
+    lemma_view_hist(h, cfg, run, units, p);
+    let f = crate::later_room::lemma_path_has(h, cfg, run, units, p, c, j, pa);
+    assert(crate::later_room::came_since(h, a, x, o, f)) by {
+      reveal(crate::later_room::came_since);
+      assert forall|v: int| 0 <= v < a.len() implies ((#[trigger] a[v]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == x && at <= o ==> f <= at) by {
+        if a[v] is Opened {
+            lemma_in_view(h, cfg, run, units, p, i, c, j, a, v);
+            let y = choose|y: int| 0 <= y < b.len() && (#[trigger] b[y]) is Opened && b[y]->Opened_at == a[v]->Opened_at;
+            assert(b[y] is Opened);
+        }
+      }
+    }
+    let q = crate::later_room::lemma_close_from(h, cfg, z, a, t, x);
+    crate::later_room::lemma_later_from(h, cfg, run, units, ts, z, p, c, j, pa, x, a, t, o, f, q);
+    crate::later_room::lemma_close_bounded(h, cfg, z, a, t, x, q, recv_sum(tr0), bytes_from(h, cfg, z, (o + 1) as nat, x));
+    lemma_sent_upto(h, cfg, run, units, p, j, z, x);
+    lemma_unfit_room(h, cfg, z, a, t, x, tr0, bytes_from(h, cfg, z, (o + 1) as nat, x));
+}
+
+/// A path with no room for the close, which counted as received what the statement counts and as sent no more, leaves the statement's
+/// count none.
+#[verifier::spinoff_prover]
+proof fn lemma_unfit_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr, t: Seq<quic::amp::AmpEv>, m: nat)
+    requires
+        !validated(h, a, x),
+        lacks_room(t, CLOSE_DATAGRAM_MAX as nat),
+        sent_sum(t) <= bytes_to(h, a, x),
+        crate::later_room::close_within(h, cfg, l, a, n, x, recv_sum(t), m),
+        m <= u64::MAX / 4,
+    ensures
+        !close_fits(h, cfg, l, a, n, x),
+{
+    reveal(crate::later_room::close_within);
+    lemma_no_room(t, bytes_to(h, a, x), bytes_close(h, cfg, l, a, n, x));
+}
+
+/// The counts of `lemma_unfit`, at the view: what came by the last clock read is no more than what came through the packet's datagram,
+/// which the path counted.
+#[verifier::spinoff_prover]
+proof fn lemma_unfit_count(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, z: Life, p: int, c: ConnId, j: int, x: Addr,
+    a: Seq<Act>, t: nat, o: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        ticks_ok(h, ts[j]),
+        ts[j].acts.len() > 0,
+        same_life(ts[j], z),
+        life_timed(h, ts[j]),
+        life_timed(h, z),
+        z.acts == whole_of(run, units, units.len() as int)[j],
+        z.acts.len() > 0 && z.acts.last() is Gone,
+        a == z.acts.drop_last(),
+        0 <= p < units.len(),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        j < led_of(run, units, p).0.ls.len(),
+        run[p].slots.contains_key(c),
+        crate::amps_low::counting(run[p].slots[c].q),
+        born(ts[j]) < run[p].hist.len(),
+        0 <= o < run[p].hist.len(),
+        run[p].slots[c].addrs.contains_key(0) && run[p].slots[c].addrs[0] == x,
+        lacks_room(tr(run[p].slots[c].q.h3s.conn.paths.paths, 0), CLOSE_DATAGRAM_MAX as nat),
+        !validated(h, a, x),
+        bytes_from(h, cfg, z, t, x) <= bytes_from(h, cfg, z, (o + 1) as nat, x),
+        bytes_from(h, cfg, z, (o + 1) as nat, x) <= u64::MAX / 4,
+    ensures
+        !close_fits(h, cfg, z, a, t, x),
+{
+    hide(server_ok_run);
+    lemma_apart(h, cfg, run, units, p, c);
+    let tr0 = tr(run[p].slots[c].q.h3s.conn.paths.paths, 0);
+    assert(born(ts[j]) == born(z)) by {
+        lemma_same_born(ts[j], z);
     }
     lemma_view_recv(h, cfg, run, units, ts, p, c, j, x, o + 1);
     lemma_bytes_blind(h, cfg, ts[j], z, (o + 1) as nat, x);
     lemma_sent_upto(h, cfg, run, units, p, j, z, x);
-    lemma_no_room(tr0, bytes_to(h, a, x), bytes_from(h, cfg, z, t as nat, x));
+    lemma_unfit_home(h, cfg, z, a, t, x, tr0);
+}
+
+/// At the address the life began at, a path with no room for the close leaves the statement's count none.
+#[verifier::spinoff_prover]
+proof fn lemma_unfit_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr, t: Seq<quic::amp::AmpEv>)
+    requires
+        x == ev_peer(h[born(l)]),
+        !validated(h, a, x),
+        lacks_room(t, CLOSE_DATAGRAM_MAX as nat),
+        sent_sum(t) <= bytes_to(h, a, x),
+        bytes_from(h, cfg, l, n, x) <= recv_sum(t),
+        bytes_from(h, cfg, l, n, x) <= u64::MAX / 4,
+    ensures
+        !close_fits(h, cfg, l, a, n, x),
+{
+    assert(bytes_close(h, cfg, l, a, n, x) == bytes_since(h, cfg, l, a, n, x));
+    assert(bytes_since(h, cfg, l, a, n, x) <= bytes_from(h, cfg, l, n, x));
+    lemma_no_room(t, bytes_to(h, a, x), bytes_from(h, cfg, l, n, x));
 }
 
 /// The life was born by the view.
@@ -921,7 +1081,7 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(world_ok);
     }
     lemma_one_path(h, cfg, run, units, ls, p, c, j, x);
-    lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s);
+    lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s, 0);
     lemma_home_stays(h, cfg, l, a, s + 1, x);
     lemma_held_ok(h, cfg, l, s);
 }

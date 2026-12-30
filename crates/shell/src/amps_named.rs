@@ -67,7 +67,7 @@ pub open spec fn names_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool
 }
 
 /// One event more of `bytes_from`.
-proof fn lemma_bytes_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: Addr)
+pub(crate) proof fn lemma_bytes_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: Addr)
     requires
         0 < n <= h.len(),
     ensures
@@ -165,7 +165,7 @@ proof fn lemma_born_owned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(owns(s.hist, w.owner, w.ls[j], j));
 }
 
-/// A slot that a unit's datagram reaches from the address it began at is given it.
+/// A slot that a unit's datagram reaches, from an address it does not shut out, is given it.
 #[verifier::spinoff_prover]
 proof fn lemma_taken_in(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
@@ -175,17 +175,13 @@ proof fn lemma_taken_in(old: SpecServer, u: Unit, new: SpecServer, w: World, c: 
         w.who.contains_key(c),
         old.slots.contains_key(c),
         route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c),
-        home_is(old, c, u->Datagram_from),
+        !crate::theorem::shut_out(old.slots[c], u->Datagram_from),
     ensures
         acts_next(old, u, new, w).owner.contains_key(old.hist.len() as int),
         acts_next(old, u, new, w).owner[old.hist.len() as int] == w.who[c],
 {
-    reveal(home_is);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let n = old.hist.len() as int;
-    assert(!crate::theorem::shut_out(old.slots[c], from)) by {
-        assert(0 < MAX_PATHS);
-    }
     assert(dispatch_ok(old, d, from, now, rnd, new));
     assert(delivered(old, c, d, from, now, rnd, new) && new.hist.len() == n + 1);
     assert(!w.owner.contains_key(n));
@@ -545,6 +541,10 @@ proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     lemma_world(h, cfg, run, units, k);
     lemma_slot_home(h, cfg, run, units, ls, k, j, c);
+    assert(!crate::theorem::shut_out(s.slots[c], u->Datagram_from)) by {
+        reveal(home_is);
+        assert(0 < MAX_PATHS);
+    }
     lemma_taken_in(s, u, new, w, c);
     lemma_next_owner(run, units, k);
 }
@@ -780,6 +780,196 @@ proof fn lemma_view_lows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(run_ok);
     lemma_view_hist(h, cfg, run, units, k);
     crate::amps_low::lemma_lows_upto(h, cfg, run, units, k);
+}
+
+// =====================================================================================================================
+// Another address of the client's
+// =====================================================================================================================
+
+/// From one view to the next the lives are no fewer, and a slot that had a life before still leads it.
+#[verifier::spinoff_prover]
+proof fn lemma_led_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        led_of(run, units, m + 1).0.who.contains_key(c),
+        led_of(run, units, m + 1).0.who[c] < led_of(run, units, m).0.ls.len(),
+    ensures
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, m).0.who[c] == led_of(run, units, m + 1).0.who[c],
+        led_of(run, units, m).0.ls.len() <= led_of(run, units, m + 1).0.ls.len(),
+{
+    hide(server_ok_run);
+    lemma_led_told(h, cfg, run, units, m);
+    lemma_led_grown(h, cfg, run, units, m);
+    lemma_next_who(run, units, m);
+}
+
+proof fn lemma_next_who(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        0 <= k < units.len(),
+    ensures
+        led_of(run, units, k + 1).0.who == acts_next(run[k], units[k], run[k + 1], led_of(run, units, k).0).who,
+{
+    reveal(led_next);
+}
+
+/// A life has one slot: since the view that had the life, the slot that leads it was there and led it.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m <= k < units.len(),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        j < led_of(run, units, m).0.ls.len(),
+    ensures
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        crate::gone::stays(run, c, m, k),
+        forall|i: int| m <= i <= k ==> (#[trigger] led_of(run, units, i)).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+    decreases k - m,
+{
+    hide(server_ok_run);
+    lemma_world(h, cfg, run, units, k);
+    assert(run[k].slots.contains_key(c)) by {
+        assert(led_of(run, units, k).0.who.dom().contains(c));
+        assert(run[k].slots.dom().contains(c));
+    }
+    if m < k {
+        lemma_ls_more(h, cfg, run, units, m, k - 1);
+        lemma_led_on(h, cfg, run, units, k - 1, c);
+        lemma_slot_since(h, cfg, run, units, m, k - 1, c, j);
+    }
+}
+
+proof fn lemma_ls_more(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m <= k <= units.len(),
+    ensures
+        led_of(run, units, m).0.ls.len() <= led_of(run, units, k).0.ls.len(),
+    decreases k - m,
+{
+    hide(server_ok_run);
+    if m < k {
+        lemma_ls_more(h, cfg, run, units, m, k - 1);
+        lemma_led_grown(h, cfg, run, units, k - 1);
+    }
+}
+
+/// A slot's addresses only grow, unit by unit.
+#[verifier::spinoff_prover]
+proof fn lemma_addrs_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        led_of(run, units, m).0.who.contains_key(c),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+    ensures
+        crate::recs::addrs_grew(run[m].slots[c].addrs, run[m + 1].slots[c].addrs),
+{
+    hide(server_ok_run);
+    let (s, u, t) = (run[m], units[m], run[m + 1]);
+    let w = led_of(run, units, m).0;
+    lemma_run_step(h, cfg, run, units, m);
+    lemma_run_turn(h, cfg, run, units, m);
+    assert(s.slots[c].q.h3s.conn.rs is Some) by {
+        crate::amps::lemma_amps_upto(h, cfg, run, units, m);
+        reveal(crate::amps::amps_told);
+        assert(crate::amps::slot_amp(h, s, w, c));
+        reveal(crate::amps::amp_told);
+    }
+    crate::birthplace::lemma_addrs_on(s, u, t, c);
+}
+
+proof fn lemma_addrs_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= k < units.len(),
+        crate::gone::stays(run, c, m, k),
+        forall|i: int| m <= i <= k ==> (#[trigger] led_of(run, units, i)).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+    ensures
+        crate::recs::addrs_grew(run[m].slots[c].addrs, run[k].slots[c].addrs),
+    decreases k - m,
+{
+    hide(server_ok_run);
+    if m < k {
+        assert(crate::gone::stays(run, c, m, k - 1));
+        lemma_addrs_from(h, cfg, run, units, m, k - 1, c, j);
+        assert(run[k - 1].slots.contains_key(c) && run[k].slots.contains_key(c));
+        assert(led_of(run, units, k - 1).0.who.contains_key(c));
+        lemma_addrs_one(h, cfg, run, units, k - 1, c);
+    }
+}
+
+/// A slot does not shut out an address that it, or a later view of it, has a path for.
+#[verifier::spinoff_prover]
+proof fn lemma_not_shut(old: SpecSlot, later: SpecSlot, p: PathId)
+    requires
+        crate::slot_paths::addrs_apart(old.addrs),
+        crate::slot_paths::addrs_apart(later.addrs),
+        crate::recs::addrs_grew(old.addrs, later.addrs),
+        later.addrs.contains_key(p),
+    ensures
+        !crate::theorem::shut_out(old, later.addrs[p]),
+{
+    let from = later.addrs[p];
+    assert(old.addrs.contains_key(0));
+    assert(later.addrs[0] == old.addrs[0]);
+    assert(from.local == later.addrs[0].local);
+    assert(p < MAX_PATHS);
+    if crate::theorem::paths_full(old, from) {
+        assert(old.addrs.contains_key(p) && old.addrs[p] != from);
+        assert(later.addrs[p] == old.addrs[p]);
+    }
+}
+
+/// A datagram that names a life, from an address that the life's slot has a path for at view `k`, is the life's too.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_held_owned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, c: ConnId,
+    p: PathId, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        0 <= j < ls.len(),
+        ticks_ok(h, ls[j]),
+        born(ls[j]) < run[k].hist.len(),
+        h[born(ls[j])] is Recv,
+        0 <= at < run[k].hist.len(),
+        ev_peer(h[born(ls[j])]) != ev_peer(h[at]),
+        h[at] is Recv,
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        run[k].slots[c].addrs.contains_key(p) && run[k].slots[c].addrs[p] == ev_peer(h[at]),
+        names_at(h, cfg, ls[j], at),
+    ensures
+        led_of(run, units, k).0.owner.contains_key(at),
+        led_of(run, units, k).0.owner[at] == j,
+{
+    hide(server_ok_run);
+    lemma_after_born(h, cfg, ls[j], at);
+    let i = lemma_adder_before(h, cfg, run, units, k, at);
+    let c2 = lemma_taken_there(h, cfg, run, units, ls, i, j, at);
+    let (s, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_world(h, cfg, run, units, i);
+    assert(j < w.ls.len());
+    lemma_slot_since(h, cfg, run, units, i, k, c, j);
+    assert(c2 == c);
+    assert(run[i].slots.contains_key(c));
+    lemma_addrs_from(h, cfg, run, units, i, k, c, j);
+    assert(run[k].slots.contains_key(c));
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k);
+    assert(crate::slot_paths::addrs_apart(s.slots[c].addrs) && crate::slot_paths::addrs_apart(run[k].slots[c].addrs)) by {
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    lemma_not_shut(s.slots[c], run[k].slots[c], p);
+    lemma_taken_in(s, u, new, w, c);
+    lemma_next_owner(run, units, i);
+    lemma_owner_later(h, cfg, run, units, i + 1, k, at);
 }
 
 } // verus!

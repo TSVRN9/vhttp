@@ -12,6 +12,9 @@ use vstd::prelude::*;
 
 use crate::amps::*;
 use crate::amps::rest_kept;
+use crate::amps_low::{counting, lemma_counted_before};
+use crate::drain_told::lemma_as_over;
+use quictls::ends::lemma_over_transmit;
 use crate::blind_rest::{alike, lemma_act_in};
 use crate::credit::{lemma_none_sent, lemma_step_of};
 use crate::exact::*;
@@ -204,12 +207,12 @@ pub open spec fn has_room_at(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
     m.contains_key(p) && exists|f: int| #[trigger] path_room(h, o, j, n, a, tr(q.h3s.conn.paths.paths, p), m[p], kept_on(q, p), f)
 }
 
-/// Each path that the connection holds has it, while it is open.
+/// Each path that the connection holds has it, while it is open or closing (a closing connection counts what comes too).
 #[verifier::opaque]
 pub open spec fn room_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
     &&& acts_owned(h, o, j, n, a)
     &&& sends_some(h, a)
-    &&& q.h3s.conn.v_phase_spec() is Open ==> forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) ==> has_room_at(h, o, j, n, a, q, m, p)
+    &&& counting(q) ==> forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) ==> has_room_at(h, o, j, n, a, q, m, p)
 }
 
 pub open spec fn slot_room(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId) -> bool {
@@ -255,6 +258,7 @@ proof fn lemma_sum_same(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_sum_still(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, f: int, n: int, from: Addr)
     requires
         o.submap_of(o2),
@@ -266,7 +270,8 @@ proof fn lemma_sum_still(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int
 {
     if n > f {
         let y = n - 1;
-        assert(o.dom().contains(y) ==> o2.contains_key(y) && o2[y] == o[y]);
+        assert forall|k: int| #[trigger] o.dom().contains(k) implies o2.dom().contains(k) && o2[k] == o[k] by {}
+        assert(o.contains_key(y) ==> o2.contains_key(y) && o2[y] == o[y]);
         assert(h[y] is Recv && o2.contains_key(y) && o2[y] == j ==> o.contains_key(y));
         lemma_sum_still(h, o, o2, j, f, y, from);
     }
@@ -352,6 +357,7 @@ proof fn lemma_owned_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
             assert(b[i] == a[i]);
             if let Act::Opened { at: x, .. } = a[i] {
                 assert(o.dom().contains(x));
+                assert(o2.dom().contains(x) && o2[x] == o[x]);
             }
         }
     }
@@ -367,6 +373,7 @@ proof fn lemma_room_quiet(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>
         h1.is_prefix_of(h),
         conn_fed(q.h3s.conn, q2.h3s.conn, None, 0),
         q2.stash == q.stash,
+        counting(q2) ==> counting(q),
         a.is_prefix_of(b),
         forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Opened),
         unsent_from(b, a.len() as int),
@@ -381,8 +388,7 @@ proof fn lemma_room_quiet(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>
     }
     lemma_owned_on(h, o, o2, j, n, n2, a, b, 0);
     lemma_some_on(h, a, b);
-    if c2.v_phase_spec() is Open {
-        lemma_open_was(c, c2, None, 0);
+    if counting(q2) {
         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o2, j, n2, b, q2, m, p) by {
             let (t, u) = (tr(c.paths.paths, p), tr(c2.paths.paths, p));
             assert(c.paths.paths.has(p) && tr_grew(t, u) && (forall|i: int| t.len() <= i < u.len() ==> !of_send(#[trigger] u[i]))) by {
@@ -472,6 +478,7 @@ proof fn lemma_room_read(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int
         conn_fed(q.h3s.conn, q2.h3s.conn, Some(path), len),
         given(h, o, o2, j, n, n2, at, len),
         read_at(h, o, j, n, n2, a, b, q, q2, m, m2, path, at),
+        counting(q2) ==> counting(q),
     ensures
         room_told(h, o2, j, n2, b, q2, m2),
 {
@@ -479,8 +486,7 @@ proof fn lemma_room_read(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int
     reveal(room_told);
     lemma_owned_on(h, o, o2, j, n, n2, a, b, at);
     lemma_some_on(h, a, b);
-    if c2.v_phase_spec() is Open {
-        lemma_open_was(c, c2, Some(path), len);
+    if counting(q2) {
         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o2, j, n2, b, q2, m2, p) by {
             if c.paths.paths.has(p) {
                 lemma_room_old(h, o, o2, j, n, n2, a, b, q, q2, m, m2, path, len, at, p);
@@ -496,7 +502,7 @@ proof fn lemma_room_old(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
     q2: SpecQuicServer, m: Map<PathId, Addr>, m2: Map<PathId, Addr>, path: PathId, len: nat, at: int, p: PathId)
     requires
         has_room_at(h, o, j, n, a, q, m, p),
-        q2.h3s.conn.v_phase_spec() is Open,
+        counting(q),
         q.h3s.conn.paths.paths.has(p),
         q2.h3s.conn.paths.paths.has(p),
         conn_fed(q.h3s.conn, q2.h3s.conn, Some(path), len),
@@ -542,7 +548,6 @@ proof fn lemma_room_new(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
     requires
         heard_from(h, a, q.h3s.conn, m),
         forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0,
-        q2.h3s.conn.v_phase_spec() is Open,
         !q.h3s.conn.paths.paths.has(p),
         q2.h3s.conn.paths.paths.has(p),
         conn_fed(q.h3s.conn, q2.h3s.conn, Some(path), len),
@@ -625,6 +630,18 @@ proof fn lemma_home_step(h: Seq<Ev>, a: Seq<Act>, x: Act, q: SpecQuicServer, q2:
     lemma_home_sent(h, a, x, c, c2, m);
 }
 
+/// No send opens a connection, or has one that was over close again.
+#[verifier::spinoff_prover]
+proof fn lemma_send_counting(q: SpecQuicServer, now: u64, q2: SpecQuicServer, to: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(q, now, q2, to, out),
+    ensures
+        counting(q2) ==> counting(q),
+{
+    lemma_over_transmit(q, now, q2, to, out);
+    lemma_as_over(q.h3s.conn, q2.h3s.conn, None, false, false);
+}
+
 /// One datagram sent: it has its size, and is counted.
 #[verifier::spinoff_prover]
 proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64,
@@ -661,8 +678,8 @@ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     }
     lemma_owned_on(h, o, o, j, n, n, a, b, 0);
     lemma_some_on(h, a, b);
-    if c2.v_phase_spec() is Open {
-        lemma_open_was(c, z, None, 0);
+    lemma_send_counting(q, now, q2, Some(p), ev_data(h[at]));
+    if counting(q2) {
         assert forall|e: PathId| #[trigger] c2.paths.paths.has(e) implies has_room_at(h, o, j, n, b, q2, m, e) by {
             let (t, y, u) = (tr(c.paths.paths, e), tr(z.paths.paths, e), tr(c2.paths.paths, e));
             assert(z.paths.paths.has(e));
@@ -787,6 +804,31 @@ pub open spec fn turn_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
     &&& old.hist.is_prefix_of(new.hist)
 }
 
+/// What `lemma_room_rest` takes of the phases.
+#[verifier::spinoff_prover]
+proof fn lemma_rest_counting(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, e: Option<ConnId>)
+    requires
+        turn_room(h, cfg, old, u, new, w, w2),
+        rest_kept(old, new, w, w2, e),
+    ensures
+        forall|c: ConnId| #[trigger] w2.who.contains_key(c) && e != Some(c) && counting(new.slots[c].q) ==> counting(old.slots[c].q),
+{
+    assert(unit_ok(old, u, new) && world_ok(old, w) && world_ok(new, w2) && old.hist.is_prefix_of(new.hist)) by {
+        reveal(turn_room);
+        reveal(unit_at);
+    }
+    assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) && e != Some(c) && counting(new.slots[c].q) implies counting(old.slots[c].q) by {
+        assert(new.slots.dom().contains(c)) by {
+            assert(w2.who.dom().contains(c));
+        }
+        assert(old.slots.dom().contains(c)) by {
+            assert(w.who.contains_key(c));
+            assert(w.who.dom().contains(c));
+        }
+        lemma_counted_before(old, u, new, c);
+    }
+}
+
 /// The slots but `e`'s took no datagram and sent none.
 #[verifier::spinoff_prover]
 proof fn lemma_room_rest(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World, w2: World, e: Option<ConnId>)
@@ -794,6 +836,8 @@ proof fn lemma_room_rest(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World,
         rooms_told(h, old, w),
         rest_kept(old, new, w, w2, e),
         new.hist.is_prefix_of(h),
+        // no unit opens a connection, or has one that was over close again
+        forall|c: ConnId| #[trigger] w2.who.contains_key(c) && e != Some(c) && counting(new.slots[c].q) ==> counting(old.slots[c].q),
         forall|c: ConnId| #[trigger] w2.who.contains_key(c) && e != Some(c) ==> none_given(old.hist, new.hist, w.owner, w2.owner, w.who[c]),
         e matches Some(c) ==> w2.who.contains_key(c) ==> slot_room(h, new, w2, c),
     ensures
@@ -867,6 +911,7 @@ proof fn lemma_heard_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     requires
         turn_room(h, cfg, old, u, new, w, w2),
         old.slots.contains_key(c),
+        new.slots.contains_key(c),
         units_frame(old, new, Some(c)),
         acts_as(w2, heard_next(old, new, w, c, at, r)),
         conn_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, Some(path), len),
@@ -884,9 +929,17 @@ proof fn lemma_heard_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     let xs = heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, at, r);
     lemma_touched_rest(old, new, w, w2, c, xs);
     lemma_touched_given(old, new, w, w2, c, xs);
+    assert(unit_ok(old, u, new)) by {
+        reveal(turn_room);
+        reveal(unit_at);
+    }
+    if counting(new.slots[c].q) {
+        lemma_counted_before(old, u, new, c);
+    }
     lemma_room_read(h, w.owner, w2.owner, j, old.hist.len() as int, new.hist.len() as int, w.ls[j].acts, w2.ls[j].acts, old.slots[c].q, new.slots[c].q,
         old.slots[c].addrs, new.slots[c].addrs, path, len, at);
     assert(slot_room(h, new, w2, c));
+    lemma_rest_counting(h, cfg, old, u, new, w, w2, Some(c));
     lemma_room_rest(h, old, new, w, w2, Some(c));
 }
 
@@ -1009,9 +1062,13 @@ proof fn lemma_pump_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     } else {
         lemma_more_heard(w.ls[j], w2.ls[j], q.log, q2.log, at, draw_ix(old.hist));
         lemma_pump_plain(h, w.ls[j], w2.ls[j], q, q2, ev, now, rnd, prog, at, draw_ix(old.hist), m);
+        if counting(q2) {
+            lemma_counted_before(old, u, new, c);
+        }
         lemma_room_quiet(h, old.hist, new.hist, w.owner, w2.owner, j, w.ls[j].acts, w2.ls[j].acts, q, q2, m);
         assert(slot_room(h, new, w2, c));
-        lemma_room_rest(h, old, new, w, w2, Some(c));
+        lemma_rest_counting(h, cfg, old, u, new, w, w2, Some(c));
+    lemma_room_rest(h, old, new, w, w2, Some(c));
     }
 }
 
@@ -1055,6 +1112,7 @@ proof fn lemma_pump_again(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     requires
         turn_room(h, cfg, old, u, new, w, w2),
         old.slots.contains_key(c),
+        new.slots.contains_key(c),
         units_frame(old, new, Some(c)),
         new.hist == old.hist,
         new.slots[c].addrs == old.slots[c].addrs,
@@ -1149,7 +1207,8 @@ proof fn lemma_born_here(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, d: Seq<u8
     }
     lemma_some_on(h, e, a);
     let c2 = q.h3s.conn;
-    if c2.v_phase_spec() is Open {
+    lemma_accept_counts(d, 0, now, r, tp, q, ev);
+    if counting(q) {
         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o, j, n + 1, a, q, m, p) by {
             let (t, u) = (tr(c0.paths.paths, p), tr(c2.paths.paths, p));
             assert(tr_grew(t, u) && (forall|i: int| t.len() <= i < u.len() ==> !of_send(#[trigger] u[i])) && p == 0) by {
@@ -1157,10 +1216,6 @@ proof fn lemma_born_here(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, d: Seq<u8
             }
             assert(t.len() == 0);
             lemma_sent_still(t, u);
-            assert(recv_sum(u) >= d.len()) by {
-                reveal(conn_fed);
-                reveal(counted_fed);
-            }
             assert(sum_from(h, o, j, n, n + 1, from) == d.len()) by {
                 assert(sum_from(h, o, j, n, n, from) == 0);
             }
@@ -1222,6 +1277,7 @@ proof fn lemma_born_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
             assert(a.take(a.len() as int) =~= a);
         }
     }
+    lemma_rest_counting(h, cfg, old, u, new, w, w2, Some(c));
     lemma_room_rest(h, old, new, w, w2, Some(c));
 }
 
@@ -1303,8 +1359,12 @@ proof fn lemma_transmit_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     }
     assert(sent_acts(n, q0, p, k, gs) =~= xs);
     assert(b.take(b.len() as int) =~= b);
+    if q != p {
+        lemma_send_counting(p, now, q, None, Seq::empty());
+    }
     lemma_room_quiet(h, old.hist, new.hist, w.owner, w2.owner, j, b, b, p, q, m);
     assert(slot_room(h, new, w2, c));
+    lemma_rest_counting(h, cfg, old, u, new, w, w2, Some(c));
     lemma_room_rest(h, old, new, w, w2, Some(c));
     lemma_touched_sized(h, old, new, w, w2, c, xs);
 }
@@ -1350,6 +1410,7 @@ proof fn lemma_still_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
             assert(w2.owner == w.owner);
         }
     }
+    lemma_rest_counting(h, cfg, old, u, new, w, w2, None);
     lemma_room_rest(h, old, new, w, w2, None);
 }
 
