@@ -9,7 +9,7 @@ use crate::exact::*;
 use crate::gone::*;
 use crate::gone_closed::stays;
 use crate::gone_first::took_far;
-use crate::gone_held::{held_close_at, lemma_held_time, lemma_held_unsaid, lemma_held_waited, lemma_quiet_after, lemma_unfit, lemma_why_closed};
+use crate::gone_held::{held_close_at, lemma_held_time, lemma_held_unsaid, lemma_held_waited, lemma_quiet_after, lemma_why_closed};
 use crate::gone_idle::{clocked, lemma_mute_after, lemma_mute_past, lemma_timer_acts};
 use crate::gone_kept::*;
 use crate::gone_first::took_or_why;
@@ -492,7 +492,7 @@ proof fn lemma_road_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     reveal(held_on_path);
     let pa = run[p].slots[c].q.h3s.conn.paths.paths.active_spec();
     assert(run[p].slots[c].addrs.contains_key(pa) && run[p].slots[c].addrs[pa] == x);
-    lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s, pa);
+    crate::later_room::lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s, pa);
     lemma_road_held_ok(h, cfg, l, s);
 }
 
