@@ -139,7 +139,7 @@ proof fn lemma_dgram_readless(old: SpecServer, u: Unit, new: SpecServer, w: Worl
     reveal(moved_next);
     reveal(readless);
     let j = w.who[c];
-    match route_spec(old.route, u->Datagram_d) {
+    match shell_route(old, u->Datagram_d, u->Datagram_from) {
         SpecRoute::NewInitial if new.slots != old.slots => {
             let e = new_slot(old, new);
             assert(new.slots.contains_key(e) && !old.slots.contains_key(e));
