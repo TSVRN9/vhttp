@@ -1136,6 +1136,7 @@ proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, A
         crate::counted::takes_counted(h, a, pa, m),
         no_drop(a),
         addrs_apart(m),
+        forall|x: PathId| #[trigger] pa.has(x) <==> m.contains_key(x),
         answer_counts(h, a, to, d@, false),
     ensures
         m.contains_key(p),
@@ -1151,7 +1152,6 @@ proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, A
     let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && pa.has(p) && quic::path::recent(pa.path(p), d);
     if quic::path::sent_elsewhere(pa, p, d) {
         let r = choose|r: PathId| r != p && #[trigger] pa.has(r) && quic::path::recent(pa.path(r), d);
-        assert(forall|x: PathId| #[trigger] pa.has(x) ==> m.contains_key(x));
         assert(m.contains_key(r));
         assert(counted_at(h, a, m[r], d@, false));
         assert(m[r] != to);
@@ -1164,17 +1164,17 @@ proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, A
 }
 
 /// A packet of the log that has the data `d` in a PATH_RESPONSE.
-proof fn lemma_logged_resp(a: SpecConn, b: SpecConn, o: Act, path: PathId, d: [u8; 8])
+proof fn lemma_logged_resp(a: SpecConn, b: SpecConn, o: Act, path: PathId, d: Seq<u8>)
     requires
         o is Opened,
-        answered_by(o, d@),
+        answered_by(o, d),
         exists|x: int| a.rx_log.len() <= x < b.rx_log.len() && (#[trigger] b.rx_log[x]).p == o->Opened_p && b.rx_log[x].path == path,
     ensures
-        got_resp(a, b, d),
+        forall|e: [u8; 8]| #[trigger] e@ == d ==> got_resp(a, b, e),
         b.rx_log != a.rx_log,
 {
     let x = choose|x: int| a.rx_log.len() <= x < b.rx_log.len() && (#[trigger] b.rx_log[x]).p == o->Opened_p && b.rx_log[x].path == path;
-    assert(quic::api_spec::conn_fed::answers(b.rx_log[x], d@));
+    assert(quic::api_spec::conn_fed::answers(b.rx_log[x], d));
 }
 
 /// What the unit's connection `b` took, of a path that the table before (`a`) had as the sole taker of the data: its path holds it
@@ -1205,11 +1205,92 @@ proof fn lemma_table_holds(a: SpecConn, b: SpecConn, p: PathId, d: [u8; 8])
     }
 }
 
-/// An address that unit `i` first validated by a PATH_RESPONSE, its path holds the answer: the table before the unit has it at
-/// that address among the newest sent and at no other (`counted::claims_told`), a path never validated takes each of those
-/// (`chals_by::lemma_newest_taken`), and no challenge was sent in the unit.
+/// The unit's table holds the answer, of the acts `x` of a life as the unit began and `y` as it ended: an address that `y` first
+/// validated by a PATH_RESPONSE, the table before (`counted::takes_counted`) has at that address among the newest sent and at no
+/// other; a path never validated takes each of those (`chals_by::lemma_newest_taken`); and no challenge was sent in the unit
+/// (`roads::heard_alone`).
 #[verifier::spinoff_prover]
-proof fn lemma_held_answer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
+proof fn lemma_held_answer(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: ConnId, to: Addr, x: Seq<Act>, path: PathId, o: Act, d: Seq<u8>)
+    requires
+        no_drop(x),
+        answer_counts(h, x, to, d, false),
+        o is Opened,
+        answered_by(o, d),
+        exists|v: int| old.slots[c].q.h3s.conn.rx_log.len() <= v < new.slots[c].q.h3s.conn.rx_log.len() && (#[trigger] new.slots[c].q.h3s.conn.rx_log[v]).p
+            == o->Opened_p && new.slots[c].q.h3s.conn.rx_log[v].path == path,
+        crate::counted::takes_counted(h, x, old.slots[c].q.h3s.conn.paths.paths, old.slots[c].addrs),
+        forall|a: Addr, y: Seq<u8>| #[trigger] counted_at(h, x, a, y, false) ==> exists|e: [u8; 8]| e@ == y,
+        addrs_apart(old.slots[c].addrs),
+        forall|p: PathId| #[trigger] old.slots[c].q.h3s.conn.paths.paths.has(p) <==> old.slots[c].addrs.contains_key(p),
+        forall|p: PathId| #[trigger] new.slots[c].q.h3s.conn.paths.paths.has(p) <==> new.slots[c].addrs.contains_key(p),
+        new.slots[c].q.h3s.conn.rx_log != old.slots[c].q.h3s.conn.rx_log ==> takes_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn) && trs_lawful(
+            new.slots[c].q.h3s.conn),
+        crate::recs::addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+    ensures
+        holds_answer(old, new, c, to),
+{
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    let (m, m2) = (old.slots[c].addrs, new.slots[c].addrs);
+    assert(counted_at(h, x, to, d, false)) by {
+        reveal(answer_counts);
+    }
+    let e = choose|e: [u8; 8]| e@ == d;
+    assert(e@ == d);
+    lemma_logged_resp(a, b, o, path, d);
+    assert(got_resp(a, b, e));
+    let p = lemma_answer_table(h, x, a.paths.paths, m, to, e);
+    assert(m2.contains_key(p) && m2[p] == to && b.paths.paths.has(p));
+    lemma_table_holds(a, b, p, e);
+}
+
+/// The packet that act `z` of the unit opened, as the connection logged it.
+proof fn lemma_opened_at(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: SpecConn, b: SpecConn, m: Map<PathId, Addr>, path: PathId, z: int)
+    requires
+        opened_on(h, x, y, a, b, m, path),
+        x.len() <= z < y.len(),
+        y[z] is Opened,
+    ensures
+        exists|v: int| a.rx_log.len() <= v < b.rx_log.len() && (#[trigger] b.rx_log[v]).p == y[z]->Opened_p && b.rx_log[v].path == path,
+{
+}
+
+/// What unit `i`'s step did to the connection of slot `c`, and its addresses.
+#[verifier::spinoff_prover]
+proof fn lemma_step_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i + 1], c),
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        ({
+            let (a, b) = (run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn);
+            b.rx_log != a.rx_log ==> takes_fed(a, b) && trs_lawful(b)
+        }),
+        crate::recs::addrs_grew(run[i].slots[c].addrs, run[i + 1].slots[c].addrs),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
+    lemma_slot_stash(h, cfg, run, units, i, c);
+    lemma_slot_rs(h, cfg, run, units, i, c);
+    lemma_turn_of(h, cfg, run, units, i);
+    lemma_told_facts(old, u, new, c);
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    assert((b.rx_log != a.rx_log ==> takes_fed(a, b) && trs_lawful(b)) && crate::recs::addrs_grew(old.slots[c].addrs, new.slots[c].addrs)) by {
+        reveal(told_facts);
+    }
+}
+
+/// ... of unit `i` of a run.
+#[verifier::spinoff_prover]
+proof fn lemma_step_answer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1218,51 +1299,34 @@ proof fn lemma_held_answer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
         led_of(run, units, i + 1).0.who.contains_key(c),
-        newly_answered(h, run, units, i, c, to),
     ensures
-        holds_answer(run[i], run[i + 1], c, to),
+        ({
+            let j = led_of(run, units, i + 1).0.who[c];
+            let (x, y) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
+            !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(run[i], run[i + 1], c, to)
+        }),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let w = led_of(run, units, i).0;
     let j = led_of(run, units, i + 1).0.who[c];
     let (x, y) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
-    let path = crate::roads::lemma_new_from(h, cfg, run, units, i, c);
-    lemma_unit_at(h, cfg, run, units, i);
-    assert(unit_ok(old, u, new) && world_ok(old, w)) by {
-        reveal(unit_at);
-    }
-    lemma_slot_stash(h, cfg, run, units, i, c);
-    lemma_slot_rs(h, cfg, run, units, i, c);
-    lemma_turn_of(h, cfg, run, units, i);
-    lemma_told_facts(old, u, new, c);
-    crate::paths_agree::lemma_view_no_drop(h, cfg, run, units, i + 1, c);
-    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
-    let (z, d) = lemma_answer_new(h, x, y, a, to);
-    let m2 = new.slots[c].addrs;
-    let o = y[z];
-    assert(m2.contains_key(path) && exists|v: int| a.rx_log.len() <= v < b.rx_log.len() && (#[trigger] b.rx_log[v]).p == o->Opened_p && b.rx_log[v].path == path) by {
-        reveal(opened_on);
-    }
-    // the table before the unit
-    crate::paths_agree::lemma_view_keys(h, cfg, run, units, i, c);
-    crate::paths_agree::lemma_view_keys(h, cfg, run, units, i + 1, c);
-    crate::paths_agree::lemma_view_counts(h, cfg, run, units, i, c);
-    let e = choose|e: [u8; 8]| e@ == d;
-    assert(counted_at(h, x, to, e@, false));
-    assert(no_drop(x)) by {
-        assert forall|v: int| 0 <= v < x.len() implies !((#[trigger] x[v]) is Dropped) by {
-            assert(y.take(x.len() as int)[v] == y[v]);
+    if !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) {
+        let path = crate::roads::lemma_new_from(h, cfg, run, units, i, c);
+        let (old, new) = (run[i], run[i + 1]);
+        let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+        lemma_step_fed(h, cfg, run, units, i, c);
+        crate::paths_agree::lemma_view_no_drop(h, cfg, run, units, i + 1, c);
+        let (z, d) = lemma_answer_new(h, x, y, a, to);
+        let o = y[z];
+        lemma_opened_at(h, x, y, a, b, new.slots[c].addrs, path, z);
+        assert(no_drop(x)) by {
+            assert forall|v: int| 0 <= v < x.len() implies !((#[trigger] x[v]) is Dropped) by {
+                assert(y.take(x.len() as int)[v] == y[v]);
+            }
         }
+        crate::paths_agree::lemma_view_keys(h, cfg, run, units, i, c);
+        crate::paths_agree::lemma_view_keys(h, cfg, run, units, i + 1, c);
+        crate::paths_agree::lemma_view_counts(h, cfg, run, units, i, c);
+        lemma_held_answer(h, old, new, c, to, x, path, o, d);
     }
-    let p = lemma_answer_table(h, x, a.paths.paths, old.slots[c].addrs, to, e);
-    lemma_logged_resp(a, b, o, path, e);
-    assert(takes_fed(a, b) && trs_lawful(b) && crate::recs::addrs_grew(old.slots[c].addrs, m2)) by {
-        reveal(told_facts);
-    }
-    assert(m2.contains_key(p) && m2[p] == to && b.paths.paths.has(p));
-    lemma_table_holds(a, b, p, e);
 }
 
 /// ... at views `i` and `i + 1`.
@@ -1294,9 +1358,7 @@ proof fn lemma_told_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_slot_stash(h, cfg, run, units, i, c);
     lemma_slot_rs(h, cfg, run, units, i, c);
     lemma_turn_of(h, cfg, run, units, i);
-    if newly_answered(h, run, units, i, c, to) {
-        lemma_held_answer(h, cfg, run, units, i, c, to);
-    }
+    lemma_step_answer(h, cfg, run, units, i, c, to);
     assert(!validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(old, new, c, to));
     lemma_told_at(h, old, u, new, c, x, y, path, to);
 }

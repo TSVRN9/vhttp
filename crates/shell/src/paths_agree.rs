@@ -296,6 +296,57 @@ pub proof fn lemma_view_no_drop(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     crate::paths_load::lemma_no_drop(a, w.ls[j].acts);
 }
 
+/// What the table takes and holds counts by the whole acts `a` of a life, as by its acts `b` (`amps::amp_told`), and what counts
+/// anywhere by them is eight bytes (`counted::lemma_counted_eight`).
+#[verifier::spinoff_prover]
+proof fn lemma_counted_whole(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, b: Seq<Act>, a: Seq<Act>, q: quictls::api_spec::qs_view::SpecQuicServer, m: Map<PathId, Addr>)
+    requires
+        amp_told(h, o, j, n, b, q, m),
+        strip(a) == strip(b),
+        q.h3s.conn.paths.paths.wf(),
+        forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) <==> m.contains_key(p),
+    ensures
+        crate::counted::takes_counted(h, a, q.h3s.conn.paths.paths, m),
+        forall|x: Addr, y: Seq<u8>| #[trigger] counted_at(h, a, x, y, false) ==> exists|d: [u8; 8]| d@ == y,
+{
+    let ps = q.h3s.conn.paths.paths;
+    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && !validated(h, a, m[p]) && #[trigger] quic::path::takes(ps.path(p), d) implies counted_at(h, a, m[p], d@,
+        false) by {
+        assert(ps.has(p));
+        assert(!validated(h, b, m[p])) by {
+            if validated(h, b, m[p]) {
+                crate::blind::lemma_blind_valid(h, b, a, m[p]);
+            }
+        }
+        crate::counted::lemma_held_counts(h, o, j, n, b, q, m, p, d);
+        crate::blind::lemma_blind_asks(h, b, m[p]);
+        crate::blind::lemma_blind_asks(h, a, m[p]);
+    }
+    assert(crate::counted::claims_told(h, a, ps, m)) by {
+        reveal(amp_told);
+        crate::counted::lemma_held_claims(h, b, q.h3s.conn, m);
+        assert forall|x: Addr, d: [u8; 8]| #[trigger] counted_at(h, a, x, d@, false) implies exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == x && ps.has(p)
+            && quic::path::recent(ps.path(p), d) by {
+            crate::blind::lemma_blind_asks(h, b, x);
+            crate::blind::lemma_blind_asks(h, a, x);
+            assert(counted_at(h, b, x, d@, false));
+        }
+        assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && ps.has(p) && #[trigger] quic::path::recent(ps.path(p), d) implies counted_at(h, a, m[p], d@, false) by {
+            crate::blind::lemma_blind_asks(h, b, m[p]);
+            crate::blind::lemma_blind_asks(h, a, m[p]);
+            assert(counted_at(h, b, m[p], d@, false));
+        }
+    }
+    assert forall|x: Addr, y: Seq<u8>| #[trigger] counted_at(h, a, x, y, false) implies exists|d: [u8; 8]| d@ == y by {
+        reveal(amp_told);
+        crate::blind::lemma_blind_asks(h, b, x);
+        crate::blind::lemma_blind_asks(h, a, x);
+        assert(counted_at(h, b, x, y, false));
+        let d = crate::counted::lemma_counted_eight(h, b, q.h3s.conn, m, x, y);
+    }
+    reveal(crate::counted::takes_counted);
+}
+
 /// What its paths take, unvalidated yet, counts; and what counts anywhere is eight bytes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -338,36 +389,7 @@ pub proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     assert(0 <= j < w.ls.len() && strip(a) == strip(w.ls[j].acts)) by {
         reveal(wholes);
     }
-    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && !validated(h, a, m[p]) && #[trigger] quic::path::takes(ps.path(p), d) implies counted_at(h, a, m[p], d@,
-        false) by {
-        assert(ps.has(p));
-        assert(!validated(h, w.ls[j].acts, m[p])) by {
-            if validated(h, w.ls[j].acts, m[p]) {
-                crate::blind::lemma_blind_valid(h, w.ls[j].acts, a, m[p]);
-            }
-        }
-        crate::counted::lemma_held_counts(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, q, m, p, d);
-        crate::blind::lemma_blind_asks(h, w.ls[j].acts, m[p]);
-        crate::blind::lemma_blind_asks(h, a, m[p]);
-    }
-    assert(crate::counted::claims_told(h, a, ps, m)) by {
-        reveal(amp_told);
-        crate::counted::lemma_held_claims(h, w.ls[j].acts, q.h3s.conn, m);
-        assert forall|x: Addr, d: [u8; 8]| #[trigger] counted_at(h, a, x, d@, false) implies exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == x && ps.has(p)
-            && quic::path::recent(ps.path(p), d) by {
-            crate::blind::lemma_blind_asks(h, w.ls[j].acts, x);
-            crate::blind::lemma_blind_asks(h, a, x);
-            assert(counted_at(h, w.ls[j].acts, x, d@, false));
-        }
-    }
-    assert forall|x: Addr, y: Seq<u8>| #[trigger] counted_at(h, a, x, y, false) implies exists|d: [u8; 8]| d@ == y by {
-        reveal(amp_told);
-        crate::blind::lemma_blind_asks(h, w.ls[j].acts, x);
-        crate::blind::lemma_blind_asks(h, a, x);
-        assert(counted_at(h, w.ls[j].acts, x, y, false));
-        let d = crate::counted::lemma_counted_eight(h, w.ls[j].acts, q.h3s.conn, m, x, y);
-    }
-    reveal(crate::counted::takes_counted);
+    lemma_counted_whole(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, a, q, m);
 }
 
 /// The table agrees with the acts at the view before a datagram.

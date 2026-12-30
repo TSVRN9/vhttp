@@ -454,6 +454,18 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     }
 }
 
+/// No entry of a log is a datagram sent.
+proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    ensures
+        forall|t: int| 0 <= t < log_acts(log, n, k, at, r, m).len() ==> !((#[trigger] log_acts(log, n, k, at, r, m)[t]) is Sent),
+    decreases k,
+{
+    reveal_with_fuel(log_acts, 1);
+    if !(k <= n || k <= 0) {
+        lemma_log_unsent(log, n, k - 1, at, r, m);
+    }
+}
+
 /// Every packet the unit put into the life is of its datagram, and a unit that heard put no datagram sent there.
 #[verifier::spinoff_prover]
 proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
@@ -495,6 +507,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
                 let ys = heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, ix, draw_ix(old.hist));
                 lemma_log_at(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
                 assert(xs == ys + ss);
+                lemma_log_unsent(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
                 if i < ys.len() {
                     assert(xs[i] == ys[i]);
                 } else {
@@ -872,8 +885,8 @@ proof fn lemma_new_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
             new.slots[c].addrs, path),
         heard_alone(fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.slots[c].q.h3s.conn),
 {
-    reveal(heard_alone);
     hide(came_along);
+    reveal(heard_alone);
     reveal(road_facts);
     lemma_both_lead(h, old, u, new, w, w2, c);
     crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
@@ -942,7 +955,6 @@ pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         heard_alone(whole_of(run, units, k)[led_of(run, units, k).0.who[c]], whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]],
             run[k].slots[c].q.h3s.conn),
 {
-    hide(heard_alone);
     hide(server_ok_run);
     hide(run_ok);
     hide(led_of);

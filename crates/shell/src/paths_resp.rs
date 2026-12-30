@@ -109,7 +109,7 @@ pub proof fn lemma_frame_is_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map
 }
 
 /// A path not validated takes each data it sent among its newest (row mm-past-full).
-proof fn lemma_recent_taken(pa: Paths, p: PathId, a: [u8; 8])
+pub proof fn lemma_recent_taken(pa: Paths, p: PathId, a: [u8; 8])
     requires
         pa.wf(),
         pa.has(p),
