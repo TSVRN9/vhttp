@@ -367,25 +367,107 @@ proof fn lemma_walk_record(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: Ld
         assert(vouched(h, b, r, cc, k, r.at(o).fl[sp(k)][x]));
         lemma_vouched_same(h, b, r, cc, k, r.at(o).fl[sp(k)][x], z);
     } else {
-        let n = choose|n: int| sents(r.steps.take(o)).len() <= n < sents(r.steps.take(j)).len() && (#[trigger] sents(r.steps.take(j))[n]).0 == k
-            && same_sent(sents(r.steps.take(j))[n].1, z) && r.at(j).v.cc.contains_key(z.path) && z.epoch == r.at(j).v.cc[z.path].epoch && z.time
-            <= r.at(j).clock;
-        lemma_sents_grow(r.steps, j, r.steps.len() as int);
-        assert(r.steps.take(r.steps.len() as int) =~= r.steps);
-        assert(sents(r.steps.take(j))[n] == sents(r.steps)[n]);
-        assert(cc.contains_key(z.path) && z.epoch == cc[z.path].epoch) by {
-            reveal(grounds);
-    reveal(tags_at);
-            reveal(rtt_told);
-            reveal(since);
-            assert(m0.contains_key(sents(r.steps)[n].1.path));
-            assert(z.path < 16u64 ==> z.path % 16u64 == z.path) by {
-                assert(forall|w: u64| w < 16u64 ==> #[trigger] (w % 16u64) == w);
-            }
-            reveal(addrs_apart);
-        }
-        assert forall|x: int, i: int| #[trigger] placed(h, b, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k && sents(r.steps)[x].1.pn
-            == z.pn implies false by {
+        lemma_walk_sent(h, cfg, l, e, r, m, m0, b, big, p, mad, j, k, y);
+    }
+}
+
+/// ... one sent since the walk began.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64, j: int,
+    k: PacketKind, y: int)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+        e.steps.len() <= j <= p,
+        0 <= y < r.at(j).fl[sp(k)].len(),
+        ({
+            let (o, cc, z) = (e.steps.len() as int, e.now_state().v.cc, r.at(j).fl[sp(k)][y]);
+            &&& ld_ok(r) && r.at(o) == e.now_state() && r.grew(e) && j <= r.steps.len() && b.is_prefix_of(big) && tied(sents(r.steps), flights(h, big), m)
+            &&& apart_all(pkts(h, big)) && flight_tags(h, b, r, cc, e.now_state()) && since(r, o, j)
+            &&& sents(r.steps.take(o)).len() == flights(h, b).len()
+            &&& from_old(r, o, j, k, z)
+            &&& !exists|x: int| 0 <= x < r.at(o).fl[sp(k)].len() && same_sent(#[trigger] r.at(o).fl[sp(k)][x], z)
+        }),
+    ensures
+        vouched(h, b, r, e.now_state().v.cc, k, r.at(j).fl[sp(k)][y]),
+{
+    hide(apart_all);
+    hide(flight_tags);
+    let o = e.steps.len() as int;
+    let cc = e.now_state().v.cc;
+    let z = r.at(j).fl[sp(k)][y];
+    let n = choose|n: int| sents(r.steps.take(o)).len() <= n < sents(r.steps.take(j)).len() && (#[trigger] sents(r.steps.take(j))[n]).0 == k
+        && same_sent(sents(r.steps.take(j))[n].1, z) && r.at(j).v.cc.contains_key(z.path) && z.epoch == r.at(j).v.cc[z.path].epoch && z.time
+        <= r.at(j).clock;
+    lemma_sents_grow(r.steps, j, r.steps.len() as int);
+    assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+    assert(sents(r.steps.take(j))[n] == sents(r.steps)[n]);
+    lemma_grounds_paths(h, cfg, l, e, r, m, m0, b, big, p, mad);
+    assert(m0.contains_key(sents(r.steps)[n].1.path));
+    lemma_walk_epoch(h, cfg, l, b, e.now_state(), r, m, m0, o, j, z, sents(r.steps)[n].1.path);
+    lemma_walk_unplaced(h, r, m, b, big, k, z, n);
+}
+
+/// ... of `grounds`, what the paths take.
+#[verifier::spinoff_prover]
+proof fn lemma_grounds_paths(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
+    big: Seq<Act>, p: int, mad: u64)
+    requires
+        grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
+    ensures
+        r.at(e.steps.len() as int) == e.now_state(),
+        rtt_told(h, cfg, l, b, e.now_state(), m0),
+        addrs_apart(m),
+        forall|q: PathId| #[trigger] m0.contains_key(q) ==> m.contains_key(q),
+        forall|n: int| 0 <= n < sents(r.steps).len() ==> m0.contains_key((#[trigger] sents(r.steps)[n]).1.path),
+{
+    reveal(grounds);
+}
+
+/// ... its epoch is the controller's.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_epoch(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, s: LdState, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>,
+    o: int, j: int, z: SpecRecord, q: PathId)
+    requires
+        r.at(o) == s,
+        rtt_told(h, cfg, l, b, s, m0),
+        since(r, o, j),
+        addrs_apart(m),
+        m0.contains_key(q),
+        m.contains_key(q),
+        q == z.path,
+        r.at(j).v.cc.contains_key(z.path),
+        z.epoch == r.at(j).v.cc[z.path].epoch,
+    ensures
+        s.v.cc.contains_key(z.path) && z.epoch == s.v.cc[z.path].epoch,
+{
+    hide(rtt);
+    reveal(rtt_told);
+    reveal(since);
+    reveal(addrs_apart);
+    assert(z.path < 16u64 ==> z.path % 16u64 == z.path) by {
+        assert(forall|w: u64| w < 16u64 ==> #[trigger] (w % 16u64) == w);
+    }
+}
+
+/// ... and no packet before the walk is this one.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_unplaced(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, b: Seq<Act>, big: Seq<Act>, k: PacketKind, z: SpecRecord, n: int)
+    requires
+        ld_ok(r),
+        tied(sents(r.steps), flights(h, big), m),
+        apart_all(pkts(h, big)),
+        b.is_prefix_of(big),
+        sents(r.steps).len() >= flights(h, b).len(),
+        flights(h, b).len() <= n < sents(r.steps).len(),
+        sents(r.steps)[n].0 == k,
+        sents(r.steps)[n].1.pn == z.pn,
+    ensures
+        forall|x: int, i: int| #[trigger] placed(h, b, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k ==> sents(r.steps)[x].1.pn != z.pn,
+{
+    assert forall|x: int, i: int| #[trigger] placed(h, b, x, i) && x < sents(r.steps).len() && sents(r.steps)[x].0 == k implies sents(r.steps)[x].1.pn
+        != z.pn by {
+        if sents(r.steps)[x].1.pn == z.pn {
             lemma_one_flight(h, r, m, big, x, n);
         }
     }
@@ -1687,6 +1769,31 @@ proof fn lemma_unit_starts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_open_any(h, cfg, run, units, i, c);
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_starts_tied(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+    ensures
+        ld_ok(r),
+        tied(sents(r.steps), flights(h, b) + flights(h, xs), m),
+{
+    reveal(starts_at);
+}
+
+/// ... and of the acts laid after it: they begin as before, and what was sent went by the table it left.
+#[verifier::spinoff_prover]
+proof fn lemma_laid_tied(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+    ensures
+        tied(sents(r.steps), flights(h, woven(r, m, tx, o, b, xs)), m),
+        b.is_prefix_of(woven(r, m, tx, o, b, xs)),
+{
+    hide(woven);
+    lemma_starts_tied(h, r, m, tx, o, b, xs);
+    lemma_unit_flights(h, r, m, tx, o, b, xs);
+}
+
 /// The tables and the acts laid after a unit: what was sent went by the table it left.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -1733,21 +1840,14 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let o = e.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
     let tx = u is Transmit;
-    let big = woven(r, m, tx, o, b, xs);
-    let l = ls[j];
-    let mad = their_mad(tls(h, cfg, l, b).1);
     assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w)) by {
         lemma_unit_at(h, cfg, run, units, i);
         reveal(unit_at);
     }
     lemma_unit_tables(h, cfg, run, units, i, c);
-    assert(ld_ok(r) && tied(sents(r.steps), flights(h, b) + flights(h, xs), m) && all_judged(h, b)) by {
-        reveal(starts_at);
-    }
-    lemma_unit_flights(h, r, m, tx, o, b, xs);
-    assert(tied(sents(r.steps), flights(h, big), m));
-    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, new, big, b);
-    assert(b.is_prefix_of(big));
+    lemma_starts_tied(h, r, m, tx, o, b, xs);
+    lemma_laid_tied(h, r, m, tx, o, b, xs);
+    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, new, woven(r, m, tx, o, b, xs), b);
 }
 
 #[verifier::spinoff_prover]

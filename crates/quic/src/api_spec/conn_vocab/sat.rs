@@ -315,8 +315,23 @@ proof fn lemma_sat_held(z: SpecConn)
         crate::api_spec::held::rec_paths(z),
 {
     hide(crate::api_spec::ld_told::sat_run);
+    hide(crate::api_spec::held::hs_logged);
+    hide(crate::api_spec::held::one_path);
     hide(crate::api_spec::held::rec_paths);
     lemma_sat_rec_paths(z);
+    lemma_sat_logged(z);
+}
+
+proof fn lemma_sat_logged(z: SpecConn)
+    requires
+        z.rx_log.len() <= 1,
+        z.paths.paths.ids() == seq![0u64],
+        z.hs.hs_path == 0,
+    ensures
+        crate::api_spec::held::hs_logged(z),
+        crate::api_spec::held::one_path(z),
+        z.paths.paths.has(z.hs.hs_path),
+{
     reveal(crate::api_spec::held::hs_logged);
     reveal(crate::api_spec::held::one_path);
     assert(z.paths.paths.ids()[0] == 0u64);
