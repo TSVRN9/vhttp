@@ -32,7 +32,9 @@ floors only of a history that does; that nothing is left owing in it comes of `q
 2. With cl-lotarm's second arm of `lost_together`: take `persists_counted` out of `act_ok::window_left`.
 
 ## Checked at this head
-Modules changed and their direct users: seeds 0-4 (dev) and seed 0 (quick.sh). cargo test of quic, quictls and shell, and ct-check, ran
-before the last quic proof-only changes; no exec code changed since. `rfc-quantity`'s digest of `allowed_qs_tp_err` is renewed (only
-`rec_init` moved under it). `tools/proof-uncalled.txt` gained two lines here and four on cl-lotarm2: the merge sets `MAX_UNCALLED`.
-No crate was run whole. rlimit-seeds, mutants and acceptance have not run.
+On the tree merged with b26382e05: seed 0 (quick.sh) of each module changed since b26382e05 (`paths_home` and `conn_api` have
+nothing to verify), seeds 1-4 (dev) of the modules changed since the merge. cargo test of quic, quictls and shell (596 passed),
+ct-check and the cheap gates pass; no exec code changed after the tests ran. `home_end`'s `lemma_stays_till`, `lemma_stayed_till`
+and `lemma_cut_own` stand at 87-94% of the cap. `tools/proof-uncalled.txt` gained two lines here over b26382e05, and cl-lotarm2 adds its own: the
+merge sets `MAX_UNCALLED`. `rfc-quantity`'s digest of `allowed_qs_tp_err` is renewed (only `rec_init` moved under it). No crate
+was run whole. rlimit-seeds, mutants and acceptance have not run.

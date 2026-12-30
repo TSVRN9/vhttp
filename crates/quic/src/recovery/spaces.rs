@@ -2587,6 +2587,7 @@ impl RecSpaces {
 
     /// D6, D10: an ACK range `[lo, hi]` of space `k` (below its next packet number): the records it acknowledges move
     /// to the backlog as one batch in O(log n), processed by `pump_b`.
+    #[verifier::spinoff_prover]
     pub fn on_ack_range_b(&mut self, k: PacketKind, lo: u64, hi: u64, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
         requires
             old(self).wf(),

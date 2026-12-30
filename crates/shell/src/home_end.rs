@@ -1521,6 +1521,41 @@ proof fn lemma_cut_entry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     jc
 }
 
+/// Reads and answers after acts none of which opens a packet behind the `k`th: none of them does.
+proof fn lemma_said_unopened(ys: Seq<Act>, ss: Seq<Act>, xs: Seq<Act>, k: int)
+    requires
+        xs == ys + ss,
+        0 <= k <= ys.len(),
+        forall|v: int| k < v < ys.len() ==> !((#[trigger] ys[v]) is Opened),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+    ensures
+        none_opened(xs, k),
+{
+    reveal(none_opened);
+    assert forall|v: int| k < v < xs.len() implies !((#[trigger] xs[v]) is Opened) by {
+        if v < ys.len() {
+            assert(xs[v] == ys[v]);
+        } else {
+            assert(xs[v] == ss[v - ys.len()]);
+            assert(is_said(ss[v - ys.len()]));
+        }
+    }
+}
+
+/// The first of acts that are at home are at home.
+proof fn lemma_home_front(h: Seq<Ev>, xs: Seq<Act>, zs: Seq<Act>, x: Addr)
+    requires
+        homebody(h, xs, x),
+        zs.is_prefix_of(xs),
+    ensures
+        homebody(h, zs, x),
+{
+    reveal(homebody);
+    assert forall|v: int| 0 <= v < zs.len() implies home_act(h, #[trigger] zs[v], x) by {
+        assert(zs[v] == xs[v]);
+    }
+}
+
 /// The acts of those entries are the first the datagram did, and at home.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, jc: int)
@@ -1581,17 +1616,8 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let zs = log_acts(q.log, n0 as int, jc, at, rd, n as nat);
     lemma_acts_front(q.log, n0 as int, jc, q.log.len() as int, at, rd, n as nat);
     lemma_acts_behind(q.log, n0 as int, jc, q.log.len() as int, at, rd, n as nat);
-    assert(none_opened(xs, zs.len() as int)) by {
-        reveal(none_opened);
-        assert forall|v: int| zs.len() < v < xs.len() implies !((#[trigger] xs[v]) is Opened) by {
-            if v < ys.len() {
-                assert(xs[v] == ys[v]);
-            } else {
-                assert(xs[v] == ss[v - ys.len()]);
-                assert(is_said(ss[v - ys.len()]));
-            }
-        }
-    }
+    assert(zs.len() <= ys.len());
+    lemma_said_unopened(ys, ss, xs, zs.len() as int);
     assert(zs.is_prefix_of(xs)) by {
         assert(zs =~= xs.take(zs.len() as int));
     }
@@ -1602,12 +1628,7 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         assert(life_grows(w.ls[j], w2.ls[j]));
     }
     lemma_home_skip(h, w2.ls[j].acts, n, x);
-    assert(homebody(h, zs, x)) by {
-        reveal(homebody);
-        assert forall|v: int| 0 <= v < zs.len() implies home_act(h, #[trigger] zs[v], x) by {
-            assert(zs[v] == xs[v]);
-        }
-    }
+    lemma_home_front(h, xs, zs, x);
     assert forall|k: int| n0 <= k < jc && (#[trigger] q.log[k]) is Got implies no_reply(q.log[k]->Got_p.frames) by {
         lemma_cut_entry_quiet(h, old, u, new, w, w2, j, x, k);
     }
