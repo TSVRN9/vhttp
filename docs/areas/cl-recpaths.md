@@ -553,3 +553,15 @@ unit moved. The server's loop proves it from `unit_ahead` and the first half's s
 Left of item (a), the deadline bound: recpaths5's draft `chal_told` (docs/areas/cl-recpaths5.md, last section), with `taken_for`
 for `answers_since`, in the joint induction beside `road_upto` and `rtts_upto`; its step over `Transmit` needs the round trips
 told at the send and the server's active path the acts' `current_path` (no deadline due, above, and the timer's road step).
+
+### What the deadline bound needs from `quic` first (read 2026-12-30, nothing built)
+
+No public `ensures` says which PTO a sent challenge is timed with: `path_heard::frame_out` takes `AmpEv::Asked { pto_us: _ }`,
+and `conn::close::chal_pto_spec` is `pub(super)`. The shell cannot relate a stored deadline to `waits_until` without it.
+- `dg_left`'s failed arms need deadline <= `waits_until` (the acts say failed, so the server's deadline is due, against
+  `worked_run`); `mtu_acts::lemma_too_small` premise (2) needs `>=`. So say the equality.
+- The fact: every `Asked` a poll adds on path `q` has `pto_us` = the larger `rtt_base` of the active path's and `q`'s round
+  trips (public spec over `SpecConn`), beside `conn_paths::conn_paths_sent`.
+- It is at `conn::tx_build::send_path_datagram` (`lemma_path_heard` has `s0.chal_pto_spec(d.path)`) and has to climb every
+  function that ensures `path_heard::paths_sent` (`tx_build`, `tx_close::send_close`), each also keeping the round trips and the
+  active path over the rest of its body.
