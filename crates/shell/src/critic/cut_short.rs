@@ -447,6 +447,7 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
         last_valid(h, cfg, l, a, n) == Some(x),
     decreases n,
 {
+    reveal(crate::master::progress::last_answered);
     reveal(heard_at);
     reveal(validated_by);
     lemma_never_valid(h, a, x);

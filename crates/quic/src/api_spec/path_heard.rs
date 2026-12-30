@@ -374,8 +374,9 @@ pub proof fn lemma_step_trans(a: Paths, b: Paths, c: Paths, w1: PathWhy, w2: Pat
     requires
         paths_step(a, b, w1, now, rand),
         paths_step(b, c, w2, now, rand),
-        w1 == w || w1 is Packet,
-        w2 == w || w2 is Packet,
+        // a packet may start what the timer may not: it keeps no `chals_held`
+        w1 == w || w1 is Packet && !(w is Timer),
+        w2 == w || w2 is Packet && !(w is Timer),
     ensures
         paths_step(a, c, w, now, rand),
 {

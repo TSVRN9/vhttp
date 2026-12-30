@@ -273,6 +273,8 @@ proof fn lemma_quiet_silent(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, t:
         forall|i: int| n < i < b.push(e).len() ==> !#[trigger] challenged(h, b.push(e), i, x, true),
         forall|i: int| n < i < b.push(e).len() ==> !#[trigger] came_from(h, b.push(e), i, x, t),
 {
+    hide(challenged);  // passed on as they stand
+    hide(came_from);
     assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] challenged(h, b.push(e), i, x, true) by {
         lemma_quiet_at(h, b, e, x, n, i, t);
     }

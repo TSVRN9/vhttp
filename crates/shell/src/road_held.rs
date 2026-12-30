@@ -371,6 +371,7 @@ proof fn lemma_one_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: na
         last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
     decreases n,
 {
+    reveal(crate::master::progress::last_answered);
     if 0 < n <= a.len() {
         lemma_one_last(h, cfg, l, a, (n - 1) as nat, x);
         lemma_from_take(h, a, n as int, x);

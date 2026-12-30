@@ -171,6 +171,7 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
     decreases n,
 {
+    reveal(crate::master::progress::last_answered);
     if 0 < n <= a.len() {
         reveal(heard_at);
         reveal(validated_by);
