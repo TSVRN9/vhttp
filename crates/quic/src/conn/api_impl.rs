@@ -227,6 +227,25 @@ impl Connection {
     }
 }
 
+/// A poll leaves an open connection's active path waiting for no second validation (split off `poll_transmit` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_probed_polled(o: Connection, c: Connection, r: Option<crate::datagram::SpecOutDatagram>)
+    requires
+        o.wf(),
+        c.wf(),
+        !crate::api_spec::conn_paths::path_unprobed(o.view_spec().paths.paths, o.view_spec().paths.paths.active_spec()),
+        crate::api_spec::path_heard::paths_sent(o.view_spec().paths.paths, c.view_spec().paths.paths, r, c.view_spec().now),
+    ensures
+        crate::api_spec::conn_paths::act_probed(c.view_spec()),
+{
+    let (a, b) = (o.view_spec().paths.paths, c.view_spec().paths.paths);
+    assert(a.wf() && b.wf()) by { reveal(super::parts::wf_parts); }
+    a.lemma_wf();
+    b.lemma_wf();
+    assert(b.active_spec() == a.active_spec()) by { reveal(crate::api_spec::path_heard::paths_sent); }
+    crate::api_spec::conn_paths::lemma_probed_sent(a, b, r, c.view_spec().now);
+}
+
 impl ConnApi for Connection {
     open spec fn capped() -> bool {
         sized()
@@ -315,6 +334,7 @@ impl ConnApi for Connection {
         self.pass(path, datagram_len, packets, error, now, rand, false, Tracked(b));
     }
 
+    #[verifier::spinoff_prover]
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
         proof { lemma_conn_cost_values(); lemma_tx_fits(); }
         let ghost o = *self;
@@ -351,11 +371,9 @@ impl ConnApi for Connection {
             lemma_conn_inv(o);
             super::api_lemmas::lemma_hs_polled(o, *self, match &r { Some(d) => Some(d@), None => None }, now);
             if self.view_spec().v_phase_spec() is Open {
-                let (a, c) = (o.view_spec().paths.paths, self.view_spec().paths.paths);
-                assert(a.wf() && c.wf()) by { reveal(super::parts::wf_parts); }
-                a.lemma_wf();
-                assert(a.has(a.active_spec()));
-                crate::api_spec::conn_paths::lemma_probed_sent(a, c, match &r { Some(d) => Some(d@), None => None }, self.view_spec().now);
+                assert(o.view_spec().v_phase_spec() is Open);
+                assert(crate::api_spec::conn_paths::act_probed(o.view_spec()));
+                lemma_probed_polled(o, *self, match &r { Some(d) => Some(d@), None => None });
             }
         }
         r
