@@ -15,5 +15,9 @@
 - **Rejected**: the server not sending data that another path takes (the next of its four draws, else later). Where all four
   collide an owed challenge goes unsent on a turn that no excuse of `waits` counts (`bad_draw` is about connection IDs), so it
   needs a wider excuse.
+- **Rejected**: folding the path slot into the eight bytes. The statement has the bytes sent be the bytes drawn:
+  `master::drawn_at` (`x == ev_rand(h[q]).subrange(o, o + x.len())`), which `fresh_ok` asks of every PATH_CHALLENGE sent and
+  `asks_anew` counts over (`shell` `outs.rs` proves both of the server). quic says the same of the draw (`cids.rs`,
+  `c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i)`).
 - **Also**: `master::last_valid` takes `choose` among the addresses one act validated. With two, no server can be shown to
   revert to the one chosen. That is in the statement, and fixing the server does not remove it.
