@@ -1427,6 +1427,60 @@ proof fn lemma_step_evicted(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r
     }
 }
 
+/// What `lemma_step_looked` asks of the acts in front of step `w`.
+#[verifier::spinoff_prover]
+proof fn lemma_steps_front(h: Seq<Ev>, c0: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, fs: Seq<Flown>, x: Addr, i0: int, i1: int, w: int)
+    requires
+        ld_ok(r),
+        0 <= i0 <= w < i1 <= r.steps.len(),
+        all_judged(h, c0),
+        agrees(c0, r, i0),
+        sent_by(h, c0, r, i1, fs, m),
+        c0.len() > 0,
+        homebody(h, c0 + run_acts(r, m, i0, i1), x),
+        forall|v: int| i0 <= v < i1 ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto),
+    ensures
+        ({
+            let c = c0 + run_acts(r, m, i0, w);
+            &&& sent_by(h, c, r, w, fs, m)
+            &&& agrees(c, r, w)
+            &&& homebody(h, c, x)
+            &&& c.len() > 0 && c[0] == c0[0]
+            &&& c0 + run_acts(r, m, i0, w + 1) == c + step_acts(r.at(w), r.steps[w].act, r.steps[w].to, m)
+        }),
+{
+    let c = c0 + run_acts(r, m, i0, w);
+    assert(c0 + run_acts(r, m, i0, w + 1) =~= c + step_acts(r.at(w), r.steps[w].act, r.steps[w].to, m));
+    lemma_sents_grow(r.steps, w, i1);
+    assert(sent_by(h, c0, r, w, fs, m));
+    lemma_judged_range(h, c0, r, m, i0, w, fs, m);
+    assert(sent_by(h, c, r, w, fs, m));
+    crate::home_ack::lemma_run_split(r, m, i0, w, i1);
+    assert(c.is_prefix_of(c0 + run_acts(r, m, i0, i1))) by {
+        assert(c0 + run_acts(r, m, i0, i1) =~= c + run_acts(r, m, w, i1));
+    }
+    crate::home::lemma_home_take(h, c, c0 + run_acts(r, m, i0, i1), x);
+}
+
+/// RFC 9002 §6.2.4: a lot of a space with an acknowledgment is the poll's last (`quic::api_spec::one_lot`).
+proof fn lemma_lots_before(r: LdRun, i0: int, w: int, i1: int)
+    requires
+        ld_ok(r),
+        0 <= i0 <= w < i1 <= r.steps.len(),
+        r.steps[w].act is Evicted,
+        forall|v: int| i0 <= v < i1 && (#[trigger] r.steps[v]).act is Evicted ==> quic::api_spec::one_lot::unsent(r, v, i1),
+    ensures
+        forall|v: int| i0 <= v < w && (#[trigger] r.steps[v]).act is Evicted ==> r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None,
+{
+    assert forall|v: int| i0 <= v < w && (#[trigger] r.steps[v]).act is Evicted implies r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None by {
+        if r.at(v).la[sp(r.steps[v].act->Evicted_k)] is Some {
+            assert(quic::api_spec::one_lot::unsent(r, v, i1));
+            assert(quic::api_spec::one_lot::unsent(r, v + 1, w));
+            quic::api_spec::one_lot::theorem_one_lot_a_send_rfc9002_6_2(r, v, w);
+        }
+    }
+}
+
 /// RFC 9002 §6.2.4: steps `i0` to `i` of a transmit, after the datagrams whose acts `c0` ends with: the acts stay looked, and
 /// swept until a poll gives up a lot of a space with an acknowledgment. Such a lot is the poll's last
 /// (`quic::api_spec::one_lot`).
@@ -1470,27 +1524,9 @@ proof fn lemma_steps_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, c0: Seq<Act>, 
     let w = i - 1;
     lemma_steps_looked(h, cfg, l, c0, r, m, fs, x, i0, i1, w);
     let c = c0 + run_acts(r, m, i0, w);
-    let y = step_acts(r.at(w), r.steps[w].act, r.steps[w].to, m);
-    assert(c0 + run_acts(r, m, i0, i) =~= c + y);
-    lemma_sents_grow(r.steps, w, i1);
-    assert(sent_by(h, c0, r, w, fs, m));
-    lemma_judged_range(h, c0, r, m, i0, w, fs, m);
-    assert(sent_by(h, c, r, w, fs, m));
-    crate::home_ack::lemma_run_split(r, m, i0, w, i1);
-    assert(c.is_prefix_of(c0 + run_acts(r, m, i0, i1))) by {
-        assert(c0 + run_acts(r, m, i0, i1) =~= c + run_acts(r, m, w, i1));
-    }
-    crate::home::lemma_home_take(h, c, c0 + run_acts(r, m, i0, i1), x);
-    assert(c.len() > 0 && c[0] == c0[0]);
+    lemma_steps_front(h, c0, r, m, fs, x, i0, i1, w);
     if r.steps[w].act is Evicted {
-        // a lot of a space with an acknowledgment is the last one
-        assert forall|v: int| i0 <= v < w && (#[trigger] r.steps[v]).act is Evicted implies r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None by {
-            if r.at(v).la[sp(r.steps[v].act->Evicted_k)] is Some {
-                assert(quic::api_spec::one_lot::unsent(r, v, i1));
-                assert(quic::api_spec::one_lot::unsent(r, v + 1, w));
-                quic::api_spec::one_lot::theorem_one_lot_a_send_rfc9002_6_2(r, v, w);
-            }
-        }
+        lemma_lots_before(r, i0, w, i1);
     }
     lemma_step_looked(h, cfg, l, c, r, w, fs, m, x);
 }
