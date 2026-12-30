@@ -124,6 +124,17 @@ pub open spec fn asked_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool
     exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).peer == to && frames_out(h, a)[i].f == SpecFrame::PathChallenge(d)
 }
 
+/// Act `x` sent a PATH_CHALLENGE with the data `d` to `to`, in a datagram of at least 1200 bytes.
+pub open spec fn asks_in(h: Seq<Ev>, x: Act, d: Seq<u8>, to: Addr) -> bool {
+    x matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == to && ev_data(h[at]).len() >= 1200 && exists|i: int| 0 <= i < frames_of(0, to, ps).len()
+        && (#[trigger] frames_of(0, to, ps)[i]).f == SpecFrame::PathChallenge(d)
+}
+
+/// ... some act of `a` did.
+pub open spec fn asked_full(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    exists|i: int| 0 <= i < a.len() && asks_in(h, #[trigger] a[i], d, to)
+}
+
 pub open spec fn no_drop(a: Seq<Act>) -> bool {
     forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped)
 }
@@ -158,7 +169,12 @@ pub proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
         hs_from(h, a, to) ==> hs_from(h, b, to),
         forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) ==> used_by(h, b, d, to),
         forall|d: Seq<u8>| #[trigger] asked_to(h, a, d, to) ==> asked_to(h, b, d, to),
+        forall|d: Seq<u8>| #[trigger] asked_full(h, a, d, to) ==> asked_full(h, b, d, to),
 {
+    assert forall|d: Seq<u8>| #[trigger] asked_full(h, a, d, to) implies asked_full(h, b, d, to) by {
+        let i = choose|i: int| 0 <= i < a.len() && asks_in(h, #[trigger] a[i], d, to);
+        assert(b[i] == a[i]);
+    }
     if hs_from(h, a, to) {
         let i = choose|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], to);
         assert(b[i] == a[i]);
@@ -236,10 +252,10 @@ pub open spec fn rx_at(h: Seq<Ev>, a: Seq<Act>, x: RxPkt, m: Map<PathId, Addr>) 
     m.contains_key(x.path) && used_by(h, a, x.p.dcid, m[x.path]) && (x.p.kind is Handshake ==> hs_from(h, a, m[x.path]))
 }
 
-/// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address.
+/// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address, a padded one in 1200 bytes.
 pub open spec fn ev_at(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, p: PathId, e: AmpEv, m: Map<PathId, Addr>) -> bool {
     match e {
-        AmpEv::Asked { data, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]),
+        AmpEv::Asked { data, padded, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]) && (padded ==> asked_full(h, a, data@, m[p])),
         _ => backed(l, p, e),
     }
 }
@@ -670,6 +686,11 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         } else if tr(z, r)[i] is Asked {
             lemma_poll_asked(c, c2, dg, c2.now, i);
             lemma_asked_now(h, a, x, tr(z, r)[i]->Asked_data@);
+            // the event says whether the datagram was padded (`path_heard::frame_out`)
+            let k = i - tr(y, r).len();
+            assert(tr(z, r).last() is Sent);
+            assert(quic::api_spec::path_heard::frame_out(tr(z, r)[tr(y, r).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now, out_datagram_len(dg)));
+            assert(tr(z, r)[i]->Asked_padded ==> out_datagram_len(dg) == 1200);
         } else if i < tr(z, r).len() - 1 {
             let k = i - tr(y, r).len();
             assert(quic::api_spec::path_heard::frame_out(tr(z, r)[tr(y, r).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now, out_datagram_len(dg)));
@@ -688,6 +709,7 @@ proof fn lemma_asked_now(h: Seq<Ev>, a: Seq<Act>, x: Act, d: Seq<u8>)
         x->Sent_ps[0].frames.contains(SpecFrame::PathChallenge(d)),
     ensures
         asked_to(h, a.push(x), d, ev_peer(h[x->Sent_at])),
+        ev_data(h[x->Sent_at]).len() >= 1200 ==> asked_full(h, a.push(x), d, ev_peer(h[x->Sent_at])),
 {
     let (at, ps) = (x->Sent_at, x->Sent_ps);
     let p = ps[0];
@@ -701,6 +723,13 @@ proof fn lemma_asked_now(h: Seq<Ev>, a: Seq<Act>, x: Act, d: Seq<u8>)
     assert(b.drop_last() =~= a);
     let k = frames_out(h, a).len() + i;
     assert(frames_out(h, b)[k] == f[i]);
+    if ev_data(h[at]).len() >= 1200 {
+        let g = frs(p.kind, p.pn, 0, to, p.frames);
+        assert(frames_of(0, to, ps.drop_last()) =~= Seq::empty());
+        assert(frames_of(0, to, ps) =~= g);
+        assert(g[i].f == SpecFrame::PathChallenge(d));
+        assert(asks_in(h, b[a.len() as int], d, to));
+    }
 }
 
 /// A step with no datagram and no new acts but such as received and sent nothing.
