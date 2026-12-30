@@ -35,7 +35,7 @@ every history not marked proved.
 | Two packets of one packet number space in the closing (or failing) datagram, each with an ACK frame | left (carryover `goneshut-acks`) | the acts of an ended connection have no `Acked`/`Lost`, so they judge the second ACK as if the first had not happened; `woven.rs` has to give ended units their recovery acts |
 | Bytes for TLS before that packet, datagram of ours after them or not (rows of `closed_by_packet`, `closed_led`, `closed_after`, `closed_held`, `closed_woken`), but for the next row | proved | `gone_first::took_far`, `gone_lead::led_last`; `quictls::api_spec::qs_late::fed_then_app`. Only the unit's own call of TLS mattered to the proof |
 | The same for `closed_by_stop`, whatever TLS had and wherever the packet is in its datagram | proved | `gone_fed::last_taken`: a stopping server's close takes no packet, so nothing is asked of how that one was taken |
-| A 1-RTT packet with TLS's call right before it, recovery's acts aside (`gone_fed::fed_kept`): a pump hands TLS what waits and then takes the packet it kept | left | the unit's first act is then TLS's, and `first_ended` speaks of a call whose first act is the packet: the sync of the acts with recovery across that call of TLS is not there (`gone_ended` has it only for a handshake complete before the turn) |
+| A 1-RTT packet with TLS's call right before it, recovery's acts aside (`gone_fed::fed_kept`): a pump hands TLS what waits and then takes the packet it kept | left | the unit's first act is then TLS's, and `first_ended` speaks of a call whose first act is the packet: the sync of the acts with recovery across that call of TLS is not there (`gone_ended` has it only for a handshake complete before the turn). Half is proved, see below |
 | That packet asks us to retire connection IDs (`asks_retire`) | proved, no excuse at one address | retiring leaves no ID only with a second path (`ends::ended_in`, `gone_first::lemma_unstranded`); the closes above include these packets |
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
 | The same, the close first going out later (the amplification limit held it), a close of choice: nobody asked, no space's numbers used up (any `max_ack_delay` of the client's, or none told) | proved | `gone_latest::lemma_gone_late`, `gone_late::closed_late` |
@@ -92,6 +92,19 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
 NEW_CONNECTION_ID in any opened packet of the life (`calm_acts`; these two are still excused), no token, nobody asked, no space's
 numbers used up. An ACK there names a packet the server never sent, which it rejects (RFC 9000 §13.1), so the histories this adds may
 be few; the statement does not force such a packet to end the connection, so they were excused before.
+
+## The call of TLS before the 1-RTT packet: what is proved, what is missing
+
+Proved (`quictls::qsg::fed_one`): `lemma_fed_pump` and `lemma_fed_receive` cut such a call where TLS had answered and the packet was not yet
+taken (`fed_cut`): the recovery `z` the entries before the packet's left, the packet's first frames taken from it, and the client's transport
+parameters as the refeed found them (`qs_second::mid_told`, a new conjunct of `pump_mid`). Nothing in `shell` uses them yet, so the excuse is as
+before.
+
+Missing, the shell's half: `first_ended` for the acts up to the packet. For a `receive`, `z` went on from the slot's own recovery, so
+`gone_ended::lemma_cut_sync` should carry over. For a pump it went on from `pump_backlog`'s one backlog step before TLS's feed, which may count a
+waiting packet and, on the last of a batch found lost, establish persistent congestion (`Act::Counted`, `Act::Persist`). The ending unit's acts
+carry no act of recovery's, so the acts' `min_rtt` can then differ from recovery's (RFC 9002 §5.2). It needs either an invariant that nothing
+waits there, or the estimate compared across those acts. The acts cannot tell a `receive`'s case from a pump's without the history.
 
 ## Checked (the one-packet case)
 
