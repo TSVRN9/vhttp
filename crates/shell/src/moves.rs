@@ -771,6 +771,7 @@ pub open spec fn woven_at_ok(t: Told) -> bool {
     &&& forall|k: int| 0 <= k < t.r.ts.len() ==> clock_first(#[trigger] t.r.ts[k], t.units, t.at[k], t.at[k + 1])
     &&& forall|k: int| 0 <= k < t.r.ts.len() ==> stretch(t.run, t.units, t.at[k], t.at[k + 1], Some(#[trigger] t.r.ts[k]))
     &&& forall|k: int| 0 <= k < t.at.len() ==> polls_end(t.run, t.units, 0, #[trigger] t.at[k])
+    &&& forall|k: int| 0 <= k < t.at.len() && t.r.views[k].last_now < u64::MAX ==> crate::redue::marked(t.run, t.units, #[trigger] t.at[k])
 }
 
 /// `t` is the schedule of a run the server theorem holds of, with history `h`; `ls` are its lives, and `ms` those with loss recovery's

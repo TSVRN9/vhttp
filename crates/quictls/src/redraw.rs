@@ -97,6 +97,26 @@ pub proof fn lemma_armed_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     assert(i.h3s == old.h3s);
 }
 
+/// A send logs no packet and makes no connection ID wanted that was not.
+pub proof fn lemma_sent_wants(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+        v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
+{
+    reveal(transmit_step);
+    let i = crate::api_spec::qs_kp::qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer|
+        #[trigger] crate::api_spec::qs_kp::qs_aead_close(i, m, now) && crate::api_spec::qs_kp::qs_tx_kp(m, now, new, p, o);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(crate::api_spec::qs_kp::qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    assert(i.h3s == old.h3s);
+}
+
 pub proof fn lemma_armed_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, d, now, new, ev),
@@ -118,16 +138,27 @@ pub proof fn lemma_armed_retire(old: SpecQuicServer, new: SpecQuicServer)
     requires
         qs_retire_step(old, new),
     ensures
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+        new.h3s.conn.v_phase_spec() is Open && v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
 {
     reveal(v_due);
+    // nothing is received, and only a Closed connection moves
+    assert(quic::api_spec::conn_fed::conn_fed(old.h3s.conn, new.h3s.conn, None, 0));
+    let (x, y) = (old.h3s.conn.rx_log, new.h3s.conn.rx_log);
+    if x.len() < y.len() {
+        assert(y[x.len() as int].path == y[x.len() as int].path);
+    }
+    assert(y =~= x);
 }
 
 pub proof fn lemma_armed_count(old: SpecQuicServer, new: SpecQuicServer)
     requires
         qs_count_step(old, new),
     ensures
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+        v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
 {
@@ -138,6 +169,8 @@ pub proof fn lemma_armed_poll(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     requires
         qs_poll_cids_step(old, new, out),
     ensures
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+        v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
 {
@@ -151,6 +184,8 @@ pub proof fn lemma_armed_respond(old: SpecQuicServer, id: u64, resp: h3::message
     requires
         respond_step(old, id, resp, fin, new, ev, r),
     ensures
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+        v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
 {
@@ -158,18 +193,23 @@ pub proof fn lemma_armed_respond(old: SpecQuicServer, id: u64, resp: h3::message
     reveal(respond_step);
     reveal(h3s_step_send_response);
     lemma_kept_cids(old.h3s.conn, new.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(new.h3s.conn, old.h3s.conn);
 }
 
 pub proof fn lemma_armed_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_goaway_step(old, new, ev),
     ensures
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
+        // nor is an ID wanted that was not
+        v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
 {
     reveal(v_due);
     reveal(h3s_step_shutdown);
     lemma_kept_cids(old.h3s.conn, new.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(new.h3s.conn, old.h3s.conn);
 }
 
 pub proof fn lemma_armed_end(old: SpecQuicServer, new: SpecQuicServer, now: u64)

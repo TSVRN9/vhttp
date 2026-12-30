@@ -96,11 +96,17 @@ pub open spec fn left_by(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int
     &&& forall|i: int| j < i < k ==> #[trigger] heard(run[i], run[i + 1], c) ==> turn_draw(run[i + 1].hist, q)
 }
 
-/// At view `i`, every open slot short of an ID whose redraw is due was left so by a turn that recorded why.
+/// The redraw of slot `c` has its ground at view `i`: the draw was refused and no packet of `c`'s logged since, or a turn
+/// recorded why it was left.
+pub open spec fn grounded(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
+    ||| exists|j: int| #[trigger] unheard_since(run, units, j, i, c)
+    ||| exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i, c)
+}
+
+/// At view `i`, every open slot short of an ID has its ground.
 #[verifier::opaque]
 pub open spec fn marked(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
-    forall|c: ConnId| #[trigger] run[i].slots.contains_key(c) && short(run[i].slots[c].q) && v_due(run[i].slots[c].q.h3s.conn)
-        ==> exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i, c)
+    forall|c: ConnId| #[trigger] run[i].slots.contains_key(c) && short(run[i].slots[c].q) ==> grounded(run, units, i, c)
 }
 
 /// Slot `c` of view `b` waits for a redraw at `now`, and view `a` had it in other words: it was due already, and no packet

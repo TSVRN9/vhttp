@@ -4,7 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::compose::{is_work, stretch, works_as};
+use crate::compose::{explained, is_work, stretch, works_as};
 use crate::exact::led_of;
 #[cfg(verus_keep_ghost)]
 use crate::master::packets_opened;
@@ -269,9 +269,12 @@ pub proof fn lemma_marked_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         marked(run, units, i1),
 {
     reveal(marked);
-    assert forall|c: ConnId| #[trigger] run[i1].slots.contains_key(c) && short(run[i1].slots[c].q) && v_due(run[i1].slots[c].q.h3s.conn)
-        implies exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i1, c) by {
-        lemma_marked_slot(h, cfg, run, units, i0, i1, now, t, c);
+    assert forall|c: ConnId| #[trigger] run[i1].slots.contains_key(c) && short(run[i1].slots[c].q) implies grounded(run, units, i1, c) by {
+        if v_due(run[i1].slots[c].q.h3s.conn) {
+            lemma_marked_slot(h, cfg, run, units, i0, i1, now, t, c);
+        } else {
+            lemma_due(h, cfg, run, units, i1, c);
+        }
     }
 }
 
@@ -334,18 +337,22 @@ proof fn lemma_close_old(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         marked(run, units, i0),
         run[i0].slots.contains_key(c),
         short(run[i0].slots[c].q),
-        v_due(run[i0].slots[c].q.h3s.conn),
         present(run, i0, i1, c),
         run[i1].slots[c].q.h3s.conn.rx_log.len() == run[i0].slots[c].q.h3s.conn.rx_log.len(),
     ensures
-        exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i1, c),
+        grounded(run, units, i1, c),
 {
     hide(server_ok_run);
-    assert(exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i0, c)) by {
+    assert(grounded(run, units, i0, c)) by {
         reveal(marked);
     }
-    let (k0, j) = choose|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i0, c);
-    lemma_left_on(h, cfg, run, units, k0, j, i0, i1, c);
+    if exists|j: int| #[trigger] unheard_since(run, units, j, i0, c) {
+        let j = choose|j: int| #[trigger] unheard_since(run, units, j, i0, c);
+        lemma_unheard_on(h, cfg, run, units, j, i0, i1, c);
+    } else {
+        let (k0, j) = choose|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i0, c);
+        lemma_left_on(h, cfg, run, units, k0, j, i0, i1, c);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -382,13 +389,190 @@ proof fn lemma_marked_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         short(run[i1].slots[c].q),
         v_due(run[i1].slots[c].q.h3s.conn),
     ensures
-        exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i1, c),
+        grounded(run, units, i1, c),
 {
     lemma_marked_there(h, cfg, run, units, i0, i1, now, t, c);
     if exists|j: int| #[trigger] noted(run, units, i0, j, i1) {
         lemma_close_new(h, cfg, run, units, i0, i1, c);
     } else {
         lemma_carried(run[i0], run[i1], c);
+        lemma_close_old(h, cfg, run, units, i0, i1, c);
+    }
+}
+
+/// A refused draw unheard since stands over a stretch in which the connection was not heard from.
+#[verifier::spinoff_prover]
+proof fn lemma_unheard_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int, i0: int, i1: int, c: ConnId)
+    requires
+        run.len() == units.len() + 1,
+        server_ok_run(h, cfg, run, units),
+        0 <= i0 <= i1 < run.len(),
+        unheard_since(run, units, j, i0, c),
+        present(run, i0, i1, c),
+        run[i1].slots[c].q.h3s.conn.rx_log.len() == run[i0].slots[c].q.h3s.conn.rx_log.len(),
+    ensures
+        unheard_since(run, units, j, i1, c),
+{
+    hide(server_ok_run);
+    lemma_unheard_all(h, cfg, run, units, i0, i1, c);
+    reveal(unheard_since);
+    reveal(present);
+}
+
+/// A unit of a stopping server's step on a connection takes no slot in, and leaves a connection that is short of an ID short
+/// before it, with the log it had.
+#[verifier::spinoff_prover]
+proof fn lemma_aside_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        u is Observe || u is Part || u is Transmit || u is Slot || u is Deferred,
+        new.slots.contains_key(c),
+    ensures
+        old.slots.contains_key(c),
+        short(new.slots[c].q) ==> short(old.slots[c].q) && new.slots[c].q.h3s.conn.rx_log == old.slots[c].q.h3s.conn.rx_log,
+{
+    match u {
+        Unit::Part { c: e, end, now } => {
+            assert(old.slots.contains_key(c)) by {
+                if e != c {
+                    assert(new.slots.contains_key(c) <==> old.slots.contains_key(c));
+                }
+            }
+            if e == c {
+                let (a, b) = (old.slots[c].q, new.slots[c].q);
+                assert(part_step(a, end, now, b));
+                lemma_part_short(a, end, now, b);
+            }
+        },
+        Unit::Slot { c: e } => {
+            lemma_slot_keys(old, e, new);
+            if e == c {
+                lemma_call_short(old.slots[c].q, new.slots[c].q);
+            } else {
+                assert(new.slots[c] == old.slots[c]) by {
+                    assert(slot_step(old, e, new));
+                }
+            }
+        },
+        Unit::Transmit { slot, now } => {
+            assert(old.slots.contains_key(c)) by {
+                if slot != c {
+                    assert(new.slots.contains_key(c) <==> old.slots.contains_key(c));
+                }
+            }
+            if slot == c {
+                let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
+                lemma_chain_short(old, c, now, new, chain, paths, chain.len() - 1);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The shell's own calls receive nothing and leave no ID wanted that was not.
+proof fn lemma_call_short(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        shell_moved(a, b),
+    ensures
+        short(b) ==> short(a) && b.h3s.conn.rx_log == a.h3s.conn.rx_log,
+{
+    if exists|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(a, b, out) {
+        let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(a, b, out);
+        lemma_armed_poll(a, b, out);
+    } else if quictls::api::qs_retire_step(a, b) {
+        lemma_armed_retire(a, b);
+    } else if quictls::api::qs_count_step(a, b) {
+        lemma_armed_count(a, b);
+    } else {
+        let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<quic::h3s_event::AppEvent>, r: Result<(), quic::h3_server_api::SendError>|
+            #[trigger] quictls::api_spec::qs_step::respond_step(a, id, resp, fin, b, ev, r);
+        lemma_armed_respond(a, id, resp, fin, b, ev, r);
+    }
+}
+
+proof fn lemma_part_short(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicServer)
+    requires
+        part_step(a, end, now, b),
+    ensures
+        short(b) ==> short(a) && b.h3s.conn.rx_log == a.h3s.conn.rx_log,
+{
+    if !end && a.h3s.started && conn_open(a) && exists|ev: Seq<quic::h3s_event::AppEvent>| #[trigger] quictls::api::qs_goaway_step(a, b, ev) {
+        let ev = choose|ev: Seq<quic::h3s_event::AppEvent>| #[trigger] quictls::api::qs_goaway_step(a, b, ev);
+        lemma_armed_goaway(a, b, ev);
+    }
+}
+
+proof fn lemma_chain_short(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>, m: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        new.hist.len() >= old.hist.len(),
+        0 <= m < chain.len(),
+    ensures
+        short(chain[m]) ==> short(chain[0]) && chain[m].h3s.conn.rx_log == chain[0].h3s.conn.rx_log,
+        chain[m].h3s.conn.rx_log == chain[0].h3s.conn.rx_log,
+    decreases m,
+{
+    if m > 0 {
+        lemma_chain_short(old, c, now, new, chain, paths, m - 1);
+        let k = new.hist.len() - old.hist.len();
+        let n0 = old.hist.len() as int;
+        if m - 1 < k {
+            assert(sent_at(new.hist, n0, old.slots[c], now, paths, chain, m - 1));
+            let e = new.hist[n0 + m - 1];
+            lemma_sent_wants(chain[m - 1], now, chain[m], Some(paths[m - 1]), e->Sent_bytes);
+            lemma_armed_transmit(chain[m - 1], now, chain[m], Some(paths[m - 1]), e->Sent_bytes);
+        } else if chain[m] != chain[m - 1] {
+            assert(m == k + 1);
+            lemma_sent_wants(chain[k], now, chain[k + 1], None, Seq::empty());
+            lemma_armed_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+        }
+    }
+}
+
+/// Such units from view `a` to view `b`: a connection short of an ID at `b` was there all along, and at `a` short with the
+/// same log.
+#[verifier::spinoff_prover]
+proof fn lemma_aside_stretch(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId)
+    requires
+        run.len() == units.len() + 1,
+        0 <= a <= b < run.len(),
+        forall|i: int| a <= i < b ==> unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot || units[i] is Deferred),
+        run[b].slots.contains_key(c),
+        short(run[b].slots[c].q),
+    ensures
+        present(run, a, b, c),
+        short(run[a].slots[c].q),
+        run[b].slots[c].q.h3s.conn.rx_log.len() == run[a].slots[c].q.h3s.conn.rx_log.len(),
+    decreases b - a,
+{
+    reveal(present);
+    if a < b {
+        assert(unit_ok(run[b - 1], units[b - 1], run[b]));
+        lemma_aside_unit(run[b - 1], units[b - 1], run[b], c);
+        lemma_aside_stretch(run, units, a, b - 1, c);
+    }
+}
+
+/// **A stopping server's step keeps the grounds** (`redue::marked`): it takes no slot in, logs no packet and leaves no ID
+/// wanted that was not.
+#[verifier::spinoff_prover]
+pub proof fn lemma_marked_aside(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int)
+    requires
+        run.len() == units.len() + 1,
+        server_ok_run(h, cfg, run, units),
+        0 <= i0 <= i1 < run.len(),
+        forall|i: int| i0 <= i < i1 ==> unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot || units[i] is Deferred),
+        marked(run, units, i0),
+    ensures
+        marked(run, units, i1),
+{
+    hide(server_ok_run);
+    reveal(marked);
+    assert forall|c: ConnId| #[trigger] run[i1].slots.contains_key(c) && short(run[i1].slots[c].q) implies grounded(run, units, i1, c) by {
+        lemma_aside_stretch(run, units, i0, i1, c);
+        assert(run[i0].slots.contains_key(c)) by {
+            reveal(present);
+        }
         lemma_close_old(h, cfg, run, units, i0, i1, c);
     }
 }
@@ -947,6 +1131,316 @@ pub proof fn lemma_turn_left(v0: SpecServer, v2: SpecServer, vt: SpecServer, now
             }
         }
     }
+}
+
+// =====================================================================================================================
+// Over a longer run, and the two kinds of step of the schedule (`fair::woven_at`)
+// =====================================================================================================================
+/// `run`, `units` go on from `run0`, `units0`.
+pub open spec fn goes(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    &&& run0.len() == units0.len() + 1 && run.len() == units.len() + 1 && run0.len() <= run.len()
+    &&& run.take(run0.len() as int) == run0 && units.take(units0.len() as int) == units0
+}
+
+proof fn lemma_goes_at(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        goes(run0, units0, run, units),
+    ensures
+        forall|i: int| 0 <= i < run0.len() ==> #[trigger] run[i] == run0[i],
+        forall|i: int| 0 <= i < units0.len() ==> #[trigger] units[i] == units0[i],
+{
+    assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
+        assert(run.take(run0.len() as int)[i] == run[i]);
+    }
+    assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
+        assert(units.take(units0.len() as int)[i] == units[i]);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unheard_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
+    requires
+        goes(run0, units0, run, units),
+        0 <= k < run0.len(),
+        unheard_since(run0, units0, j, k, c),
+    ensures
+        unheard_since(run, units, j, k, c),
+{
+    lemma_goes_at(run0, units0, run, units);
+    reveal(unheard_since);
+    assert forall|i: int| j < i < k implies !#[trigger] heard(run[i], run[i + 1], c) by {
+        assert(run[i] == run0[i] && run[i + 1] == run0[i + 1]);
+    }
+    assert forall|i: int| j < i <= k implies (#[trigger] run[i]).slots.contains_key(c) by {
+        assert(run[i] == run0[i]);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_noted_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int)
+    requires
+        goes(run0, units0, run, units),
+        0 <= k < run0.len(),
+        noted(run0, units0, k0, j, k),
+    ensures
+        noted(run, units, k0, j, k),
+{
+    lemma_goes_at(run0, units0, run, units);
+    reveal(noted);
+    reveal(no_issue);
+    assert(run[k0] == run0[k0] && run[k0 + 2] == run0[k0 + 2] && run[j] == run0[j]);
+    assert(units[k0] == units0[k0] && units[k0 + 1] == units0[k0 + 1] && units[j] == units0[j]);
+    assert forall|i: int| k0 <= i < j implies !(#[trigger] units[i] is Timer) && forall|d: ConnId|
+        #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d) by {
+        assert(units[i] == units0[i] && run[i] == run0[i] && run[i + 1] == run0[i + 1]);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_left_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int, c: ConnId)
+    requires
+        goes(run0, units0, run, units),
+        0 <= k < run0.len(),
+        left_by(run0, units0, k0, j, k, c),
+    ensures
+        left_by(run, units, k0, j, k, c),
+{
+    lemma_goes_at(run0, units0, run, units);
+    lemma_left_parts(run0, units0, k0, j, k, c);
+    lemma_noted_later(run0, units0, k0, j, k, k);
+    lemma_noted_longer(run0, units0, run, units, k0, j, k);
+    assert(present(run, k0, k, c)) by {
+        reveal(present);
+        assert forall|x: int| k0 <= x <= k implies (#[trigger] run[x]).slots.contains_key(c) by {
+            assert(run[x] == run0[x]);
+        }
+    }
+    assert(run[k0] == run0[k0]);
+    assert forall|i: int| j < i < k implies #[trigger] heard(run[i], run[i + 1], c) ==> turn_draw(run[i + 1].hist, run[k0].hist.len() + 1int) by {
+        assert(run[i] == run0[i] && run[i + 1] == run0[i + 1]);
+    }
+    lemma_left_intro(run, units, k0, j, k, c);
+}
+
+/// The grounds at a view stand in a longer run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_marked_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        goes(run0, units0, run, units),
+        0 <= k < run0.len(),
+        marked(run0, units0, k),
+    ensures
+        marked(run, units, k),
+{
+    lemma_goes_at(run0, units0, run, units);
+    reveal(marked);
+    assert forall|c: ConnId| #[trigger] run[k].slots.contains_key(c) && short(run[k].slots[c].q) implies grounded(run, units, k, c) by {
+        assert(run[k] == run0[k]);
+        assert(grounded(run0, units0, k, c));
+        if exists|j: int| #[trigger] unheard_since(run0, units0, j, k, c) {
+            let j = choose|j: int| #[trigger] unheard_since(run0, units0, j, k, c);
+            lemma_unheard_longer(run0, units0, run, units, j, k, c);
+        } else {
+            let (k0, j) = choose|k0: int, j: int| #[trigger] left_by(run0, units0, k0, j, k, c);
+            lemma_left_longer(run0, units0, run, units, k0, j, k, c);
+        }
+    }
+}
+
+/// An open connection's clock is not past the server's.
+#[verifier::spinoff_prover]
+proof fn lemma_conn_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 < k <= units.len(),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        run[k].slots[c].q.h3s.conn.now <= run[k].last_now,
+{
+    hide(server_ok_run);
+    crate::moves::lemma_run_len(h, cfg, run, units);
+    assert(present(run, k, k, c)) by {
+        reveal(present);
+    }
+    lemma_opened_along(h, cfg, run, units, k, k, c);
+    crate::wrote::lemma_led_recs(h, cfg, run, units, k - 1);
+    let w = led_of(run, units, k).0;
+    assert(crate::recs::recs_told(run[k], w));
+    assert(crate::recs::conn_rec(run[k].hist, w.ls[w.who[c]].acts, run[k].slots[c].q.h3s.conn, run[k].slots[c].addrs, run[k].last_now));
+    reveal(crate::recs::conn_rec);
+}
+
+/// **A turn keeps the grounds**, from the run `run0` it began with to the one it left.
+#[verifier::spinoff_prover]
+pub proof fn lemma_turn_marked(
+    run0: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    v0: SpecServer,
+    v2: SpecServer,
+    v: SpecServer,
+    k2: int,
+    e1: Ev,
+    e2: Ev,
+    t: Turn,
+)
+    requires
+        goes(run0, units0, run, units),
+        run0.last() == v0,
+        explained(v, run, units),
+        crate::fair::view_sound(v),
+        stretch(run, units, run0.len() - 1, run.len() - 1, Some(t)),
+        v2.hist == v0.hist.push(e1).push(e2),
+        0 <= k2 < run.len() && run[k2] == v2,
+        turn_events_ok(v0.hist, v.hist, v0.last_now),
+        e1 matches Ev::Clock { now, .. } && now == v.last_now,
+        e2 matches Ev::Rand { bytes } && bytes.len() == crate::io::RAND_DRAW,
+        v0.last_now < u64::MAX ==> marked(run0, units0, run0.len() - 1),
+        v.last_now < u64::MAX ==> turn_left(run, units, run0.len() - 1, run.len() - 1, v.last_now),
+    ensures
+        v.last_now < u64::MAX ==> marked(run, units, run.len() - 1),
+{
+    lemma_goes_at(run0, units0, run, units);
+    assert(run.last() == v && server_ok_run(v.hist, v.cfg, run, units)) by {
+        reveal(crate::compose::explained);
+    }
+    assert(run_ok(v.hist, v.cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert(v.hist.len() >= v2.hist.len() && v.hist.take(v2.hist.len() as int) == v2.hist) by {
+        lemma_hist_prefix(v.hist, v.cfg, run, units, k2, run.len() - 1);
+    }
+    assert(v0.last_now <= v.last_now) by {
+        let n = v0.hist.len() as int;
+        assert(v.hist.take(v2.hist.len() as int)[n] == v.hist[n] && v2.hist[n] == e1);
+    }
+    if v.last_now < u64::MAX {
+        let (i0, i1, now) = (run0.len() - 1, run.len() - 1, v.last_now);
+        lemma_marked_longer(run0, units0, run, units, i0);
+        assert(run[i0] == v0);
+        let q = v0.hist.len() + 1int;
+        assert(turn_draw(v.hist, q)) by {
+            assert(v.hist.take(v2.hist.len() as int)[q] == v.hist[q] && v.hist.take(v2.hist.len() as int)[q - 1] == v.hist[q - 1]);
+            assert(v2.hist[q] == e2 && v2.hist[q - 1] == e1);
+            assert forall|i: int| q < i < v.hist.len() implies !(#[trigger] v.hist[i] is Rand) && !(v.hist[i] is Clock) by {
+                assert(v.hist.take(v2.hist.len() as int)[q] == v2.hist[q]);
+                assert(v.hist[q] == e2);
+            }
+        }
+        assert forall|c: ConnId| #[trigger] run[i1].slots.contains_key(c) implies crate::dropped::slot_sound(run[i1].slots[c].q)
+            && (run[i1].slots[c].q.h3s.conn.v_phase_spec() is Open ==> run[i1].slots[c].q.h3s.conn.now <= now) by {
+            assert(run[i1] == v);
+            assert(v.slots.contains_key(c));
+            assert(crate::dropped::slot_sound(v.slots[c].q)) by {
+                reveal(crate::dropped::slots_sound);
+            }
+            if v.slots[c].q.h3s.conn.v_phase_spec() is Open {
+                if i1 > 0 {
+                    lemma_conn_now(v.hist, v.cfg, run, units, i1, c);
+                } else {
+                    assert(run[0].slots =~= Map::empty()) by {
+                        reveal(server_ok_run);
+                    }
+                }
+            }
+        }
+        lemma_marked_turn(v.hist, v.cfg, run, units, i0, i1, now, t);
+    }
+}
+
+/// Units that are no timer's, no datagram's and no backlog step's, from view `a` of an explained run on, issue nothing and
+/// open no slot (`redue::no_issue`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_quiet_no_issue(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, a: int)
+    requires
+        explained(v, run, units),
+        0 <= a,
+        forall|i: int| a <= i < units.len() ==> (#[trigger] units[i] is Observe || units[i] is Part || units[i] is Transmit || units[i] is Slot
+            || units[i] is Deferred),
+    ensures
+        no_issue(run, units, a, units.len() as int),
+{
+    reveal(no_issue);
+    assert forall|i: int| a <= i < units.len() implies !(#[trigger] units[i] is Timer) && forall|d: ConnId|
+        #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d) by {
+        assert(run.len() == units.len() + 1 && unit_ok(run[i], units[i], run[i + 1])) by {
+            reveal(explained);
+            reveal(server_ok_run);
+        }
+        assert forall|d: ConnId| #[trigger] run[i + 1].slots.contains_key(d) implies run[i].slots.contains_key(d) by {
+            lemma_aside_unit(run[i], units[i], run[i + 1], d);
+        }
+    }
+}
+
+/// Nothing issued in one stretch or in the next is nothing issued in both.
+pub proof fn lemma_no_issue_join(run0: Seq<SpecServer>, units0: Seq<Unit>, run1: Seq<SpecServer>, units1: Seq<Unit>, run: Seq<SpecServer>,
+    units: Seq<Unit>)
+    requires
+        goes(run0, units0, run1, units1),
+        goes(run1, units1, run, units),
+        no_issue(run1, units1, units0.len() as int, units1.len() as int),
+        no_issue(run, units, units1.len() as int, units.len() as int),
+    ensures
+        no_issue(run, units, units0.len() as int, units.len() as int),
+{
+    lemma_goes_at(run1, units1, run, units);
+    reveal(no_issue);
+    assert forall|i: int| units0.len() <= i < units.len() implies !(#[trigger] units[i] is Timer) && forall|d: ConnId|
+        #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d) by {
+        if i < units1.len() {
+            assert(units[i] == units1[i] && run[i] == run1[i] && run[i + 1] == run1[i + 1]);
+        }
+    }
+}
+
+/// **A stopping server's steps keep the grounds**, from the run `run0` to the one they left.
+#[verifier::spinoff_prover]
+pub proof fn lemma_asided_marked(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, v0: SpecServer, v: SpecServer)
+    requires
+        goes(run0, units0, run, units),
+        run0.last() == v0,
+        explained(v, run, units),
+        stretch(run, units, run0.len() - 1, run.len() - 1, Some(crate::fair::aside())),
+        no_issue(run, units, units0.len() as int, units.len() as int),
+        v0.last_now < u64::MAX ==> marked(run0, units0, run0.len() - 1),
+        v0.last_now <= v.last_now,
+    ensures
+        v.last_now < u64::MAX ==> marked(run, units, run.len() - 1),
+{
+    if v.last_now < u64::MAX {
+        let (i0, i1) = (run0.len() - 1, run.len() - 1);
+        lemma_marked_longer(run0, units0, run, units, i0);
+        assert(server_ok_run(v.hist, v.cfg, run, units)) by {
+            reveal(crate::compose::explained);
+        }
+        assert forall|i: int| i0 <= i < i1 implies unit_ok(run[i], #[trigger] units[i], run[i + 1]) && (units[i] is Observe || units[i] is Part
+            || units[i] is Transmit || units[i] is Slot || units[i] is Deferred) by {
+            assert(unit_ok(run[i], units[i], run[i + 1])) by {
+                reveal(server_ok_run);
+            }
+            assert(!(units[i] is Timer)) by {
+                reveal(no_issue);
+            }
+            if is_work(units[i]) {
+                assert(works_as(run[i], units[i], run[i + 1], crate::fair::aside()));
+            }
+        }
+        lemma_marked_aside(v.hist, v.cfg, run, units, i0, i1);
+    }
+}
+
+/// The boot has no connection.
+pub proof fn lemma_marked_boot(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run.len() > 0 && run.last() == v,
+        v.slots == Map::<ConnId, SpecSlot>::empty(),
+    ensures
+        marked(run, units, run.len() - 1),
+{
+    reveal(marked);
 }
 
 } // verus!
