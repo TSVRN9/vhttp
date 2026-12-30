@@ -1844,6 +1844,36 @@ fn a_token_retired_by_one_client_still_resets_the_other() {
     let _ = &mut got;
 }
 
+/// The same behind the first one's ID: the token's connection is told (docs/rca/2026-12-30-told-lookup-read-the-table.md).
+#[test]
+fn a_token_retired_by_one_client_still_resets_the_other_behind_its_id() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let mut clients = Vec::new();
+    for (from, c) in [(addr(50001), Client::new()), (addr(50002), Client::with_odcid([0x31; 8]))] {
+        let (mut c, mut got) = (c, Vec::new());
+        handshake(&mut r, &mut c, &from, &mut got);
+        let ds = c.datagrams(None);
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+        let ds = c.datagrams(Some(vec![new_id.clone()]));
+        let out = r.answers(from.clone(), ds);
+        assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+        absorb_all(&mut c, &out, &mut got);
+        clients.push((from, c, got));
+    }
+    let (b, mut c, _) = clients.pop().unwrap();
+    let (a, mut first, mut got1) = clients.pop().unwrap();
+    let again = Frame::NewConnectionId { seq: 2, retire_prior_to: 2, cid: vec![0xee; 8], reset_token: [0x77; 16] };
+    let ds = first.datagrams(Some(vec![again]));
+    step(&mut r, &mut first, a, ds, &mut got1);
+    let mut reset = ends_in(token);
+    reset[1..9].copy_from_slice(&first.dcid);
+    assert!(r.answers(b.clone(), vec![reset]).is_empty(), "the reset was answered");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(r.answers(b, ds).is_empty(), "the reset did not end its connection");
+}
+
 /// RFC 9000 §10.3.1: the comparison is with "all stateless reset tokens associated with the remote address", and is skipped only where a packet of the
 /// datagram was processed. A datagram whose first bytes name one connection, which cannot open it, and whose end is another's token at that one's address
 /// is a Stateless Reset for the other.
