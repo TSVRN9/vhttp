@@ -182,6 +182,107 @@ proof fn lemma_ack_flying(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<Path
     }
 }
 
+/// ... a step that detects something.
+#[verifier::spinoff_prover]
+proof fn lemma_ack_detected(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        ack_act(r.steps[i].act),
+        detects(r.at(i), r.steps[i].act).len() > 0 ==> agrees(a, r, i),
+        queue_ok(h, a, r.at(i), m),
+        flying_ok(h, a, r.at(i), m),
+        detects(r.at(i), r.steps[i].act).len() > 0,
+    ensures
+        queue_ok(h, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r.at(i + 1), m),
+{
+    hide(too_old);
+    hide(pkts);
+    hide(is_acked);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let b = a + ys;
+    let d = detects(s, act);
+    lemma_fate_step(r, i);
+    lemma_fit(r, i);
+    lemma_step_at(r, i);
+    assert(takes(s, act).len() == 0);
+    assert forall|q: PathId| #[trigger] s.v.cc.contains_key(q) implies t.v.cc.contains_key(q) && t.v.cc[q].epoch == s.v.cc[q].epoch by {
+        lemma_cwnd_step_on(r, i, q);
+    }
+    assert forall|n: int| 0 <= n < d.len() implies of_queue(h, a, s, m, #[trigger] d[n]) by {
+        lemma_three(r, i);
+        assert(ld_step(s, act, t));
+        let (k, y) = match act {
+            LdAct::Acked { k, i: x, .. } => (k, x + n),
+            LdAct::Lost { k, .. } => (k, n),
+            _ => (PacketKind::Initial, 0),
+        };
+        assert(act is Acked || act is Lost);
+        match act {
+            LdAct::Lost { n: c, .. } => {
+                assert(0 <= c <= s.fl[sp(k)].len()) by {
+                    reveal(quic::api_spec::ld_run::first_lost);
+                }
+            },
+            _ => {},
+        }
+        assert(0 <= y < s.fl[sp(k)].len() && d[n].space == sp(k) && d[n].r == s.fl[sp(k)][y]);
+        assert(of_queue(h, a, s, m, as_fate(k, s.fl[sp(k)][y])));
+    }
+    lemma_detect_queue(h, a, ys, r, i, m);
+}
+
+/// ... a step that detects nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_ack_undetected(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        ack_act(r.steps[i].act),
+        detects(r.at(i), r.steps[i].act).len() > 0 ==> agrees(a, r, i),
+        queue_ok(h, a, r.at(i), m),
+        flying_ok(h, a, r.at(i), m),
+        detects(r.at(i), r.steps[i].act).len() == 0,
+    ensures
+        queue_ok(h, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r.at(i + 1), m),
+{
+    hide(too_old);
+    hide(pkts);
+    hide(is_acked);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let b = a + ys;
+    let d = detects(s, act);
+    lemma_fate_step(r, i);
+    lemma_fit(r, i);
+    lemma_step_at(r, i);
+    assert(takes(s, act).len() == 0);
+    assert forall|q: PathId| #[trigger] s.v.cc.contains_key(q) implies t.v.cc.contains_key(q) && t.v.cc[q].epoch == s.v.cc[q].epoch by {
+        lemma_cwnd_step_on(r, i, q);
+    }
+    assert(ys =~= Seq::<Act>::empty()) by {
+        match act {
+            LdAct::Acked { i: x, j, .. } => {},
+            LdAct::Lost { n, .. } => {},
+            _ => {},
+        }
+    }
+    assert(b =~= a);
+    assert(waiting(t.v.backlog) =~= waiting(s.v.backlog)) by {
+        assert(takes(s, act) + waiting(t.v.backlog) =~= waiting(t.v.backlog));
+        assert(waiting(s.v.backlog) + d =~= waiting(s.v.backlog));
+    }
+    lemma_told_on(a, r, i, ys);
+    lemma_batches_still(r, i, m);
+    assert forall|bi: int, z: int|
+        0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && live(t.v, rec_fate(t.v.backlog, bi, z)) implies of_queue(h, b, t, m,
+            #[trigger] rec_fate(t.v.backlog, bi, z)) by {
+        lemma_queue_from(s, act, t, bi, z);
+        assert(of_queue(h, a, s, m, rec_fate(t.v.backlog, bi, z)));
+    }
+}
+
 /// One step of an ACK frame: the queue and what flies stay the acts'.
 #[verifier::spinoff_prover]
 proof fn lemma_ack_queue_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
@@ -214,48 +315,9 @@ proof fn lemma_ack_queue_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
         lemma_cwnd_step_on(r, i, q);
     }
     if d.len() > 0 {
-        assert forall|n: int| 0 <= n < d.len() implies of_queue(h, a, s, m, #[trigger] d[n]) by {
-            lemma_three(r, i);
-            assert(ld_step(s, act, t));
-            let (k, y) = match act {
-                LdAct::Acked { k, i: x, .. } => (k, x + n),
-                LdAct::Lost { k, .. } => (k, n),
-                _ => (PacketKind::Initial, 0),
-            };
-            assert(act is Acked || act is Lost);
-            match act {
-                LdAct::Lost { n: c, .. } => {
-                    assert(0 <= c <= s.fl[sp(k)].len()) by {
-                        reveal(quic::api_spec::ld_run::first_lost);
-                    }
-                },
-                _ => {},
-            }
-            assert(0 <= y < s.fl[sp(k)].len() && d[n].space == sp(k) && d[n].r == s.fl[sp(k)][y]);
-            assert(of_queue(h, a, s, m, as_fate(k, s.fl[sp(k)][y])));
-        }
-        lemma_detect_queue(h, a, ys, r, i, m);
+        lemma_ack_detected(h, a, r, i, m);
     } else {
-        assert(ys =~= Seq::<Act>::empty()) by {
-            match act {
-                LdAct::Acked { i: x, j, .. } => {},
-                LdAct::Lost { n, .. } => {},
-                _ => {},
-            }
-        }
-        assert(b =~= a);
-        assert(waiting(t.v.backlog) =~= waiting(s.v.backlog)) by {
-            assert(takes(s, act) + waiting(t.v.backlog) =~= waiting(t.v.backlog));
-            assert(waiting(s.v.backlog) + d =~= waiting(s.v.backlog));
-        }
-        lemma_told_on(a, r, i, ys);
-        lemma_batches_still(r, i, m);
-        assert forall|bi: int, z: int|
-            0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && live(t.v, rec_fate(t.v.backlog, bi, z)) implies of_queue(h, b, t, m,
-                #[trigger] rec_fate(t.v.backlog, bi, z)) by {
-            lemma_queue_from(s, act, t, bi, z);
-            assert(of_queue(h, a, s, m, rec_fate(t.v.backlog, bi, z)));
-        }
+        lemma_ack_undetected(h, a, r, i, m);
     }
     lemma_ack_flying(h, a, r, i, m);
 }

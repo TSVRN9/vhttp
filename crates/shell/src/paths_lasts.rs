@@ -2103,6 +2103,55 @@ pub open spec fn view_lasts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     &&& lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
 }
 
+/// ... of a unit that hears nothing: it only says, and its steps are calm.
+#[verifier::spinoff_prover]
+proof fn lemma_calm_other(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, mad: u64)
+    requires
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        !hears(old, u, new, c),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        acts_as(w2, acts_next(old, u, new, w)),
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        floors(old.slots[c].q.h3s.conn.ld),
+        named_got(old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].q.log),
+        mads_by(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, mad),
+    ensures
+        ({
+            let j = w.who[c];
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+            let o = e.steps.len() as int;
+            &&& all_said(xs)
+            &&& r.grew(e) && o <= r.steps.len()
+            &&& calm_kinds(r, o, r.steps.len() as int, mad)
+            &&& floors(r)
+            &&& named_got(r.now_state(), new.slots[c].q.log)
+            &&& unpumped(r, r.steps.len() as int)
+        }),
+{
+    let j = w.who[c];
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    lemma_unit_quiet(old, u, new, c);
+    crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
+    assert(all_said(xs)) by {
+        assert forall|v: int| 0 <= v < xs.len() implies even_act(#[trigger] xs[v]) by {
+            if !(u is Observe && u->e is Clock) {
+                assert(crate::home_run::sent_or_said(xs[v]));
+            }
+        }
+    }
+    lemma_calm_quiet(e, r, old.slots[c].q.log, mad);
+    assert(calm_kinds(r, o, r.steps.len() as int, mad)) by {
+        reveal(calm_kinds);
+    }
+    assert(new.slots[c].q.log == old.slots[c].q.log);
+}
+
 /// The steps of a unit before its first packet: a unit that hears, up to where the frames are heard; another, all of them.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (p: int)
@@ -2176,23 +2225,7 @@ proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }
         p
     } else {
-        lemma_unit_quiet(old, u, new, c);
-        assert(acts_as(w2, acts_next(old, u, new, w))) by {
-            reveal(led_next);
-        }
-        crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
-        assert(all_said(xs)) by {
-            assert forall|v: int| 0 <= v < xs.len() implies even_act(#[trigger] xs[v]) by {
-                if !(u is Observe && u->e is Clock) {
-                    assert(crate::home_run::sent_or_said(xs[v]));
-                }
-            }
-        }
-        lemma_calm_quiet(e, r, s.q.log, mad);
-        assert(calm_kinds(r, o, r.steps.len() as int, mad)) by {
-            reveal(calm_kinds);
-        }
-        assert(n.q.log == s.q.log);
+        lemma_calm_other(h, old, u, new, w, w2, c, mad);
         r.steps.len() as int
     }
 }
