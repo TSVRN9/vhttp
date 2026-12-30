@@ -7,7 +7,10 @@
 use vstd::prelude::*;
 
 use crate::exact::*;
+use crate::amps::no_drop;
 use crate::gone::*;
+use crate::gone_paths::rtts_at;
+use quic::api_spec::evict::path_slot;
 use crate::gone_kept::*;
 use crate::gone_kept::heard_at;
 use crate::gone_told::*;
@@ -1466,6 +1469,98 @@ proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
     lemma_mad_there(p, q, run[m].last_now, tls(h, cfg, l, f0).1, tls(h, cfg, l, f1).1);
     lemma_floor_by(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, f1.take(e), x));
+    // its period has its end
+    lemma_there_told(h, cfg, run, units, m, c);
+}
+
+/// ... and after it, wherever the client had moved to: the slot's path to where the acts have the connection when TLS fails carries the
+/// round trip the acts give that address (`rtts_at`), mild packets leave it (`lemma_end_rtt_at`, `lemma_mild_any`), and the server's probe
+/// timeout is no shorter than any of its paths' (RFC 9002 §6.2.1; `lemma_pto_has`).
+#[verifier::spinoff_prover]
+proof fn lemma_moved_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int,
+    e: int, a: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
+        unit_ok(run[m], units[m], run[m + 1]),
+        !(units[m] is Observe) && !(units[m] is Timer),
+        run[m + 1].last_now == run[m].last_now,
+        rtts_at(h, cfg, ls, run, units, m, c),
+        // the server had a path to where the acts have the connection
+        run[m].slots[c].addrs.contains_value(current_path(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e))),
+        no_drop(whole_of(run, units, m + 1)[j]),
+        hears(run[m], units[m], run[m + 1], c),
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        mild_acts(a) || mild_last(h, a, e),
+        agree(whole_of(run, units, m + 1)[j], a),
+        0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000 || their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1)
+            == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
+    ensures
+        ({
+            let b = whole_of(run, units, m + 1)[j].take(e);
+            run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], b, current_path(h, cfg, ls[j], b)), their_mad(tls(h, cfg, ls[j],
+                whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt)
+        }),
+        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    reveal(viewed_tls);
+    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    let l = ls[j];
+    let f0 = whole_of(run, units, m)[j];
+    let f1 = whole_of(run, units, m + 1)[j];
+    let x = current_path(h, cfg, l, f1.take(e));
+    let pa = choose|pa: PathId| run[m].slots[c].addrs.contains_key(pa) && run[m].slots[c].addrs[pa] == x;
+    let z = path_slot(pa);
+    let v = p.h3s.conn.ld.now_state().v;
+    assert(v.rtt.contains_key(z) && v.cc.contains_key(z) && v.rtt[z] == rtt(h, cfg, l, f0, x)) by {
+        reveal(rtts_at);
+    }
+    // the acts after it say which packets it took
+    lemma_cfg_upto(h, cfg, run, units, m + 1);
+    lemma_quiet_new(h, cfg, run, units, ls, m, c, j, a, e);
+    quictls::qsg::tls_rtt::lemma_end_rtt_at(p, q, run[m].last_now, z);
+    lemma_goes_by(q);
+    let b = f1.take(e);
+    assert(same_est(rtt(h, cfg, l, b, x), rtt(h, cfg, l, f0, x))) by {
+        assert(mild_from(b, f0.len() as int)) by {
+            assert forall|k: int| f0.len() <= k < b.len() implies mild(#[trigger] b[k]) by {
+                assert(b[k] == f1[k]);
+            }
+        }
+        assert forall|k: int| f0.len() <= k < b.len() implies !(#[trigger] b[k] is Dropped) by {
+            assert(b[k] == f1[k]);
+        }
+        lemma_mild_any(h, cfg, l, b, f0.len() as int, x);
+        assert(b.take(f0.len() as int) =~= f0);
+    }
+    assert(tls(h, cfg, l, f1).1 == quictls::api_spec::qs_tls::answers(q.log)) by {
+        lemma_answers(cfg.chains, l.tp, q);
+    }
+    assert(tls(h, cfg, l, f0).1 == quictls::api_spec::qs_tls::answers(p.log)) by {
+        lemma_answers(cfg.chains, l.tp, p);
+    }
+    lemma_mad_there(p, q, run[m].last_now, tls(h, cfg, l, f0).1, tls(h, cfg, l, f1).1);
+    let s1 = run[m + 1].slots[c];
+    assert(crate::slot_paths::slot_on_paths(s1)) by {
+        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, m + 1);
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    crate::gone_paths::lemma_addr_kept(run[m], units[m], run[m + 1], c, pa);
+    crate::gone_paths::lemma_pto_has(s1, pa);
     // its period has its end
     lemma_there_told(h, cfg, run, units, m, c);
 }

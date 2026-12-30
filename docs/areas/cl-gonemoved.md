@@ -51,6 +51,20 @@ from the datagram that makes it, RFC 9000 §8.1 counts every datagram attributed
 the first: it asks `held_on_path` (every view holding the close back has the current path as its active one; opaque) and `stays`, and is
 weaker than before. A path evicted after `MAX_PATHS` needs no excuse: the server forgets no path yet (`Act::Dropped` is never written).
 
+### The TLS arm (begun, not closed)
+
+Proved for a connection that was there when TLS failed, wherever the client had moved: `gone_tls::lemma_moved_after_there` gives the
+server's probe timeout at least what the acts give the path they are on then. It asks `rtts_at` of the view before the unit, a path of
+the slot's to `current_path` of the acts at the failure (the walk's to give, as `road_at` is), and `no_drop` of the acts. Parts it uses:
+`quictls::qsg::tls_rtt::lemma_end_rtt_at` (a call with no ACK leaves every path's estimate), `gone_tls::lemma_mild_any` (so do the
+acts, with no one-address premise), `gone_paths::lemma_pto_has` (the PTO is the longest of the paths', so the active one does not matter),
+and `lemma_tls_over`, which now asks only where the connection was at the failure.
+
+Left: the same for a connection its first datagram closed (`lemma_newborn_tls`, `lemma_born_mild`, `lemma_born_prefix` ask `one_address`
+of the whole life; they need `homebody` of the first unit's acts only); `lemma_ended_time` without `lift_from`'s `stayed` (it uses no
+address: `gone_lift::{lemma_gone_unit, lemma_drop_side, lemma_why_blind, lemma_why_told}`); then the arm, asking `rtts_told`, `road_step`
+and the road premise above. `lemma_moved_after_there` has no caller until then (`proof-callers`, already red at `MAX_UNCALLED`).
+
 ## cl-gonemoved2
 
 **Retiring under a moved client.** A server bug: an ID reserved for a path nothing was sent to was taken for one in use, and the connection

@@ -349,7 +349,7 @@ proof fn lemma_slot_theirs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// A slot keeps the paths it has an address for.
-proof fn lemma_addr_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, p: PathId)
+pub(crate) proof fn lemma_addr_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, p: PathId)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
