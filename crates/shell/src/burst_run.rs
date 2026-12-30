@@ -621,6 +621,26 @@ proof fn lemma_roaded_burst(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServe
     }
 }
 
+/// The path act of a timer (`woven::strayed`) changes neither, nor the spaces given up.
+proof fn lemma_strayed_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>)
+    ensures
+        probes(h, strayed(old, u, new, c, a)) == probes(h, a),
+        burst(h, cfg, l, strayed(old, u, new, c, a), false) == burst(h, cfg, l, a, false),
+        forall|s: LdState| #[trigger] keys_as(h, cfg, l, strayed(old, u, new, c, a), s) ==> keys_as(h, cfg, l, a, s),
+{
+    if strays(old, u, new, c) && a.len() > 0 {
+        let (i, to) = (a.len() as int, road(new, c));
+        lemma_turned_last(a, i, to);
+        lemma_turned_probes(h, a, i, to);
+        lemma_turned_burst(h, cfg, l, a, i, to);
+        let g = strayed(old, u, new, c, a);
+        assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) == discarded(h, cfg, l, g, k) by {
+            lemma_turned_discarded(h, cfg, l, a, i, to, k);
+        }
+        reveal(keys_as);
+    }
+}
+
 // =====================================================================================================================
 // The datagrams, continued
 // =====================================================================================================================
@@ -974,6 +994,7 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_roaded_keys(h, cfg, ls[j], old, new, c, g, b.len() as int);
     lemma_spent_still(h, cfg, ls[j], r, m, u is Transmit, o, b, xs, m);
     lemma_roaded_burst(h, cfg, ls[j], old, new, c, g, b.len() as int);
+    lemma_strayed_spent(h, cfg, ls[j], old, u, new, c, roaded(old, new, c, g, b.len() as int));
 }
 
 /// ... and one that the unit made: it has sent nothing.
