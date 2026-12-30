@@ -1049,6 +1049,7 @@ proof fn lemma_follows_resets(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k:
     hide(reset_now);
     hide(tell_due);
     reveal(told_then);
+    assert(run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) && reset_now(Some(run[i].slots[c].q), run[i + 1].slots[c].q, ev_data(x)));
 }
 
 /// A `Told` follows one datagram unit.
@@ -1185,6 +1186,16 @@ proof fn lemma_behind_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_behind_then(h, cfg, run, units, ls, k, i, c, j, at);
 }
 
+proof fn lemma_last_is(s: Seq<Ev>, at: int, x: Ev)
+    requires
+        0 <= at < s.len(),
+        s.len() == at + 1,
+        s[at] == x,
+    ensures
+        s.last() == x,
+{
+}
+
 /// The rest of it, from the `Told`.
 #[verifier::spinoff_prover]
 proof fn lemma_behind_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, i: int, c: ConnId, j: int, at: int)
@@ -1211,7 +1222,7 @@ proof fn lemma_behind_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     hide(led_of);
     hide(reset_now);
     hide(told_follows_at);
-    assert(run[k + 1].hist.last() == h[at]);
+    lemma_last_is(run[k + 1].hist, at, h[at]);
     lemma_behind_hist(h, cfg, run, units, k, i, c, h[at], at);
     lemma_behind_who(h, cfg, run, units, k, i, c);
     lemma_behind_reset(h, cfg, run, units, ls, k, i, c, h[at], j, at);
@@ -1838,6 +1849,38 @@ proof fn lemma_one_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 
+/// The slot that led life `j` when the datagram came.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, k: int, j: int) -> (c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        took_at(h, run, units, k, at),
+        at < h.len(),
+        h[at] is Recv,
+        0 <= j < ls.len(),
+        ticks_ok(h, ls[j]),
+        until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at),
+    ensures
+        run[k].cfg == cfg,
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        run[k].slots.contains_key(c),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        there_by(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
+        had_by(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
+        ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
+{
+    hide(server_ok_run);
+    hide(led_of);
+    assert(units[k] is Datagram && run[k].hist.is_prefix_of(h) && at == run[k].hist.len()) by {
+        reveal(took_at);
+    }
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    lemma_there_then(h, cfg, run, units, ls, k, j, at)
+}
+
 /// ... of a life that was there when the datagram came.
 #[verifier::spinoff_prover]
 proof fn lemma_one_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, k: int, j: int)
@@ -1861,15 +1904,8 @@ proof fn lemma_one_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 {
     hide(server_ok_run);
     hide(led_of);
-    hide(shell_route);
-    reveal(took_at);
-    let (s, u) = (run[k], units[k]);
-        crate::compose::lemma_run_cfg(h, cfg, run, units, k);
-        let c = lemma_there_then(h, cfg, run, units, ls, k, j, at);
-        let w = led_of(run, units, k).0;
-        let m = w.ls[j].acts.len() as int;
-        assert(there_by(h, ls[j], at, m));
-        lemma_one_slot(h, cfg, run, units, ls, at, k, c, j);
+    let c = lemma_slot_at(h, cfg, run, units, ls, at, k, j);
+    lemma_one_slot(h, cfg, run, units, ls, at, k, c, j);
 }
 
 /// One datagram, one life.
