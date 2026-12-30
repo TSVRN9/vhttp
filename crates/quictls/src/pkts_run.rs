@@ -14,7 +14,7 @@ use crate::api_spec::qs_taken::{born_logged, rx_logged};
 use crate::api_spec::qs_view::*;
 use crate::cids::*;
 use crate::glue::TlsCall;
-use crate::one_short::{lemma_logged_ext, lemma_mid_short, lemma_short_entries, short_at_end};
+use crate::one_short::{lemma_logged_ext, lemma_mid_short, lemma_none_short, lemma_refeed_short, lemma_short_entries, short_at_end};
 use crate::why_known::{app_call, one_call};
 use h3::message::SpecResponse;
 use quic::api_spec::conn_step::*;
@@ -205,6 +205,42 @@ proof fn lemma_pump_pkts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQu
         lemma_same_pkts(s2, s3c);
     }
     lemma_glue_pkts(s3c, new);
+}
+
+/// `pump` enters no packet behind a 1-RTT one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_short(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
+    requires
+        pkts_told(old),
+        pump_step(old, now, r, new, ev, p),
+        log_ext(old.log, new.log),
+    ensures
+        short_at_end(new.log, old.log.len() as int),
+{
+    reveal(pump_step);
+    let (s2, s2b, s3, s3c) = choose|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
+        #[trigger] pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c);
+    lemma_glue_pkts(old, s2);
+    lemma_no_rx_pkts(old.log, s2.log);
+    if pump_refeeds(old, s2) {
+        assert(pkts_told(s2b)) by {
+            reveal(rx_logged);
+        }
+        lemma_refeed_short(s2, s2b, old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed);
+        lemma_glue_pkts(s2b, s3);
+        lemma_no_rx_pkts(s2b.log, s3.log);
+        lemma_aead_pkts(s3, s3c, now);
+        lemma_glue_pkts(s3c, new);
+        lemma_no_rx_pkts(s3c.log, new.log);
+    } else {
+        lemma_same_pkts(s2, s3c);
+        lemma_glue_pkts(s3c, new);
+        lemma_no_rx_pkts(s3c.log, new.log);
+        lemma_none_short(got_pkts(old.log));
+    }
+    reveal(log_ext);
+    assert(new.log.take(old.log.len() as int) =~= old.log);
+    lemma_short_entries(new.log, old.log.len() as int);
 }
 
 /// `accept`.

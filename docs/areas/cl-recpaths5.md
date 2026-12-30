@@ -144,9 +144,12 @@ Open in `dg_left`, per datagram:
 
 `quiet` / `calm` acts keep `road_view`; recovery's (`lemma_run_calm`) and HTTP/3's (`lemma_said_calm`) are calm. Proved of a Slot,
 Part, Deferred or Dropped unit (`lemma_road_shell`), and of a Timer that leaves the path (`lemma_road_said`, which asks that the road be
-unchanged). Left of road_step here: Transmit (its sent challenges, the open row below) and a Timer that fails the path.
-Checked at f4b1aba5b: `quick.sh shell/{road_units,road_held,road_upto}` seeds 0-4, `rtts_step` seed 0, `cargo test --workspace`, textgate,
-comment_gate. proof-callers is red on `lemma_held_bare`, `lemma_paths_took`, `lemma_rtts_step`, four stale lines and MAX_UNCALLED.
+unchanged). Proved of a Transmit (`lemma_road_transmit`), given `sends_calm`, the open row below; it took one new clause,
+`path_heard::paths_sent` now says that a send leaves the active path. Left of road_step here: a Timer that fails the path. A moving
+datagram is recpaths6's (`road_dgram.rs`).
+Checked at 79a3be028 (with recpaths6 5764123aa, srv-int 79a1253d5): `quick.sh` seeds 0-4 of the quic modules that use `paths_sent`,
+their shell users, `road_units`, `road_held`, `road_upto`, `rtts_step`; `cargo test --workspace`, textgate, comment_gate. proof-callers
+is red: `lemma_held_bare`, `lemma_paths_took`, `lemma_rtts_step` unlisted, stale and doubled lines, MAX_UNCALLED (the join's).
 
 ## Open row: an answer got before its challenge was sent
 
@@ -159,3 +162,9 @@ challenge has no response among the frames got: that condition is open. How an a
 pathact (2026-12-29, their change not landed yet): `answered_in` and `carried_full` will count a response only after its challenge's Sent
 act; `challenged(.., true)`, which `path_failed` uses, stays unordered. Ordering it would be a further change of the statement, for the
 coordinator or owner to rule on.
+
+## Open row: a revert past a validated path with no ID (docs/rca/2026-12-30-timer-revert-past-validated.md)
+
+`road_view` is false after a timer that fails a path when the last validated one has no connection ID and an older validated one has: the
+server goes to the older, `current_path` to the last. So the road step of a failing timer can be proved only with "the path the timer goes to
+is `last_valid`'s" as an open condition, until the statement or the server changes. Needs a ruling; neither was changed.

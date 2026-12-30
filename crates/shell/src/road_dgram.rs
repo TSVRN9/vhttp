@@ -10,6 +10,10 @@ use crate::home_rtt::{lemma_next_pathed, lemma_same_who};
 use crate::home_unit::{acts_as, hears};
 use crate::judged_run::unit_at;
 use crate::paths_heard::lemma_dg_short;
+use crate::heard_step::{kept_at, stash_told};
+use crate::home_unit::lemma_pumped_is;
+use quictls::api_spec::qs_held::log_ext;
+use quictls::api_spec::qs_link::pkts_told;
 use crate::paths_run::lemma_was_open;
 use crate::refused_when::lemma_open_refused;
 use crate::when_came::lemma_hist_at;
@@ -243,23 +247,37 @@ proof fn lemma_log_heard(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: 
 }
 
 /// A datagram unit's acts of the connection it reaches: what the connection logged, then what HTTP/3 read and answered.
+/// Where the datagram that a unit of slot `c` takes up sits in the history: a delivered one is its event, a pumped one the one kept.
+pub open spec fn took_at(old: SpecServer, u: Unit, w: World, c: ConnId) -> int {
+    if u is Pump {
+        stash_ix(old.hist, w.owner, w.who[c], old.slots[c])
+    } else {
+        old.hist.len() as int
+    }
+}
+
+/// A unit that takes up a datagram.
+pub open spec fn takes(old: SpecServer, u: Unit, c: ConnId) -> bool {
+    u is Datagram || u is Pump && old.slots[c].q.stash is Some
+}
+
 #[verifier::opaque]
-pub open spec fn unit_zs(old: SpecServer, new: SpecServer, n: int, c: ConnId, zs: Seq<Act>) -> bool {
+pub open spec fn unit_zs(old: SpecServer, new: SpecServer, at: int, n: int, c: ConnId, zs: Seq<Act>) -> bool {
     exists|ys: Seq<Act>|
-        #![trigger logged(old, new, n, c) + ys]
-        zs == logged(old, new, n, c) + ys && forall|t: int| 0 <= t < ys.len() ==> is_said(#[trigger] ys[t])
+        #![trigger logged(old, new, at, n, c) + ys]
+        zs == logged(old, new, at, n, c) + ys && forall|t: int| 0 <= t < ys.len() ==> is_said(#[trigger] ys[t])
 }
 
 /// The acts of the entries slot `c` logged in the unit.
-pub open spec fn logged(old: SpecServer, new: SpecServer, n: int, c: ConnId) -> Seq<Act> {
-    log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, old.hist.len() as int, draw_ix(old.hist), n as nat)
+pub open spec fn logged(old: SpecServer, new: SpecServer, at: int, n: int, c: ConnId) -> Seq<Act> {
+    log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, at, draw_ix(old.hist), n as nat)
 }
 
 /// What the connection logged in a datagram unit is of the life it leads.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
-        u is Datagram,
+        takes(old, u, c),
         hears(old, u, new, c),
         old.slots.contains_key(c),
         world_ok(old, w),
@@ -270,7 +288,7 @@ proof fn lemma_unit_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, c
             let j = w.who[c];
             &&& 0 <= j < w.ls.len() == m.ls.len()
             &&& m.who == w.who
-            &&& m.ls[j].acts == w.ls[j].acts + logged(old, new, w.ls[j].acts.len() as int, c)
+            &&& m.ls[j].acts == w.ls[j].acts + logged(old, new, took_at(old, u, w, c), w.ls[j].acts.len() as int, c)
             &&& led(m, j)
             &&& leader(m, j) == c
         }),
@@ -284,11 +302,11 @@ proof fn lemma_unit_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     }
     lemma_leader(old, w, c);
     let m = moved_next(old, u, new, w);
-    assert(m == heard_next(old, new, w, c, old.hist.len() as int, draw_ix(old.hist))) by {
+    assert(m == heard_next(old, new, w, c, took_at(old, u, w, c), draw_ix(old.hist))) by {
         reveal(moved_next);
         reveal(hears);
     }
-    assert(m.ls[j].acts =~= w.ls[j].acts + logged(old, new, w.ls[j].acts.len() as int, c) && m.who == w.who && m.ls.len() == w.ls.len());
+    assert(m.ls[j].acts =~= w.ls[j].acts + logged(old, new, took_at(old, u, w, c), w.ls[j].acts.len() as int, c) && m.who == w.who && m.ls.len() == w.ls.len());
     assert(led(m, j) && leader(m, j) == c) by {
         assert(led(w, j) && leader(w, j) == c);
     }
@@ -297,7 +315,7 @@ proof fn lemma_unit_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, c
 #[verifier::spinoff_prover]
 proof fn lemma_unit_zs(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
-        u is Datagram,
+        takes(old, u, c),
         hears(old, u, new, c),
         old.slots.contains_key(c),
         world_ok(old, w),
@@ -308,7 +326,7 @@ proof fn lemma_unit_zs(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
             let j = w.who[c];
             let n = w.ls[j].acts.len() as int;
             &&& n <= w2.ls[j].acts.len()
-            &&& unit_zs(old, new, n, c, w2.ls[j].acts.skip(n))
+            &&& unit_zs(old, new, took_at(old, u, w, c), n, c, w2.ls[j].acts.skip(n))
         }),
 {
     hide(log_acts);
@@ -319,7 +337,8 @@ proof fn lemma_unit_zs(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
     let q = new.slots[c].q;
     let m = moved_next(old, u, new, w);
     let n = w.ls[j].acts.len() as int;
-    let xs = logged(old, new, n, c);
+    let at = took_at(old, u, w, c);
+    let xs = logged(old, new, at, n, c);
     let ys = said_acts(conn_in(old, c), q, m.ls[j].acts, taken_up(old, new));
     let v = acts_next(old, u, new, w);
     assert(v.ls.len() == m.ls.len() && v.ls[j].acts == m.ls[j].acts + ys) by {
@@ -329,31 +348,30 @@ proof fn lemma_unit_zs(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
     let zs = w2.ls[j].acts.skip(n);
     assert(zs =~= xs + ys);
     lemma_said_kind(conn_in(old, c), q, m.ls[j].acts, taken_up(old, new));
-    assert(unit_zs(old, new, n, c, zs)) by {
+    assert(unit_zs(old, new, at, n, c, zs)) by {
         reveal(unit_zs);
-        assert(zs == logged(old, new, n, c) + ys);
+        assert(zs == logged(old, new, at, n, c) + ys);
     }
 }
 
 /// ... so they are a `heard_tail`, where no packet of them was refused.
 #[verifier::spinoff_prover]
-proof fn lemma_zs_heard(old: SpecServer, new: SpecServer, n: int, c: ConnId, zs: Seq<Act>)
+proof fn lemma_zs_heard(old: SpecServer, new: SpecServer, at: int, n: int, c: ConnId, zs: Seq<Act>)
     requires
         0 <= n,
-        unit_zs(old, new, n, c, zs),
+        unit_zs(old, new, at, n, c, zs),
         short_at_end(new.slots[c].q.log, old.slots[c].q.log.len() as int),
         forall|t: int| 0 <= t < zs.len() ==> !((#[trigger] zs[t]) is Refused),
     ensures
         heard_tail(zs),
-        of_datagram(zs, old.hist.len() as int),
+        of_datagram(zs, at),
 {
     reveal(unit_zs);
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let at = old.hist.len() as int;
-    let xs = logged(old, new, n, c);
+    let xs = logged(old, new, at, n, c);
     let ys = choose|ys: Seq<Act>|
-        #![trigger logged(old, new, n, c) + ys]
-        zs == logged(old, new, n, c) + ys && forall|t: int| 0 <= t < ys.len() ==> is_said(#[trigger] ys[t]);
+        #![trigger logged(old, new, at, n, c) + ys]
+        zs == logged(old, new, at, n, c) + ys && forall|t: int| 0 <= t < ys.len() ==> is_said(#[trigger] ys[t]);
     lemma_log_heard(q.log, p.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), n as nat);
     assert forall|t: int| 0 <= t < zs.len() implies plain_act(#[trigger] zs[t]) && (zs[t] is Opened ==> t < xs.len() && zs[t] == xs[t]) by {
         if t < xs.len() {
@@ -374,7 +392,7 @@ proof fn lemma_zs_heard(old: SpecServer, new: SpecServer, n: int, c: ConnId, zs:
 #[verifier::spinoff_prover]
 proof fn lemma_unit_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
     requires
-        u is Datagram,
+        takes(old, u, c),
         hears(old, u, new, c),
         old.slots.contains_key(c),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -394,7 +412,7 @@ proof fn lemma_unit_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
             let a = woven(q.ld, new.slots[c].addrs, false, o, b, w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
             &&& heard_acts(b, a)
-            &&& forall|i: int| b.len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at == old.hist.len()
+            &&& forall|i: int| b.len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> a[i]->Opened_at == took_at(old, u, w, c)
         }),
 {
     let j = w.who[c];
@@ -405,13 +423,14 @@ proof fn lemma_unit_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         assert(w2.ls[j].acts[n + t] == zs[t]);
         lemma_open_refused(new, w2, c, n + t);
     }
-    lemma_zs_heard(old, new, n, c, zs);
+    let at = took_at(old, u, w, c);
+    lemma_zs_heard(old, new, at, n, c, zs);
     let q = new.slots[c].q.h3s.conn;
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     lemma_woven_heard(q.ld, new.slots[c].addrs, o, b, zs);
     let a = woven(q.ld, new.slots[c].addrs, false, o, b, zs);
-    assert forall|i: int| b.len() <= i < a.len() && (#[trigger] a[i]) is Opened implies a[i]->Opened_at == old.hist.len() by {
-        lemma_woven_at(q.ld, new.slots[c].addrs, o, b, zs, old.hist.len() as int, i);
+    assert forall|i: int| b.len() <= i < a.len() && (#[trigger] a[i]) is Opened implies a[i]->Opened_at == at by {
+        lemma_woven_at(q.ld, new.slots[c].addrs, o, b, zs, at, i);
     }
 }
 
@@ -699,19 +718,80 @@ proof fn lemma_road_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     }
 }
 
+/// What `unit_at` says of the histories.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_hists(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+    requires
+        unit_at(h, old, u, new, w, w2),
+    ensures
+        old.hist.is_prefix_of(new.hist),
+        new.hist.is_prefix_of(h),
+{
+    reveal(unit_at);
+}
+
+/// The datagram taken up is before the end of the history after the unit, which the run's history continues.
 #[verifier::spinoff_prover]
 proof fn lemma_hears_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
-        u is Datagram,
+        u is Pump ==> heard_ok(old, w),
+        takes(old, u, c),
         hears(old, u, new, c),
         old.slots.contains_key(c),
+        w.who.contains_key(c),
     ensures
-        old.hist.len() < new.hist.len(),
+        0 <= took_at(old, u, w, c) < new.hist.len(),
         new.hist.is_prefix_of(h),
 {
-    reveal(unit_at);
-    reveal(hears);
+    lemma_unit_hists(h, old, u, new, w, w2);
+    if u is Pump {
+        let (j, slot) = (w.who[c], old.slots[c]);
+        assert(stash_told(old.hist, w.owner, j, slot)) by {
+            reveal(heard_ok);
+        }
+        lemma_stash_ix(old.hist, w.owner, j, slot);
+        assert(kept_at(old.hist, w.owner, j, slot, stash_ix(old.hist, w.owner, j, slot)));
+    } else {
+        assert(old.hist.len() < new.hist.len()) by {
+            reveal(unit_at);
+            reveal(hears);
+        }
+    }
+}
+
+/// Of a pump as of a delivered datagram (`paths_heard::lemma_dg_short`): only the last packet it enters can be a 1-RTT one.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Pump,
+        hears(run[k], units[k], run[k + 1], c),
+        led_of(run, units, k).0.who.contains_key(c),
+        unit_ok(run[k], units[k], run[k + 1]),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        short_at_end(run[k + 1].slots[c].q.log, run[k].slots[c].q.log.len() as int),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    lemma_pumped_is(old, u, new);
+    assert(pumped(old, u, new).0 == c) by {
+        reveal(hears);
+    }
+    let (d, ev, prog) = pumped(old, u, new);
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let v1 = quictls::qsg::rans::lemma_ran_pump(p, now, rnd, q, ev, prog);
+    assert(log_ext(p.log, q.log));
+    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
+    assert(pkts_told(p)) by {
+        reveal(crate::client_reset::life_like);
+    }
+    quictls::pkts_run::lemma_pump_short(p, now, rnd, q, ev, prog);
 }
 
 /// What a datagram unit makes of the acts `b`: its own `a` after them, and `g`, those with the `Path` act where they need one.
@@ -768,7 +848,7 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Datagram,
+        takes(run[k], units[k], c),
         hears(run[k], units[k], run[k + 1], c),
         open_one(run, units, k, c),
         open_one(run, units, k + 1, c),
@@ -812,9 +892,19 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let q = new.slots[c].q.h3s.conn;
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let a = woven(q.ld, new.slots[c].addrs, false, o, b, w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
-    lemma_dg_short(h, cfg, run, units, k, c);
+    if u is Pump {
+        assert(unit_ok(old, u, new)) by {
+            reveal(unit_at);
+        }
+        lemma_pg_short(h, cfg, run, units, k, c);
+    } else {
+        lemma_dg_short(h, cfg, run, units, k, c);
+    }
     lemma_unit_heard(old, u, new, w, w2, c, b);
     lemma_hist_at(h, cfg, run, units, k + 1);
+    if u is Pump {
+        crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+    }
     lemma_hears_grows(h, old, u, new, w, w2, c);
     let gs = whole_next(old, u, new, w, w2, fs);
     assert(whole_of(run, units, k + 1) == gs) by {
@@ -880,7 +970,7 @@ proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     reveal(whole_of);
 }
 
-/// The road step of a datagram that found the connection on the path where the acts had it, that path not failed by them: of a
+/// The road step of a datagram, delivered or kept and pumped, that found the connection on the path where the acts had it, that path not failed by them: of a
 /// datagram that moves the connection, adds a path, or neither.
 #[verifier::spinoff_prover]
 pub proof fn lemma_road_datagram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -888,7 +978,7 @@ pub proof fn lemma_road_datagram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
-        units[k] is Datagram,
+        takes(run[k], units[k], c),
         hears(run[k], units[k], run[k + 1], c),
         open_one(run, units, k, c),
         open_one(run, units, k + 1, c),
