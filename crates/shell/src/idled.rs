@@ -297,6 +297,64 @@ pub proof fn lemma_hears_timed(old: SpecServer, u: Unit, new: SpecServer, c: Con
     }
 }
 
+/// The new acts of a unit in which the slot heard.
+#[verifier::spinoff_prover]
+proof fn lemma_heard_unmoved(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        acts_as(w2, acts_next(old, u, new, w)),
+        unit_ok(old, u, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        hears(old, u, new, c),
+    ensures
+        unmoved(w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+{
+    let ss = lemma_more_heard(old, u, new, w, w2, c);
+    let j = w.who[c];
+    let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
+    let q = new.slots[c].q;
+    lemma_log_unmoved(q.log, old.slots[c].q.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), w.ls[j].acts.len());
+    lemma_unmoved_said(heard_more(w.ls[j], old.slots[c].q.log, q.log, at, draw_ix(old.hist)), ss);
+}
+
+/// ... and of one in which it did not, that reads no clock.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_unmoved(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        acts_as(w2, acts_next(old, u, new, w)),
+        unit_ok(old, u, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        !hears(old, u, new, c),
+        !(u is Transmit),
+        !(u is Observe && u->e is Clock),
+        logs_same(old, new),
+        sends_new(old, new, w, w2),
+        w.ls[w.who[c]].acts.len() <= w2.ls[w.who[c]].acts.len(),
+        0 <= w.who[c] < w.ls.len() <= w2.ls.len(),
+    ensures
+        ({
+            let a = w.ls[w.who[c]].acts;
+            let xs = w2.ls[w.who[c]].acts.skip(a.len() as int);
+            &&& unmoved(xs)
+            &&& packets_opened(a + xs) == packets_opened(a)
+        }),
+{
+    let j = w.who[c];
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    let xs = b.skip(a.len() as int);
+    lemma_more_quiet(old, u, new, w, w2, c);
+    assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
+        assert(sent_or_said(xs[v]));
+        assert(xs[v] == b[a.len() + v]);
+    }
+    lemma_none_opened(a, xs);
+}
+
 /// The new acts of a unit that sends nothing and reads no clock.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
@@ -317,22 +375,10 @@ pub proof fn lemma_unit_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecS
     assert(unit_ok(old, u, new) && world_ok(old, w) && sends_new(old, new, w, w2) && logs_same(old, new)) by {
         reveal(unit_at);
     }
-    let j = w.who[c];
-    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
-    let xs = b.skip(a.len() as int);
     if hears(old, u, new, c) {
-        let ss = lemma_more_heard(old, u, new, w, w2, c);
-        let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
-        let q = new.slots[c].q;
-        lemma_log_unmoved(q.log, old.slots[c].q.log.len() as int, q.log.len() as int, at, draw_ix(old.hist), a.len());
-        lemma_unmoved_said(heard_more(w.ls[j], old.slots[c].q.log, q.log, at, draw_ix(old.hist)), ss);
+        lemma_heard_unmoved(old, u, new, w, w2, c);
     } else {
-        lemma_more_quiet(old, u, new, w, w2, c);
-        assert forall|v: int| 0 <= v < xs.len() implies !(#[trigger] xs[v] is Tick) && !(xs[v] is Sent) by {
-            assert(sent_or_said(xs[v]));
-            assert(xs[v] == b[a.len() + v]);
-        }
-        lemma_none_opened(a, xs);
+        lemma_quiet_unmoved(old, u, new, w, w2, c);
     }
 }
 
