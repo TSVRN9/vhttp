@@ -2194,6 +2194,79 @@ proof fn lemma_unit_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     }
 }
 
+/// ... the unit, as the walk of the run has it.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_unit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+        !hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            &&& world_ok(old, w)
+            &&& w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c]
+            &&& unit_ok(old, u, new)
+            &&& old.slots.contains_key(c) && new.slots.contains_key(c)
+            &&& new.slots[c].q.h3s.conn.v_phase_spec() is Open
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_was_open(h, cfg, run, units, i, c);
+    lemma_open_any(h, cfg, run, units, i, c);
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+}
+
+/// ... its acts: calm steps, only said, and the log as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_acts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        ld_ok(run[i + 1].slots[c].q.h3s.conn.ld),
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+        }),
+        !hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            &&& crate::home_unit::quiet_on(run[i].slots[c], run[i + 1].slots[c])
+            &&& all_said(xs)
+            &&& run[i + 1].slots[c].q.log == run[i].slots[c].q.log
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_quiet_unit(h, cfg, ls, run, units, i, c);
+    assert(acts_as(w2, acts_next(run[i], units[i], run[i + 1], w))) by {
+        reveal(led_next);
+    }
+    lemma_unit_said(run[i], units[i], run[i + 1], w, w2, c);
+}
+
 /// What such a unit leaves of loss recovery: calm steps, under the MAD that was read.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -2225,33 +2298,17 @@ proof fn lemma_quiet_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         }),
 {
     hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    let j = w.who[c];
-    let fs = whole_of(run, units, i);
+    let s = run[i].slots[c];
+    let e = s.q.h3s.conn.ld;
     lemma_was_open(h, cfg, run, units, i, c);
     lemma_open_any(h, cfg, run, units, i, c);
-    let (s, n) = (old.slots[c], new.slots[c]);
-    let (e, r, l) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, ls[j]);
-    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    let o = e.steps.len() as int;
-    let mad = ack_tp_in(s.q.log).mad;
-    lemma_unit_at(h, cfg, run, units, i);
-    lemma_unit_before(h, old, u, new, w, w2, c);
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w)) by {
-        reveal(unit_at);
-    }
+    lemma_quiet_acts(h, cfg, ls, run, units, i, c);
     lemma_log_good(h, cfg, ls, run, units, i, c);
     lemma_log_good(h, cfg, ls, run, units, i + 1, c);
     assert(floors(e) && named_got(e.now_state(), s.q.log)) by {
         reveal(lasting_slot);
     }
     lemma_good_ordered(s.q);
-    assert(acts_as(w2, acts_next(old, u, new, w))) by {
-        reveal(led_next);
-    }
-    lemma_unit_said(old, u, new, w, w2, c);
-    assert(n.q.log == s.q.log);
 }
 
 /// ... and another.
