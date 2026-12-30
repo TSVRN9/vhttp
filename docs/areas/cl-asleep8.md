@@ -40,7 +40,20 @@ whole, mutants, ct-check.
 
 ## Open
 
-- `unshown`'s other arms: the loose 2^31 count, `token_came`, `asked_path`, `went_still`.
+- `unshown`'s other arms. None narrowed. What each needs, read off the code and not proved:
+  - `asked_path` (the one worth most: one lost challenge excuses a client for good, though it answered every later one). The narrowing
+    is "the newest challenge sent to `x` has no answer". quic keeps one pending challenge a path, and `gone_told::lemma_path_asked` has
+    it; `amps::amp_told` ties each event of a path's history to some act (`ev_at`) but not their order, nor each PATH_CHALLENGE act back
+    to an event, also of a path since dropped. Both ties are new conjuncts of `amp_told`, over every unit kind. The narrowing that
+    `told_retire` got (not of a client that had stayed) is not sound here as read: the only path is challenged again where its MTU
+    failed (`needs_mtu_probe`, `conn/cids.rs` `after_one_rtt`), and may then fail.
+  - The loose count. Only 1-RTT is open (below 1-RTT, `!spent` already leaves only a space the acts show as done). It goes if the
+    close is for `conn_pn_spent` (quictls `end_ground` has it) and `master::untold` follows: needs that no ACK processed names a number
+    over `largest_acked` (the converse of `named_told`; a packet that closes mid-way included), that the numbers have no gap
+    (`numbered` has it), and `over_told`'s `spent_all` replaced by that fact, carried while Closed. No client reaches it in practice.
+  - `token_came`: could ask that the token was given before the datagram came. quic's log of packets has no place in the history, so
+    the order must be kept from the step that drains (`state_told`, every unit).
+  - `went_still`: `idle_up` and `closes_free` are the RFC's own silent end and MAY-close; nothing to narrow seen.
 - What `told_retire_again` still holds: a client that sends a NEW_CONNECTION_ID again (a lawful retransmission of a lost frame, or a
   reuse) in the packet that leaves the server without an ID. Closing it needs a fact about what the server held before that packet: a
   frame that was processed before has already retired what it asks to retire.
