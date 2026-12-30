@@ -2867,6 +2867,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     proof fn lemma_probed_timeout(o: Connection, m: Connection, c: Connection, now: u64, rand: &[u8; RAND_LEN])
         requires
+            crate::api_spec::conn_paths::v_armed(m.view_spec()),
             Connection::on_timeout_ensures(o, m, now, rand),
             o.wf(),
             o.settled(),
@@ -2904,6 +2905,7 @@ impl Connection {
             crate::conn::chals_from(m.paths, c.paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
         ensures
+            crate::api_spec::conn_paths::v_armed(c.view_spec()),
             Connection::on_timeout_ensures(o, c, now, rand),
             Connection::rs_kept(o, c),
             conn_rec_kept(o.view_spec(), c.view_spec()),
@@ -2923,6 +2925,11 @@ impl Connection {
         let (x, y, z) = (o.view_spec(), m.view_spec(), c.view_spec());
         let w = crate::api_spec::path_heard::PathWhy::Timer(x.v_pto_spec());
         assert(z == crate::api_spec::conn_view::SpecConn { paths: crate::api_spec::conn_view::SpecPaths { paths: c.paths, ..y.paths }, ..y });
+        assert(crate::api_spec::conn_paths::v_armed(z)) by {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(y);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(z);
+        }
         crate::api_spec::path_heard::lemma_step_timed(m.paths, c.paths, x.v_pto_spec(), m.now, rand@, Seq::empty());
         crate::api_spec::path_heard::lemma_step_trans(x.paths.paths, y.paths.paths, z.paths.paths, w, w, w, y.now, Seq::empty());
         assert forall|q: PathId| #[trigger] z.paths.paths.chals(q) != x.paths.paths.chals(q) implies q == z.paths.paths.active_spec() && q

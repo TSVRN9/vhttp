@@ -3,7 +3,6 @@
 //! Before them came at most steps no frame decides (`calm`), and after them none but spaces given up. So the probe timeout that a closing or
 //! draining period is counted by (RFC 9000 §10.2) is the one those packets leave.
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
-use crate::api_spec::qs_late::{app_only, only_app};
 use vstd::prelude::*;
 
 use super::rans::*;
@@ -12,7 +11,7 @@ use crate::api_spec::qs_acts::{is_tls, no_rx};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_held::{lemma_ext_refl, lemma_ext_trans, log_ext};
 use crate::api_spec::qs_kp::*;
-use crate::api_spec::qs_late::{app_only, late};
+use crate::api_spec::qs_late::{app_only, late, only_app};
 use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_taken::{born_logged, one_got, rx_logged};
