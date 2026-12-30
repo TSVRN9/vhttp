@@ -265,3 +265,14 @@ the owner's yes. Kept so that it is not lost and can be reviewed. `git apply` it
 
 Checked at 31264f418: `gone_tls::lemma_newborn` and `lemma_born_mad` are under the limit with margin on seeds 0-4 (42% and 4%; the module's
 dearest is `lemma_there_prefix`, about 55%). No `ensures` or rlimit changed. Cheap gates and `cargo test --workspace` pass.
+
+## Gates that earlier hand-overs did not run
+
+`ready.sh`'s gates `conn-view`, `closes` and `mutants` pass on phase-srv-int and failed here (`scripts/quick.sh MODULE` runs none of
+them; the hand-overs ran a shorter list of gates).
+- `conn-view`: fixed. The generated conn views were stale against `Connection::close_restarted`; regenerated, with
+  `lemma_unfold_v_crypto_held_ok` and `sat_ConnApi_open` given their own prover (the first failed, the second went over the limit,
+  in the module's shared context).
+- Open: `closes` — quictls `QuicServerG::poll_close` has no row in tools/mutants.tsv.
+- Open: `mutants` — T1-M1.patch applies only with an offset.
+Both are the mutant registry's; this area writes no mutants.

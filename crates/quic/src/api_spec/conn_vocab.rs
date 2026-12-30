@@ -200,6 +200,13 @@ impl SpecConn {
         }
     }
 
+    /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    /// `lifecycle::sent_restarted`, of a call from `o` to here.
+    pub closed spec fn v_close_restarted(&self, o: SpecConn) -> bool {
+        crate::lifecycle::sent_restarted(o.v_closes(), self.v_closes(), self.lc.lc.choice_spec(), self.v_phase_spec(), self.lc.lc.deadline_spec(), self.now,
+            self.v_pto_spec())
+    }
+
     /// `self` is `o` after a close of `n` bytes, sent as `o`'s closing state allowed: the first
     /// without a closing budget (the path's holds it), any later one charged to it.
     pub closed spec fn v_close_sent(&self, o: SpecConn, n: nat) -> bool {

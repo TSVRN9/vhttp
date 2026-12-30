@@ -160,6 +160,16 @@ pub proof fn lemma_unfold_v_close_out(this: SpecConn)
 {
 }
 
+/// `v_close_restarted`'s body.
+pub proof fn lemma_unfold_v_close_restarted(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_close_restarted(o) == ({
+            crate::lifecycle::sent_restarted(o.v_closes(), this.v_closes(), this.lc.lc.choice_spec(), this.v_phase_spec(), this.lc.lc.deadline_spec(), this.now,
+                this.v_pto_spec())
+        }),
+{
+}
+
 /// `v_close_sent`'s body.
 pub proof fn lemma_unfold_v_close_sent(this: SpecConn, o: SpecConn, n: nat)
     ensures
@@ -1855,6 +1865,7 @@ pub proof fn lemma_unfold_v_crypto_drained(c: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_held_ok`'s body.
+#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
     ensures
         v_crypto_held_ok(c) == ({

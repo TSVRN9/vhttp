@@ -308,6 +308,30 @@ pub(super) proof fn lemma_bridge_close_out()
     }
 }
 
+/// `v_pto_spec` is `pto_spec` on the view.
+pub(super) proof fn lemma_bridge_pto_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec(),
+{
+    lemma_bridge_peer_mad_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec() by {
+        lemma_unfold_v_pto_spec(cn.view_spec());
+    }
+}
+
+/// `v_close_restarted` is `close_restarted` on the view.
+pub(super) proof fn lemma_bridge_close_restarted()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_close_restarted(o.view_spec())] #![trigger cn.close_restarted(o)] cn.view_spec().v_close_restarted(o.view_spec()) == cn.close_restarted(o),
+{
+    lemma_bridge_closes();
+    lemma_bridge_phase_spec();
+    lemma_bridge_pto_spec();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_close_restarted(o.view_spec())] #![trigger cn.close_restarted(o)] cn.view_spec().v_close_restarted(o.view_spec()) == cn.close_restarted(o) by {
+        lemma_unfold_v_close_restarted(cn.view_spec(), o.view_spec());
+    }
+}
+
 /// `v_close_sent` is `close_sent` on the view.
 pub(super) proof fn lemma_bridge_close_sent()
     ensures
@@ -916,17 +940,6 @@ pub(super) proof fn lemma_bridge_dead_view()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_dead_view()] #![trigger cn.dead_view()] cn.view_spec().v_dead_view() == cn.dead_view() by {
         lemma_unfold_v_dead_view(cn.view_spec());
-    }
-}
-
-/// `v_pto_spec` is `pto_spec` on the view.
-pub(super) proof fn lemma_bridge_pto_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec(),
-{
-    lemma_bridge_peer_mad_spec();
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec() by {
-        lemma_unfold_v_pto_spec(cn.view_spec());
     }
 }
 
@@ -2328,6 +2341,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();
     lemma_bridge_phase_spec();
+    lemma_bridge_close_restarted();
     lemma_bridge_close_sent();
     lemma_bridge_same_dcid();
     lemma_bridge_mtu_failed_at();
@@ -2355,7 +2369,6 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_peer_ids();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();
-    lemma_bridge_pto_spec();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
     lemma_bridge_streams_view();
