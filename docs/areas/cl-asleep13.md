@@ -27,6 +27,12 @@ With `scripts/dev.sh` on seed 0 (not a check) `lemma_waited_then`, `lemma_timer_
 
 For a moved client, `gone_paths::lemma_paths_due` also asks `rtts_told` and `ends_road`, which are not proved over a run (`docs/areas/cl-recpaths.md`, "The join").
 
+## `went_still`, the `closes_free` half: a lead, not a ruling
+`close_known` is wider than `master::may_close`. `broken` holds what an RFC says SHOULD end the connection (RFC 9000 §13.1, an ACK of a packet never
+sent), which `must_close` does not, and `lapsed`'s third arm asks `may_close`. So a server that closed for such a reason and whose close has not gone
+out is neither `ending` nor `lapsed` by those words. Whether some history reaches a clock read in that state I did not establish: read it before
+proving, and before calling the statement wrong.
+
 ## What the proof cost taught
 - A precondition that the facts in hand do not give can show as "rlimit exceeded", not as "precondition not satisfied": here an index bound known for
   the lives of view `i` and asked of those of view `k`.
