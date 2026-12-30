@@ -1330,6 +1330,7 @@ proof fn lemma_hushed_strayed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
     ensures
         sent_hushed(h, strayed(old, u, new, c, g)),
 {
+    reveal(sent_hushed);
     if strays(old, u, new, c) && g.len() > 0 {
         let y = g.push(Act::Path { to: road(new, c) });
         assert forall|n: int| 0 <= n < y.len() && (#[trigger] y[n]) is Sent implies calm(h, y.take(n), y[n]->Sent_ps) by {

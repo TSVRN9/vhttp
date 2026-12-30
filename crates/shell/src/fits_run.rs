@@ -363,6 +363,11 @@ proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lemma_owed_still(h, r, m, u is Transmit, o, b, xs, m);
     }
     lemma_roaded(h, old, new, c, woven(r, m, u is Transmit, o, b, xs), b.len() as int);
+    let g = roaded(old, new, c, woven(r, m, u is Transmit, o, b, xs), b.len() as int);
+    if strays(old, u, new, c) && g.len() > 0 {
+        // the path act of a timer lets no probe go
+        assert(g.push(Act::Path { to: road(new, c) }).drop_last() =~= g);
+    }
 }
 
 /// Recovery's steps in a transmit of an open connection.
