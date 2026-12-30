@@ -93,29 +93,6 @@ pub proof fn lemma_chal_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
-/// The act that sends a challenge gives it that wait: at the view it is sent from, `s`, the active path is to `current_path`
-/// and the round trips are told, and the history's entry has the act's clock and the connection's PTO.
-pub proof fn lemma_chal_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, s: SpecConn, m: Map<PathId, Addr>, q: PathId, d: Seq<u8>, t: u64, pto: u64)
-    requires
-        quic::conn::conn_ld_ok(s),
-        rtt_as(h, cfg, l, a, s.ld.now_state(), m),
-        m.contains_key(q),
-        m.contains_key(s.paths.paths.active_spec()),
-        m[s.paths.paths.active_spec()] == current_path(h, cfg, l, a),
-        s.v_peer_mad_spec() == their_mad(tls(h, cfg, l, a).1),
-        asks_at(h, a.push(x), a.len() as int, d, m[q]),
-        t == ev_now(h[x->Sent_at]),
-        pto == conn_chal_pto(s, q),
-    ensures
-        exists|n: int| #[trigger] asks_at(h, a.push(x), n, d, m[q]) && waits_until(h, cfg, l, a.push(x).take(n), ev_now(h[a.push(x)[n]->Sent_at]), m[q])
-            == t + 3 * pto,
-{
-    let b = a.push(x);
-    assert(b.take(a.len() as int) =~= a);
-    assert(b[a.len() as int] == x);
-    lemma_chal_wait(h, cfg, l, a, s, m, q, t);
-}
-
 /// What an entry of a history after a send is: one the history had, or a challenge frame of the datagram, with its clock and
 /// the PTO the send timed it with.
 proof fn lemma_asked_of(ps: Paths, ps2: Paths, r: SpecOutDatagram, now: u64, pto: u64, q: PathId, i: int)
@@ -158,28 +135,25 @@ proof fn lemma_asked_of(ps: Paths, ps2: Paths, r: SpecOutDatagram, now: u64, pto
     }
 }
 
-/// One send keeps it: the datagram `r` a poll gave from the view `s`, written as the act `x`, asks only what that act asks.
+/// The datagram `r` carries a challenge.
+pub open spec fn asks_one(r: SpecOutDatagram) -> bool {
+    r.packets.len() > 0 && exists|i: int| 0 <= i < r.packets[0].frames.len() && (#[trigger] r.packets[0].frames[i]) is PathChallenge
+}
+
+/// One send keeps it: the datagram `r` a poll gave from the view `s`, written as the act `x`, asks only what that act asks. Where it
+/// asks, the wait the statement gives at the acts before it is three of the PTO that the connection times it with.
 pub proof fn lemma_chal_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, s: SpecConn, n: SpecConn, r: SpecOutDatagram, m: Map<PathId, Addr>)
     requires
         chal_told(h, cfg, l, a, s.paths.paths, m),
         conn_paths_sent(s, n, Some(r)),
-        x matches Act::Sent { at, ps, .. } && ps == r.packets && ev_peer(h[at]) == m[r.path] && ev_now(h[at]) == n.now,
-        quic::conn::conn_ld_ok(s),
-        rtt_as(h, cfg, l, a, s.ld.now_state(), m),
+        x matches Act::Sent { at, ps, .. } && ps == r.packets && ev_peer(h[at]) == m[r.path],
         m.contains_key(r.path),
-        m.contains_key(s.paths.paths.active_spec()),
-        m[s.paths.paths.active_spec()] == current_path(h, cfg, l, a),
-        s.v_peer_mad_spec() == their_mad(tls(h, cfg, l, a).1),
+        asks_one(r) ==> ev_now(h[x->Sent_at]) == n.now && waits_until(h, cfg, l, a, n.now, m[r.path]) == n.now + 3 * conn_chal_pto(s, r.path),
     ensures
         chal_told(h, cfg, l, a.push(x), n.paths.paths, m),
 {
     hide(waits_until);
-    hide(rtt_as);
-    hide(current_path);
-    hide(their_mad);
-    hide(tls);
     hide(conn_chal_pto);
-    hide(quic::conn::conn_ld_ok);
     let (ps, ps2) = (s.paths.paths, n.paths.paths);
     let b = a.push(x);
     assert forall|q: PathId, i: int| ps2.ever(q) && 0 <= i < tr(ps2, q).len() && (#[trigger] tr(ps2, q)[i]) is Asked implies m.contains_key(q)
@@ -195,11 +169,12 @@ pub proof fn lemma_chal_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             assert(asks_at(h, b, k, e->Asked_data@, m[q]));
         } else {
             let e = tr(ps2, q)[i];
-            assert(asks_at(h, b, a.len() as int, e->Asked_data@, m[q])) by {
-                assert(b[a.len() as int] == x);
-                assert(r.packets[0].frames.contains(SpecFrame::PathChallenge(e->Asked_data@)));
-            }
-            lemma_chal_sent(h, cfg, l, a, x, s, m, q, e->Asked_data@, n.now, e->Asked_pto_us);
+            assert(r.packets[0].frames.contains(SpecFrame::PathChallenge(e->Asked_data@)));
+            let y = choose|y: int| 0 <= y < r.packets[0].frames.len() && r.packets[0].frames[y] == SpecFrame::PathChallenge(e->Asked_data@);
+            assert(r.packets[0].frames[y] is PathChallenge);
+            assert(b.take(a.len() as int) =~= a);
+            assert(b[a.len() as int] == x);
+            assert(asks_at(h, b, a.len() as int, e->Asked_data@, m[q]));
         }
     }
 }
