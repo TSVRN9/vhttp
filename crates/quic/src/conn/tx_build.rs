@@ -610,6 +610,17 @@ impl Connection {
                 reveal(kept);
             }
         }
+        proof {
+            assert(p1.path(q).state == s0.paths.path(q).state) by {
+                reveal(kept);
+            }
+            p1.lemma_wf();
+            assert(p1.has(q)) by {
+                reveal(kept);
+            }
+            assert(path_ok(p1.path(q)));
+            crate::api_spec::home_ids::lemma_proven(p1.path(q));
+        }
         if let Some(y) = self.paths.take_challenge(q, padded, now, pto) {
             let f = Frame::PathChallenge(y);
             let ghost g = f@;

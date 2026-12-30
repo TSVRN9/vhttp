@@ -29,7 +29,7 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quic::path::expired;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_conn::{pkt_closes, pkt_retires};
+use quic::rfc_conn::{pkt_closes, pkt_retires, pkt_retires_again};
 #[cfg(verus_keep_ghost)]
 use quic::rfc_tokens::token_told;
 use quic::route::{CidUpdate, ConnId, SpecRoute};
@@ -63,7 +63,7 @@ pub open spec fn peer_end(c: SpecConn) -> bool {
 /// The last packet it took has us retire connection IDs of the client's, and it has a second path, which the one ID that was left
 /// us may have gone to (`conn_stranded`).
 pub open spec fn retire_end(c: SpecConn) -> bool {
-    c.rx_log.len() > 0 && pkt_retires(c.rx_log.last()) && conn_two_paths(c)
+    c.rx_log.len() > 0 && pkt_retires(c.rx_log.last()) && pkt_retires_again(c.hs.ids@.client_scid, c.rx_log) && conn_two_paths(c)
 }
 
 /// No path was forgotten.

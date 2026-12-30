@@ -28,7 +28,6 @@ use crate::requests::{lemma_none_owed, none_owed};
 use crate::shut_owes::{closed_in, end_shown};
 use crate::uses_held::{close_held, lemma_held_owes_none, lemma_space_owes_none, space_out};
 use crate::shut_silent::unshown;
-use crate::paths_wide::by_handshake;
 use crate::still::all_within;
 use crate::soon::*;
 use crate::strip::*;
@@ -92,22 +91,20 @@ pub open spec fn unarmed_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecCon
     &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
-/// The path the connection of slot `c` is on has address `y`, is validated, and waits for no challenge not sent; and if it carries
-/// 1200 bytes, no Handshake packet in the acts `a` showed that. So its second validation is done, or out, or failed
-/// (`paths_wide::lemma_wide_left`).
-pub open spec fn second_done(v: SpecServer, c: ConnId, g: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
+/// The path the connection of slot `c` is on has address `y`, is validated, and waits for no challenge not sent. So its second
+/// validation is done, or out, or failed (`paths_wide::lemma_wide_left`).
+pub open spec fn second_done(v: SpecServer, c: ConnId, y: Addr) -> bool {
     let ps = v.slots[c].q.h3s.conn.paths.paths;
     let p = ps.active_spec();
     &&& v.slots[c].addrs.contains_key(p) && v.slots[c].addrs[p] == y
     &&& ps.has(p) && ps.path(p).state is Validated && !ps.path(p).owed
-    &&& !(ps.path(p).mtu_ok && by_handshake(g, a, y))
 }
 
 /// A second challenge (`master::owes_wide`) of the path the connection is on, where nothing else would have it owe a challenge:
 /// owed by no open connection whose second validation is `second_done` (`lemma_wide_done`).
 pub open spec fn wide_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
     &&& d matches Duty::Challenge(y)
-    &&& until_tick(l, n) matches Some(a) && !owes_challenge(h.take(n), cfg, l, a) && !owes_left(h.take(n), cfg, l, a, y) && second_done(v, c, h.take(n), a, y)
+    &&& until_tick(l, n) matches Some(a) && !owes_challenge(h.take(n), cfg, l, a) && !owes_left(h.take(n), cfg, l, a, y) && second_done(v, c, y)
 }
 
 /// Life `l` is ending, lapsed, or without a path, by its acts until the clock read `h[n]`.

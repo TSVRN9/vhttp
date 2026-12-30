@@ -178,6 +178,9 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(super::parts::wf_parts);
         reveal(super::parts::wf_solo);
         assert(c.wf_solo());
+        assert forall|q: crate::datagram::PathId| #[trigger] c.paths.has(q) && !c.complete implies q == c.hs_path by {
+            assert(c.paths.ever(q));
+        }
     }
     assert(crate::api_spec::held::rec_paths(c.view_spec())) by {
         reveal(crate::api_spec::held::rec_paths);

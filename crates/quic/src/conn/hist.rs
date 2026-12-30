@@ -696,6 +696,23 @@ impl Connection {
         }
     }
 
+    /// An edit that keeps which paths there ever were keeps `wf_solo`.
+    pub(super) proof fn lemma_solo_kept(&self, o: Connection)
+        requires
+            o.wf_solo(),
+            self.paths.ids() == o.paths.ids(),
+            self.paths.retired_spec() == o.paths.retired_spec(),
+            self.complete == o.complete,
+            self.hs_path == o.hs_path,
+        ensures
+            self.wf_solo(),
+    {
+        reveal(parts::wf_solo);
+        assert forall|q: PathId| #[trigger] self.paths.ever(q) implies self.complete || q == self.hs_path by {
+            assert(o.paths.ever(q));
+        }
+    }
+
     /// Before the handshake completes there is one path.
     pub(super) proof fn lemma_solo(&self, path: PathId)
         requires
@@ -721,7 +738,7 @@ impl Connection {
         reveal(parts::wf_solo);
         self.paths.lemma_wf();
         assert forall|q: PathId| #[trigger] self.paths.has(q) implies q == path by {
-            assert(self.paths.ids().contains(q) && self.paths.ids().contains(path));
+            assert(self.paths.ever(q) && self.paths.ever(path));
         }
     }
 

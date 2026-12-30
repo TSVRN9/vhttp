@@ -940,7 +940,7 @@ impl Connection {
             o.paths.has(id),
             !(e is Sent),
             // The handshake's validation comes while its path is the only one.
-            e is Validated ==> id == o.hs_path && (!o.complete || forall|q: PathId| #[trigger] o.paths.has(q) ==> q == o.hs_path),
+            e is Validated ==> id == o.hs_path && !o.complete,
             self.paths.wf(),
             kept(o.paths, self.paths, id),
             self.paths.amp_trace(id) == o.paths.amp_trace(id).push(e),
@@ -961,6 +961,7 @@ impl Connection {
             self.wf_dcids(),
             self.wf_hist(),
             self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
+            self.complete == o.complete ==> self.wf_solo(),
     {
         reveal(parts::wf_parts);
         let t = o.paths.amp_trace(id);
@@ -969,12 +970,11 @@ impl Connection {
         self.lemma_path_edit(o, id);
         assert(super::hist::proof_kept(o.paths, self.paths, o.hs_path)) by {
             o.paths.lemma_wf();
-            if e is Validated && !o.complete {
+            if e is Validated {
                 assert(o.wf_solo());
                 reveal(parts::wf_solo);
                 assert forall|q: PathId| #[trigger] o.paths.has(q) implies q == o.hs_path by {
-                    let i = choose|i: int| 0 <= i < o.paths.ids().len() && o.paths.ids()[i] == q;
-                    assert(o.paths.ids()[i] == q);
+                    assert(o.paths.ever(q));
                 }
             }
             super::hist::lemma_proof_event(o.paths, self.paths, id, e, o.hs_path);
@@ -1029,7 +1029,11 @@ impl Connection {
             // QC6CUT6-R7: `id` kept validated if it was, `rs` alone.
             self.rs == o.rs && self.recv_h == o.recv_h && self.hs_path == o.hs_path && o.wf_epoch() && (o.paths.state_spec(id)
                 is Validated ==> self.paths.state_spec(id) is Validated) ==> self.wf_epoch(),
+            o.wf_solo() && self.complete == o.complete && self.hs_path == o.hs_path ==> self.wf_solo(),
     {
+        if o.wf_solo() && self.complete == o.complete && self.hs_path == o.hs_path {
+            self.lemma_solo_kept(o);
+        }
         if self.paths.amp_trace(id) == o.paths.amp_trace(id) {
             crate::api_spec::path_heard::lemma_tr_edit(o.paths, self.paths, id);
         }
@@ -3505,7 +3509,12 @@ impl Connection {
             // T4: only the Initial level's judge moves (frame_stop.rs).
             packet_settles(PacketKind::Handshake, old(self).rxq(), final(self).rxq()),
     {
-        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_parts);
+            assert(self.wf_solo());
+            reveal(parts::wf_solo);
+            self.paths.lemma_lone_unasked(self.hs_path);
+        }
         let ghost s0 = *self;
         self.paths.set_validated(self.hs_path);
         proof {

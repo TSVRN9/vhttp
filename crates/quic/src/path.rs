@@ -540,53 +540,69 @@ pub open spec fn trace_answered(t: Seq<AmpEv>) -> bool {
     exists|i: int| 0 <= i < t.len() && #[trigger] t[i] is Answered
 }
 
-/// A challenge was started only where one was answered. A connection with one path keeps this: the handshake that validates
-/// the path shows its 1200 bytes (§14.1), so no second validation is due there (§8.2.1), and there is no other address to ask.
+/// A challenge was started only where one had been answered before. A connection with one path keeps this: the handshake that
+/// validates the path shows its 1200 bytes (§14.1), so no second validation is due there (§8.2.1), and there is no other address to
+/// ask. So it starts none at all (`lemma_unasked`).
+#[verifier::opaque]
 spec fn quiet(t: Seq<AmpEv>) -> bool {
-    (exists|i: int| 0 <= i < t.len() && #[trigger] t[i] is Started) ==> trace_answered(t)
+    forall|i: int| 0 <= i < t.len() && #[trigger] t[i] is Started ==> trace_answered(t.take(i))
 }
 
 /// One more event keeps it, if it starts nothing or an answer is there.
 proof fn lemma_quiet_push(t: Seq<AmpEv>, e: AmpEv)
     requires
         e is Started ==> trace_answered(t),
+        quiet(t),
     ensures
-        quiet(t) ==> quiet(t.push(e)),
-        trace_answered(t) ==> quiet(t.push(e)),
+        quiet(t.push(e)),
 {
+    reveal(quiet);
     let u = t.push(e);
-    if quiet(t) || trace_answered(t) {
-        if exists|i: int| 0 <= i < u.len() && #[trigger] u[i] is Started {
-            let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] is Started;
-            if i < t.len() {
-                assert(t[i] == u[i]);
-            }
-            assert(trace_answered(t));
-            let k = choose|k: int| 0 <= k < t.len() && #[trigger] t[k] is Answered;
-            assert(u[k] == t[k]);
+    assert forall|i: int| 0 <= i < u.len() && #[trigger] u[i] is Started implies trace_answered(u.take(i)) by {
+        if i < t.len() {
+            assert(t[i] == u[i]);
+            assert(u.take(i) =~= t.take(i));
+        } else {
+            assert(u.take(i) =~= t);
         }
     }
 }
 
-/// A history that started nothing asked nothing (§8.2.1: a PATH_CHALLENGE goes out for a validation started).
+/// Such a history that was ever allowed started nothing and asked nothing: the first answer would be to a challenge started after an
+/// answer.
 proof fn lemma_unasked(t: Seq<AmpEv>)
     requires
         crate::api_spec::path_run::run_may(t),
-        forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Started),
+        quiet(t),
     ensures
         crate::api_spec::path_run::val_run(t).challenge is None,
-        forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Asked),
+        forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Started) && !(t[i] is Asked) && !(t[i] is Answered),
     decreases t.len(),
 {
+    reveal(quiet);
     if t.len() > 0 {
         let d = t.drop_last();
-        assert forall|i: int| 0 <= i < d.len() implies !(#[trigger] d[i] is Started) by {
+        let n = d.len() as int;
+        assert forall|i: int| 0 <= i < d.len() && #[trigger] d[i] is Started implies trace_answered(d.take(i)) by {
             assert(d[i] == t[i]);
+            assert(d.take(i) =~= t.take(i));
         }
         lemma_unasked(d);
-        assert(!(t[t.len() - 1] is Started));
-        assert forall|i: int| 0 <= i < t.len() implies !(#[trigger] t[i] is Asked) by {
-            if i < d.len() {
+        assert(!(t[n] is Started)) by {
+            if t[n] is Started {
+                assert(t.take(n) =~= d);
+                let k = choose|k: int| 0 <= k < d.len() && #[trigger] d[k] is Answered;
+            }
+        }
+        let v = crate::api_spec::path_run::val_run(d);
+        if let AmpEv::Answered(x) = t.last() {
+            if crate::path::past_has(v.past, x) {
+                let i = crate::api_spec::path_run::lemma_past_asked(d, x);
+                assert(d[i] is Asked);
+            }
+        }
+        assert forall|i: int| 0 <= i < t.len() implies !(#[trigger] t[i] is Started) && !(t[i] is Asked) && !(t[i] is Answered) by {
+            if i < n {
                 assert(d[i] == t[i]);
             }
         }
@@ -940,13 +956,12 @@ impl Paths {
         let j = self.lemma_has(q);
     }
 
-    /// The one path a connection ever had, where no challenge was answered, has none started and none sent.
+    /// The one path a connection ever had has no challenge started and none sent.
     pub proof fn lemma_lone_unasked(&self, id: PathId)
         requires
             self.wf(),
             self.has(id),
             forall|q: PathId| #[trigger] self.ever(q) ==> q == id,
-            !trace_answered(self.amp_trace(id)),
         ensures
             forall|n: int| 0 <= n < self.amp_trace(id).len() ==> !(#[trigger] self.amp_trace(id)[n] is Started),
             forall|n: int| 0 <= n < self.amp_trace(id).len() ==> !(#[trigger] self.amp_trace(id)[n] is Asked),
@@ -1505,6 +1520,7 @@ impl Paths {
             assert(r.ids() =~= seq![first]);
             r.lemma_index(0);
             assert(r.lone_quiet()) by {
+                reveal(quiet);
                 assert(r.paths@[0]@.amp_trace.len() == 0);
             }
             assert forall|q: PathId| #[trigger] r.has(q) implies q == first by {
@@ -2115,6 +2131,8 @@ impl Paths {
         requires
             old(self).wf(),
             old(self).has(id),
+            // No narrow challenge went there before (`path_run::ask_fits`).
+            crate::api_spec::path_run::asks_wide(old(self).amp_trace(id)),
         ensures
             final(self).wf(),
             kept(*old(self), *final(self), id),
@@ -2349,6 +2367,8 @@ impl Paths {
             old(self).has(id),
             // §8.2.1: nothing limits what goes to a validated address.
             old(self).path(id).state is Validated ==> padded,
+            // A path the handshake validated has room for 1200 bytes (`path_run::ask_fits`).
+            crate::api_spec::home_ids::hs_in(old(self).amp_trace(id)) ==> padded,
         ensures
             final(self).wf(),
             r is Some <==> old(self).path(id).owed,
@@ -2527,20 +2547,22 @@ impl Paths {
         if !failed {
             self.note_validated(id);
         }
+        // One borrow of the entry: each `at_mut` is one more table for Z3.
+        let e = self.paths.at_mut(i);
         if cur {
-            self.paths.at_mut(i).challenge = None;
-        } else if !wide && !self.paths.index(i).challenge_owed {
-            if let Some((d, _, padded)) = self.paths.index(i).challenge {
+            e.challenge = None;
+        } else if !wide && !e.challenge_owed {
+            if let Some((d, _, padded)) = e.challenge {
                 if !padded {
-                    self.paths.at_mut(i).past.push((d, false));
-                    self.paths.at_mut(i).challenge = None;
+                    e.past.push((d, false));
+                    e.challenge = None;
                 }
             }
         }
-        self.paths.at_mut(i).amp.answered(Ghost(data));
-        self.paths.at_mut(i).state = PathState::Validated;
-        self.paths.at_mut(i).mtu_ok = wide;
-        self.paths.at_mut(i).mtu_failed = failed;
+        e.amp.answered(Ghost(data));
+        e.state = PathState::Validated;
+        e.mtu_ok = wide;
+        e.mtu_failed = failed;
         proof {
             let t = a.paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);

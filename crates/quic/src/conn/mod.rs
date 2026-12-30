@@ -1481,7 +1481,7 @@ impl Connection {
     }
 
     closed spec fn wf_solo(&self) -> bool {
-        parts::wf_solo(self.paths.ids(), self.complete, self.hs_path)
+        parts::wf_solo(self.paths, self.complete, self.hs_path)
     }
 
     closed spec fn wf_dcids(&self) -> bool {
