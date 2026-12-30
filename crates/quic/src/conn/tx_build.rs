@@ -1570,6 +1570,22 @@ impl Connection {
         reveal(Connection::tx_frame);
     }
 
+    /// A dry closing connection (`dry_quiet`) is left so by the steps around the run: they leave the numbers and the phase.
+    proof fn lemma_poll_dry(o: Connection, m: Connection, n: Connection, c: Connection, r: Option<OutDatagram>)
+        requires
+            !(o.phase_spec() is Open) ==> m == o,
+            Connection::dry_quiet(m, n, r),
+            r is Some ==> c == n,
+            r is None ==> Connection::marked(n, c),
+        ensures
+            Connection::dry_quiet(o, c, r),
+    {
+        if o.phase_spec() is Closing && o.pn_out() {
+            assert forall|k: PacketKind| #![trigger c.tx_live(k)] #![trigger n.tx_live(k)] c.tx_live(k) == n.tx_live(k) && c.sent(k) == n.sent(k) by {}
+            Connection::lemma_pn_out_same(n, c);
+        }
+    }
+
     /// `poll_transmit_b`'s postcondition from what its three calls state.
     #[verifier::spinoff_prover]
     proof fn lemma_poll_done(o: Connection, m: Connection, n: Connection, c: Connection, now: u64, r: Option<OutDatagram>)
@@ -1634,6 +1650,7 @@ impl Connection {
 impl Connection {
     /// `poll_transmit` on the budget (the transmit budget, FD-7 lane conn): an Initial and a Handshake CRYPTO chunk and
     /// a 1-RTT stream poll at most (`c_tx()`).
+    #[verifier::spinoff_prover]
     pub fn poll_transmit_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
@@ -1683,6 +1700,7 @@ impl Connection {
             // A send gives up a packet only when nothing waits, and takes it in at once: it leaves recovery's queue empty.
             !super::rec_view::v_has_records(old(self).view_spec()) ==> !super::rec_view::v_has_records(final(self).view_spec()),
     {
+        hide(Connection::streams_tx);  // `lemma_streams_first` says it (rlimit)
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         self.poll_ready(Tracked(bud));
@@ -1703,13 +1721,7 @@ impl Connection {
             Connection::lemma_timed_kept(*old(self), m, n, *self, match &r { Some(d) => Some(d@), None => None });
         }
         proof {
-            assert(Connection::dry_quiet(*old(self), *self, r)) by {
-                if old(self).phase_spec() is Closing && old(self).pn_out() {
-                    assert(m == *old(self));
-                    assert forall|k: PacketKind| #![trigger self.tx_live(k)] #![trigger n.tx_live(k)] self.tx_live(k) == n.tx_live(k) && self.sent(k) == n.sent(k) by {}
-                    Connection::lemma_pn_out_same(n, *self);
-                }
-            }
+            Connection::lemma_poll_dry(*old(self), m, n, *self, r);
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }

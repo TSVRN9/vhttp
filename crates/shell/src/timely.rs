@@ -659,15 +659,15 @@ pub proof fn lemma_slot_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
     let ended = old.slots.contains_key(c) && gone_quiet(old, c);
     let b = m.ls[j].acts;
     crate::h3_run::lemma_slot_after(old, u, new, w, w2, c, b);
-    let xs = if u is Transmit || u is Observe { Seq::empty() } else { said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, new)) };
-    lemma_said_kind(conn_in(old, c), new.slots[c].q, b, taken_up(old, new));
+    let xs = if u is Transmit || u is Observe { Seq::empty() } else { said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new)) };
+    lemma_said_kind(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new));
     if ended && !(u is Transmit || u is Observe) {
         crate::h3_run::lemma_conns_at(old, u, new, c);
         assert(!(new.slots[c].q.h3s.conn.v_phase_spec() is Open)) by {
             reveal(crate::h3_run::went_on);
             crate::h3_run::lemma_open_before(old.slots[c].q, new.slots[c].q);
         }
-        lemma_said_none(old.slots[c].q, new.slots[c].q, b, taken_up(old, new));
+        lemma_said_none(old.slots[c].q, new.slots[c].q, b, taken_up(old, u, new));
     }
     assert(b + Seq::<Act>::empty() =~= b);
     lemma_then_said(u, crate::h3_run::acts_before(w, j), b, xs, ended);

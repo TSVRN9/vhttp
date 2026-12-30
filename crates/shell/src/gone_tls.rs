@@ -2420,6 +2420,70 @@ pub(crate) proof fn lemma_born_first(d: Seq<u8>, now: u64, r: SpecRand, tp: quic
     assert(q.log.take(1)[0] == b[0]);
 }
 
+/// The slot that unit `m`, a first datagram, made, and the call that accepted it.
+#[verifier::spinoff_prover]
+proof fn lemma_newborn_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId) -> (r: (
+    Seq<u8>,
+    u64,
+    SpecRand,
+    quic::tp::TransportParams,
+    Seq<AppEvent>,
+))
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+    ensures
+        accepted_ok(r.0, 0, r.1, r.2, r.3, Some(run[m + 1].slots[c].q), r.4),
+        r.1 == run[m].last_now,
+        run[m + 1].last_now == run[m].last_now,
+        !(units[m] is Timer),
+        run[m + 1].cfg.chains == cfg.chains,
+        run[m + 1].slots[c].addrs.contains_key(0),
+        crate::slot_paths::slot_on_paths(run[m + 1].slots[c]),
+{
+    hide(server_ok_run);
+    let (old, new) = (run[m], run[m + 1]);
+    lemma_unit_of(h, cfg, run, units, m);
+    lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
+    let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
+    assert(now == old.last_now);
+    assert(new.cfg.chains == cfg.chains) by {
+        lemma_cfg_upto(h, cfg, run, units, m + 1);
+    }
+    assert(new.slots[c].addrs.contains_key(0));
+    assert(crate::slot_paths::slot_on_paths(new.slots[c])) by {
+        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, m + 1);
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    (d, now, r, tp, ev)
+}
+
+/// The probe timeout of a connection that its first datagram opened and ended, by what TLS had read.
+#[verifier::spinoff_prover]
+proof fn lemma_newborn_pto(cs: Seq<SpecCertChain>, ltp: Seq<u8>, s: SpecSlot, d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, 0, now, r, tp, Some(s.q), ev),
+        !(s.q.h3s.conn.v_phase_spec() is Open),
+        quictls::qsg::born_rtt::quiet_log(s.q.log),
+        crate::slot_paths::slot_on_paths(s),
+        s.addrs.contains_key(0),
+        ran_ok(s.q.log, s.q.tls),
+        s.q.tls.cfg == cs && s.q.tls.tp == ltp,
+    ensures
+        s.q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), floor_mad(tls_fold(cs, ltp, s.q.log).1), PacketKind::OneRtt),
+{
+    quictls::qsg::born_rtt::lemma_born_rtt(d, 0, now, r, tp, s.q, ev);
+    assert(quictls::api_spec::qs_view::peer_told(s.q.h3s.conn, s.q.tls)) by {
+        reveal(accepted_ok);
+    }
+    lemma_goes_by(s.q);
+    lemma_answers(cs, ltp, s.q);
+    lemma_slot_zero();
+    lemma_floor(s, tls_fold(cs, ltp, s.q.log).1, rtt_init());
+}
+
 /// A connection that its first datagram, unit `m`, opened and ended.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int)
@@ -2440,34 +2504,9 @@ pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
 {
     hide(server_ok_run);
     reveal(viewed_tls);
-    let (old, new) = (run[m], run[m + 1]);
-    let q = new.slots[c].q;
-    let l = ls[j];
-    let f1 = whole_of(run, units, m + 1)[j];
-    lemma_unit_of(h, cfg, run, units, m);
-    lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
-    let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
-    assert(now == old.last_now);
-    assert(new.cfg.chains == cfg.chains) by {
-        lemma_cfg_upto(h, cfg, run, units, m + 1);
-    }
+    let (d, now, r, tp, ev) = lemma_newborn_slot(h, cfg, run, units, m, c);
     lemma_after_call(h, cfg, run, units, ls, m + 1, c, j);
-    quictls::qsg::born_rtt::lemma_born_rtt(d, 0, now, r, tp, q, ev);
-    assert(quictls::api_spec::qs_view::peer_told(q.h3s.conn, q.tls)) by {
-        reveal(accepted_ok);
-    }
-    lemma_goes_by(q);
-    assert(tls(h, cfg, l, f1).1 == quictls::api_spec::qs_tls::answers(q.log)) by {
-        lemma_answers(cfg.chains, l.tp, q);
-    }
-    let s1 = new.slots[c];
-    assert(s1.addrs.contains_key(0));
-    assert(crate::slot_paths::slot_on_paths(s1)) by {
-        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, m + 1);
-        reveal(crate::slot_paths::slots_on_paths);
-    }
-    lemma_slot_zero();
-    lemma_floor(s1, tls(h, cfg, l, f1).1, rtt_init());
+    lemma_newborn_pto(cfg.chains, ls[j].tp, run[m + 1].slots[c], d, now, r, tp, ev);
     lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
 }
 
@@ -2498,17 +2537,10 @@ pub(crate) proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 {
     hide(server_ok_run);
     reveal(viewed_tls);
-    let (old, new) = (run[m], run[m + 1]);
-    let q = new.slots[c].q;
+    let q = run[m + 1].slots[c].q;
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
-    lemma_unit_of(h, cfg, run, units, m);
-    lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
-    let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
-    assert(now == old.last_now);
-    assert(new.cfg.chains == cfg.chains) by {
-        lemma_cfg_upto(h, cfg, run, units, m + 1);
-    }
+    let (d, now, r, tp, ev) = lemma_newborn_slot(h, cfg, run, units, m, c);
     lemma_born_mild(h, cfg, run, units, ls, m, c, j, x, e, d, now, r, tp, ev);
     lemma_after_call(h, cfg, run, units, ls, m + 1, c, j);
     quictls::qsg::born_rtt::lemma_born_rtt(d, 0, now, r, tp, q, ev);
@@ -2519,12 +2551,7 @@ pub(crate) proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     assert(tls(h, cfg, l, f1).1 == quictls::api_spec::qs_tls::answers(q.log)) by {
         lemma_answers(cfg.chains, l.tp, q);
     }
-    let s1 = new.slots[c];
-    assert(s1.addrs.contains_key(0));
-    assert(crate::slot_paths::slot_on_paths(s1)) by {
-        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, m + 1);
-        reveal(crate::slot_paths::slots_on_paths);
-    }
+    let s1 = run[m + 1].slots[c];
     lemma_slot_zero();
     let b = l.acts.drop_last().take(e);
     lemma_mild_init(h, cfg, l, b, f1, x);
@@ -2649,7 +2676,37 @@ pub proof fn lemma_gone_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_ended_acts(h, cfg, run, units, ts, ls, m, i, c, j, x, e);
 }
 
+/// Acts that show the failure hold the first `e` of the life's.
+#[verifier::spinoff_prover]
+proof fn lemma_failed_prefix(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, e: int)
+    requires
+        l.acts.len() > 0 && l.acts.last() is Gone,
+        f.is_prefix_of(l.acts),
+        tls_failed_at(h, cfg, l, l.acts.drop_last(), e),
+        tls(h, cfg, l, f).2 is Some,
+    ensures
+        e <= f.len(),
+        l.acts.drop_last().take(e) =~= f.take(e),
+{
+    lemma_failed_there(h, cfg, l, f, e);
+    lemma_same_take(l.acts, f, e);
+}
+
+/// Two prefixes agree as far as both go.
+proof fn lemma_same_take(a: Seq<Act>, f: Seq<Act>, e: int)
+    requires
+        f.is_prefix_of(a),
+        0 <= e <= f.len(),
+        e < a.len(),
+    ensures
+        a.drop_last().take(e) =~= f.take(e),
+{
+    assert forall|v: int| 0 <= v < e implies a[v] == f[v] by {
+    }
+}
+
 /// The acts until the unit hold the first `e` of the life's.
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_there_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -2666,14 +2723,8 @@ pub(crate) proof fn lemma_there_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         e <= whole_of(run, units, m + 1)[j].len(),
         ls[j].acts.drop_last().take(e) =~= whole_of(run, units, m + 1)[j].take(e),
 {
-    hide(server_ok_run);
-    reveal(viewed_tls);
-    let l = ls[j];
-    let f1 = whole_of(run, units, m + 1)[j];
-    lemma_failed_there(h, cfg, l, f1, e);
-    assert forall|v: int| 0 <= v < e implies l.acts.drop_last()[v] == f1[v] by {
-        assert(f1[v] == l.acts[v]);
-    }
+    lemma_viewed_prefix(h, cfg, run, units, ls, m + 1, c, j);
+    lemma_failed_prefix(h, cfg, ls[j], whole_of(run, units, m + 1)[j], e);
 }
 
 /// A connection that its first datagram, unit `m`, opened and in which TLS failed: the same.

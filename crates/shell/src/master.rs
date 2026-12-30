@@ -419,10 +419,19 @@ pub open spec fn remembered(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     exists|j: int| #[trigger] alive(h, ls, at).contains(j) && dcid_of(ev_data(h[at])) == Some(ls[j].odcid)
 }
 
-/// Some connection, not only the one a reset would end, opened a packet of the datagram `h[at]`.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# Endpoints MAY skip this check if any
+//# packet from a datagram is successfully processed.  However, the
+//# comparison MUST be performed when the first packet in an incoming
+//# datagram either cannot be associated with a connection or cannot be
+//# decrypted.
+/// Some connection, not only the one a reset would end, decrypted a packet of the datagram `h[at]`: it was processed, or it broke the protocol.
 pub open spec fn opened_by_one(ls: Seq<Life>, at: int) -> bool {
-    exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && (ls[j].acts[i] matches Act::Opened { at: n, .. }
-        && n == at)
+    exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && match ls[j].acts[i] {
+        Act::Opened { at: n, .. } => n == at,
+        Act::Refused { at: n, .. } => n == at,
+        _ => false,
+    }
 }
 
 /// The unsupported-version datagram `h[at]` names no connection of ours.

@@ -62,6 +62,7 @@ pub open spec fn closed_by(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     match u {
         Unit::Datagram { d, from, now, rnd } => closed_by_datagram(old, d, from, now, rnd, new, c),
+        Unit::Told { c: e, d, now, .. } => c == e && old.slots.contains_key(c) && conn_open(a) && reset_why(a, d.subrange(d.len() - 16, d.len() as int), now, b),
         Unit::Timer { now, rnd } => old.slots.contains_key(c) && conn_open(a) && timeout_why(a, now, rnd.conn, b),
         Unit::Pump { now, rnd } => old.slots.contains_key(c) && conn_open(a) && pump_why(a, now, rnd, b),
         Unit::Transmit { slot, now } => c == slot && closed_in_send(old, slot, now, new),
@@ -174,6 +175,12 @@ proof fn lemma_unit_closed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     lemma_no_close(a, b);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_datagram_closed(old, d, from, now, rnd, new, c),
+        Unit::Told { c: e, d, from, now } => {
+            assert(c == e);
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_reset_why(a, tail, now, b, ev);
+        },
         Unit::Timer { now, rnd } => {
             let (k, ev) = choose|k: ConnId, ev: Seq<AppEvent>|
                 old.slots.contains_key(k) && new.slots.contains_key(k) && #[trigger]

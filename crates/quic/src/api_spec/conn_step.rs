@@ -814,6 +814,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& new.v_out_log() == old.v_out_log()
     // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
+    &&& old.v_phase_spec() is Open && now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
     // It ends an open connection by draining it, and by nothing else (which token does so is `conn_reset_at`'s).
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> new.v_phase_spec() is Draining

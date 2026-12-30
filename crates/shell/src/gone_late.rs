@@ -259,6 +259,13 @@ pub(crate) proof fn lemma_unit_went(old: SpecServer, u: Unit, new: SpecServer, c
                 lemma_call_went(p, q, now);
             }
         },
+        Unit::Told { c: e, d, from, now } => if e == c {
+            assert(crate::told_token::told_step(old, e, d, from, now, new));
+            let t = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+            assert(call_at(p, q, now));
+            lemma_call_went(p, q, now);
+        },
         Unit::Pump { now, rnd } => {
             let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
                 old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger]
@@ -1354,6 +1361,12 @@ pub(crate) proof fn lemma_unit_paths(old: SpecServer, u: Unit, new: SpecServer, 
                 lemma_qsg_paths(p, q, 0);
                 lemma_held_same(p, q);
             }
+        },
+        Unit::Told { c: e, d, from, now } => if e == c {
+            assert(crate::told_token::told_step(old, e, d, from, now, new));
+            let t = d.subrange(d.len() - 16, d.len() as int);
+            lemma_qsg_paths(p, q, 0);
+            lemma_held_same(p, q);
         },
         Unit::Pump { now, rnd } => {
             let (e, ev, prog) = choose|e: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|

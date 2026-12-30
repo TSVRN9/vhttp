@@ -983,6 +983,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
             conn_reset_at(old(self).view().conn, final(self).view().conn, tail@, path),
+            crate::conn::v_has_records(final(self).view().conn) == crate::conn::v_has_records(old(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;
@@ -1159,6 +1160,36 @@ pub trait H3ServerApi: Sized {
             r == self.view().started,
     ;
 
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == (self.view().conn.v_events_spec().len() > 0),
+    ;
+
+    fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_reset_matches_on(tail@, path),
+    ;
+
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == crate::taken_mark::taken_mark_of(self.view().conn),
+    ;
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
         requires
             self.wf(),
@@ -1178,6 +1209,29 @@ pub trait H3ServerApi: Sized {
             final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_has_path(q),
+    ;
+
+    /// The connection's tokens with the paths they count on (`ConnApi::token_marks`).
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::conn::X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().conn.v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, q),
+    ;
+
+    /// Whether `tail` is a Stateless Reset for the connection on path `q` (`ConnApi::takes_reset`).
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::conn::X_TAKES,
+            r == self.view().conn.v_reset_matches_on(tail@, q),
     ;
 
     fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -1541,6 +1595,41 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
     sat_h3s_fresh(c);
     crate::h3s_once::lemma_once_same(h3s_around(c), h3s_around(c));
     h3s_around(c)
+}
+
+/// `pump` of a draining connection with no event waiting: nothing moves (RFC 9000 §10.2.2).
+pub proof fn lemma_pump_idle(m: SpecH3Server)
+    requires
+        m.conn.v_phase_spec() is Draining,
+        m.conn.v_events_spec().len() == 0,
+    ensures
+        h3s_step_pump(m, m, Seq::empty(), Seq::empty()),
+{
+    crate::api_spec::conn_vocab::trans::lemma_keeps_later_refl(m.conn);
+    crate::api_spec::conn_vocab::trans::lemma_crypto_kept_same(m.conn);
+    broadcast use crate::api_spec::ld_run::group_ld_grew;
+
+    crate::api_spec::conn_rx::lemma_rx_run_refl(m.conn);
+    crate::api_spec::conn_rx::lemma_turned_refl(m.conn);
+    reveal(h3s_step_pump);
+    reveal(crate::api_spec::h3s_ensures::h3s_talked);
+    reveal(h3s_pump_emits);
+    reveal(conn_rec_kept);
+    reveal(crate::api_spec::h3s_closes::h3s_pump_closes);
+    crate::h3s_once::lemma_once_same(m, m);
+    let evs = event_views(m.conn.v_events_spec());
+    assert(evs =~= Seq::<SpecStreamEvent>::empty());
+    reveal(crate::api_spec::h3s_closes::h3s_run);
+    reveal(crate::api_spec::h3s_ensures::h3s_fed_em);
+    reveal(crate::api_spec::h3s_closes::h3s_pump_closes);
+    reveal(crate::api_spec::h3s_closes::h3s_held_on);
+    reveal(crate::api_spec::h3s_closes::h3s_cut);
+    assert(crate::api_spec::h3s_ensures::h3s_fed_em(m.h3, m.emitted, evs, m.h3, m.emitted));
+    if m.started {
+        assert(crate::api_spec::h3s_closes::h3s_run_by(m.h3, evs, m.h3, m.conn, m.conn, seq![m.h3], Seq::empty()));
+        assert(crate::api_spec::h3s_closes::h3s_run(m.h3, evs, m.h3, m.conn, m.conn));
+        assert(crate::api_spec::h3s_closes::h3s_pump_from(m, m.h3));
+    }
 }
 
 /// `on_datagram`, wherever `Connection::on_datagram` is met and its result cannot carry h3 yet.

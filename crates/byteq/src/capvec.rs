@@ -188,6 +188,80 @@ impl Plain for u64 {
     }
 }
 
+/// A link word of quic's `route::owners`.
+impl Elem for u32 {
+    type S = u32;
+
+    open spec fn get(s: u32) -> Option<u32> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: u32) -> bool {
+        true
+    }
+
+    fn blank() -> (s: u32) {
+        0
+    }
+
+    proof fn lemma_cloned(a: u32, b: u32) {
+    }
+
+    fn put(x: u32) -> (s: u32) {
+        x
+    }
+
+    fn peek(s: &u32) -> (r: &u32) {
+        s
+    }
+
+    fn take(s: &mut u32) -> (r: u32) {
+        *s
+    }
+}
+
+impl Plain for u32 {
+    proof fn lemma_get(s: u32) {
+    }
+}
+
+/// A key of quic's `route::owners`.
+impl Elem for [u64; 9] {
+    type S = [u64; 9];
+
+    open spec fn get(s: [u64; 9]) -> Option<[u64; 9]> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: [u64; 9]) -> bool {
+        true
+    }
+
+    fn blank() -> (s: [u64; 9]) {
+        [0u64; 9]
+    }
+
+    proof fn lemma_cloned(a: [u64; 9], b: [u64; 9]) {
+    }
+
+    fn put(x: [u64; 9]) -> (s: [u64; 9]) {
+        x
+    }
+
+    fn peek(s: &[u64; 9]) -> (r: &[u64; 9]) {
+        s
+    }
+
+    fn take(s: &mut [u64; 9]) -> (r: [u64; 9]) {
+        *s
+    }
+}
+
+impl Plain for [u64; 9] {
+    proof fn lemma_get(s: [u64; 9]) {
+    }
+}
+
 /// A slot for a type that is not its own slot. Its `clone` is the vacant slot: `vec![Slot(None); c]` needs a `Clone`,
 /// and it is only ever called on the vacant slot.
 pub struct Slot<T>(pub Option<T>);

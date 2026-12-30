@@ -148,6 +148,13 @@ pub open spec fn qs_reset_step(
     &&& crate::api_spec::qs_gone::timer_told(old)
 }
 
+/// `qs_reset_step` of a datagram that came by `path` (RFC 9000 §10.3.1): the connection's step drains only for a token of an ID sent with on it.
+pub open spec fn qs_reset_at(old: SpecQuicServer, tail: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    &&& qs_reset_step(old, tail, now, new, ev)
+    &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && conn_reset_at(old.h3s.conn, m.conn, tail, path) && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
+}
+
 /// `count_record()`: one record of loss recovery's queue processed. Only the connection moves, by `count_record`'s
 /// relation; nothing is received, and h3 and the glue's fields stay.
 pub open spec fn qs_count_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
@@ -163,13 +170,6 @@ pub open spec fn qs_count_step(old: SpecQuicServer, new: SpecQuicServer) -> bool
 /// `count_record`'s work: the connection's step and the key slots' sync, both constants.
 pub open spec fn x_qs_count() -> nat {
     quic::api::cost::x_bstep() + 4 * crate::qsg::cost::k_h3s()
-}
-
-/// `qs_reset_step` of a datagram that came by `path` (RFC 9000 §10.3.1): the connection's step drains only for a token of an ID sent with on it.
-pub open spec fn qs_reset_at(old: SpecQuicServer, tail: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
-    &&& qs_reset_step(old, tail, now, new, ev)
-    &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
-        && conn_reset_at(old.h3s.conn, m.conn, tail, path) && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
 }
 
 /// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog
@@ -582,6 +582,30 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_cids(),
     ;
 
+    /// `on_reset_candidate` of a token the connection takes, with no stream event waiting: it drains, and HTTP/3 is not
+    /// pumped, for it has nothing to hear (RFC 9000 §10.2.2). What the call asks for is small (`m_reset_quiet`).
+    fn on_reset_quiet(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().h3s.conn.v_events_spec().len() == 0,
+            old(self).view().v_conn_spec().v_phase_spec() is Open,
+            old(self).view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+        ensures
+            // it arms no timer that is due (RFC 9000 §10.2: the draining period lasts)
+            now < u64::MAX && old(self).view().v_conn_spec().v_timers_later(now) ==> final(self).view().v_conn_spec().v_timers_later(now),
+            // the key phase goes with its keys, or stays: no deadline of it is new
+            final(self).view().kp is None || final(self).view().kp == old(self).view().kp,
+            quic::conn::v_has_records(final(self).view().h3s.conn) == quic::conn::v_has_records(old(self).view().h3s.conn),
+            final(self).wf(),
+            final(self).view().v_conn_spec().v_phase_spec() is Draining,
+            qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), Seq::empty()),
+            qs_reset_at(old(self).view(), tail@, path, now, final(self).view(), Seq::empty()),
+            qs_reset_step(old(self).view(), tail@, now, final(self).view(), Seq::empty()),
+            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked() + m_reset_quiet(),
+    ;
+
     /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
     fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
@@ -685,6 +709,50 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
+    /// What tells whether a datagram was processed (RFC 9000 §10.3.1), read before and after it.
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::taken_mark::TakenMark)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == quic::taken_mark::taken_mark_of(self.view().v_conn_spec()),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
+    /// Whether `tail` is the token of a CID sent with on `path`: what `on_reset_candidate` drains an open connection for (RFC 9000 §10.3.1).
+    fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
+    /// Whether stream events wait for HTTP/3.
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().h3s.conn.v_events_spec().len() > 0),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
+    /// Whether a datagram is kept, to be taken up when its keys come (RFC 9001 §5.7): it may yet be processed.
+    fn keeps_datagram(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().stash is Some),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            Self::capped() ==> final(b).asked() <= old(b).asked(),
+    ;
+
     /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
@@ -716,6 +784,30 @@ pub trait QuicServerApi<'a>: Sized {
             r == quic::api_spec::conn_paths::conn_paths(self.view().v_conn_spec()).contains(q),
             final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// The connection's tokens with the paths they count on (`ConnApi::token_marks`, RFC 9000 §10.3.1).
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::conn::X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().h3s.conn.v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] quic::cid::marked_at(r@, i, t, q),
+    ;
+
+    /// Whether a datagram that came by path `q` and ends in `tail` is a Stateless Reset for this connection
+    /// (`ConnApi::takes_reset`, RFC 9000 §10.3.1).
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::conn::X_TAKES,
+        ensures
+            r == self.view().h3s.conn.v_reset_matches_on(tail@, q),
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::conn::X_TAKES,
     ;
 
     /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
@@ -1303,6 +1395,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         s1.h3s.conn.v_phase_spec() is Open ==> !quic::api_spec::ld_marks::renewed(s1.h3s.conn.ld, c0.ld.steps.len() as int),
         qs_inv(old),
         new.v_one_rtt_forgotten(),
+        s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s1.h3s.conn),
     ensures
         receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1),
 {

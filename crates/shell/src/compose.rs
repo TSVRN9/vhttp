@@ -493,6 +493,7 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     requires
         run_ok(run.last().hist, cfg, run, units),
         step_ok(run.last(), u, new),
+        u is Told ==> crate::told_token::told_follows(run.push(new), units.push(u), units.len() as int),
         draws(u) ==> draws_once(run.push(new), units.push(u)),
     ensures
         run_ok(new.hist, cfg, run.push(new), units.push(u)),
@@ -501,6 +502,7 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     let units2 = units.push(u);
     let n = units.len() as int;
     lemma_run_push_draws(cfg, run, units, u, new);
+    crate::told_token::lemma_follows_push(run, units, u, new);
     assert forall|i: int| 0 <= i < units2.len() implies run2[i].hist.len() <= (#[trigger] run2[i + 1]).hist.len() by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
@@ -849,6 +851,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     requires
         server_ok_run(run.last().hist, cfg, run, units),
         step_ok(run.last(), u, new),
+        u is Told ==> crate::told_token::told_follows(run.push(new), units.push(u), units.len() as int),
         draws(u) ==> draws_once(run.push(new), units.push(u)),
     ensures
         server_ok_run(new.hist, cfg, run.push(new), units.push(u)),
@@ -993,6 +996,7 @@ pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Se
         explained(v, run, units),
         step_ok(v, u, new),
         draws(u) ==> draws_once(run.push(new), units.push(u)),
+        u is Told ==> crate::told_token::told_follows(run.push(new), units.push(u), units.len() as int),
         new.cfg == v.cfg,
     ensures
         explained(new, run.push(new), units.push(u)),
@@ -1883,6 +1887,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
         },
         Unit::Slot { c } => Some(c),
         Unit::Part { c, .. } => Some(c),
+        Unit::Told { c, .. } => Some(c),
         Unit::Deferred { .. } => None,
         Unit::Dropped { .. } => None,
     }

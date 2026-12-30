@@ -866,7 +866,7 @@ pub proof fn lemma_data_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>)
 }
 
 /// The history splits at `taken` into the bytes taken and the bytes queued: together, the bytes delivered.
-pub proof fn lemma_polled_split(id: u64, s: SpecRecv)
+#[verifier::spinoff_prover] pub proof fn lemma_polled_split(id: u64, s: SpecRecv)
     requires
         recv_inv(id, s),
     ensures

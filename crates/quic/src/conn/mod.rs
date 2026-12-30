@@ -475,6 +475,20 @@ impl Connection {
         }
     }
 
+    /// How many packet numbers space `k` has processed, ever: the server reads it before and after a datagram
+    /// (RFC 9000 §10.3.1: a datagram none of whose packets was processed may be a stateless reset).
+    pub fn packets_taken(&self, k: PacketKind) -> (r: u64)
+        ensures
+            r == self.view_spec().v_recv(k).taken_spec(),
+    {
+        proof { crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), k); }
+        match k {
+            PacketKind::Initial => self.recv_i.taken(),
+            PacketKind::Handshake => self.recv_h.taken(),
+            PacketKind::OneRtt => self.recv_1.taken(),
+        }
+    }
+
     /// Space `k`'s packet numbers: the next to send and the largest acknowledged, its store's (QC-6b).
     pub closed spec fn sent(&self, k: PacketKind) -> SpecPns {
         match k {
@@ -2874,6 +2888,7 @@ impl Connection {
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         // §10.3.1: one that was closing stops sending too.
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Closing ==> new.phase_spec() is Draining
+        &&& old.phase_spec() is Open && now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         &&& old.reset_matches_on(tail@, path) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches_on(tail@, path) ==> new.phase_spec() == old.phase_spec()
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()

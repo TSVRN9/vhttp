@@ -192,6 +192,10 @@ pub enum Unit {
     /// A server asked to stop parts with slot `c`'s client (`part_step`): it says so (`end` false: h3's GOAWAY) or ends
     /// the connection.
     Part { c: ConnId, end: bool, now: u64 },
+    /// Connection `c` is told that the datagram `d` is a Stateless Reset of its own, though its first bytes named another
+    /// connection, whose unit took none of it (RFC 9000 §10.3.1; `told_token`). The history does not move: `d`'s receipt is
+    /// that unit's.
+    Told { c: ConnId, d: Seq<u8>, from: Addr, now: u64 },
 }
 
 /// The connection is told that the server is stopping (RFC 9114 §5.2), or ended (H3_NO_ERROR): with `end`, or when its h3
@@ -609,19 +613,53 @@ pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
     exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from
 }
 
+/// Datagram `d` from `from` is a Stateless Reset for the connection of slot `s`: its last 16 bytes are the token of an ID that the
+/// connection sent with on a path whose address is `from` (RFC 9000 §10.3.1).
+#[verifier::opaque]
+pub open spec fn takes_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {
+    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from && s.q.h3s.conn.v_reset_matches_on(
+        d.subrange(d.len() - 16, d.len() as int),
+        p,
+    )
+}
+
+/// Slot `j` holds a connection that takes `d` from `from` as its Stateless Reset.
+pub open spec fn taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
+    j < MAX_CONNS && old.slots.contains_key(j) && takes_token(old.slots[j], d, from)
+}
+
+/// ... and no slot before it does.
+pub open spec fn first_taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
+    taker(old, d, from, j) && forall|i: ConnId| i < j ==> !#[trigger] taker(old, d, from, i)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# The endpoint
 //# identifies a received datagram as a Stateless Reset by comparing the
 //# last 16 bytes of the datagram with all stateless reset tokens
 //# associated with the remote address on which the datagram was
 //# received.
-/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
-/// connection. From any other address the datagram goes on past the token's rule: a new connection, Version Negotiation or nobody's
-/// (`rfc_past_token`; row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
+/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only for the address
+/// that the ID of it was sent to (`takes_token`). Where the connection the table names does not take it, the first connection that
+/// does gets it (`token_owner`: two clients may give one token, and the table keeps one of them); with none, the datagram goes on
+/// past the token's rule: a new connection, Version Negotiation or nobody's (`rfc_past_token`).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => rfc_past_token(d),
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => match token_owner(old, d, from) {
+            Some(j) if old.slots.contains_key(j) => SpecRoute::Reset(j),
+            _ => rfc_past_token(d),
+        },
         r => r,
+    }
+}
+
+/// The first slot that takes `d` from `from` as its Stateless Reset, if one does.
+#[verifier::opaque]
+pub open spec fn token_owner(old: SpecServer, d: Seq<u8>, from: Addr) -> Option<ConnId> {
+    if exists|j: ConnId| first_taker(old, d, from, j) {
+        Some(choose|j: ConnId| first_taker(old, d, from, j))
+    } else {
+        None
     }
 }
 
@@ -1048,6 +1086,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             new.slots[c].q,
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route && new.slots[c].addrs
             == old.slots[c].addrs && new.slots[c].started == old.slots[c].started,
+        Unit::Told { c, d, from, now } => d.len() <= MAX_RECV && crate::told_token::told_step(old, c, d, from, now, new),
     }
 }
 
@@ -1212,6 +1251,9 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool)
             && routes_held(old),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
+        // the receipt of the datagram is the last thing that happened: the unit that took it up sent nothing
+        Unit::Told { d, from, now, .. } => now == old.last_now && clock_read(old.hist) && old.hist.len() > 0 && old.hist.last()
+            == (Ev::Recv { now, from, bytes: d }) && crate::dropped::slots_sound(old),
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
     }
@@ -1345,6 +1387,8 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& forall|i: int| 0 <= i < units.len() ==> run[i].hist.len() <= (#[trigger] run[i + 1]).hist.len()
     // no two units take the same random draw
     &&& draws_once(run, units)
+    // a connection is told of a datagram that named another only right after that one's unit left it due
+    &&& crate::told_token::all_follow(run, units)
     &&& run.last().hist == h
 }
 
@@ -1949,7 +1993,9 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
         }
     }
-    assert(run_ok(new.hist, cfg, run2, units2));
+    assert(run_ok(new.hist, cfg, run2, units2)) by {
+        crate::told_token::lemma_follows_push(run, units, Unit::Observe { e }, new);
+    }
     lemma_resets_observe(run, units, e, new);
     assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Datagram {
         d,

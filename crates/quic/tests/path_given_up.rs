@@ -419,3 +419,54 @@ fn an_answer_to_a_challenge_no_longer_kept_is_not_taken() {
     assert_eq!(late_answer_to_the_first_full_challenge(8), 1);
     assert_eq!(late_answer_to_the_first_full_challenge(9), 0);
 }
+
+/// Paths 1 to 3 each get a short challenge (the client's datagrams from there are small, so the amplification limit allows no more), and one
+/// datagram answers all three: a datagram's draws serve the second probes (RFC 9000 §8.2.1) of two, and path 3 is validated without one.
+fn three_answered() -> Client {
+    let mut t = open_holding(8);
+    for seq in 2..5u64 {
+        let id = Frame::NewConnectionId { seq, retire_prior_to: 0, cid: vec![0xd0 + seq as u8; 8], reset_token: [seq as u8; 16] };
+        t.send(0, &L0, vec![id], 30 + seq);
+    }
+    let ids = t.ids.clone();
+    for q in 1..4u64 {
+        t.send_len(q, &ids[q as usize - 1], vec![Frame::Ping], (100 + 10 * q) * MS, 100);
+    }
+    t.send(0, &L0, vec![Frame::Ping], 140 * MS);
+    let answers = (1..4u64).map(|q| Frame::PathResponse(t.asked(q).2)).collect();
+    t.send(0, &L0, answers, 150 * MS);
+    let probed = |q| t.asked(q).0 == 150 * MS;
+    assert_eq!((probed(1), probed(2), probed(3)), (true, true, false));
+    t
+}
+
+/// Path 3 is owed its probe "with the next packet on the path": here that packet is one with which the client moves back to path 3, where the
+/// server does not send when it takes it in (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
+#[test]
+fn a_path_come_back_to_gets_its_second_probe() {
+    let mut t = three_answered();
+    let id = t.ids[2].clone();
+    t.send(3, &id, vec![Frame::Ping], 160 * MS);
+    assert_eq!(t.c.active_path(), 3);
+    assert_eq!(t.asked(3).0, 160 * MS);
+}
+
+/// That packet may come late, from a path the client has left: it moves nothing. When the client's next path fails its validation the server is
+/// back on path 3, and the probe is owed there, though the client may never be heard from it again.
+#[test]
+fn a_path_gone_back_to_gets_its_second_probe() {
+    let mut t = three_answered();
+    let id = t.ids[2].clone();
+    let late = t.pn;
+    t.pn += 1;
+    t.send_len(4, &L0, vec![Frame::Ping], 160 * MS, 100);
+    assert_eq!(t.c.active_path(), 4);
+    let next = std::mem::replace(&mut t.pn, late);
+    t.send(3, &id, vec![Frame::Ping], 161 * MS);
+    t.pn = next;
+    assert_eq!(t.c.active_path(), 4);
+    // past the time of path 4's validation, not of one that starts then
+    t.wait(160 * MS + THREE + THREE / 2);
+    assert_eq!((t.c.active_path(), t.c.phase()), (3, Phase::Open));
+    assert!(t.asked(3).0 > 160 * MS, "no second validation: {}", t.asked(3).0 / MS);
+}

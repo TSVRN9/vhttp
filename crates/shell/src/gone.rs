@@ -531,6 +531,39 @@ proof fn lemma_state_pump(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, 
     }
 }
 
+/// A connection told of a reset behind another's ID.
+#[verifier::spinoff_prover]
+proof fn lemma_state_told_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else)
+    requires
+        u is Told,
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
+    ensures
+        state_told(new.hist, new.last_now, x, new.slots[c].q.h3s.conn),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_state_later(old.hist, old.last_now, x, new.hist, old.last_now, x, p.h3s.conn);
+    if let Unit::Told { c: e, d, from, now } = u {
+        if e == c {
+            let n = old.hist.len() as int - 1;
+            assert(new.hist[n] == Ev::Recv { now, from, bytes: d });
+            let t = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+            lemma_over_reset(p, t, now, q, ev);
+            lemma_qsg_paths(p, q, 0);
+            lemma_held_same(p, q);
+            assert(call_at(p, q, now));
+            lemma_shut(p, q, now);
+            assert(ends_with(new.hist[n], t));
+            lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, Some(t), n, false);
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else, y: Else)
     requires
@@ -557,6 +590,7 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         Unit::Pump { now, rnd } => {
             lemma_state_pump(old, u, new, c, y);
         },
+        Unit::Told { .. } => lemma_state_told_unit(old, u, new, c, y),
         Unit::Transmit { slot, now } => {
             if slot == c {
                 let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
