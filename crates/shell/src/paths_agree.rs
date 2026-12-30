@@ -132,7 +132,7 @@ proof fn lemma_state_told(ps: Paths, p: PathId)
 }
 
 /// The table's paths are those the slot has addresses for, no two of the same address.
-proof fn lemma_view_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_view_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < run.len(),

@@ -223,6 +223,8 @@ pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
 pub mod paths_heard;
 #[cfg(verus_keep_ghost)]
+pub mod paths_cases;
+#[cfg(verus_keep_ghost)]
 pub mod paths_fresh;
 #[cfg(verus_keep_ghost)]
 pub mod paths_pumped;

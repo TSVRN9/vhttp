@@ -1294,6 +1294,7 @@ pub proof fn lemma_unit_preserves_pump(
         explained(v, run, units),
         unit_ok(v, Unit::Pump { now, rnd }, new),
         clock_read(v.hist),
+        crate::dropped::slots_sound(v),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Pump { now, rnd }, at),
         draws_once(run.push(new), units.push(Unit::Pump { now, rnd })),
     ensures

@@ -792,6 +792,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v4.v_conn_spec()),
         v4.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v4.v_conn_spec()),
+        quic::api::conn::conn_inv(v4.v_conn_spec()),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -887,6 +888,7 @@ proof fn lemma_pump_end(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v4.v_conn_spec()),
         v4.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v4.v_conn_spec()),
+        quic::api::conn::conn_inv(v4.v_conn_spec()),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -1629,6 +1631,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::qs_link::rx_pkts(self.view().v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(self.view().log),
             quic::api_spec::conn_fed::trs_lawful(self.view().v_conn_spec()),
             self.view().v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(self.view().v_conn_spec()),
+            quic::api::conn::conn_inv(self.view().v_conn_spec()),
     {
         self.s.lemma_wf();
         self.lemma_unbroken();

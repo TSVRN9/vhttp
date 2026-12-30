@@ -1202,7 +1202,7 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
             && (u matches Unit::Datagram { d, rnd, .. } ==> routes_held(old) && tokens_synced(old) && rnd_taken(old, d, rnd))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
-        Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
+        Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         // RFC 9000 §3.3: nothing waits in loss recovery's queue, so every acknowledgment taken in is counted before a frame is written
         Unit::Transmit { slot, now } => now == old.last_now && clock_read(old.hist) && (old.slots.contains_key(slot) && old.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(

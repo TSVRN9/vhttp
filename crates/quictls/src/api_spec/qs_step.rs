@@ -597,6 +597,8 @@ pub open spec fn pump_step(
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
+    // A connection that kept its own invariants keeps them.
+    &&& quic::api::conn::conn_inv(old.v_conn_spec()) ==> quic::api::conn::conn_inv(new.v_conn_spec())
     // RFC 9000 §8.1: no byte is counted as received, the connection having the stash's path, and a path is validated only by a packet of
     // the stash's datagram, on its path.
     &&& stash_on_path(old) ==> quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), stash_path(old), 0)

@@ -2536,6 +2536,7 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         slot_tail(c, vs),
         at_draw(v.hist, run, units, 2, p, p0),
         drawn_pool(m2, p0),
+        slots_sound(v),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
@@ -2727,6 +2728,9 @@ fn backlog_step<'a, U: Units<'a>>(
     let ghost v2 = u.view();
     proof {
         lemma_step_room(u, 0);
+        assert(slots_sound(v2)) by {
+            u.lemma_wf();
+        }
     }
     let ghost p0 = pool@;
     let ((c, Ghost(tc), Ghost(vs)), pumped) = u.pump(now, pool, Tracked(b));
