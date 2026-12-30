@@ -54,7 +54,7 @@ use quic::api_spec::ld_run::LdRun;
 verus! {
 
 /// The datagram of unit `u`, which heard the connection of slot `c` and ended it for TLS.
-pub(crate) proof fn lemma_lone_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_lone_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, k: int)
     requires
         unit_ok(old, u, new),
         u is Datagram || u is Pump,
@@ -62,7 +62,12 @@ pub(crate) proof fn lemma_lone_unit(old: SpecServer, u: Unit, new: SpecServer, c
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
-        !quictls::qsg::cuts::app_from(new.slots[c].q.log, old.slots[c].q.log.len() as int),
+        // A packet the call took: no 1-RTT one, unless the handshake had been complete. So the pump, which takes 1-RTT packets as
+        // the handshake completes, took none.
+        old.slots[c].q.log.len() <= k < new.slots[c].q.log.len(),
+        new.slots[c].q.log[k] is Got,
+        new.slots[c].q.log[k]->Got_p.kind is OneRtt ==> quictls::api_spec::qs_acts::done_at(old.slots[c].q.tls.cfg, old.slots[c].q.tls.tp,
+            old.slots[c].q.log),
     ensures
         u is Datagram,
         delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new),
@@ -73,7 +78,9 @@ pub(crate) proof fn lemma_lone_unit(old: SpecServer, u: Unit, new: SpecServer, c
             lemma_pumped_is(old, u, new);
             let (e, ev, prog) = pumped(old, u, new);
             assert(e == c);
-            quictls::qsg::cuts::lemma_pump_app(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+            crate::heard_step::lemma_pump_rx(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+            reveal(quictls::api_spec::qs_late::late);
+            reveal(quictls::api_spec::qs_late::app_only);
             assert(false);
         },
         _ => {},
@@ -94,7 +101,7 @@ pub(crate) open spec fn mild_but(f0: Seq<Act>, f1: Seq<Act>, v: int) -> bool {
 
 /// A packet of the call, at `k`, that had a frame to be read, where `lone_last` holds: it is the packet that speaks of.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_lone_one(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
+pub(crate) proof fn lemma_lone_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>,
     n: int, at: int, r: int, m: nat, k: int)
     requires
         f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
@@ -102,7 +109,7 @@ pub(crate) proof fn lemma_lone_one(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>
         log[k] is Got,
         !mild_frames(log[k]->Got_p.frames),
         said_only(ss),
-        crate::gone_lone::lone_last(h, a, e),
+        crate::gone_lone::lone_last(h, cfg, l, a, e),
         agree(f1, a),
         f0.len() <= e <= f1.len(),
     ensures
@@ -111,7 +118,7 @@ pub(crate) proof fn lemma_lone_one(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>
             &&& f0.len() <= v < e && v < f0.len() + log_acts(log, n, log.len() as int, at, r, m).len()
             &&& f1[v as int] is Opened && f1[v as int]->Opened_p == log[k]->Got_p
             &&& mild_but(f0, f1, v as int)
-            &&& !(log[k]->Got_p.kind is OneRtt)
+            &&& (log[k]->Got_p.kind is OneRtt ==> hs_complete(h, cfg, l, before_tick(a.take(v as int))))
             &&& forall|f: int| 0 <= f < log[k]->Got_p.frames.len() ==> !quic::conn::retires(#[trigger] log[k]->Got_p.frames[f])
         }),
 {
@@ -120,7 +127,7 @@ pub(crate) proof fn lemma_lone_one(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>
     reveal(agree);
     let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| 0 <= i < a.len() && i != j
             && (#[trigger] a[i]) is Opened && (j < i || a[i]->Opened_at == a[j]->Opened_at) ==> mild(a[i]))
-        && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && !(a[j]->Opened_p.kind is OneRtt)
+        && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && (a[j]->Opened_p.kind is OneRtt ==> hs_complete(h, cfg, l, before_tick(a.take(j))))
         && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]));
     let v = f0.len() + log_acts(log, n, k, at, r, m).len();
     lemma_call_act(f0, f1, ss, log, n, at, r, m, k);
@@ -172,6 +179,15 @@ pub(crate) proof fn lemma_call_act(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log
     let q = crate::gone_lone::lemma_put_at(f0, nw, t);
 }
 
+/// The act at `v` of the call: no clock read between the call's first act and it, and, for a 1-RTT packet, the handshake complete
+/// before the turn's.
+#[verifier::opaque]
+pub(crate) open spec fn taken_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f0: Seq<Act>, f1: Seq<Act>, v: int, k: PacketKind) -> bool {
+    &&& f0.is_prefix_of(f1) && f0.len() <= v < f1.len() && f1[v] is Opened
+    &&& forall|i: int| f0.len() <= i < v ==> !(#[trigger] f1[i] is Tick)
+    &&& k is OneRtt ==> hs_complete(h, cfg, l, before_tick(a.take(v)))
+}
+
 /// Every opened act of the call is of one of its packets.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_act_got(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, w: int) -> (i: int)
@@ -214,7 +230,8 @@ pub(crate) proof fn lemma_log_plain(log: Seq<TlsCall>, n: int, k: int, at: int, 
     requires
         0 <= n && k <= log.len(),
     ensures
-        forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> !is_rec(#[trigger] log_acts(log, n, k, at, r, m)[v]),
+        forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() ==> !is_rec(#[trigger] log_acts(log, n, k, at, r, m)[v])
+            && !(log_acts(log, n, k, at, r, m)[v] is Tick),
     decreases k,
 {
     if !(k <= n || k <= 0) {
@@ -223,7 +240,7 @@ pub(crate) proof fn lemma_log_plain(log: Seq<TlsCall>, n: int, k: int, at: int, 
         let ys = log_acts(log, n, k, at, r, m);
         assert(kept(log[k - 1]) ==> ys == xs.push(act_of(log[k - 1], at, r, seen_acts(log, n, log[k - 1], m))));
         assert(!kept(log[k - 1]) ==> ys == xs);
-        assert forall|v: int| 0 <= v < ys.len() implies !is_rec(#[trigger] ys[v]) by {
+        assert forall|v: int| 0 <= v < ys.len() implies !is_rec(#[trigger] ys[v]) && !(ys[v] is Tick) by {
             if v < xs.len() {
                 assert(ys[v] == xs[v]);
             } else {
@@ -233,16 +250,106 @@ pub(crate) proof fn lemma_log_plain(log: Seq<TlsCall>, n: int, k: int, at: int, 
     }
 }
 
-proof fn lemma_not_app(log: Seq<TlsCall>, n: int, k: int)
+/// Acts `a` with no clock read from `m` on were before their last one in the first `m`.
+proof fn lemma_before_bound(a: Seq<Act>, m: int) -> (n: int)
     requires
-        n <= k,
-        k < log.len(),
-        log[k] is Got,
-        !(log[k]->Got_p.kind is OneRtt),
+        0 <= m <= a.len(),
+        forall|i: int| m <= i < a.len() ==> !(#[trigger] a[i] is Tick),
     ensures
-        !quictls::qsg::cuts::app_from(log, n),
+        0 <= n <= m,
+        before_tick(a) == a.take(n),
+    decreases a.len(),
 {
-    reveal(quictls::qsg::cuts::app_from);
+    if a.len() == m {
+        crate::came::lemma_before_prefix(a)
+    } else {
+        let b = a.drop_last();
+        assert(!(a[a.len() - 1] is Tick));
+        assert forall|i: int| m <= i < b.len() implies !(#[trigger] b[i] is Tick) by {
+            assert(b[i] == a[i]);
+        }
+        let n = lemma_before_bound(b, m);
+        assert(b.take(n) =~= a.take(n));
+        n
+    }
+}
+
+/// A handshake complete before the turn of an act of the call was complete before the call.
+#[verifier::spinoff_prover]
+proof fn lemma_lone_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f0: Seq<Act>, f1: Seq<Act>, v: int)
+    requires
+        f0.is_prefix_of(f1),
+        agree(f1, a),
+        f0.len() <= v < f1.len(),
+        f1[v] is Opened,
+        forall|i: int| f0.len() <= i < v ==> !(#[trigger] f1[i] is Tick),
+        tls(h, cfg, l, f0).2 is None,
+        hs_complete(h, cfg, l, before_tick(a.take(v))),
+    ensures
+        hs_complete(h, cfg, l, f0),
+{
+    hide(crate::master::tls);
+    hide(tls_fold);
+    reveal(agree);
+    let b = a.take(v);
+    assert(v < a.len());
+    assert forall|i: int| 0 <= i < v implies #[trigger] b[i] == f1[i] by {
+        assert(a[i] == f1[i]);
+    }
+    assert forall|i: int| f0.len() <= i < b.len() implies !(#[trigger] b[i] is Tick) by {
+        assert(b[i] == f1[i]);
+    }
+    let n = lemma_before_bound(b, f0.len() as int);
+    assert forall|i: int| 0 <= i < n implies b.take(n)[i] == f0.take(n)[i] by {
+        assert(b[i] == f1[i]);
+        assert(f1[i] == f0[i]);
+    }
+    assert(b.take(n) =~= f0.take(n));
+    crate::heard_fold::lemma_tls_raw(h, cfg, l, f0.take(n));
+    crate::heard_fold::lemma_tls_raw(h, cfg, l, f0);
+    assert(crate::heard::raw(h, f0.take(n)) =~= crate::heard::raw(h, f0).take(n));
+    quictls::api_spec::qs_late::lemma_done_stays(cfg.chains, l.tp, crate::heard::raw(h, f0), n);
+}
+
+/// ... so the unit that took the packet was a datagram: the handshake, as the slot's log tells it, had been complete if it was a
+/// 1-RTT one.
+#[verifier::spinoff_prover]
+proof fn lemma_lone_unit_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f0: Seq<Act>, f1: Seq<Act>, v: int,
+    old: SpecServer, u: Unit, new: SpecServer, c: ConnId, k: int)
+    requires
+        unit_ok(old, u, new),
+        u is Datagram || u is Pump,
+        hears(old, u, new, c),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        told_of(old.slots[c].q.log, new.slots[c].q.log, k),
+        old.slots[c].q.tls.cfg == cfg.chains && old.slots[c].q.tls.tp == l.tp,
+        tls(h, cfg, l, f0) == tls_fold(cfg.chains, l.tp, old.slots[c].q.log),
+        tls(h, cfg, l, f0).2 is None,
+        agree(f1, a),
+        taken_at(h, cfg, l, a, f0, f1, v, new.slots[c].q.log[k]->Got_p.kind),
+    ensures
+        u is Datagram,
+        delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new),
+        quic::conn::conn_ld_ok(new.slots[c].q.h3s.conn),
+{
+    reveal(told_of);
+    reveal(taken_at);
+    if new.slots[c].q.log[k]->Got_p.kind is OneRtt {
+        lemma_lone_done(h, cfg, l, a, f0, f1, v);
+        assert(quictls::api_spec::qs_acts::done_at(cfg.chains, l.tp, old.slots[c].q.log));
+    }
+    lemma_lone_unit(old, u, new, c, k);
+    reveal(quictls::api_spec::qs_step::receive_step);
+}
+
+/// A packet the call took, at `k` of the log, that had a frame to be read.
+#[verifier::opaque]
+pub(crate) open spec fn told_of(o: Seq<TlsCall>, log: Seq<TlsCall>, k: int) -> bool {
+    &&& o.len() <= k < log.len()
+    &&& log[k] is Got
+    &&& !mild_frames(log[k]->Got_p.frames)
 }
 
 /// The call that took such a packet: the round trip after it is that of the server.
@@ -270,7 +377,7 @@ pub(crate) proof fn lemma_lone_call_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
         hears(run[m], units[m], run[m + 1], c),
         viewed_tls(h, cfg, run, units, ls, m, c, j),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        crate::gone_lone::lone_last(h, a, e),
+        crate::gone_lone::lone_last(h, cfg, ls[j], a, e),
         agree(whole_of(run, units, m + 1)[j], a),
         homebody(h, whole_of(run, units, m + 1)[j], x),
         0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
@@ -292,10 +399,15 @@ pub(crate) proof fn lemma_lone_call_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
     assert(f1 == put_all(f0, log_acts(log, p.log.len() as int, log.len() as int, at, r, cnt) + r1));
     assert(p.log.len() <= k < log.len() && log.take(p.log.len() as int) == p.log && log[k] is Got && !mild_frames(log[k]->Got_p.frames));
     assert(said_only(r1) && agree(f1, a) && f0.len() <= e <= f1.len() && homebody(h, f1, x));
-    assert(crate::gone_lone::lone_last(h, a, e));
-    let v = lemma_got_acts(h, a, e, f0, f1, r1, p.log, log, at, r, cnt, k, x);
-    lemma_not_app(log, n, k);
-    lemma_lone_unit(run[m], units[m], run[m + 1], c);
+    assert(crate::gone_lone::lone_last(h, cfg, ls[j], a, e));
+    let v = lemma_got_acts(h, cfg, ls[j], a, e, f0, f1, r1, p.log, log, at, r, cnt, k, x);
+    assert(p.tls.cfg == cfg.chains && p.tls.tp == ls[j].tp && tls(h, cfg, ls[j], f0) == tls_fold(cfg.chains, ls[j].tp, p.log)) by {
+        reveal(viewed_tls);
+    }
+    assert(told_of(p.log, log, k)) by {
+        reveal(told_of);
+    }
+    lemma_lone_unit_at(h, cfg, ls[j], a, f0, f1, v, run[m], units[m], run[m + 1], c, k);
     lemma_lone_kept(h, cfg, run, units, m, c, k);
     let ys = log_acts(log, n, log.len() as int, at, r, cnt);
     assert(homebody(h, ys, x)) by {
@@ -320,7 +432,7 @@ pub(crate) open spec fn got_ok(h: Seq<Ev>, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<A
 
 /// What the call's acts say of the packet at `k`.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_got_acts(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, o: Seq<TlsCall>, log: Seq<TlsCall>,
+pub(crate) proof fn lemma_got_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int, f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, o: Seq<TlsCall>, log: Seq<TlsCall>,
     at: int, r: int, m: nat, k: int, x: Addr) -> (v: int)
     requires
         f1 == put_all(f0, log_acts(log, o.len() as int, log.len() as int, at, r, m) + ss),
@@ -329,18 +441,18 @@ pub(crate) proof fn lemma_got_acts(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>
         log[k] is Got,
         !mild_frames(log[k]->Got_p.frames),
         said_only(ss),
-        crate::gone_lone::lone_last(h, a, e),
+        crate::gone_lone::lone_last(h, cfg, l, a, e),
         agree(f1, a),
         f0.len() <= e <= f1.len(),
         homebody(h, f1, x),
     ensures
         got_ok(h, f0, f1, ss, log_acts(log, o.len() as int, log.len() as int, at, r, m), e, v, x),
         one_kept(o, log, k),
-        !(log[k]->Got_p.kind is OneRtt),
+        taken_at(h, cfg, l, a, f0, f1, v, log[k]->Got_p.kind),
 {
     let n = o.len() as int;
     let ys = log_acts(log, n, log.len() as int, at, r, m);
-    lemma_lone_one(h, a, e, f0, f1, ss, log, n, at, r, m, k);
+    lemma_lone_one(h, cfg, l, a, e, f0, f1, ss, log, n, at, r, m, k);
     let v = f0.len() + log_acts(log, n, k, at, r, m).len();
     lemma_one_kept(f0, f1, ss, o, log, at, r, m, v as int);
     assert forall|i: int| 0 <= i < ss.len() implies !is_rec(#[trigger] ss[i]) by {
@@ -348,7 +460,20 @@ pub(crate) proof fn lemma_got_acts(h: Seq<Ev>, a: Seq<Act>, e: int, f0: Seq<Act>
     }
     lemma_log_plain(log, n, log.len() as int, at, r, m);
     lemma_call_home(h, f0, f1, ss, ys, x);
+    let nw = ys + ss;
+    assert forall|i: int| 0 <= i < nw.len() implies !is_rec(#[trigger] nw[i]) by {
+        if i >= ys.len() {
+            assert(nw[i] == ss[i - ys.len()]);
+        }
+    }
+    lemma_put_prefix(f0, nw);
+    assert forall|i: int| f0.len() <= i < v implies !(#[trigger] f1[i] is Tick) by {
+        let t = i - f0.len();
+        let q = crate::gone_lone::lemma_put_at(f0, nw, t);
+        assert(nw[t] == ys[t]);
+    }
     reveal(got_ok);
+    reveal(taken_at);
     v as int
 }
 
@@ -481,7 +606,7 @@ pub(crate) proof fn lemma_lone_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         hears(run[m], units[m], run[m + 1], c),
         viewed_tls(h, cfg, run, units, ls, m, c, j),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        crate::gone_lone::lone_last(h, a, e),
+        crate::gone_lone::lone_last(h, cfg, ls[j], a, e),
         tls_failed_at(h, cfg, ls[j], a, e),
         agree(whole_of(run, units, m + 1)[j], a),
         homebody(h, whole_of(run, units, m + 1)[j], x),

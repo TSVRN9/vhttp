@@ -69,11 +69,14 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
 ## Left of a failed handshake (still excused)
 
 - Two or more packets of the datagram TLS failed on each carried an ACK, a PATH_RESPONSE or a NEW_CONNECTION_ID that retires (in
-  different packet number spaces too), or the one that did was a 1-RTT packet, outside the first datagram. Proved: one such
-  packet, wherever it is in its datagram, not 1-RTT, retiring nothing (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`): the
+  different packet number spaces too). Proved: one such packet, wherever it is in its datagram, retiring nothing
+  (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`); a 1-RTT one where the handshake was complete before the turn: the
   server's round trip after the call is that of the acts woven with recovery's (`gone_ended::lemma_ended_sync`), and after that packet
   neither says more (`gone_ended::lemma_ended_rtt`). For one such packet in each of two spaces, `lemma_ended_rtt` has to say that
   another space's recovery acts change no estimate; two of one space are carryover `goneshut-acks` (the table above).
+- The one that did was a 1-RTT packet and the handshake was not complete before the turn: the packet may be one kept until the
+  handshake completed, which the pump takes (`master::held_back`), outside a datagram's call. `gone_tls_lone` is of a datagram's
+  call alone.
 - The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
   datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
   needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
