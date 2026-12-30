@@ -608,3 +608,7 @@ RCA), and `path_run::lemma_still_waits`: an `Asked` with no expiry or answer sin
 bytes on a path an earlier answer validated. Owed: the shell half (with `worked_run`, an act whose wait is over has an expiry or
 an answer after its `Asked`), that an answered one is a counted answer, and recpaths5's road step. Two acts with one data (draws
 that met) are not covered.
+
+Checked: `quick.sh quic` (whole, seed 0); `quic/path`, `quic/api_spec::path_run`, `quic/conn/cids.rs` seeds 0-4 with `dev.sh`;
+`quick.sh` on `shell/{amps,mtu_acts,paths_valid,home_used,home_full,home_room,chal_wait,chal_due}`; `cargo test --workspace`;
+textgate. Whole `shell` not run here.
