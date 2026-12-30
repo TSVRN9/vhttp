@@ -467,6 +467,7 @@ pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
 pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& unit_ok(old, u, new)
     &&& unit_turn(old, u)
+    &&& crate::wake::worked_run(old, u, new)
     &&& new.hist.len() >= old.hist.len()
     &&& new.hist.take(old.hist.len() as int) == old.hist
     &&& slots_moved(old, new)
@@ -514,6 +515,11 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     assert forall|i: int| 0 <= i < units2.len() implies unit_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies crate::wake::worked_run(run2[i], #[trigger] units2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
         }
     }
     assert forall|i: int| 0 <= i < units2.len() implies (#[trigger] run2[i + 1]).hist.take(
@@ -1235,6 +1241,7 @@ pub proof fn lemma_unit_preserves_datagram(
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Datagram { d, from, now, rnd }, at),
         rnd_taken(v, d, rnd),
         draws_once(run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
+        crate::wake::worked_run(v, Unit::Datagram { d, from, now, rnd }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
         told_kept(v, new),
@@ -1296,6 +1303,7 @@ pub proof fn lemma_unit_preserves_pump(
         clock_read(v.hist),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Pump { now, rnd }, at),
         draws_once(run.push(new), units.push(Unit::Pump { now, rnd })),
+        crate::wake::worked_run(v, Unit::Pump { now, rnd }, new),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
         told_kept(v, new),

@@ -194,6 +194,9 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
     assert(tokens_synced(v)) by {
         reveal(tokens_synced);
     }
+    assert(crate::wake::worked_run(v, Unit::Datagram { d: bytes, from, now, rnd }, new)) by {
+        reveal(crate::wake::routed_run);
+    }
     lemma_unit_preserves_datagram(v, run, units, bytes, from, now, rnd, new);
     (run.push(new), units.push(Unit::Datagram { d: bytes, from, now, rnd }))
 }
@@ -444,6 +447,9 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     }
     assert(tokens_synced(a)) by {
         reveal(tokens_synced);
+    }
+    assert(crate::wake::worked_run(a, Unit::Datagram { d: bytes, from, now, rnd }, b)) by {
+        reveal(crate::wake::routed_run);
     }
     lemma_unit_preserves_datagram(a, run, units, bytes, from, now, rnd, b);
     Unit::Datagram { d: bytes, from, now, rnd }

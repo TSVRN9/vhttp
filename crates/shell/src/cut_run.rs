@@ -61,6 +61,9 @@ proof fn lemma_cut_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     assert forall|i: int| 0 <= i < u.len() implies unit_turn(r[i], #[trigger] u[i]) by {
         assert(u[i] == units[i]);
     }
+    assert forall|i: int| 0 <= i < u.len() implies crate::wake::worked_run(r[i], #[trigger] u[i], r[i + 1]) by {
+        assert(u[i] == units[i] && r[i] == run[i] && r[i + 1] == run[i + 1]);
+    }
     assert forall|i: int| 0 <= i < u.len() implies unit_ok(r[i], #[trigger] u[i], r[i + 1]) by {
         assert(u[i] == units[i]);
     }
