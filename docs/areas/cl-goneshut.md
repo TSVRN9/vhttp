@@ -234,3 +234,7 @@ Checked for the closing packet with an ACK, merged with `phase-cl-goneshut` a2a3
 gone_still,gone_held,act_ok,gone_app,gone_stop,gone_late,gone_latest,gone_tls_born,home_end}`; seeds 0-4 by `dev.sh` of `heard_lead`,
 `gone_alike`, `gone_ended`, `gone_first`, `gone_lead`, `gone_lone`, `gone_took` (dearest: `gone_lead::lemma_call_close`, 93% of 8M on seed
 2); `cargo test --workspace`, the cheap gates. Not run: a whole crate, ct-check.
+
+Checked at 9e3829b77 merged (`closed_led` with an ACK in the closing packet and in one earlier packet of another space). Its author's
+`quick.sh` runs and seeds 0-4 are of this same tree; here the cheap gates and `cargo test --workspace` pass. Not run: whole crates,
+ct-check. `gone_lead::lemma_call_close` is at 93% of the limit on seed 2.
