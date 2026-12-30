@@ -375,16 +375,15 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
 
-## Merge of cl-pathact (adce03942) into cl-recpaths-dgleft: WIP, not Ready
+## Merge of cl-pathact (adce03942) and cl-recpaths6 (157781cab) into cl-recpaths-dgleft: WIP, not Ready
 
-Exec code and specs of both merge. `shell/paths_agree`, `paths_fated`, `paths_resp` do not verify: `master::answered_in` is now opaque and counts
-an answer only of the newest challenge or the `MAX_PAST` before it. The way, not yet written:
+The recovery proofs are on pathact's counting rule: `frame_agree` and `near_agree` say `counted::takes_counted`,
+`lemma_cut_valid` speaks of `answer_counts`, and `gone_closed::lemma_moved_packet` takes `gone_first::took_whole`, as
+`lemma_gone_packet` does (`gone_took` says nothing of the packets `took_far` adds; no caller).
 
-- A lemma `answered_in(a.push(x)) <==> answered_in(a) || (some d: answered_by(x, d) && answer_counts(h, a, to, d))` (reveal, `take`). It closes the
-  sites of `paths_agree` (x is a cut of no frames), `paths_fated` (frame n is no PATH_RESPONSE) and `paths_resp::lemma_cut_grew`.
-- `paths_resp::lemma_cut_valid` then says `answer_counts(h, q, to, y)` where it said `asked_to(h, q, y, to)`.
-- So `frame_agree` needs one more conjunct: of a path not validated, what it `takes` counts
-  (`takes(pa.path(p), d) ==> answer_counts(h, a, m[p], d@, false)`). Established in `paths_agree::lemma_view_agree` from `asks::asks_told`
-  (the sends are `asked_data` of the trace, in order) and a new pub lemma of `quic::api_spec::chals_by` beside `lemma_first_answer`: a path not
-  validated takes only the last `MAX_PAST + 1` of `asked_data` (`past_tail` there says it of `val_run`). Kept by frames (`chal_same`), and
-  trivial for a new path (`paths_fresh`), which has no challenge.
+Checked: seed 0 of the changed modules of quic and quictls, and of every shell module that failed there, after its fix;
+cargo test of quic, quictls and shell; textgate.
+
+Open: over 8,000,000 rlimit on seed 0, in files that are the same as cl-recpaths6's: `paths_lasts::lemma_unit_calm` (fails in
+a cut copy), `paths_lasts::lemma_walk_flight`, `gone_lead::lemma_led_why` and `lemma_led_run`, `gone_tls::lemma_there` and
+`lemma_there_over`, `paths_q_ack::lemma_ack_queue_step`. Seeds 1 to 4 are not run.

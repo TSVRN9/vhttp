@@ -1549,6 +1549,7 @@ mod crates/shell/src/lib.rs pub paths_calm ;
 mod crates/shell/src/lib.rs pub paths_fated ;
 mod crates/shell/src/lib.rs pub paths_walk ;
 mod crates/shell/src/lib.rs pub paths_win ;
+mod crates/shell/src/lib.rs pub counted ;
 mod crates/shell/src/lib.rs pub paths_resp ;
 mod crates/shell/src/lib.rs pub paths_agree ;
 mod crates/shell/src/lib.rs pub paths_view ;
