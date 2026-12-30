@@ -497,6 +497,7 @@ impl Connection {
             b.pns_keyed(o),
             b.ids == o.ids,
             b.paths.has(path) == o.paths.has(path),
+            b.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), b.view_spec(), path, len),
             gate_reads(o.view_spec(), b.view_spec(), path),
             no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
@@ -871,6 +872,10 @@ impl Connection {
         assert(conn_firsts(v0, z, len, ps, e, took));
         assert(conn_marked(v0, z, path, len, ps, e, took)) by {
             reveal(conn_marked);
+            if ps.len() == 0 && z.v_phase_spec() is Open {
+                reveal(marks_run);
+                assert(c == b && v == v0);
+            }
             if ps.len() > 0 {
                 assert(packets_from(v0, path, len, ps, ps.len() as int, v, z, e));
                 assert(marks_from(v0, path, len, ps, ps.len() as int, v, z, e, took));

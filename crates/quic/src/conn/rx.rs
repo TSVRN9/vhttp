@@ -1850,6 +1850,7 @@ impl Connection {
             !o.paths.has(path) ==> sc.paths == o.paths,
             sc.paths.path(path).responses == o.paths.path(path).responses,
             paths_idle(o.paths, sc.paths),
+            sc.paths.active_spec() == o.paths.active_spec(),
             sc.paths.ids() == o.paths.ids(),
             forall|q: PathId| #[trigger] sc.paths.state_spec(q) == o.paths.state_spec(q),
             forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(o, sc, src),
