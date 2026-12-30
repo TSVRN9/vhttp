@@ -220,9 +220,10 @@ issues nothing (`others_hushed` in place of `flushed::others_kept` for `marks::l
 Changed on the way, for the budget or a seed: `gone::lemma_over` (its one unit split off), `server::work_rest` (`work_sent`),
 `left_id` (the view of a redraw left due), `id_draw_repeated` (now `last_heard` and `repeated_since`, the same text).
 
-Checked: seeds 0-4 with dev.sh on every changed module (shell `master`, `new_ids`, `left_id`, `redue`, `critic::silences`,
-`uses_rest`, `server`, `marks`, `fair`, `moves`, `gone`, `assembly`, `act_ok`, `answers`, `compose`, `draws`, `soon`,
-`units_g::transmit`; quictls `redraw`, `cids`), dev.sh on seed 0 on the 124 shell modules that import a changed one, quick.sh on the
-changed modules, cargo test of quic, quictls and shell, the text gates, mutants.sh check. Not run: whole crates, verify.sh, mutants,
-ct-check, ct-binary, interop, gate-demos. doclint, carryovers and the requirements ratchet are red and not of this branch.
+Checked after the merge: quick.sh on every module that differs from `163c3f857` and on `gone_tls` (`quic api_spec::conn_step` has no
+fn to check), dev.sh on the shell ones together, seeds 0-4 with dev.sh of the fns the merge changed (`server::datagram_unit` 99.3% and
+`tell_sweep` 98.1% at their worst), cargo test of quic, quictls and shell, the text gates, mutants.sh check. Before the merge, dev.sh on
+seed 0 also ran on the 124 shell modules that import a changed one; not rerun since. Not run: whole crates, verify.sh, mutants,
+ct-check, ct-binary, interop, gate-demos. doclint, carryovers and the requirements ratchet were red before the merge and not of this
+branch; not rerun.
 
