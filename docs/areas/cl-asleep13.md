@@ -8,9 +8,9 @@ Branch `phase-cl-asleep13`, from `origin/phase-cl-asleep10`. One case is gone fr
 | `went_still`, idle half, client stayed | **Gone**: it is `master::lapsed`. |
 | `went_still`, idle half, client moved | Open (`idle_still` with no `stayed_till`). |
 | `went_still`, `closes_free` half | Open, no ruling (`free_still`). |
-| `asked_path` | Not started. |
-| `told_retire_again` with two paths | Not started. |
-| The packet count of a client that moved | Not started. |
+| `asked_path` | Open. |
+| `told_retire_again` with two paths | Open. |
+| The packet count of a client that moved | Open. |
 
 ## `went_still`, the idle half
 No server bug was found: the idle timer runs for `max(advertised, 3 * PTO)`, the PTO the largest over all paths (`conn/timers.rs`, `idle_term`), so the
@@ -22,11 +22,24 @@ server does not end a connection short of three PTOs (RFC 9000 §10.1). What was
 
 For a moved client, `gone_paths::lemma_paths_due` also asks `rtts_told` and `ends_road`, which are not proved over a run (`docs/areas/cl-recpaths.md`, "The join").
 
-## `went_still`, the `closes_free` half: a lead, not a ruling
-`close_known` is wider than `master::may_close`. `broken` holds what an RFC says SHOULD end the connection (RFC 9000 §13.1, an ACK of a packet never
-sent), which `must_close` does not, and `lapsed`'s third arm asks `may_close`. So a server that closed for such a reason and whose close has not gone
-out is neither `ending` nor `lapsed` by those words. Whether some history reaches a clock read in that state I did not establish: read it before
-proving, and before calling the statement wrong.
+## `went_still`, the `closes_free` half: what is left, by reading (nothing here is proved or run)
+`free_still` is a connection that decided to close and at the clock read has sent no CONNECTION_CLOSE (one that had is `ending`). quic holds a close back
+only while the path's budget is under `CLOSE_BARE_MAX` (64) after the handshake and under `CLOSE_DATAGRAM_MAX` (292) before
+(`conn_vocab::unfold::lemma_unfold_v_close_out`). So two facts remove it:
+1. At a clock read a closing connection has sent its close or its budget is short. `uses_close` and `uses_held::close_held` leave such a connection out
+   of the premise for `Duty::Close` only; they do not show that the close went.
+2. A short budget gives `!may_answer`, the budget related to the acts' own count (`amps`). Then `lapsed`'s third arm holds, for a `may_close` reason.
+
+For a reason that only an RFC's SHOULD gives (`broken` and not `must_close`, e.g. RFC 9000 §13.1, an ACK of a packet never sent), step 2 does not hold:
+`lapsed` asks `may_close`, while `shuts` (in `act_ok`) takes any `close_known`. Whether a lawful history gets there with a short budget I did not
+establish (a new datagram adds three times its size, so it needs a path whose budget was already spent), so this is no ruling on the statement.
+
+## The other arms: where each stops
+- Idle, client moved: `gone_paths::lemma_paths_due` asks `rtts_told` and `ends_road` over a run.
+- `told_retire_again`, two paths: `gone::retire_end` is `conn_stranded` (RFC 9000 §10, no path to send on). The statement's word for it is
+  `master::no_path`; missing is that no connection ID the acts show is usable for a validated address once quic's table has all retired.
+- Packet count, moved client: a path dropped since an earlier view hides whether the connection had two there (`docs/areas/cl-asleep10.md`).
+- `asked_path`: not looked at here; the path's failure is recpaths'.
 
 ## What the proof cost taught
 - A precondition that the facts in hand do not give can show as "rlimit exceeded", not as "precondition not satisfied": here an index bound known for
