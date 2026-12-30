@@ -616,3 +616,6 @@ server (the overdue timer of a connection run before its datagram and its sends)
 far as I know (not read for this). It is not built here: it also gives `sends_settled` (recpaths10) and touches the turn's proofs.
 
 Seen on the way: `left_behind` is opaque, without it `lemma_road_late` costs 60M.
+
+Checked at 64d9fc6ee, seed 0: `shell/{road_late,road_joined,road_dgram,paths_join,act_ok,assembly}`, cargo test, textgate, stub-gate,
+deps-gate, escape-gate, comment_gate, proof-callers. Seeds 1-4 and the whole crate are the integrator's.
