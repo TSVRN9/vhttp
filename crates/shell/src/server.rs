@@ -1074,6 +1074,223 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
     (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2))
 }
 
+/// What the unit of `Server::part` says, one atom for `part_work`: from view `v1` to `v2`, with `b3` left of the budget.
+#[verifier::opaque]
+pub closed spec fn unit_said(
+    v1: SpecServer, v2: SpecServer, run2: Seq<SpecServer>, units2: Seq<Unit>, run3: Seq<SpecServer>, units3: Seq<Unit>,
+    t: Option<ConnId>, c: ConnId, end: bool, b3: nat, asked: nat, capped: bool,
+) -> bool {
+    &&& (ran(run2, units2, run3, units3, Some(aside())))
+    &&& (crate::redue::no_issue(run3, units3, units2.len() as int, units3.len() as int))
+    &&& (v2.stop)
+    &&& (v2.hist == v1.hist)
+    &&& (v2.cfg == v1.cfg)
+    &&& (v2.last_now == v1.last_now)
+    &&& (told_kept(v1, v2))
+    &&& (ring_grew(v1.backlog, v2.backlog))
+    &&& (v2.slots.contains_key(c) ==> qs_told(v2.slots[c].q) && (end ==> !conn_open(v2.slots[c].q)))
+    &&& (t matches Some(x) ==> v2.slots.contains_key(x))
+    &&& (others_kept(v1, t, v2))
+    &&& (v2.size <= v1.size + size_step())
+    &&& (X_TURN() - b3 <= x_datagram(0, v1.size))
+    &&& (capped ==> asked <= m_unit_part())
+}
+
+/// What the transmit of its slot says, likewise: `vd` after the drain and `v4` after it.
+#[verifier::opaque]
+pub closed spec fn sent_said(
+    v2: SpecServer, vd: SpecServer, v4: SpecServer, run3: Seq<SpecServer>, units3: Seq<Unit>, run4: Seq<SpecServer>,
+    units4: Seq<Unit>, t: Option<ConnId>, now: u64, out: nat, b3: nat, bz: nat, asked: nat, asked4: nat, capped: bool,
+) -> bool {
+    &&& (ran(run3, units3, run4, units4, None))
+    &&& (crate::redue::no_issue(run4, units4, units3.len() as int, units4.len() as int))
+    &&& (v4.cfg == v2.cfg)
+    &&& (v4.last_now == v2.last_now)
+    &&& (v4.hist.len() >= v2.hist.len())
+    &&& (v4.hist.take(v2.hist.len() as int) == v2.hist)
+    &&& (all_sent(v4.hist, v2.hist.len() as int, v4.hist.len() as int))
+    &&& (out == sent_since(v2, v4))
+    &&& (t matches Some(x) ==> drain_ok(v2, x, vd) && told_kept(v2, vd))
+    &&& (t matches Some(x) ==> units4.len() > 1 && swept_at(run4, units4, units4.len() - 2, x))
+    &&& (t is None ==> vd == v2)
+    &&& (told_kept(vd, v4))
+    &&& (ring_grew(vd.backlog, v4.backlog))
+    &&& (ring_grew(v2.backlog, v4.backlog))
+    &&& (sent_quiet(vd, t, now, v4))
+    &&& (match t { Some(x) => sent_polled(vd, x, now, v4), None => v4 == v2, })
+    &&& (b3 - bz <= x_drain() + x_transmit(out, v2.size))
+    &&& (capped ==> asked4 <= asked + m_drain() + m_unit_transmit(grown(v2.hist, v4.hist)))
+}
+
+/// `part_unit`, with what it says of the run as one atom (`unit_said`).
+#[verifier::spinoff_prover]
+fn unit_atom<'a, U: Units<'a>>(
+    u: &mut U,
+    c: ConnId,
+    end: bool,
+    now: u64,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Option<ConnId>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
+    requires
+        old(u).wf(),
+        old(u).view().last_now == now,
+        explained(old(u).view(), run@, units@),
+        old(u).view().stop,
+        old(u).view().slots.contains_key(c),
+        end ==> qs_told(old(u).view().slots[c].q),
+        clock_read(old(u).view().hist),
+        stop_read(old(u).view().hist),
+        old(b).n() == X_TURN(),
+        old(b).asked() == 0,
+    ensures
+        final(u).wf(),
+        explained(final(u).view(), r.1@, r.2@),
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().hist == old(u).view().hist,
+        r.0 matches Some(t) ==> final(u).view().slots.contains_key(t),
+        final(b).n() >= x_drain() + x_transmit(out_max(), final(u).view().size),
+        ring_grew(old(u).view().backlog, final(u).view().backlog),
+        unit_said(old(u).view(), final(u).view(), run@, units@, r.1@, r.2@, r.0, c, end, final(b).n(), final(b).asked(), U::capped()),
+{
+    let r = part_unit(u, c, end, now, run, units, Tracked(b));
+    proof {
+        reveal(unit_said);
+    }
+    r
+}
+
+/// `transmit_touched`, likewise (`sent_said`).
+#[verifier::spinoff_prover]
+fn sent_atom<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    touched: Option<ConnId>,
+    now: u64,
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>, Ghost<SpecServer>))
+    requires
+        old(u).wf(),
+        explained(old(u).view(), run@, units@),
+        old(u).view().last_now == now,
+        clock_read(old(u).view().hist),
+        touched matches Some(c) ==> old(u).view().slots.contains_key(c),
+        old(b).n() >= x_drain() + x_transmit(out_max(), old(u).view().size),
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        final(u).wf(),
+        explained(final(u).view(), r.0@, r.1@),
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        ring_grew(old(u).view().backlog, final(u).view().backlog),
+        sent_said(old(u).view(), r.3@, final(u).view(), run@, units@, r.0@, r.1@, touched, now, r.2@, old(b).n(), final(b).n(),
+            old(b).asked(), final(b).asked(), U::capped()),
+{
+    let r = transmit_touched(u, touched, now, io, run, units, Tracked(b));
+    proof {
+        reveal(sent_said);
+    }
+    r
+}
+
+/// What `part_work` says of the server and the run, from what its clock's read, its unit and its transmit say: the views `v.0`
+/// before, `v.1` after the clock and the draw, `v.2` after the unit, `v.3` after the drain and `v.4` after the transmit.
+#[verifier::spinoff_prover]
+proof fn lemma_part_whole(
+    v: (SpecServer, SpecServer, SpecServer, SpecServer, SpecServer),
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    run2: Seq<SpecServer>,
+    units2: Seq<Unit>,
+    run3: Seq<SpecServer>,
+    units3: Seq<Unit>,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+    t: Option<ConnId>,
+    c: ConnId,
+    end: bool,
+    now: u64,
+    last_now: u64,
+    out: nat,
+    e1: Ev,
+    e2: Ev,
+    bs: (nat, nat, nat),
+    asked: (nat, bool, nat),
+)
+    requires
+        units_inv(v.0),
+        units_inv(v.4),
+        slots_sound(v.4),
+        flushed(run, units, run.len() - 1),
+        explained(v.0, run, units),
+        explained(v.4, run4, units4),
+        v.0.stop,
+        last_now == v.0.last_now,
+        // the clock's read and the draw
+        ran(run, units, run2, units2, None),
+        clocked_first(units, units2),
+        crate::redue::no_issue(run2, units2, units.len() as int, units2.len() as int),
+        e1 matches Ev::Clock { read, now: w, slept } && slept is None && w == now && now == if read > last_now {
+            read
+        } else {
+            last_now
+        },
+        e2 is Rand,
+        told_kept(v.0, v.1),
+        v.1 == (SpecServer { hist: v.0.hist.push(e1).push(e2), last_now: now, ..v.0 }),
+        unit_said(v.1, v.2, run2, units2, run3, units3, t, c, end, bs.0, asked.0, asked.1),
+        sent_said(v.2, v.3, v.4, run3, units3, run4, units4, t, now, out, bs.0, bs.1, asked.0, asked.2, asked.1),
+        bs.2 == if X_TURN() >= bs.1 { (X_TURN() - bs.1) as nat } else { 0 },
+    ensures
+        ran(run, units, run3, units3, Some(aside())),
+        ran(run3, units3, run4, units4, None),
+        clocked_first(units, units4),
+        crate::redue::no_issue(run4, units4, units.len() as int, units4.len() as int),
+        flushed(run4, units4, run4.len() - 1),
+        told_kept(v.0, v.4),
+        ended_ok(v.0, v.4),
+        v.4.stop,
+        v.4.slots.contains_key(c) ==> qs_told(v.4.slots[c].q) && (end ==> !conn_open(v.4.slots[c].q)),
+        aside_events(v.0.hist, v.4.hist, last_now, now),
+        part_quiet(v.0.hist, v.4.hist, last_now, now),
+        server_ok(v.4.hist, v.4.cfg),
+        turn_events_ok(v.0.hist, v.4.hist, last_now),
+        bs.2 <= x_turn(turn_in(v.0.hist, v.4.hist), turn_out(v.0.hist, v.4.hist), v.0.size),
+        bs.2 <= X_TURN(),
+        asked.1 ==> turn_asked(v.0.hist, v.4.hist, asked.2),
+{
+    reveal(unit_said);
+    reveal(sent_said);
+    let (v0, v2, v3, vd, v4) = v;
+    reveal(crate::units_g::transmit::drain_ok);
+    lemma_told_slot(v3, vd, c);
+    if t is Some {
+        lemma_told_trans(v2, v3, vd);
+        lemma_drained_others(v2, v3, vd, t->Some_0);
+    }
+    lemma_part_told(v0, v2, vd, v4, now, t, c);
+    lemma_part_runs((v0, v2, vd, v4), run, units, run2, units2, run3, units3, run4, units4, t, now);
+    lemma_part_events(v0, v2, vd, v4, e1, e2);
+    lemma_part_done((v0, v2, vd, v4), run4, units4, now, out, e1, e2, bs.0, bs.1, bs.2);
+    if asked.1 {
+        lemma_part_peak(v0.hist, vd, v4, t, now, e1, e2, asked.2);
+    }
+    crate::marks::lemma_ran_prefix(run, units, run2, units2, None);
+    crate::marks::lemma_ran_prefix(run2, units2, run3, units3, Some(aside()));
+    crate::marks::lemma_ran_prefix(run3, units3, run4, units4, None);
+    crate::marks::lemma_no_issue_join(run2, units2, run3, units3, run4, units4);
+    lemma_ran_trans(run2, units2, run3, units3, run4, units4, Some(aside()), None);
+    crate::marks::lemma_ran_prefix(run2, units2, run4, units4, Some(aside()));
+    crate::marks::lemma_no_issue_join(run, units, run2, units2, run4, units4);
+}
+
 /// `Server::part` on a slot that holds a connection: the clock and the draw recorded, its unit, and the slot's transmit. `r.0`:
 /// its clock; `r.1` to `r.6`: the run after each; `r.7`: the backlog ring before the transmit; `r.8`: what it spent.
 #[verifier::spinoff_prover]
@@ -1145,15 +1362,12 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     let Tracked(mut b) = mint(Ghost(X_TURN()));
     let (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = part_seen(u, last_now, io, run, units);
     let ghost v2 = u.view();
-    let (t, Ghost(r3), Ghost(u3)) = part_unit(u, c, end, now, Ghost(run2), Ghost(units2), Tracked(&mut b));
+    let (t, Ghost(r3), Ghost(u3)) = unit_atom(u, c, end, now, Ghost(run2), Ghost(units2), Tracked(&mut b));
     let ghost v3 = u.view();
     let ghost b3 = b.n();
-    let (Ghost(run4), Ghost(units4), Ghost(tout), Ghost(vd)) = transmit_touched(u, t, now, io, Ghost(r3), Ghost(u3), Tracked(&mut b));
+    let ghost asked3 = b.asked();
+    let (Ghost(run4), Ghost(units4), Ghost(tout), Ghost(vd)) = sent_atom(u, t, now, io, Ghost(r3), Ghost(u3), Tracked(&mut b));
     let ghost v4 = u.view();
-    proof {
-        reveal(crate::units_g::transmit::drain_ok);
-        lemma_told_slot(v3, vd, c);
-    }
     let ghost used: nat = if X_TURN() >= b.n() {
         (X_TURN() - b.n()) as nat
     } else {
@@ -1161,26 +1375,8 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     };
     proof {
         u.lemma_wf();
-        if t is Some {
-            lemma_told_trans(v2, v3, vd);
-            lemma_drained_others(v2, v3, vd, t->Some_0);
-        }
-        lemma_part_told(v0, v2, vd, v4, now, t, c);
-        lemma_part_runs((v0, v2, vd, v4), run@, units@, run2, units2, r3, u3, run4, units4, t, now);
-        lemma_part_events(v0, v2, vd, v4, e1, e2);
-        lemma_part_done((v0, v2, vd, v4), run4, units4, now, tout, e1, e2, b3, b.n(), used);
-        if U::capped() {
-            lemma_part_peak(v0.hist, vd, v4, t, now, e1, e2, b.asked());
-        }
-    }
-    proof {
-        crate::marks::lemma_ran_prefix(run@, units@, run2, units2, None);
-        crate::marks::lemma_ran_prefix(run2, units2, r3, u3, Some(aside()));
-        crate::marks::lemma_ran_prefix(r3, u3, run4, units4, None);
-        crate::marks::lemma_no_issue_join(run2, units2, r3, u3, run4, units4);
-        lemma_ran_trans(run2, units2, r3, u3, run4, units4, Some(aside()), None);
-        crate::marks::lemma_ran_prefix(run2, units2, run4, units4, Some(aside()));
-        crate::marks::lemma_no_issue_join(run@, units@, run2, units2, run4, units4);
+        lemma_part_whole((v0, v2, v3, vd, v4), run@, units@, run2, units2, r3, u3, run4, units4, t, c, end, now, last_now, tout, e1, e2,
+            (b3, b.n(), used), (asked3, U::capped(), b.asked()));
     }
     (now, Ghost(run2), Ghost(units2), Ghost(r3), Ghost(u3), Ghost(run4), Ghost(units4), Ghost(v3.backlog), Ghost(used), Ghost(b.asked()))
 }
