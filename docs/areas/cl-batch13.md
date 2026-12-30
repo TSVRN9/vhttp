@@ -55,3 +55,23 @@ Mutants: patches re-aimed at the merged lines; `EVCAP3-M2` by hand (its line mov
 re-recorded, since losstime changed the line it replaces and the mutant makes the same change.
 
 Still over 7.5M: `quic::conn::Connection::rewrite_active`, 7.52M on seed 0, in a file identical to `phase-srv-int`'s.
+
+## Sixth handover: phase-cl-pathact and phase-cl-weave
+
+On b26382e05, then phase-srv-int 2e407c31f merged in. Taken: phase-cl-pathact (its tip) and phase-cl-weave (Ready: 5d766d018).
+
+Where the merge had to decide:
+
+- `shut_ticks::went_silent` is `told_retire(a)` alone, stricter than either side. goneline had dropped `token_ended` (a datagram that
+  closes and resets) because `told_retire` covered it; weave had dropped `told_retire` because `token_ended` did. With both gone,
+  `shut_ticks::lemma_unsaid_silent` has nothing to say of that datagram. Weave's removal of the packet-numbers ground is in. Left of row
+  mm-quits-settled: show that one datagram cannot have the server close, retire the client's ID and be its stateless reset.
+- `roads::lemma_off_said` also covers the woven case that goneline added, a datagram that ends the connection.
+- `critic::clauses::lemma_clause_witnesses` calls pathact's two witnesses, so `tools/proof-uncalled.txt` stays within `MAX_UNCALLED`.
+
+Split or narrowed for the rlimit: `roads::lemma_off_step` (8.43M), `shut_why::lemma_gone_why` and `ending_home::lemma_ending_split`
+(over the cap on seeds 1 to 4 by `dev.sh`), `settling::lemma_taken_ok` (over the cap on seed 4, whole crate),
+`begun::lemma_begun_retry` (7.73M on seed 4).
+
+Not split: `server::part_work` (7.66M where the coordinator measured; under 7.5M in this tree's seed 4 run) and
+`units_g`'s `UnitsG::datagram` (7.53M on seed 4). Both are exec fns under the cap; hiding one more spec does not lower either reliably.
