@@ -119,6 +119,32 @@ proof fn lemma_swept_synced(a: SpecSlot, b: SpecSlot)
     reveal(qs_poll_cids_step);
 }
 
+/// And no update of a connection's IDs waits: that poll took them all.
+pub proof fn lemma_flushed_settled(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    requires
+        flushed(run, units, n),
+    ensures
+        forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) ==> run[n].slots[c].q.v_conn_spec().v_updates_spec().len() == 0,
+{
+    reveal(flushed);
+    assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies run[n].slots[c].q.v_conn_spec().v_updates_spec().len() == 0 by {
+        let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
+        reveal(qs_poll_cids_step);
+    }
+}
+
+/// The unit served ahead of a turn's work leaves no reset token waiting: its connection's tail took them, and no other moved.
+pub proof fn lemma_ahead_synced(v: SpecServer, w: SpecServer, c: ConnId)
+    requires
+        tokens_synced(v),
+        units_frame(v, w, Some(c)),
+        w.slots.contains_key(c) ==> w.slots[c].q.v_conn_spec().v_tokens_in_sync(),
+    ensures
+        tokens_synced(w),
+{
+    reveal(tokens_synced);
+}
+
 /// The steps of a run that goes on, and those after them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_polls_join(run1: Seq<SpecServer>, units1: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)

@@ -63,7 +63,7 @@ proof fn lemma_made_early(s: Seq<Ev>, h: Seq<Ev>, r: int, x: Seq<u8>, y: (int, i
         assert(drawn_at(h, r - 1, Use::Id, x, y.0, o));
     } else {
         assert(y.0 == r);
-        assert(y.1 < quic::conn::RAND_LEN);
+        assert(y.1 < RAND_POOL);
         assert(o < RAND_POOL);
         let c = choose|c: int| 0 <= c < n_cands() && #[trigger] cand_off(c) == o;
         let b = s[r]->Rand_bytes;

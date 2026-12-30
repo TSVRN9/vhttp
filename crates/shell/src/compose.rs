@@ -1096,13 +1096,13 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
     ensures
         explained(new, run.push(new), units.push(Unit::Observe { e })),
         none_drew(run, units, run.push(new), units.push(Unit::Observe { e })),
-        taken(run.push(new), units.push(Unit::Observe { e }), 3 * v.hist.len() as int),
+        taken(run.push(new), units.push(Unit::Observe { e }), 4 * v.hist.len() as int),
         told_kept(v, new),
 {
     reveal(explained);
     lemma_taken_rest(run, units, Unit::Observe { e }, new);
     lemma_taken_before(run, units);
-    lemma_none_drew(run, units, run.push(new), units.push(Unit::Observe { e }), 3 * v.hist.len() as int);
+    lemma_none_drew(run, units, run.push(new), units.push(Unit::Observe { e }), 4 * v.hist.len() as int);
     lemma_run_observe(v.hist, v.cfg, run, units, e, new);
     reveal(told_kept);
     crate::dropped::lemma_left_kept_same(v, new);

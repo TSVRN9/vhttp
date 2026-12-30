@@ -677,6 +677,7 @@ pub proof fn lemma_data_fits_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     }
     assert(tps_as(led_of(run, units, n).0, ms));
     assert(ms[j].acts == whole_of(run, units, n)[j]);
+    crate::paths_lasts::lemma_lasting_views(h, cfg, ms, run, units);
     lemma_paths_carried(h, cfg, ms, run, units);
     assert(carried_views(h, cfg, ms, run, units)) by {
         reveal(carried_views);

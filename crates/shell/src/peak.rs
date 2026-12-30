@@ -169,14 +169,14 @@ pub proof fn lemma_turn_asked(h0: Seq<Ev>, h2: Seq<Ev>, ht: Seq<Ev>, h4: Seq<Ev>
     lemma_asked_max(din, j, k);
 }
 
-/// A step of a stopping server asks for no more than a turn: its unit, and one transmit (`h3` to `h4`).
+/// A step of a stopping server asks for no more than a turn: a timer's unit ahead, its unit, and one transmit (`h3` to `h4`).
 pub proof fn lemma_part_asked(h0: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, asked: nat)
     requires
         h0.len() <= h3.len() <= h4.len(),
         all_sent(h4, h3.len() as int, h4.len() as int),
         grown(h3, h4) <= MAX_POLL_DGRAMS,
         turn_in(h0, h4) <= MAX_RECV,
-        asked <= m_unit_part() + m_drain() + m_unit_transmit(grown(h3, h4)),
+        asked <= m_timer() + m_unit_part() + m_drain() + m_unit_transmit(grown(h3, h4)),
     ensures
         turn_asked(h0, h4, asked),
 {

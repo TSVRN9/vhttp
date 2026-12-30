@@ -716,6 +716,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r, final(self).v@),
             timer_left(old(self).v@, now, r, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
+                == quic::route::SpecRoute::Existing(c) ==> (r.0 matches Some(x) ==> x == c),
+            route_spec(old(self).v@.route, d@) is VersionNegotiation ==> r.0 is None,
+            calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
+                + quic::api_spec::mem_ask::m_vn(),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
@@ -978,6 +983,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             shell_route(old(self).v@, d, from) == quic::route::SpecRoute::VersionNegotiation(v@),
         ensures
+            r.0 is None,
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
@@ -1106,6 +1112,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 2 * x_q(0) + quictls::api::mem_qs() + x_draw() + x_finish(),
         ensures
+            r.0 matches Some(x) ==> x == c as u64,
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
             dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.1@, final(self).v@),
@@ -1200,6 +1207,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.v@.hist.is_prefix_of(h),
             old(b).n() >= 1,
         ensures
+            r.0 is None,
             final(self).inv(),
             final(self).v@ == (SpecServer { hist: h, ..a.v@ }),
             r.2@ == seq![final(self).v@],

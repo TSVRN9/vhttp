@@ -44,7 +44,10 @@ use crate::paths_home::path_unmet;
 use crate::home_unit::lemma_pumped_is;
 use crate::amps::{amps_told, lemma_amps_upto, no_drop, slot_amp};
 use crate::home_early::{lemma_not_failed, lemma_slot_hs};
-use crate::judged_run::unit_at;
+use crate::judged_run::{lemma_unit_at, unit_at};
+use quictls::api_spec::qs_link::pkts_told;
+#[cfg(verus_keep_ghost)]
+use quictls::one_short::short_at_end;
 use crate::paths_agree::{lemma_view_agree, lemma_view_near, shook};
 use crate::paths_valid::answers_kept;
 use crate::roads::open_slot;
@@ -1428,6 +1431,59 @@ proof fn lemma_dg_log(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     lemma_ran_receive(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
     assert(log_ext(old.slots[c].q.log, new.slots[c].q.log));
     reveal(log_ext);
+}
+
+/// The unit's life had acts, and of the entries its datagram added to the log only the last can be a 1-RTT packet
+/// (`quictls::pkts_run::lemma_receive_short`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_dg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        units[i] is Datagram,
+        hears(run[i], units[i], run[i + 1], c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        short_at_end(run[i + 1].slots[c].q.log, run[i].slots[c].q.log.len() as int),
+        whole_of(run, units, i)[led_of(run, units, i).0.who[c]].len() > 0,
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert(delivered(old, c, d, from, now, rnd, new)) by {
+        reveal(hears);
+    }
+    let path = dg_path(old, u, new, c);
+    lemma_dg_on(old, u, new, c);
+    let ev = choose|ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    lemma_receive_rx(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    lemma_ran_receive(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    assert(log_ext(old.slots[c].q.log, new.slots[c].q.log));
+    crate::client_reset::lemma_view_told(h, cfg, run, units, i, c);
+    assert(pkts_told(old.slots[c].q)) by {
+        reveal(crate::client_reset::life_like);
+    }
+    quictls::pkts_run::lemma_receive_short(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, i, i);
+    assert(world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    crate::fits_run::lemma_begun(h, old, w, c);
+    assert(starts(w.ls[j].acts)) by {
+        assert(crate::lives::ticks_ok(old.hist, w.ls[j]));
+    }
+    assert(fs[j].len() > 0) by {
+        reveal(wholes);
+        crate::strip::lemma_strip_len(w.ls[j].acts);
+        crate::strip::lemma_strip_len(fs[j]);
+    }
 }
 
 /// The history at view `i` is where the history was.

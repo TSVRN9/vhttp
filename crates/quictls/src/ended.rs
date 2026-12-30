@@ -279,6 +279,31 @@ pub proof fn lemma_left_swept(a: SpecQuicServer, b: SpecQuicServer)
     }
 }
 
+/// And those calls leave a swept connection swept whatever its phase: a response adds no CID update and no reset token,
+/// and `retire` none to a connection that has not ended.
+pub proof fn lemma_swept_shell(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_swept(a),
+    ensures
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(a, id, resp, fin, b, e, x) ==> qs_swept(b) && b.v_conn_spec().v_phase_spec() == a.v_conn_spec().v_phase_spec(),
+        qs_retire_step(a, b) && !(a.v_conn_spec().v_phase_spec() is Closed) ==> qs_swept(b),
+{
+    let (c, d) = (a.v_conn_spec(), b.v_conn_spec());
+    lemma_unfold_v_tokens_in_sync(c);
+    lemma_unfold_v_tokens_in_sync(d);
+    lemma_unfold_v_updates_spec(c);
+    lemma_unfold_v_updates_spec(d);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(d);
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(a, id, resp, fin, b, e, x) implies qs_swept(b) && b.v_conn_spec().v_phase_spec() == a.v_conn_spec().v_phase_spec() by {
+        crate::cids::lemma_issues_respond(a, id, resp, fin, b, e, x);
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    }
+}
+
 /// A connection whose reset tokens and updates are as they were stays swept.
 pub proof fn lemma_swept_same(a: SpecQuicServer, b: SpecQuicServer)
     requires
