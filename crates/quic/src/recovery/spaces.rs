@@ -1356,7 +1356,7 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, three: bool, m
         final(st).ents() == evict_ents(old(st).ents(), if three { 3int } else { 1int }),
         rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().subrange(1, if three { 4int } else { 2int })), mad),
         old(bud).n() - final(bud).n() <= c_st_three() + x_rec(0),
-        final(bud).asked() <= old(bud).asked() + 4 * node_bytes::<SentRecord>(),
+        final(bud).asked() <= old(bud).asked(),
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -2785,7 +2785,7 @@ impl RecSpaces {
             final(self).view().records_total == old(self).view().records_total,
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= c_st_three() + x_rec(0),
-            final(bud).asked() <= old(bud).asked() + 4 * node_bytes::<SentRecord>(),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost o = *self;
         let ghost c = self.clock;

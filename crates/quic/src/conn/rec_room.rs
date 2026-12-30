@@ -285,7 +285,7 @@ proof fn lemma_ld_freed(a: RecSpaces, b: RecSpaces, e: crate::api::ld_timer::LdE
 
 /// The bytes that freeing one record's room asks for at most: the evicted records' nodes, and what its handlers ask.
 pub open(super) spec fn free_ask() -> nat {
-    4 * byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
+    byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
 }
 
 /// One given up (`c1`), if any, and one reported by `act`: what counts as sent still does, or is owed again.
@@ -413,7 +413,7 @@ impl Connection {
             !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 4 * byteq::avl::node_bytes::<crate::sent::SentRecord>(),
+            final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<crate::sent::SentRecord>(),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             crate::api_spec::ld_run::ld_making(old(self).rs.ld(), final(self).rs.ld(), old(self).peer_mad_spec()),
@@ -1011,7 +1011,7 @@ fn rs_evict(rs: &mut RecSpaces, mad: u64, Tracked(bud): Tracked<&mut Budget>)
         !rec_has_backlog(old(rs).view()),
         old(bud).n() >= c_evict(),
     ensures
-        final(bud).asked() <= old(bud).asked() + 4 * byteq::avl::node_bytes::<crate::sent::SentRecord>(),
+        final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<crate::sent::SentRecord>(),
         final(rs).wf(),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),

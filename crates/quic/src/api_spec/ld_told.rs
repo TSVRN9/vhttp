@@ -6,7 +6,7 @@ use super::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use super::ld_heard::{did_one, pumped};
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::sp;
+use crate::api::recovery::{rec_step_discard, rec_step_push, rec_step_sent, sp};
 use super::ld_run::*;
 use crate::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
@@ -231,6 +231,10 @@ proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
         r.at(n).la.len() == 3 && r.at(n).next.len() == 3,
     decreases n,
 {
+    hide(rec_step_sent);
+    hide(rec_step_push);
+    hide(rec_step_discard);
+    hide(rec_act);
     if n == 0 {
         assert(false);
         0
@@ -260,6 +264,10 @@ pub proof fn lemma_shape(r: LdRun, n: int)
         r.at(n).la.len() == 3 && r.at(n).next.len() == 3,
     decreases n,
 {
+    hide(rec_step_sent);
+    hide(rec_step_push);
+    hide(rec_step_discard);
+    hide(rec_act);
     if n > 0 {
         lemma_shape(r, n - 1);
         reveal(ld_ok);

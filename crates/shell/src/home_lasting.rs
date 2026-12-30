@@ -28,7 +28,7 @@ use quic::api_spec::ld_aloft::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::detects;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{acked_step, ld_polled, ld_step};
+use quic::api_spec::ld_run::{acked_step, ld_polled, ld_step, lot_lo};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::*;
 #[cfg(verus_keep_ghost)]

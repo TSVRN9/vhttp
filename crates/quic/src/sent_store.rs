@@ -197,31 +197,10 @@ pub open spec fn c_st_second() -> nat {
     (3 * c_pop() + 2 * c_join()) * (h_st() + 1) + c_join()
 }
 
-/// A tree of one record is at most three high.
-proof fn lemma_one_low(t: Tree<SentRecord>)
-    requires
-        wf(t),
-        seq(t).len() == 1,
-    ensures
-        ht(t) <= 3,
-{
-    lemma_height(t);
-    vstd::arithmetic::power2::lemma2_to64();
-    if ht(t) / 2 > 1 {
-        vstd::arithmetic::power2::lemma_pow2_strictly_increases(1, ht(t) / 2);
-    }
-}
 
-/// `pop_front_b`'s charge: one `pop_min` and the one-node tree.
-pub open spec fn c_st_pop() -> nat {
-    c_pop() * (h_st() + 1) + c_join()
-}
-
-
-/// `pop_three_b`'s cost: the head and the three popped and looked at, two joins of the three, the head joined back.
+/// `pop_three_b`'s cost: the head and the three popped, the three joined, the flight marked, the head joined back.
 pub open spec fn c_st_three() -> nat {
-    c_st_second() + 4 * c_st_pop() + 3 * c_st_first() + (c_pop() + c_join()) * (h_st() + 1) + 10 * byteq::avl::c_join2()
-        + byteq::avl::c_join2() * (h_st() + 1)
+    (5 * c_pop() + 2 * c_join()) * (h_st() + 1) + 10 * c_join()
 }
 
 /// A tree of at most `MAX_RECORDS` entries is at most 21 high (wt-6 D14: `2^(h/2) <= N + 1 < 2^11`).
@@ -256,6 +235,7 @@ pub proof fn lemma_st_costs()
         c_st_range() == 2178,
         c_st_first() == 22,
         c_st_second() == 666,
+        c_st_three() == 984,
         c_st_lost() == 814 + 2 * (22 + 132 + 132) + 22,
         (c_pop() + c_join() + c_join2()) * (h_st() + 1) == 550,
 {
@@ -784,52 +764,6 @@ impl SentStore {
         lost
     }
 
-    /// QC6CUT6-R2: the front record (the oldest in flight) split out as a batch of one in O(log n), for
-    /// `pop_three_b`; nothing else moves (no record is marked).
-    pub fn pop_front_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<SentRecord>)
-        requires
-            old(self).wf(),
-            old(self).ents().len() > 0,
-            old(bud).n() >= c_st_pop(),
-        ensures
-            final(self).wf(),
-            wf(r),
-            recs_ok(seq(r)),
-            seq(r) == old(self).ents().take(1),
-            final(self).ents() == old(self).ents().skip(1),
-            final(self).next_pn_spec() == old(self).next_pn_spec(),
-            final(self).issued() == old(self).issued(),
-            final(self).largest_acked_spec() == old(self).largest_acked_spec(),
-            final(self).mark_next_spec() == old(self).mark_next_spec(),
-            final(self).t_last_spec() == old(self).t_last_spec(),
-            old(bud).n() - final(bud).n() <= c_st_pop(),
-            final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
-    {
-        let ghost s = seq(self.t);
-        proof {
-            self.lemma_wf();
-            lemma_st_costs();
-            lemma_h21(self.t);
-            lemma_cost_h(c_pop(), ht(self.t));
-        }
-        let mut t: Tree<SentRecord> = None;
-        core::mem::swap(&mut self.t, &mut t);
-        let (rest, x, v) = pop_min_b(t, Tracked(bud));
-        let one = join_b(None, x, v, None, Tracked(bud));
-        proof {
-            assert(seq::<SentRecord>(None) =~= Seq::<(u64, SentRecord)>::empty());
-            assert(seq(one) =~= seq![(x, v)]);
-            assert(s.take(1) =~= seq(one));
-            assert(s.skip(1) =~= seq(rest));
-            lemma_sub_ok(s, self.next_pn, self.t_last, 0, 1);
-            lemma_sub_ok(s, self.next_pn, self.t_last, 1, s.len() as int);
-            assert(s.subrange(0, 1) =~= seq(one));
-            assert(s.subrange(1, s.len() as int) =~= seq(rest));
-        }
-        self.t = rest;
-        one
-    }
-
     /// The three records after the oldest split out as one batch in O(log n): a full table's eviction in a space an ACK
     /// frame came for, whose packets given up are one lot (RFC 9002 B.8). The front record stays, as in `pop_second_b`; an
     /// `acked_before` of the three passes to the one after them (D10), and none among them is changed.
@@ -851,66 +785,58 @@ impl SentStore {
             final(self).mark_next_spec() == old(self).mark_next_spec(),
             final(self).t_last_spec() == old(self).t_last_spec(),
             old(bud).n() - final(bud).n() <= c_st_three(),
-            final(bud).asked() <= old(bud).asked() + 4 * node_bytes::<SentRecord>(),
+            final(bud).asked() <= old(bud).asked(),
     {
         let ghost s = self.ents();
+        let ghost h = ht(self.t);
         proof {
             self.lemma_wf();
             lemma_st_costs();
+            lemma_h21(self.t);
+            lemma_wf_sorted(self.t);
+            lemma_cost_h(c_pop(), h);
             vstd::arithmetic::power2::lemma2_to64();
             vstd::arithmetic::power2::lemma2_to64_rest();
+            assert(seq::<SentRecord>(None) =~= Seq::empty());
+            assert(s.skip(0) =~= s);
         }
-        let head = self.pop_front_b(Tracked(bud));
-        let a = self.pop_front_b(Tracked(bud));
-        let b = self.pop_front_b(Tracked(bud));
-        let c = self.pop_front_b(Tracked(bud));
-        proof {
-            self.lemma_wf();
-            assert(seq(head) =~= s.subrange(0, 1));
-            assert(seq(a) =~= s.subrange(1, 2));
-            assert(seq(b) =~= s.subrange(2, 3));
-            assert(seq(c) =~= s.subrange(3, 4));
-            assert(self.ents() =~= s.skip(4));
-            assert(seq(a)[0] == s[1] && seq(b)[0] == s[2] && seq(c)[0] == s[3]);
-        }
-        let m1 = head_marked_b(&a, Tracked(bud));
-        let m2 = head_marked_b(&b, Tracked(bud));
-        let m3 = head_marked_b(&c, Tracked(bud));
-        proof {
-            lemma_one_low(a);
-            lemma_one_low(b);
-            lemma_one_low(c);
-            lemma_one_low(head);
-        }
-        let ab = join2_b(a, b, Tracked(bud));
-        let r = join2_b(ab, c, Tracked(bud));
         let mut t: Tree<SentRecord> = None;
         core::mem::swap(&mut self.t, &mut t);
         proof {
-            lemma_h21(t);
+            assert(seq(t) == s.skip(0));
         }
-        if m1 || m2 || m3 {
-            t = mark_head_b(t, Tracked(bud));
+        let (r1, n0) = pop_at_b(t, Ghost(s), Ghost(0), Tracked(bud));
+        let (r2, n1) = pop_at_b(r1, Ghost(s), Ghost(1), Tracked(bud));
+        let (r3, n2) = pop_at_b(r2, Ghost(s), Ghost(2), Tracked(bud));
+        let (mut r4, n3) = pop_at_b(r3, Ghost(s), Ghost(3), Tracked(bud));
+        let marked = n1.val.acked_before || n2.val.acked_before || n3.val.acked_before;
+        proof {
+            assert(s[1].0 < s[2].0 && s[2].0 < s[3].0);
+            assert(ht::<SentRecord>(None) == 0);
+        }
+        let three = join_three_b(n1, n2, n3, Ghost(s), Tracked(bud));
+        if marked {
+            r4 = mark_head_b(r4, Tracked(bud));
         }
         proof {
-            lemma_h21(t);
-            assert(seq(t).len() == s.len() - 4);
-            assert forall|i: int, j: int| 0 <= i < seq(head).len() && 0 <= j < seq(t).len() implies #[trigger] seq(head)[i].0 < #[trigger] seq(t)[j].0 by {
-                assert(seq(t)[j].0 == s[j + 4].0);
-                assert(s[0].0 < s[j + 4].0);
+            lemma_h21(r4);
+            assert(seq(r4).len() == s.len() - 4);
+            assert forall|i: int| 0 <= i < seq(r4).len() implies #[trigger] seq(r4)[i].0 > n0.key by {
+                assert(seq(r4)[i].0 == s[i + 4].0);
+                assert(s[0].0 < s[i + 4].0);
             }
-            lemma_cost_h(byteq::avl::c_join2(), if ht(head) >= ht(t) { ht(head) } else { ht(t) });
+            assert(vstd::math::abs(ht::<SentRecord>(None) - ht(r4)) == ht(r4));
+            lemma_cost_h(c_join(), ht(r4));
         }
-        let rest = join2_b(head, t, Tracked(bud));
+        let rest = join_n(None, n0, r4, Tracked(bud));
         proof {
             assert(ents_marked(s, 3) == (s[1].1.acked_before || s[2].1.acked_before || s[3].1.acked_before));
             assert(seq(rest) =~= evict_ents(s, 3));
-            assert(seq(r) =~= s.subrange(1, 4));
             lemma_sub_ok(s, self.next_pn, self.t_last, 1, 4);
             lemma_evict_ok(s, self.next_pn, self.t_last, 3);
         }
         self.t = rest;
-        r
+        three
     }
 
     /// QC6CUT6-R2: the second record (the oldest in flight but one) split out as a batch of one in O(log n), for a full
@@ -1169,26 +1095,77 @@ fn cut3_b(t: Tree<SentRecord>, lo: u64, hi: u64, Tracked(bud): Tracked<&mut Budg
     (a, m, c)
 }
 
-/// The `acked_before` of the first record of `t`.
-fn head_marked_b(t: &Tree<SentRecord>, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+/// The least record of `t`, which is what is left of `s` after `i`, in its own node.
+#[verifier::spinoff_prover]
+fn pop_at_b(t: Tree<SentRecord>, Ghost(s): Ghost<Seq<(u64, SentRecord)>>, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<SentRecord>, Box<Node<SentRecord>>))
     requires
-        wf(*t),
-        seq(*t).len() == 1,
-        old(bud).n() >= c_st_first(),
+        wf(t),
+        0 <= i < s.len(),
+        s.len() <= MAX_RECORDS,
+        seq(t) == s.skip(i),
+        old(bud).n() >= c_pop() * (h_st() + 1),
     ensures
-        r == seq(*t)[0].1.acked_before,
-        old(bud).n() - final(bud).n() <= c_st_first(),
         final(bud).asked() <= old(bud).asked(),
+        old(bud).n() - final(bud).n() <= c_pop() * (h_st() + 1),
+        wf(r.0),
+        seq(r.0) == s.skip(i + 1),
+        (r.1.key, r.1.val) == s[i],
 {
     proof {
-        lemma_h21(*t);
-        lemma_cost_h(c_first(), ht(*t));
-        lemma_st_costs();
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        assert(t is Some);
+        lemma_h21(t);
+        lemma_cost_h(c_pop(), ht(t));
     }
-    match first_b(t, Tracked(bud)) {
-        Some((_, v)) => v.acked_before,
-        None => false,
+    let (rest, n) = pop_min_n(t, Tracked(bud));
+    let ghost e = (n.key, n.val);
+    proof {
+        assert(e == s[i]) by {
+            assert((seq![e] + seq(rest))[0] == e);
+        }
+        assert(seq(rest) =~= s.skip(i + 1)) by {
+            assert((seq![e] + seq(rest)).skip(1) =~= seq(rest));
+            assert(s.skip(i).skip(1) =~= s.skip(i + 1));
+        }
     }
+    (rest, n)
+}
+
+/// Records 1 to 3 of `s`, popped, as one tree in their own nodes.
+#[verifier::spinoff_prover]
+fn join_three_b(n1: Box<Node<SentRecord>>, n2: Box<Node<SentRecord>>, n3: Box<Node<SentRecord>>, Ghost(s): Ghost<Seq<(u64, SentRecord)>>, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<SentRecord>)
+    requires
+        s.len() >= 5,
+        (n1.key, n1.val) == s[1],
+        (n2.key, n2.val) == s[2],
+        (n3.key, n3.val) == s[3],
+        s[1].0 < s[2].0 && s[2].0 < s[3].0,
+        old(bud).n() >= 10 * c_join(),
+    ensures
+        final(bud).asked() <= old(bud).asked(),
+        old(bud).n() - final(bud).n() <= 10 * c_join(),
+        wf(r),
+        seq(r) == s.subrange(1, 4),
+{
+    proof {
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        assert(ht::<SentRecord>(None) == 0);
+        vstd::arithmetic::power2::lemma2_to64();
+        vstd::arithmetic::power2::lemma2_to64_rest();
+    }
+    let one = join_n(None, n1, None, Tracked(bud));
+    proof {
+        assert(seq(one) =~= seq![s[1]]);
+    }
+    let two = join_n(one, n2, None, Tracked(bud));
+    proof {
+        assert(seq(two) =~= seq![s[1], s[2]]);
+    }
+    let three = join_n(two, n3, None, Tracked(bud));
+    proof {
+        assert(seq(three) =~= s.subrange(1, 4));
+    }
+    three
 }
 
 /// `t`, not empty, with its first record marked `acked_before` (D10), in O(log n) and in the node it had.
