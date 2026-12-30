@@ -137,7 +137,8 @@ own is heard by that connection (`own_heard`) unless it was given to another lif
 `own_reset::told_left`. So `assembly::resets_answered` asks only of `resets_left::reset_corner` (the datagrams whose first ID names another
 connection) where `told_left` holds too. The premise is strictly weaker than before.
 
-What `told_left` leaves out (`own_reset::left_at`), each a case where the server does not tell the token's connection:
+What `told_left` leaves out (`own_reset::left_at`): the token's first owner is another connection than the named one, and the server does not tell it,
+because
 - the named connection processed or refused a packet of the datagram, began to drain or close (`took_none` fails), or is gone after its unit;
 - it keeps the datagram for later (D13's stash), so a later `Pump` may open it;
 - the token's connection has not started HTTP/3 and has stream events waiting.

@@ -58,13 +58,14 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
         h, ls[i], x)
 }
 
-/// Unit `k` took up a datagram whose first bytes name connection `b`, and it ends in the token of another, `c`, which is not told of it: `b` did not
+/// Unit `k` took up a datagram whose first bytes name connection `b`, its token is that of another, `c`, and `c` is not told of it: `b` did not
 /// get away with nothing of it (it processed a packet or closed for one, holds the datagram for later, or is gone), or `c` has events of streams that
-/// its HTTP/3 has not heard, for it has not started (RFC 9000 §10.3.1 lets the first be; docs/design/told-token.md).
+/// its HTTP/3 has not heard, for it has not started (RFC 9000 §10.3.1 lets the first be; docs/design/told-token.md). A datagram that no
+/// connection is to take for a reset is not one.
 pub open spec fn left_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
     let (d, from, s, t) = (units[k]->Datagram_d, units[k]->Datagram_from, run[k], run[k + 1]);
-    route_spec(s.route, d) matches SpecRoute::Existing(b) && (token_owner(s, d, from) != Some(b) && !(s.slots.contains_key(b) && t.slots.contains_key(b)
-        && took_none(s.slots[b].q, t.slots[b].q) && t.slots[b].q.stash is None) || (token_owner(s, d, from) matches Some(c) && s.slots.contains_key(c)
+    route_spec(s.route, d) matches SpecRoute::Existing(b) && token_owner(s, d, from) matches Some(c) && c != b && (!(s.slots.contains_key(b)
+        && t.slots.contains_key(b) && took_none(s.slots[b].q, t.slots[b].q) && t.slots[b].q.stash is None) || (s.slots.contains_key(c)
         && !s.slots[c].q.h3s.started && s.slots[c].q.h3s.conn.v_events_spec().len() > 0))
 }
 
