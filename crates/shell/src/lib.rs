@@ -366,6 +366,12 @@ pub mod calm_road;
 #[cfg(verus_keep_ghost)]
 pub mod chal_wait;
 #[cfg(verus_keep_ghost)]
+pub mod chal_poll;
+#[cfg(verus_keep_ghost)]
+pub mod chal_unit;
+#[cfg(verus_keep_ghost)]
+pub mod chal_went;
+#[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
 pub mod gone_late;
