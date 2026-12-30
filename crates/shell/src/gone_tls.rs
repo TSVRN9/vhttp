@@ -354,11 +354,11 @@ pub(crate) proof fn lemma_upto_low(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// The period from the end that TLS made is over once three times `pto` have passed since a time no earlier than it, and `pto` is no
 /// shorter than the round trip the acts until then give.
 #[verifier::spinoff_prover]
-proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int, x: Addr, t0: int, pto: int)
+pub(crate) proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int, x: Addr, t0: int, pto: int)
     requires
         tls_failed_at(h, cfg, l, a, e),
-        homebody(h, a, x),
-        a[0] is Opened || a[0] is Refused,
+        // where the connection was when TLS failed
+        current_path(h, cfg, l, a.take(e)) == x,
         time_of(h, a.take(e)) <= t0,
         pto >= rtt_base(rtt(h, cfg, l, a.take(e), x), their_mad(tls(h, cfg, l, a.take(e)).1), PacketKind::OneRtt),
         t0 + 3 * pto <= time_of(h, a),
@@ -367,13 +367,6 @@ proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: in
 {
     let b = a.take(e);
     lemma_failed_ends(h, cfg, l, b);
-    assert(current_path(h, cfg, l, b) == x) by {
-        assert(homebody(h, b, x)) by {
-            lemma_home_take(h, b, a, x);
-        }
-        assert(b[0] == a[0]);
-        lemma_home_path(h, cfg, l, b, x);
-    }
     crate::gone_waited::lemma_three(h, cfg, l, b, x);
     assert(kept_for(h, cfg, l, b, false) <= 3 * pto);
     assert(ended_for(h, cfg, l, b, false) <= kept_for(h, cfg, l, b, false)) by {
@@ -2582,6 +2575,14 @@ proof fn lemma_ended_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: int, f: Seq<A
     assert(tls(h, cfg, l, f) == tls(h, cfg, l, a.take(e))) by {
         assert(f.take(e) =~= a.take(e));
         lemma_stopped(h, cfg, l, f, e);
+    }
+    assert(current_path(h, cfg, l, a.take(e)) == x) by {
+        let b = a.take(e);
+        assert(homebody(h, b, x)) by {
+            lemma_home_take(h, b, a, x);
+        }
+        assert(b[0] == a[0]);
+        lemma_home_path(h, cfg, l, b, x);
     }
     lemma_tls_over(h, cfg, l, a, e, x, t0, pto);
 }
