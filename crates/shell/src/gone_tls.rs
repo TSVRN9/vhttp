@@ -1830,6 +1830,31 @@ proof fn lemma_there_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_after_there(h, cfg, run, units, ls, m, c, j, x, e, a);
 }
 
+/// The view after the unit holds the acts up to the failure and no more than the life has.
+#[verifier::spinoff_prover]
+proof fn lemma_there_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int)
+    requires
+        one_address(h, ls[j], x),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+    ensures
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        agree(whole_of(run, units, m + 1)[j], ls[j].acts.drop_last()),
+        homebody(h, whole_of(run, units, m + 1)[j], x),
+        e <= whole_of(run, units, m + 1)[j].len(),
+        tls_fold(cfg.chains, ls[j].tp, run[m + 1].slots[c].q.log).2 is Some,
+{
+    let l = ls[j];
+    let f1 = whole_of(run, units, m + 1)[j];
+    assert(f1.is_prefix_of(l.acts) && tls_fold(cfg.chains, l.tp, run[m + 1].slots[c].q.log).2 is Some) by {
+        reveal(viewed_tls);
+    }
+    lemma_whole_home(h, l, f1, x);
+    lemma_failed_there(h, cfg, l, f1, e);
+}
+
 /// A connection that was there, at view `m`, when TLS failed in unit `m`.
 #[verifier::spinoff_prover]
 proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int)
@@ -1862,20 +1887,11 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     hide(server_ok_run);
     let l = ls[j];
     lemma_before_call(h, cfg, run, units, ls, m, c, j, x);
-    assert(tls_fold(cfg.chains, l.tp, run[m + 1].slots[c].q.log).2 is Some) by {
-        reveal(viewed_tls);
-    }
+    lemma_there_whole(h, cfg, run, units, ls, m, c, j, x, e);
     lemma_unit_of(h, cfg, run, units, m);
     lemma_failing_call(cfg.chains, l.tp, run[m], units[m], run[m + 1], c);
     lemma_quiet_now(run[m], units[m], run[m + 1]);
-    let a = l.acts.drop_last();
-    let f1 = whole_of(run, units, m + 1)[j];
     lemma_viewed(h, cfg, run, units, ls, m, c, j, x);
-    assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1).2 is Some) by {
-        reveal(viewed_tls);
-    }
-    lemma_whole_home(h, l, f1, x);
-    lemma_failed_there(h, cfg, l, f1, e);
     lemma_there_end(h, cfg, run, units, ls, m, c, j, x, e);
 }
 
