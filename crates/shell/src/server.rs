@@ -3903,6 +3903,9 @@ fn serve_again<'a, U: Units<'a>>(
         U::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
         again_said(old(u).view(), final(u).view(), now, touched, served, vt, due, pool@, run@, units@, r.0, r.1@, r.2@),
 {
+    assert(crate::wake::timers_armed(u.view())) by {
+        u.lemma_wf();
+    }
     let ghost v3 = u.view();
     proof {
         u.lemma_wf();
@@ -3983,6 +3986,7 @@ fn serve_again<'a, U: Units<'a>>(
 spec fn again_said(v3: SpecServer, vm: SpecServer, now: u64, touched: Option<ConnId>, served: Option<ConnId>, vt: SpecServer, due: bool,
     p: Seq<u8>, run: Seq<SpecServer>, units: Seq<Unit>, again: bool, runm: Seq<SpecServer>, unitsm: Seq<Unit>) -> bool {
     &&& p.len() == RAND_POOL
+    &&& crate::wake::timers_armed(v3)
     &&& !again ==> vm == v3 && skip_noted(v3, now, touched, served, vt, due, p, run, units, runm, unitsm) && (touched is Some ==> slot_due(
         v3, touched->Some_0, now) ==> !part_fresh(again_of(p), v3.route))
     &&& again && now < u64::MAX ==> touched is Some && ready(vm.slots[touched->Some_0].q, now)
@@ -4471,7 +4475,6 @@ proof fn lemma_work_end(
     left: (nat, nat),
     asked: (nat, nat),
     capped: bool,
-    p: Seq<u8>,
 )
     requires
         sizes.0 <= vt.size + size_step(),
@@ -4505,11 +4508,7 @@ proof fn lemma_work_end(
         },
         sent_quiet(vd, touched, now, v4),
         slots_sound(v4),
-        explained(v3, run, units),
-        crate::wake::timers_armed(v3),
-        again_said(v3, vm, now, touched, served, vt, due, p, run, units, again, runm, unitsm),
     ensures
-        crate::redue::work_noted(vt, v4, now, due, served, touched, p, run, units, run4, units4),
         told_kept(v3, v4),
         ran(run, units, run4, units4, None),
         ring_kept(v3.backlog, v4.backlog),
@@ -4526,9 +4525,6 @@ proof fn lemma_work_end(
         grown(v3.hist, v4.hist) <= turn_sends(vt.hist, v4.hist),
         rest_two(vt, v4, now, served, due, (din, grown(v3.hist, v4.hist)), left, asked, capped),
 {
-    assert(crate::redue::work_noted(vt, v4, now, due, served, touched, p, run, units, run4, units4)) by {
-        lemma_rest_noted(vt, v3, vm, vd, v4, now, due, served, touched, p, run, units, again, runm, unitsm, run4, units4);
-    }
     lemma_drained_rest(v3, vm, vd, now, touched, again);
     lemma_rest_end(vt, v3, vd, v4, now, q0, tn, touched, served, due, again, din, run, units, runm, unitsm, run4, units4);
     lemma_rest_two(vt, v4, now, served, due, again, sizes, (din, out, grown(v3.hist, v4.hist)), left, asked, capped);
@@ -4594,9 +4590,6 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_draw_seen(v3.hist, run@, units@, 2, pool@, q0);
     }
-    assert(crate::wake::timers_armed(v3)) by {
-        u.lemma_wf();
-    }
     let (again, Ghost(runm), Ghost(unitsm)) = serve_again(
         u,
         now,
@@ -4614,13 +4607,95 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     let ghost vm = u.view();
     proof {
         u.lemma_wf();
+    }
+    work_sent(u, now, touched, served, again, io, Ghost(runm), Ghost(unitsm), Ghost(run@), Ghost(units@), Ghost(pool@), Ghost(q0), Ghost(v3),
+        Ghost(vt), Ghost(tn), Ghost(timer_due(v2, now)), Ghost(din), Ghost(b3), Ghost(a3), Tracked(b))
+}
+
+/// `work_rest`'s transmit, and what the second half says by then (split from it for the rlimit). `v3` and `run0` are the state and the
+/// run before the connection's timer ran once more, `runm` and `unitsm` the run since.
+#[verifier::spinoff_prover]
+fn work_sent<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    now: u64,
+    touched: Option<ConnId>,
+    served: Option<ConnId>,
+    again: bool,
+    io: &mut I,
+    runm: Ghost<Seq<SpecServer>>,
+    unitsm: Ghost<Seq<Unit>>,
+    Ghost(run0): Ghost<Seq<SpecServer>>,
+    Ghost(units0): Ghost<Seq<Unit>>,
+    Ghost(p): Ghost<Seq<u8>>,
+    Ghost(q0): Ghost<Seq<u8>>,
+    Ghost(v3): Ghost<SpecServer>,
+    Ghost(vt): Ghost<SpecServer>,
+    Ghost(tn): Ghost<Turn>,
+    Ghost(due): Ghost<bool>,
+    Ghost(din): Ghost<nat>,
+    Ghost(b3): Ghost<nat>,
+    Ghost(a3): Ghost<nat>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
+    requires
+        old(u).wf(),
+        explained(old(u).view(), runm@, unitsm@),
+        old(u).view().last_now == now,
+        v3.last_now == now,
+        old(u).view().cfg == v3.cfg,
+        clock_read(v3.hist),
+        old(u).view().hist == v3.hist,
+        old(b).n() >= x_drain() + x_transmit(out_max(), n_max()),
+        b3 - old(b).n() <= x_spare() + if again { x_timer(v3.size) } else { 0 },
+        U::capped() ==> old(b).asked() <= a3 + m_timer(),
+        old(u).view().size <= v3.size + if again { size_step() } else { 0 },
+        v3.size <= vt.size + size_step(),
+        touched matches Some(c) ==> v3.slots.contains_key(c) && old(u).view().slots.contains_key(c),
+        unit_tied(vt, now, q0, tn, touched, v3),
+        unit_hist(vt.hist, v3.hist, din),
+        timer_kept(vt, now, touched, v3),
+        told_kept(v3, old(u).view()),
+        ran(run0, units0, runm@, unitsm@, None),
+        ring_kept(v3.backlog, old(u).view().backlog),
+        none_new(v3, old(u).view()),
+        again ==> (touched matches Some(c) && slot_due(v3, c, now)) && units_frame(v3, old(u).view(), touched),
+        !again ==> old(u).view() == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
+        explained(v3, run0, units0),
+        again_said(v3, old(u).view(), now, touched, served, vt, due, p, run0, units0, again, runm@, unitsm@),
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        final(u).wf(),
+        explained(final(u).view(), r.0@, r.1@),
+        ran(run0, units0, r.0@, r.1@, None),
+        told_kept(v3, final(u).view()),
+        final(u).view().cfg == v3.cfg,
+        final(u).view().last_now == v3.last_now,
+        ring_kept(v3.backlog, final(u).view().backlog),
+        rest_two(vt, final(u).view(), now, served, due, (din, r.2@), (b3, final(b).n()), (a3, final(b).asked()), U::capped()),
+        work_tied(vt, final(u).view(), now, q0, tn, due),
+        others_kept(vt, touched, final(u).view()),
+        none_new(v3, final(u).view()),
+        touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
+        crate::redue::work_noted(vt, final(u).view(), now, due, served, touched, p, run0, units0, r.0@, r.1@),
+{
+    hide(x_drain);
+    let ghost vm = u.view();
+    proof {
+        u.lemma_wf();
         lemma_x_mono(vm.size, n_max());
     }
-    let (Ghost(run4), Ghost(units4), Ghost(out), Ghost(vd)) = transmit_touched(u, touched, now, io, Ghost(runm), Ghost(unitsm), Tracked(b));
+    assert(again && now < u64::MAX ==> ready(vm.slots[touched->Some_0].q, now)) by {
+        reveal(again_said);
+    }
+    let (Ghost(run4), Ghost(units4), Ghost(out), Ghost(vd)) = transmit_touched(u, touched, now, io, runm, unitsm, Tracked(b));
     let ghost v4 = u.view();
     proof {
         u.lemma_wf();
-        lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4, (v3.size, vm.size), out, (b3, b.n()), (a3, b.asked()), U::capped(), pool@);
+        lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, due, again, din, run0, units0, runm@, unitsm@, run4, units4, (v3.size, vm.size), out, (b3, b.n()), (a3, b.asked()), U::capped());
+        lemma_rest_noted(vt, v3, vm, vd, v4, now, due, served, touched, p, run0, units0, again, runm@, unitsm@, run4, units4);
     }
     (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
 }
@@ -4632,7 +4707,6 @@ proof fn lemma_rest_noted(vt: SpecServer, v3: SpecServer, vm: SpecServer, vd: Sp
     unitsm: Seq<Unit>, r0: Seq<SpecServer>, r1: Seq<Unit>)
     requires
         explained(v3, run, units),
-        crate::wake::timers_armed(v3),
         touched matches Some(c) ==> v3.slots.contains_key(c),
         again_said(v3, vm, now, touched, served, vt, due, p, run, units, again, runm, unitsm),
         touched matches Some(c) ==> crate::units_g::transmit::drain_ok(vm, c, vd) && sent_polled(vd, c, now, v4),
