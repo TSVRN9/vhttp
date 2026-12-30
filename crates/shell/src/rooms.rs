@@ -161,7 +161,7 @@ proof fn lemma_chain_logged(old: SpecServer, c: ConnId, now: u64, new: SpecServe
 
 /// What state `n` of the chain had sent: what the life had, with the first `n` of the unit's datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_count(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, x: Rec,
+pub(crate) proof fn lemma_chain_count(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, x: Rec,
     gs: Seq<Seq<nat>>, n: int)
     requires
         sends_chain(old, c, now, new, chain, paths),

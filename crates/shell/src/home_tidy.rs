@@ -1,5 +1,5 @@
 //! What one look lost stays looked and swept over a run (`master::lost_together`, `home_look::tidy`; RFC 9002 §6.1, §7.6), of the whole lives:
-//! births, datagrams, pumps, clock reads, the timer and every other unit keep it, and so does a poll that gives no packet up.
+//! births, datagrams, pumps, clock reads, the timer, a transmit and every other unit keep it.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -26,6 +26,12 @@ use crate::home_unit::*;
 use crate::judged_run::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
+use crate::home_end::lemma_transmit_acts;
+#[cfg(verus_keep_ghost)]
+use crate::woven::wholes;
+#[cfg(verus_keep_ghost)]
+use crate::home_run::home_slot;
+#[cfg(verus_keep_ghost)]
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_put_shape};
 #[cfg(verus_keep_ghost)]
 use crate::woven::end_ld;
@@ -33,20 +39,6 @@ use crate::wrote::leader;
 use quic::h3s_event::AppEvent;
 
 verus! {
-
-/// RFC 9002 §6.2.4, §7.6: what a transmit's poll of slot `c` keeps when it gives no packet up, to make room or as lost.
-pub open spec fn send_keeps(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
-    let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
-    &&& new.slots.contains_key(c) ==> loses_none(new.slots[c].q.h3s.conn.ld, o)
-    &&& loses_none(end_ld(old, u->Transmit_now, new, c), o)
-}
-
-/// No poll of the run gives a packet up. The open arm: a poll that evicts.
-#[verifier::opaque]
-pub open spec fn sends_keep(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|i: int, c: ConnId|
-        0 <= i < units.len() && #[trigger] run[i].slots.contains_key(c) && units[i] is Transmit && units[i]->Transmit_slot == c ==> send_keeps(run[i], units[i], run[i + 1], c)
-}
 
 /// What the run says of the whole acts of a life that stayed.
 #[verifier::spinoff_prover]
@@ -100,7 +92,6 @@ pub proof fn lemma_tidy_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         tps_as(led_of(run, units, k).0, ls),
         0 <= j < led_of(run, units, k).0.ls.len(),
         stayed(h, led_of(run, units, k).0, j, x),
-        sends_keep(run, units),
     ensures
         tidy(h, cfg, ls[j], whole_of(run, units, k)[j]),
     decreases k,
@@ -148,7 +139,7 @@ pub proof fn lemma_tidy_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             }
         } else if ends_here(old, u, new, w2, j) {
             let c = leader(w2, j);
-            lemma_tidy_ends(h, cfg, run, units, i, j, x, ls[j]);
+            lemma_tidy_ends(h, cfg, ls, run, units, i, j, x);
         } else {
             let n = if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 };
             let xs = w2.ls[j].acts.skip(n);
@@ -157,6 +148,80 @@ pub proof fn lemma_tidy_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             lemma_tidy_put(h, cfg, ls[j], b, xs, x);
         }
     }
+}
+
+/// RFC 9002 §6.2.4, §7.6: a transmit of an open connection keeps the life tidy, whatever its polls give up: recovery's history
+/// `r`, the one that state `top` of the transmit's chain left, gives a lot up only before a datagram of the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_tidy_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, top: int, r: quic::api_spec::ld_run::LdRun)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c], x),
+        tidy(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
+        all_judged(h, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
+        ({
+            let (old, new) = (run[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let (j, e) = (w.who[c], old.slots[c].q.h3s.conn.ld);
+            let chain = crate::recovered::chain_of(old, c, units[i]->Transmit_now, new).0;
+            let (m, o) = (new.slots[c].addrs, e.steps.len() as int);
+            let (b, xs) = (whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            &&& 0 <= top <= new.hist.len() - old.hist.len() + 1
+            &&& top <= new.hist.len() - old.hist.len() ==> crate::rooms::ran(chain, top)
+            &&& top == new.hist.len() - old.hist.len() + 1 ==> chain[top].h3s.conn.v_phase_spec() is Open
+            &&& r == chain[top].h3s.conn.ld
+            &&& starts_at(h, r, true, o, b, xs, m)
+            &&& whole_of(run, units, i + 1)[j] == woven(r, m, true, o, b, xs)
+        }),
+    ensures
+        tidy(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(world_ok(old, w) && world_ok(new, w2) && grows(w.ls, w2.ls) && unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
+    assert(old.slots.contains_key(c) && 0 <= j < w.ls.len()) by {
+        reveal(unit_at);
+        assert(w.who.dom().contains(c));
+    }
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_stayed_back(h, old, u, new, w, w2, j, x);
+    assert forall|m: int| 0 <= m < w.ls.len() implies (#[trigger] w.ls[m]).tp == ls[m].tp by {
+        assert(life_grows(w.ls[m], w2.ls[m]));
+    }
+    lemma_home_upto(h, cfg, ls, run, units, i, x);
+    let e = old.slots[c].q.h3s.conn.ld;
+    let b = fs[j];
+    assert(crate::home::sync(h, cfg, ls[j], b, e.now_state(), 0, x)) by {
+        reveal(home_at);
+        reveal(home_slot);
+    }
+    lemma_whole_shape(h, cfg, run, units, i, j, x);
+    lemma_whole_shape(h, cfg, run, units, i + 1, j, x);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_whole_flights(h, w.ls, fs, j);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, i);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, i + 1);
+    lemma_told_last(h, old, w, c);
+    lemma_transmit_acts(h, cfg, run, units, i, j);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
+        assert(xs[v] == w2.ls[j].acts[w.ls[j].acts.len() + v]);
+    }
+    crate::rooms::lemma_unit_lots(h, cfg, run, units, i, c, top);
+    crate::home_fired::lemma_sent_tidy(h, cfg, ls[j], b, xs, e, r, new.slots[c].addrs, x);
 }
 
 /// A slot that was there and is open after the unit.
@@ -169,7 +234,6 @@ proof fn lemma_tidy_old(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
         run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
-        sends_keep(run, units),
         tidy(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
         all_judged(h, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
     ensures
@@ -189,16 +253,30 @@ proof fn lemma_tidy_old(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let quiet = loses_none(new.slots[c].q.h3s.conn.ld, o);
+    lemma_whole_shape(h, cfg, run, units, i + 1, j, x);
+    if u is Transmit && u->Transmit_slot == c {
+        assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open && new.hist.len() >= old.hist.len()) by {
+            lemma_unit_before(h, old, u, new, w, w2, c);
+            assert(sent_ok(old, c, u->Transmit_now, new));
+        }
+        let kk = new.hist.len() - old.hist.len();
+        let chain = crate::recovered::chain_of(old, c, u->Transmit_now, new).0;
+        assert(sends_chain(old, c, u->Transmit_now, new, chain, crate::recovered::chain_of(old, c, u->Transmit_now, new).1)) by {
+            let (c0, p0) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>| #[trigger] sends_chain(old, c, u->Transmit_now, new, chain, paths);
+            assert(sends_chain(old, c, u->Transmit_now, new, c0, p0));
+        }
+        lemma_judged_upto(h, cfg, run, units, i);
+        lemma_wholes_upto(h, cfg, run, units, i, i);
+        lemma_open_starts(h, old, u, new, w, w2, fs, c);
+        lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+        lemma_tidy_sent(h, cfg, ls, run, units, i, c, x, kk + 1, new.slots[c].q.h3s.conn.ld);
+        reveal(tidy_on);
+        return;
+    }
     if !hears(old, u, new, c) {
         lemma_unit_quiet(old, u, new, c);
         reveal(gives_none);
-        if u is Transmit && u->Transmit_slot == c {
-            assert(send_keeps(old, u, new, c)) by {
-                reveal(sends_keep);
-            }
-        }
     }
-    lemma_whole_shape(h, cfg, run, units, i + 1, j, x);
     if hears(old, u, new, c) || quiet {
         lemma_tidy_next(h, cfg, ls, run, units, i, c, x);
         reveal(tidy_on);
@@ -297,17 +375,17 @@ proof fn lemma_tidy_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// A poll that ended the connection.
 #[verifier::spinoff_prover]
-proof fn lemma_tidy_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, l: Life)
+proof fn lemma_tidy_ends(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         ends_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
         stayed(h, led_of(run, units, i + 1).0, j, x),
-        sends_keep(run, units),
-        j < led_of(run, units, i).0.ls.len() ==> tidy(h, cfg, l, whole_of(run, units, i)[j]) && all_judged(h, whole_of(run, units, i)[j]),
+        j < led_of(run, units, i).0.ls.len() ==> tidy(h, cfg, ls[j], whole_of(run, units, i)[j]) && all_judged(h, whole_of(run, units, i)[j]),
     ensures
-        tidy(h, cfg, l, whole_of(run, units, i + 1)[j]),
+        tidy(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
 {
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
@@ -316,31 +394,27 @@ proof fn lemma_tidy_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(unit_ok(old, u, new) && world_ok(old, w) && world_ok(new, w2)) by {
         reveal(unit_at);
     }
-    assert(acts_as(w2, acts_next(old, u, new, w))) by {
-        reveal(led_next);
-    }
     let c = leader(w2, j);
     lemma_ends_shape(h, old, u, new, w, w2, fs, j);
-    assert(new.slots.contains_key(c)) by {
+    assert(new.slots.contains_key(c) && w2.who.contains_key(c)) by {
         assert(w2.who.dom().contains(c));
     }
-    assert(send_keeps(old, u, new, c)) by {
-        reveal(sends_keep);
-    }
-    let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+    assert(ending_unit(old, new, c));
+    let y = crate::home_end::lemma_transmit_ends(h, cfg, run, units, i, c);
+    let m = w.ls[j].acts.len() as int;
+    let top = if y.n <= m { 0 } else { y.n - m };
     let r = end_ld(old, u->Transmit_now, new, c);
-    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    assert(!hears(old, u, new, c)) by {
-        reveal(hears);
+    let chain = crate::recovered::chain_of(old, c, u->Transmit_now, new).0;
+    assert(sends_chain(old, c, u->Transmit_now, new, chain, crate::recovered::chain_of(old, c, u->Transmit_now, new).1)) by {
+        assert(sent_ok(old, c, u->Transmit_now, new));
+        let (c0, p0) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>| #[trigger] sends_chain(old, c, u->Transmit_now, new, chain, paths);
+        assert(sends_chain(old, c, u->Transmit_now, new, c0, p0));
     }
-    lemma_more_quiet(old, u, new, w, w2, c);
-    assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]) is Lost) by {
-        assert(sent_or_said(xs[v]));
-    }
-    lemma_whole_shape(h, cfg, run, units, i + 1, j, x);
-    assert(whole_of(run, units, i + 1)[j] == woven(r, new.slots[c].addrs, true, o, fs[j], xs));
-    lemma_quiet_tidy(h, cfg, l, fs[j], xs, r, new.slots[c].addrs, true, o, x);
-    reveal(tidy_on);
+    assert(chain[0] == old.slots[c].q);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_end_starts(h, old, u, new, w, w2, fs, c);
+    lemma_tidy_sent(h, cfg, ls, run, units, i, c, x, top, r);
 }
 
 } // verus!
