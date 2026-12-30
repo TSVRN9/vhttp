@@ -21,3 +21,7 @@
   `c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i)`).
 - **Also**: `master::last_valid` takes `choose` among the addresses one act validated. With two, no server can be shown to
   revert to the one chosen. That is in the statement, and fixing the server does not remove it.
+- **What the fix has to replace** (not made): validating two paths on one answer makes these `ensures` of `cids.rs` false, so
+  they must be restated over the set of taking paths: `on_path_response`'s `newly_validated(q) <==> r == Some(q)`,
+  `on_path_response_v`'s `<==> r.1 == Some(q)` and `p != q ==> path(p)` unchanged, and `on_path_response_rec_b`'s "at most one
+  path validated" (`q1 == q2`), which one `RxRecEv::Validated` a frame rests on. The last is a removal, not a restatement.
