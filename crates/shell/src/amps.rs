@@ -891,6 +891,10 @@ proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2:
                 lemma_asks_idle(h, b, a2, x);
                 assert(counted_at(h, a2, x, e2@, false));
             }
+            assert forall|r: PathId, e2: [u8; 8]| m2.contains_key(r) && ps2.has(r) && #[trigger] quic::path::recent(ps2.path(r), e2) implies counted_at(h, b, m2[r], e2@, false) by {
+                lemma_asks_idle(h, b, a2, m2[r]);
+                assert(counted_at(h, a2, m2[r], e2@, false));
+            }
         }
         crate::counted::lemma_sole_counts(h, b, ps2, m2, p, d);
         assert(answer_counts(h, b, m2[p], d@, false));
