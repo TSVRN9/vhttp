@@ -236,3 +236,5 @@ run (no counted answer while the path still times the challenge; nothing since t
 `chal_expired::lemma_unmet_kept`: `unmet` holds on over an act that opens no packet, forgets no path, does not send the data again and
 is no answered challenge. Left of `unmet` from a run: that act by act over the units that receive nothing; its start at the send;
 units that receive a datagram (they need recpaths9's clause that no deadline is due); and `Act::Dropped`.
+For the datagram units, recpaths10's `chal_due::lemma_wait_over` (phase-cl-recpaths10 dc1034f06, not merged here, not read) is said to
+give: timers served and the statement's wait over, so the path's history has ended that challenge.
