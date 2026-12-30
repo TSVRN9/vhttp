@@ -168,3 +168,9 @@ coordinator or owner to rule on.
 `road_view` is false after a timer that fails a path when the last validated one has no connection ID and an older validated one has: the
 server goes to the older, `current_path` to the last. So the road step of a failing timer can be proved only with "the path the timer goes to
 is `last_valid`'s" as an open condition, until the statement or the server changes. Needs a ruling; neither was changed.
+
+## The pump of a kept datagram
+
+`road_dgram::lemma_road_datagram` covers it (a pump writes its acts as a delivered datagram does), with
+`quictls::pkts_run::lemma_pump_short`. Left of the pump: one of a slot that keeps nothing.
+Checked at dcc2f70fc: `quick.sh quictls/{one_short,pkts_run} shell/road_dgram` seeds 0-4, `cargo test --workspace`, textgate, comment_gate.
