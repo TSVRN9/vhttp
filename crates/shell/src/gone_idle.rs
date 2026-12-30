@@ -17,6 +17,7 @@ use crate::gone_closed::{closed_by_server, closed_by_packet};
 use crate::gone_still::closed_after;
 use crate::gone_stop::closed_by_stop;
 use crate::gone_held::closed_held;
+use crate::gone_early::closed_early;
 use crate::gone_woken::closed_woken;
 use crate::gone_halt::closed_halted;
 use crate::gone_lead::closed_led;
@@ -55,7 +56,8 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// time, or a close that may not have gone (to a client that never proved its address), and it was ended neither by a
 /// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`, and `closed_by_stop` after a packet that did not end it),
 /// nor by a handshake TLS failed (`closed_by_tls`, and `closed_tls_born` in the first datagram whatever its ACKs) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
-/// amplification limit held back (`closed_held`; `closed_woken` where the client sent more and the server slept after it; `closed_halted` where
+/// amplification limit held back (`closed_held`; `closed_woken` where the client sent more and the server slept after it; `closed_early` where
+/// the client sent nothing once the period from the packet was over; `closed_halted` where
 /// the reason came with a later clock read, as a server asked to stop has one), nor one of ours after a packet that was an
 /// application's close or left the probe timeout no shorter, to a proved client or gone at the packet's time (`closed_after`), nor one
 /// after a packet that was not the first of its datagram, with no ACK frames in two of its packets of one packet number space
@@ -68,7 +70,7 @@ pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
     ||| gone_else_unasked(h, cfg, l, a, at) && !asked_ever(h, a) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
         && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_tls_born(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
-        && !closed_woken(h, cfg, l, a, at) && !closed_halted(h, cfg, l, a, at)
+        && !closed_woken(h, cfg, l, a, at) && !closed_early(h, cfg, l, a, at) && !closed_halted(h, cfg, l, a, at)
         && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at) && !closed_led(h, cfg, l, a, at)
         && !closed_late(h, cfg, l, a)
 }
@@ -826,6 +828,13 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
             }
             assert(ticks_ok(h, ts[j]));
             crate::gone_woken::lemma_gone_woken(h, cfg, run, units, ts, ls, j, x);
+        } else if closed_early(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            assert(clocked(h, m)) by {
+                reveal(same_life);
+                lemma_whole_clocked(h, ts[j], m);
+            }
+            assert(ticks_ok(h, ts[j]));
+            crate::gone_early::lemma_gone_early(h, cfg, run, units, ts, ls, j, x);
         } else if closed_halted(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
                 reveal(same_life);

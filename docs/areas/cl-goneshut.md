@@ -20,7 +20,7 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
 ## The arm: what `gone_excused` still excuses at one address
 
 `gone_else_unasked` (a close of ours or of the client's is in the acts, or a reset token; or `unproved` or numbers used up, with `shut_said`) and none
-of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_halted`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
+of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_early`, `closed_halted`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
 every history not marked proved.
 
 | History | State | Where / what is needed |
@@ -43,7 +43,8 @@ every history not marked proved.
 | The same after a packet of the client's, with the ACK condition or an application's close as above | proved | `closed_after`: `close_timely` holds of a proved client whenever the close goes; a transport close after an ACK that raised the probe timeout is the row above |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, the client having sent more after the packet, its address still unproved, and the server having waited after the last of those datagrams (a clock read with `slept`, before the last clock read, no datagram of the client's between them) | proved | `gone_woken::lemma_gone_woken`, `closed_woken` |
-| The same with no wait after the client's last datagram (a server with work pending reads the clock without waiting) | left | at such a read `unit_ok` does not keep a Closed slot from still being there, so the read need not have found the close held back; needs a run invariant that a Closed slot is removed before the next clock read |
+| The same, the clock read after the client's last datagram ending no wait, the read before that one not yet past the period from the packet (`kept_for` from the packet, RFC 9000 §10.2) | proved | `gone_early::lemma_gone_early`, `closed_early` (`early_period::lemma_period_over`: a connection still Closed has that period over) |
+| The same, the read before that one already past the period: the client's last datagram came in a turn that began after the period was over | left; cannot be proved as stated (below) | the server is within RFC 9000 §10.2, the statement asks more here |
 | A close never sent, and a datagram of ours after the packet (a probe, or other): the server did not close on that packet | left | `shut_unsaid` needs an `n` behind our last datagram; `gone_took` does not give its end |
 | A close never sent, `ended_for < kept_for` (the packet's first frames gave a shorter probe timeout than all of them) | left, not decided | `shut_unsaid` asks three PTOs by the whole packet (`kept_for`), `lasted_for` gives `ended_for`. An application's close takes all the frames first, so is provable as in `gone_app`; a transport close before a later ACK in the packet may be a history where the server is right and the statement asks more |
 | A shutdown's close never sent: the packet the last taken, no prefix of the acts before the stop's gave a reason to close (`close_known`), a clock read between the packet and the stop's reason, nothing of ours sent after the packet, the address never proved, and the client silent after its datagram or the server having waited after its last one | proved | `gone_halt::lemma_gone_halted`, `closed_halted`: the unit that ended the connection left a reason in its acts, so it began after the clock read and took no packet (whatever unit it was: no argument about `Part` is needed) |
@@ -319,6 +320,25 @@ Checked at dd2862081 (TLS bytes before the packet, `gone_fed`; a shutdown's clos
 the changed ones and their direct users (22 modules of `shell`), seeds 0-4 of `gone_{fed,halt,first,lead,stop,held,still,woken,idle}` by
 `dev.sh` (every fn under 8M), the cheap gates and `cargo test --workspace`. Not run: a whole crate, ct-check, `closes`, `mutants`; no
 run is exhibited that satisfies `closed_halted`.
+
+## A close held back, the state still there after its period (left)
+
+"A Closed slot is removed before the next clock read" is false. A unit that closes leaves the slot on the backlog; only a later Pump
+unit takes it away, and the turns are clock read, due timer, then backlog step or datagram by turns. So: turn N reads the clock at or
+after the closing deadline, the timer unit makes the slot Closed, and the turn's other unit is a datagram of the client's (large,
+dropped by the Closed connection, and counted by `bytes_from`, the connection's ids still naming it). Turn N+1 reads the clock without
+waiting while the slot is still there; a later Pump removes it. At that last read the client's bytes include the datagram of turn N, so
+`close_fits` can hold, `shut_unsaid` fails, and no other disjunct of `gone_ok` holds (a close never sent does not end a connection for
+`end_at`). RFC 9000 §10.2: "Once its closing or draining period ends, an endpoint SHOULD discard all connection state." The server
+does; what came after the period was over gives it no duty to send. The statement counts bytes up to the last read before `Gone`, not
+up to the read at which the period ended. It is not changed here (that would be a change to the master theorem). This history is read
+off the code, not run as a test.
+
+**Checked (`closed_early`)**: seeds 0 to 4 by `dev.sh` of `shell/{early_acts,early_facts,early_period,early_view,gone_early,gone_woken,
+gone_idle}`. `early_*` are separate modules to keep each proof's context small: with the lemmas in one module they passed alone and
+went over 8,000,000 together. `quick.sh` on those and on `shell/{gone_halt,act_ok,gone_first,gone_told,gone_pn}`, `cargo test
+--workspace` and `ready.sh`'s gates but `closes` and `mutants` pass. Not run: a whole crate, ct-check; no run is exhibited that
+satisfies `closed_early`.
 
 ## Gates that earlier hand-overs did not run
 

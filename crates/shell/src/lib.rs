@@ -75,6 +75,16 @@ pub mod amps_named;
 #[cfg(verus_keep_ghost)]
 pub mod gone_held;
 #[cfg(verus_keep_ghost)]
+pub mod early_acts;
+#[cfg(verus_keep_ghost)]
+pub mod early_facts;
+#[cfg(verus_keep_ghost)]
+pub mod early_period;
+#[cfg(verus_keep_ghost)]
+pub mod early_view;
+#[cfg(verus_keep_ghost)]
+pub mod gone_early;
+#[cfg(verus_keep_ghost)]
 pub mod gone_woken;
 pub mod attributed;
 pub mod backlog;

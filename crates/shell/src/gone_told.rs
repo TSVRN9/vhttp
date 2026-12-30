@@ -739,7 +739,7 @@ proof fn lemma_asked_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     crate::asked_from::lemma_open_more(h, a, b, i, d, x);
 }
 
-proof fn lemma_ever_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_ever_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         asked_ever(h, a),

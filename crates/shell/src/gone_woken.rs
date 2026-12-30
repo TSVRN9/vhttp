@@ -62,7 +62,7 @@ pub open spec fn closed_woken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 
 /// The slot that leads life `j` at view `i` led it at each earlier view that had the life.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_slot_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= p <= i <= units.len(),
@@ -121,7 +121,7 @@ pub(crate) proof fn lemma_slot_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
 /// The close did not fit: view `q` found the slot held back and has seen the history up to `n`, after which the client sent nothing as of the
 /// last clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_unfit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, q: int, i: int, c: ConnId,
+pub(crate) proof fn lemma_unfit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, q: int, i: int, c: ConnId,
     j: int, x: Addr, n: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -177,16 +177,17 @@ proof fn lemma_unfit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 // The read that ended the wait
 // =====================================================================================================================
 
-/// The connection `q` of the wait's end, which was not open: it was held back, or it had an end that its acts show.
+/// The connection `q` of a clock read, neither open nor Closed: it was held back, or it had an end that its acts show.
 #[verifier::spinoff_prover]
-proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, c: ConnId, j: int)
     requires
         run_told(h, cfg, run, units, ts),
         0 <= p < units.len(),
-        units[p] matches Unit::Observe { e } && e is Clock && e->slept is Some,
+        units[p] matches Unit::Observe { e } && e is Clock,
         run[p].slots.contains_key(c),
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
         !(run[p].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        !(run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed),
     ensures
         ({
             let (a, at) = (led_of(run, units, p).0.ls[j].acts, run[p].hist.len() as int);
@@ -199,11 +200,6 @@ proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     let at = s.hist.len() as int;
     assert(unit_ok(s, units[p], run[p + 1]) && run_ok(h, cfg, run, units) && server_ok_run(h, cfg, run, units)) by {
         reveal(run_told);
-    }
-    assert(!(q.h3s.conn.v_phase_spec() is Closed)) by {
-        assert(crate::requests::at_rest(s));
-        assert(!crate::units::work_due(q));
-        reveal(crate::units::work_due);
     }
     lemma_over(h, cfg, run, units, p, c);
     assert(quictls::shut::close_logged(q.h3s.conn) && (q.h3s.conn.v_phase_spec() is Draining ==> peer_end(q.h3s.conn) || token_end(s.hist, q.h3s.conn))) by {
@@ -311,7 +307,7 @@ proof fn lemma_end_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int)
 
 /// The same of the acts of view `p`, which the whole life's begin with but for loss recovery's.
 #[verifier::spinoff_prover]
-proof fn lemma_view_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, j: int, z: Seq<Act>, at: int)
+pub(crate) proof fn lemma_view_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, j: int, z: Seq<Act>, at: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= p <= units.len(),
@@ -410,6 +406,18 @@ proof fn lemma_woken_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }
         assert(!(run[p0].slots[c].q.h3s.conn.v_phase_spec() is Open));
         crate::gone_tls::lemma_shut_log(h, cfg, run, units, p0, p, c);
+        // a server that waits has no Closed connection
+        assert(!(run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed)) by {
+            assert(run[p].slots.contains_key(c)) by {
+                assert(stays(run, c, p, i));
+            }
+            assert(unit_ok(run[p], units[p], run[p + 1])) by {
+                reveal(run_told);
+            }
+            assert(crate::requests::at_rest(run[p]));
+            assert(!crate::units::work_due(run[p].slots[c].q));
+            reveal(crate::units::work_due);
+        }
         lemma_shut_at(h, cfg, run, units, ts, p, c, j);
         if !holds_back(run[p], units[p], c) {
             let e = led_of(run, units, p).0.ls[j].acts;
@@ -479,7 +487,7 @@ pub(crate) proof fn lemma_woken_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 
 /// The clock read `h[k]` that the acts of view `i` hold was before that view.
 #[verifier::spinoff_prover]
-proof fn lemma_read_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, j: int, a: Seq<Act>, k: int)
+pub(crate) proof fn lemma_read_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, j: int, a: Seq<Act>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
