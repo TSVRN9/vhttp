@@ -39,6 +39,7 @@ use quic::api_spec::conn_vocab::unfold::*;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
+use quic::api_spec::numbered::spent_count;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_tls::{ran_ok, tls_fold};
@@ -250,25 +251,21 @@ proof fn lemma_mild_unconfirmed(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, x: Addr
     assert(z->Opened_p.frames =~= o->Opened_p.frames.take(n));
     if confirms(h, b, x) {
         assert(z->Opened_p.kind is OneRtt);
-        assert(since_drop(b, x) == since_drop(q, x).push(z));
-        let c = since_drop(q, x);
+        let c = since_drop(h, q, x);
         let d = c.push(z);
-        assert(d.drop_last() =~= c);
-        assert(frames_out(h, d) =~= frames_out(h, c));
-        let new = frs(z->Opened_p.kind, z->Opened_p.pn, time_of(h, d), ev_peer(h[z->Opened_at]), z->Opened_p.frames);
-        assert(frames_in(h, d) == frames_in(h, c) + new);
-        if answered_in(h, d, x) {
-            let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, d)[i], frames_in(h, d)[j]]
-                0 <= i < frames_out(h, d).len() && 0 <= j < frames_in(h, d).len() && frames_out(h, d)[i].peer == x && (frames_out(h, d)[i].f matches
-                    SpecFrame::PathChallenge(y) && frames_in(h, d)[j].f == SpecFrame::PathResponse(y));
-            if j >= frames_in(h, c).len() {
-                let t = j - frames_in(h, c).len();
-                assert(frames_in(h, d)[j] == new[t]);
-                assert(new[t].f == o->Opened_p.frames[t]);
+        assert(since_drop(h, b, x) == d);
+        if answered_in(h, d, x, false) {
+            reveal(answered_in);
+            let (i, y) = choose|i: int, y: Seq<u8>| #![trigger answered_by(d[i], y)] 0 <= i < d.len() && answered_by(d[i], y) && answer_counts(h, d.take(i), x, y, false);
+            if i == c.len() {
+                assert(d[i] == z);
+                let k = choose|k: int| 0 <= k < z->Opened_p.frames.len() && z->Opened_p.frames[k] == SpecFrame::PathResponse(y);
+                assert(z->Opened_p.frames[k] == o->Opened_p.frames[k]);
             } else {
-                assert(frames_in(h, d)[j] == frames_in(h, c)[j]);
-                assert(frames_out(h, c)[i] == frames_out(h, d)[i]);
-                assert(answered_in(h, c, x));
+                assert(d[i] == c[i]);
+                assert(d.take(i) =~= c.take(i));
+                assert(answered_by(c[i], y));
+                assert(answered_in(h, c, x, false));
             }
         }
         if exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
@@ -2847,8 +2844,8 @@ pub(crate) proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         !(units[m] is Timer),
 {
     hide(server_ok_run);
-    reveal(viewed_tls);
-    let q = run[m + 1].slots[c].q;
+    let (old, new) = (run[m], run[m + 1]);
+    let q = new.slots[c].q;
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
     assert(f1.is_prefix_of(l.acts) && tls(h, cfg, l, f1) == tls_fold(cfg.chains, l.tp, q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp && ran_ok(q.log, q.tls)
@@ -2872,11 +2869,19 @@ pub(crate) proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     assert(tls(h, cfg, l, f1).1 == quictls::api_spec::qs_tls::answers(q.log)) by {
         lemma_answers(cfg.chains, l.tp, q);
     }
-    let s1 = run[m + 1].slots[c];
+    let s1 = new.slots[c];
+    assert(s1.addrs.contains_key(0));
+    assert(crate::slot_paths::slot_on_paths(s1)) by {
+        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, m + 1);
+        reveal(crate::slot_paths::slots_on_paths);
+    }
     lemma_slot_zero();
     let b = l.acts.drop_last().take(e);
     lemma_mild_init(h, cfg, l, b, f1, x);
     lemma_floor(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, b, x));
+    assert(f1.take(e) =~= b);
+    assert(floor_mad(tls(h, cfg, l, f1).1) == their_mad(tls(h, cfg, l, f1).1));
+    assert(s1.q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, l, f1.take(e), x), their_mad(tls(h, cfg, l, f1).1), PacketKind::OneRtt));
     lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
 }
 

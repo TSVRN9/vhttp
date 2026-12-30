@@ -1962,7 +1962,6 @@ pub proof fn lemma_how_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
 {
-    reveal(dry_at);
     assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
     }

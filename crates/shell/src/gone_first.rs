@@ -1396,7 +1396,7 @@ pub(crate) proof fn lemma_first_lasts_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Se
     reveal(ended_first);
     crate::gone_lift::lemma_drop_side_quiet(h, cfg, run, units, ts, m, i, c, j, b, g);
     assert(a.take(v) =~= w.ls[j].acts);
-    lemma_first_place(q, xs, e, w.ls[j].acts, s);
+    lemma_first_place(q, xs[0], f, e, w.ls[j].acts, s);
     assert(s < f.len()) by {
         lemma_put_first(q, xs);
     }
@@ -1423,7 +1423,7 @@ pub(crate) proof fn lemma_first_lasts_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Se
             reveal(first_ended);
         }
     }
-    lemma_lasted_for(h, cfg, l, q, xs, e, s, run[m].last_now, run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[i].last_now);
+    lemma_lasted_for(h, cfg, l, q, xs[0], f, e, s, run[m].last_now, run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[i].last_now);
 }
 
 
@@ -1742,6 +1742,25 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     } else {
         lemma_took_else(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s);
     }
+}
+
+/// If it had us retire the last connection ID, the packet says so.
+pub(crate) proof fn lemma_first_retires(o: SpecQuicServer, n: SpecQuicServer, k: int, y: Act)
+    requires
+        log_ext(o.log, n.log),
+        one_got(o.log, n.log, k),
+        pkts_told(n),
+        last_retires(o.h3s.conn, n.h3s.conn),
+        y is Opened && y->Opened_p == n.log[k]->Got_p,
+    ensures
+        asks_retire(y),
+{
+    lemma_one_pkt(o.log, n.log, k);
+    reveal(pkts_told);
+    let c = n.h3s.conn;
+    assert(rx_pkts(c).last() == c.rx_log.last().p);
+    let i = choose|i: int| 0 <= i < c.rx_log.last().p.frames.len() && quic::conn::retires(#[trigger] c.rx_log.last().p.frames[i]);
+    assert(y->Opened_p.frames[i] == c.rx_log.last().p.frames[i]);
 }
 
 } // verus!
