@@ -1,10 +1,14 @@
-//! h3's teardown (ruling QSG-R3, rule 7's move-aside-and-drain): `drain_step_b` closes the connection (no output; every
+//! h3's teardown (ruling QSG-R3, rule 7's move-aside-and-drain): `drain_all_b` runs `drain_step_b`, which closes the connection (no output; every
 //! later call a no-op) and drops its lowest tracked request stream, or else its lowest uni stream, at a constant cost
 //! per table level; `drop_empty` drops a connection that tracks none.
 #[cfg(verus_keep_ghost)]
 use crate::ask::*;
 use super::*;
 use crate::api_spec::h3_view::SpecH3;
+#[cfg(verus_keep_ghost)]
+use crate::api::lemma_h3_cost_values;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3_height::lemma_ht_cost;
 use byteq::budget::{tick, Budget};
 
 verus! {
@@ -32,6 +36,88 @@ pub open spec fn c_h3_drain(h: nat) -> nat {
     c_map() * (h + 1) + 1 + c_req_drop() + uni_tok::c_uni_drop()
 }
 
+/// A step's charge for the tables of a connection within its memory cap fits `x_h3_call` at the cap.
+pub(super) proof fn lemma_drain_cost(c: H3Conn)
+    requires
+        c.wf(),
+    ensures
+        c_h3_drain(ht(c.reqs)) <= crate::api::x_h3_call(crate::api::mem_h3()),
+        c_h3_drain(ht(c.unis)) <= crate::api::x_h3_call(crate::api::mem_h3()),
+{
+    c.lemma_mem();
+    lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
+    lemma_ht_cost(c.unis, c_map(), crate::api::mem_h3());
+    lemma_ht_cost(c.reqs, c_map(), crate::api::mem_h3());
+    lemma_h3_cost_values();
+    assert(c_req_drop() + uni_tok::c_uni_drop() + 1 <= crate::api::c_h3_unit()) by {
+        reveal_with_fuel(c_req_drop, 1);
+    }
+}
+
+/// Drain steps compose: from `a`, none or some of them to `b` (still tracking a stream), then one.
+proof fn lemma_drain_compose(a: SpecH3, b: SpecH3, c: SpecH3)
+    requires
+        a == b || crate::api::h3_step_drain(a, b),
+        !crate::api::h3_droppable(b),
+        crate::api::h3_step_drain(b, c),
+    ensures
+        crate::api::h3_step_drain(a, c),
+{
+    if a != b {
+        assert(!crate::api::h3_droppable(a));
+        assert forall|k: u64| #[trigger] c.rstate.dom().contains(k) implies a.rstate.dom().contains(k)
+            && c.rstate[k] == a.rstate[k] by {
+            assert(c.rstate.dom().contains(k) ==> b.rstate.dom().contains(k));
+        }
+        assert(c.rstate.submap_of(a.rstate));
+        assert(c.uset.subset_of(a.uset));
+        assert(c == (SpecH3 { closed: true, rstate: c.rstate, uset: c.uset, ..a }));
+    }
+}
+
+proof fn lemma_drain_room(l0: nat, l: nat, most: nat, per: nat)
+    requires
+        l <= l0 <= most,
+        0 < l,
+    ensures
+        (l0 - l) * per + per <= most * per,
+{
+    assert((l0 - l) * per + per <= most * per) by (nonlinear_arith)
+        requires
+            l <= l0 <= most,
+            0 < l,
+    ;
+}
+
+proof fn lemma_drain_spent(l0: nat, l: nat, l2: nat, per: nat)
+    requires
+        l2 <= l <= l0,
+    ensures
+        l2 < l ==> (l0 - l) * per + per <= (l0 - l2) * per,
+        (l0 - l) * per <= (l0 - l2) * per,
+{
+    assert(l2 < l ==> (l0 - l) * per + per <= (l0 - l2) * per) by (nonlinear_arith)
+        requires
+            l2 <= l <= l0,
+    ;
+    assert((l0 - l) * per <= (l0 - l2) * per) by (nonlinear_arith)
+        requires
+            l2 <= l <= l0,
+    ;
+}
+
+proof fn lemma_drain_all_cost(l0: nat, l: nat, per: nat)
+    requires
+        l <= l0 <= crate::api::h3_drain_most(),
+    ensures
+        (l0 - l) * per <= crate::api::h3_drain_most() * per,
+{
+    assert((l0 - l) * per <= crate::api::h3_drain_most() * per) by (nonlinear_arith)
+        requires
+            l <= l0 <= crate::api::h3_drain_most(),
+    ;
+}
+
 impl H3Conn {
     /// Closes the connection and drops one tracked stream (QSG-R3); a connection tracking none is left alone.
     #[verifier::spinoff_prover]
@@ -42,7 +128,7 @@ impl H3Conn {
             old(bud).n() >= c_h3_drain(ht(old(self).unis)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
-            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             crate::api::h3_step_drain(old(self).spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(old(self).reqs)) || old(bud).n() - final(bud).n() <= c_h3_drain(
@@ -83,7 +169,7 @@ impl H3Conn {
             old(bud).n() >= c_h3_drain(ht(c0.reqs)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
-            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             crate::api::h3_step_drain(c0.spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(c0.reqs)),
@@ -140,7 +226,7 @@ impl H3Conn {
             old(bud).n() >= c_h3_drain(ht(c0.unis)),
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
-            sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
+            final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             crate::api::h3_step_drain(c0.spec_h3(), final(self).spec_h3()),
             old(bud).n() - final(bud).n() <= c_h3_drain(ht(c0.unis)),
@@ -185,6 +271,85 @@ impl H3Conn {
             // The box, then the machine.
             tick(Tracked(bud), 1);
             e.stream.discard(Tracked(bud));
+        }
+    }
+
+    /// Closes the connection and drops every tracked stream, at most `H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI` of them
+    /// (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): `drain_step_b` until none is left.
+    #[verifier::spinoff_prover]
+    pub(super) fn drain_all_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= crate::api::x_h3_drain(),
+        ensures
+            owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
+            final(bud).asked() <= old(bud).asked(),
+            final(self).wf(),
+            crate::api::h3_step_drain(old(self).spec_h3(), final(self).spec_h3()),
+            crate::api::h3_droppable(final(self).spec_h3()),
+            old(bud).n() - final(bud).n() <= crate::api::x_h3_drain(),
+    {
+        let ghost c0 = *self;
+        let ghost b0 = *bud;
+        let ghost per = crate::api::x_h3_call(crate::api::mem_h3());
+        proof {
+            lemma_load_ok(c0);
+            lemma_view_eq(c0);
+        }
+        while self.reqs.is_some() || self.unis.is_some()
+            invariant
+                self.wf(),
+                per == crate::api::x_h3_call(crate::api::mem_h3()),
+                c0.spec_h3() == old(self).spec_h3(),
+                self.spec_h3() == c0.spec_h3() || crate::api::h3_step_drain(c0.spec_h3(), self.spec_h3()),
+                crate::api::h3_load(c0.spec_h3()) <= crate::api::h3_drain_most(),
+                b0.n() >= crate::api::x_h3_drain(),
+                bud.n() >= b0.n() - (crate::api::h3_load(c0.spec_h3()) - crate::api::h3_load(self.spec_h3())) * per,
+                crate::api::h3_load(self.spec_h3()) <= crate::api::h3_load(c0.spec_h3()),
+                bud.asked() <= b0.asked(),
+                owed(*bud, ask_z()) <= owed(b0, ask_z()),
+            decreases crate::api::h3_load(self.spec_h3()),
+        {
+            let ghost s = *self;
+            proof {
+                lemma_load_ok(s);
+                lemma_view_eq(s);
+                if s.reqs is Some {
+                    assert(seq(s.reqs).len() > 0);
+                } else {
+                    assert(seq(s.unis).len() > 0);
+                }
+                assert(!crate::api::h3_droppable(s.spec_h3()));
+                lemma_drain_cost(s);
+                lemma_drain_room(
+                    crate::api::h3_load(c0.spec_h3()),
+                    crate::api::h3_load(s.spec_h3()),
+                    crate::api::h3_drain_most(),
+                    per,
+                );
+            }
+            self.drain_step_b(Tracked(bud));
+            proof {
+                lemma_load_ok(*self);
+                lemma_view_eq(*self);
+                assert(crate::api::h3_step_drain(s.spec_h3(), self.spec_h3()));
+                lemma_drain_compose(c0.spec_h3(), s.spec_h3(), self.spec_h3());
+                lemma_drain_spent(
+                    crate::api::h3_load(c0.spec_h3()),
+                    crate::api::h3_load(s.spec_h3()),
+                    crate::api::h3_load(self.spec_h3()),
+                    per,
+                );
+            }
+        }
+        proof {
+            lemma_load_ok(*self);
+            lemma_view_eq(*self);
+            assert(seq(self.reqs).len() == 0);
+            assert(seq(self.unis).len() == 0);
+            assert(crate::api::h3_droppable(self.spec_h3()));
+            lemma_drain_spent(crate::api::h3_load(c0.spec_h3()), crate::api::h3_load(self.spec_h3()), 0, per);
+            lemma_drain_all_cost(crate::api::h3_load(c0.spec_h3()), crate::api::h3_load(self.spec_h3()), per);
         }
     }
 

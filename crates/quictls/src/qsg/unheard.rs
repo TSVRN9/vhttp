@@ -548,7 +548,7 @@ proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 }
 
 /// The recovery of the connection it ended is where its history led.
-pub(super) proof fn lemma_call_led(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+pub proof fn lemma_call_led(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
         old.h3s.conn.v_phase_spec() is Open,

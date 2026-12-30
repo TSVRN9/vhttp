@@ -3743,6 +3743,13 @@ pub open spec fn drained_of(v3: SpecServer, touched: Option<ConnId>, vm: SpecSer
     }
 }
 
+/// What the drain before the transmit leaves of `touched`'s slot (opaque: `work_rest`'s rlimit).
+#[verifier::opaque]
+pub open spec fn drained_clean(touched: Option<ConnId>, v: SpecServer) -> bool {
+    &&& slots_sound(v)
+    &&& touched matches Some(c) ==> v.slots.contains_key(c) ==> !quic::conn::v_has_records(v.slots[c].q.v_conn_spec())
+}
+
 /// The queue's drain after the timer's second turn (`again`), of `work_rest`'s views: what the end of the work reads of `vm` it
 /// reads of `vd`.
 proof fn lemma_drained_rest(v3: SpecServer, vm: SpecServer, vd: SpecServer, now: u64, touched: Option<ConnId>, again: bool)
@@ -3985,6 +3992,7 @@ fn drain_before<'a, U: Units<'a>>(
         r.2@.last_now == old(u).view().last_now,
         r.2@.size == old(u).view().size,
         !quic::conn::v_has_records(r.2@.slots[slot].q.v_conn_spec()),
+        slots_sound(r.2@),
         old(b).n() - final(b).n() <= x_drain(),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_drain(),
 {
@@ -4053,6 +4061,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> drain_ok(old(u).view(), c, r.3@) && told_kept(old(u).view(), r.3@),
         // no record waits at the transmit's first poll: every acknowledgment read has been taken in (RFC 9000 §13.3)
         touched matches Some(c) ==> !quic::conn::v_has_records(r.3@.slots[c].q.v_conn_spec()),
+        drained_clean(touched, r.3@),
         none_new(old(u).view(), r.3@),
         told_kept(r.3@, final(u).view()),
         none_new(r.3@, final(u).view()),
@@ -4093,10 +4102,15 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
                 lemma_told_trans(v3, vd, v4);
                 lemma_ring_once(v3.backlog, vd.backlog, v4.backlog, slot);
                 lemma_drain_quiet(v3, slot, vd, v4, now);
+                reveal(drained_clean);
             }
             (Ghost(r4), Ghost(u4), Ghost(out), Ghost(vd))
         },
         None => {
+            proof {
+                u.lemma_wf();
+                reveal(drained_clean);
+            }
             let (Ghost(r4), Ghost(u4), Ghost(out)) = transmit_polled(u, touched, now, io, run, units, Tracked(b));
             (Ghost(r4), Ghost(u4), Ghost(out), Ghost(v3))
         },
@@ -5005,6 +5019,8 @@ proof fn lemma_rest_end(
     units4: Seq<Unit>,
 )
     requires
+        slots_sound(vm),
+        touched matches Some(c) ==> vm.slots.contains_key(c) ==> !quic::conn::v_has_records(vm.slots[c].q.v_conn_spec()),
         touched matches Some(c) ==> v3.slots.contains_key(c),
         unit_tied(vt, now, q0, tn, touched, v3),
         unit_hist(vt.hist, v3.hist, din),
@@ -5060,6 +5076,9 @@ proof fn lemma_rest_end(
     if !again {
         reveal(drained_of);
     }
+    assert(left_kept(v3, vm) && left_kept(vm, v4)) by {
+        reveal(told_kept);
+    }
     lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, due, again);
     lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
     lemma_rest_quiet(vt, v3, vm, v4, now, touched, served, again);
@@ -5096,6 +5115,7 @@ proof fn lemma_work_end(
     capped: bool,
 )
     requires
+        drained_clean(touched, vd),
         sizes.0 <= vt.size + size_step(),
         sizes.1 <= sizes.0 + if again { size_step() } else { 0 },
         out == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
@@ -5145,6 +5165,7 @@ proof fn lemma_work_end(
         rest_two(vt, v4, now, served, due, (din, grown(v3.hist, v4.hist)), left, asked, capped),
 {
     lemma_drained_rest(v3, vm, vd, now, touched, again);
+    reveal(drained_clean);
     lemma_rest_end(vt, v3, vd, v4, now, q0, tn, touched, served, due, again, din, run, units, runm, unitsm, run4, units4);
     lemma_rest_two(vt, v4, now, served, due, again, sizes, (din, out, grown(v3.hist, v4.hist)), left, asked, capped);
 }

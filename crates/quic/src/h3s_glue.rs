@@ -651,6 +651,38 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
+    /// A retired Closed connection's teardown freed whole (`ConnApi::free_closed`).
+    pub fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().conn.v_phase_spec() is Closed,
+            old(self).view().conn.v_closed_retired(),
+            old(b).n() >= x_free_closed(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            final(self).wf(),
+            old(self).live() ==> final(self).live(),
+            conn_step_free_teardown(old(self).view().conn, final(self).view().conn),
+            !final(self).view().conn.v_td_pending(),
+            final(self).view().conn.v_closed_retired(),
+            crate::conn::conn_cids_by(old(self).view().conn, final(self).view().conn, Seq::empty()),
+            crate::conn::conn_owed_kept(old(self).view().conn, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_free_closed(),
+    {
+        let ghost c0 = self.conn.view();
+        self.conn.free_closed(Tracked(b));
+        proof {
+            let c1 = self.conn.view();
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(c1);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(c1);
+            crate::h3s_pend::lemma_g_clear(c0, c1, self.h3.view(), self.es@, self.pend.view());
+        }
+    }
+
     pub fn crypto_drop(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),

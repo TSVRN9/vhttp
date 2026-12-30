@@ -187,6 +187,24 @@ pub open spec fn fed(cfg: SpecConfig, q: SpecQuicServer) -> bool {
     &&& exists|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, q.h3s.conn, logs(q.h3s.conn).1)
 }
 
+/// What credit asks of HTTP/3 of it, delivery queue or not: its events are taken, and the client's frames are the connection's.
+pub open spec fn heard(cfg: SpecConfig, q: SpecQuicServer) -> bool {
+    &&& crate::dropped::slot_sound(q)
+    &&& quictls::rested::pumped(q.h3s)
+    &&& tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@)
+    &&& exists|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, q.h3s.conn, logs(q.h3s.conn).1)
+}
+
+pub proof fn lemma_fed_heard(cfg: SpecConfig, q: SpecQuicServer)
+    requires
+        fed(cfg, q),
+    ensures
+        heard(cfg, q),
+{
+    reveal(fed);
+    reveal(idle);
+}
+
 /// The frames of the log are those of the acts.
 #[verifier::spinoff_prover]
 proof fn lemma_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, l: Life)
@@ -340,6 +358,27 @@ pub proof fn lemma_clear_sent(q: SpecQuicServer)
 }
 
 /// What quic asks of the connection, of the slot.
+pub proof fn lemma_clear_heard(cfg: SpecConfig, q: SpecQuicServer) -> (c0: SpecConn)
+    requires
+        heard(cfg, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        q.h3s.conn.v_owed_clear(),
+        q.tls.hs.phase is Complete,
+    ensures
+        clear(q.h3s.conn),
+        c0.streams.streams is None,
+        conn_rx_run(c0, q.h3s.conn, logs(q.h3s.conn).1),
+        q.h3s.conn.streams.streams is Some ==> q.h3s.conn.v_events_spec().len() == 0,
+        tp_rest(logs(q.h3s.conn).0, cfg.params@),
+{
+    lemma_slot_inv(q);
+    assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+        reveal(crate::dropped::slot_sound);
+    }
+    choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, q.h3s.conn, logs(q.h3s.conn).1)
+}
+
+/// ... with nothing left to deliver either.
 pub proof fn lemma_clear(cfg: SpecConfig, q: SpecQuicServer) -> (c0: SpecConn)
     requires
         fed(cfg, q),
@@ -354,13 +393,11 @@ pub proof fn lemma_clear(cfg: SpecConfig, q: SpecQuicServer) -> (c0: SpecConn)
         !q.h3s.conn.v_stream_backlog(),
         tp_rest(logs(q.h3s.conn).0, cfg.params@),
 {
+    lemma_fed_heard(cfg, q);
+    let c0 = lemma_clear_heard(cfg, q);
     reveal(fed);
     reveal(idle);
-    lemma_slot_inv(q);
-    assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
-        reveal(crate::dropped::slot_sound);
-    }
-    choose|c0: SpecConn| c0.streams.streams is None && #[trigger] conn_rx_run(c0, q.h3s.conn, logs(q.h3s.conn).1)
+    c0
 }
 
 // =====================================================================================================================
@@ -558,7 +595,7 @@ pub proof fn lemma_here_len(g: Seq<Fr>, id: u64)
 /// quic of a client that used up all it may send, with no byte missing: `g` are the frames received.
 proof fn lemma_data_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>)
     requires
-        fed(cfg, q),
+        heard(cfg, q),
         q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_owed_clear(),
         q.tls.hs.phase is Complete,
@@ -574,7 +611,7 @@ proof fn lemma_data_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>)
         }),
 {
     let c = q.h3s.conn;
-    let c0 = lemma_clear(cfg, q);
+    let c0 = lemma_clear_heard(cfg, q);
     let fg = logs(c).1;
     assert forall|y: u64| rst_in(logs(c).1, y) || #[trigger] got(logs(c).1, y).0 <= quic::h3s_credit::in_order(logs(c).1, y) by {
         lemma_all_counted(g, y);
@@ -590,7 +627,7 @@ proof fn lemma_data_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>)
 /// quic of a stream the client sent on and did not end.
 proof fn lemma_window_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>, id: u64) -> (code: Option<u64>)
     requires
-        fed(cfg, q),
+        heard(cfg, q),
         q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_owed_clear(),
         q.tls.hs.phase is Complete,
@@ -611,7 +648,7 @@ proof fn lemma_window_said(cfg: SpecConfig, q: SpecQuicServer, g: Seq<Fr>, id: u
         }),
 {
     let c = q.h3s.conn;
-    let c0 = lemma_clear(cfg, q);
+    let c0 = lemma_clear_heard(cfg, q);
     crate::judged::lemma_got(g, id);
     lemma_here_len(g, id);
     lemma_window_left(c0, c, id)
@@ -653,7 +690,8 @@ proof fn lemma_data_owed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64)
 #[verifier::spinoff_prover]
 proof fn lemma_data_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
+        heard(cfg, run[k].slots[c].q),
         params_ok(cfg),
         none_missing(frames_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]])),
     ensures
@@ -671,12 +709,12 @@ proof fn lemma_data_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 /// Nor credit for the connection.
 pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, n: u64)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
+        heard(cfg, run[k].slots[c].q),
         params_ok(cfg),
     ensures
         !owes_data(h, cfg, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], n),
 {
-    hide(sent_all);
     hide(sent_done);
     hide(max_data);
     hide(kept_out);
@@ -690,9 +728,6 @@ pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         lemma_data_room(h, cfg, ls, run, units, k, c, x);
         let (m, first) = (data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2), cfg.params@.initial_max_data);
         if m > first {
-            assert(sent_done(h, cfg, ls, run, units, k, c, x)) by {
-                reveal(sent_all);
-            }
             lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::MaxData(m));
         }
         lemma_data_in(h, a, first, m);
@@ -733,7 +768,8 @@ proof fn lemma_window_given(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: u64, n
 #[verifier::spinoff_prover]
 pub proof fn lemma_windows_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, n: u64)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
+        heard(cfg, run[k].slots[c].q),
         params_ok(cfg),
     ensures
         !owes_stream_data(h, cfg, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, n),
@@ -778,6 +814,7 @@ pub proof fn lemma_streams_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         lemma_stops_kept(h, cfg, ls, run, units, k, c, x, id);
     }
     if params_ok(cfg) {
+        lemma_fed_heard(cfg, run[k].slots[c].q);
         assert forall|n: u64| !#[trigger] owes_data(h, cfg, a, n) by {
             lemma_data_kept(h, cfg, ls, run, units, k, c, x, n);
         }

@@ -25,6 +25,11 @@ pub open spec fn v_rec_backlog(v: SpecConn) -> bool {
     }
 }
 
+/// A Closed connection's 1-RTT records wait to be moved to the teardown (`rec_one_rtt_left`).
+pub open spec fn v_rec_left(v: SpecConn) -> bool {
+    v.rs matches Some(r) && rec_one_rtt_left(v.v_phase_spec() is Closed, r)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# Once its closing or draining state ends, an endpoint SHOULD discard
 //# all connection state.
@@ -58,6 +63,8 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_backlog(old) ==> v_rec_measure(new) < v_rec_measure(old)
     &&& (new.rs is Some) == (old.rs is Some)
     &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
+    // Closed teardown: a pump leaves a Closed connection no 1-RTT records outside its teardown.
+    &&& new.v_phase_spec() is Closed ==> !v_rec_left(new)
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
@@ -71,6 +78,9 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
     // T4: nor does a space take a packet number.
     &&& new.v_tx_pns_same(old)
+    // A connection that is not open does not open again, and while it closes, what says whether a space can be numbered stays.
+    &&& !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && (new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing
+        && new.v_tx_frozen(old))
 }
 
 /// The recovery is where its history led, and every step of that history is one RFC 9002 allows (`api_spec::ld_run`): the
@@ -181,7 +191,7 @@ pub open spec fn let_out(c: SpecConn, e: crate::api::ld_timer::LdEnv) -> bool {
 /// The timer makes no room.
 pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer::LdEnv)
     requires
-        crate::api_spec::conn_paths::conn_paths_kept(o, n),
+        forall|q: PathId| #[trigger] n.paths.paths.has(q) == o.paths.paths.has(q),
         crate::api_spec::conn_paths::conn_paths_timed(o, n),
         let_out(n, e),
     ensures
@@ -194,7 +204,7 @@ pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer:
             && crate::api_spec::path_run::run_may(crate::api_spec::path_heard::tr(n.paths.paths, q));
         let (x, y) = (crate::api_spec::path_heard::tr(o.paths.paths, q), crate::api_spec::path_heard::tr(n.paths.paths, q));
         assert(crate::api_spec::path_heard::tr_grew(x, y));
-        assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired by {
+        assert forall|i: int| x.len() <= i < y.len() implies (#[trigger] y[i]) is Expired || y[i] is Started by {
             let w = crate::api_spec::path_heard::PathWhy::Timer(o.v_pto_spec());
             assert(crate::api_spec::path_heard::why_ok(w, crate::api_spec::path_heard::tr(n.paths.paths, q)[i], n.now, Seq::empty()));
         }
@@ -278,6 +288,35 @@ pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
     assert(c.view_spec().v_phase_spec() == c.phase_spec());
     super::bridge::lemma_bridge_tx_pns_same();
     assert(c.view_spec().v_tx_pns_same(o.view_spec()) == c.tx_pns_same(o));
+    lemma_bridge_tx_frozen();
+    assert(c.view_spec().v_tx_frozen(o.view_spec()) == c.tx_frozen(o));
+}
+
+/// `v_tx_frozen` is `tx_frozen` on the view.
+proof fn lemma_bridge_tx_frozen()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_frozen(o.view_spec())] #![trigger cn.tx_frozen(o)] cn.view_spec().v_tx_frozen(o.view_spec()) == cn.tx_frozen(o),
+{
+    super::bridge::lemma_bridge_sent();
+    super::bridge::lemma_bridge_tx_live();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_tx_frozen(o.view_spec())] #![trigger cn.tx_frozen(o)] cn.view_spec().v_tx_frozen(o.view_spec()) == cn.tx_frozen(o) by {
+        let (v, w) = (cn.view_spec(), o.view_spec());
+        assert forall|k: PacketKind| (#[trigger] v.v_sent(k)) == cn.sent(k) && w.v_sent(k) == o.sent(k) && v.v_tx_live(k) == cn.tx_live(k)
+            && w.v_tx_live(k) == o.tx_live(k) by {}
+        if v.v_tx_frozen(w) {
+            assert forall|k: PacketKind| (#[trigger] cn.sent(k)).largest_acked_spec() == o.sent(k).largest_acked_spec() && (o.tx_live(k)
+                ==> cn.tx_live(k)) by {
+                assert(v.v_sent(k) == cn.sent(k));
+            }
+        }
+        if cn.tx_frozen(o) {
+            assert forall|k: PacketKind| (#[trigger] v.v_sent(k)).largest_acked_spec() == w.v_sent(k).largest_acked_spec() && (w.v_tx_live(k)
+                ==> v.v_tx_live(k)) by {
+                assert(w.v_sent(k) == o.sent(k));
+                assert(cn.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+            }
+        }
+    }
 }
 
 /// A view is `conn_rec_kept` of itself (the satisfiability witnesses' no-op steps).
@@ -296,6 +335,7 @@ pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
         a.ld == b.ld,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
         b.v_tx_pns_same(a),
+        !(a.v_phase_spec() is Open) ==> !(b.v_phase_spec() is Open) && (b.v_phase_spec() is Closing ==> a.v_phase_spec() is Closing && b.v_tx_frozen(a)),
     ensures
         conn_rec_kept(a, b),
 {
@@ -340,11 +380,30 @@ impl Connection {
     /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
     /// weight no higher, and the burst gate live. `conn_rec_kept` over the views.
     pub open(super) spec fn rs_left(o: Connection, c: Connection) -> bool {
+        Connection::rs_base(o, c) && Connection::shut_keeps(o, c)
+    }
+
+    /// A connection that is not open does not open again, and while it closes, a space that was in use stays so and hears of no larger
+    /// acknowledged number (`v_tx_frozen`): so one that could be numbered no more (RFC 9000 §12.3) stays so.
+    pub open(super) spec fn shut_keeps(o: Connection, c: Connection) -> bool {
+        !(o.phase_spec() is Open) ==> !(c.phase_spec() is Open) && (c.phase_spec() is Closing ==> o.phase_spec() is Closing && c.tx_frozen(o))
+    }
+
+    /// ... and what an op leaves of the recovery, whatever it does to the spaces (a discard's part of `rs_left`).
+    pub open(super) spec fn rs_base(o: Connection, c: Connection) -> bool {
         &&& c.rec_w() <= o.rec_w()
+        // Closed teardown: of an ended connection with no 1-RTT record outside its teardown, none comes back.
+        &&& !(o.phase_spec() is Open) && !crate::conn::rec_view::rec_one_rtt_left(true, o.rs.view())
+            ==> !crate::conn::rec_view::rec_one_rtt_left(true, c.rs.view()) && !(c.phase_spec() is Open)
         &&& Connection::burst_kept(o, c)
         // RFC 9002: loss recovery's history goes on, and no packet is sent.
         &&& crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld())
         &&& c.tx_pns_same(o)
+    }
+
+    /// No space in use came or went since `o`, and none heard of a larger acknowledged number (`v_tx_frozen`).
+    pub open(super) spec fn tx_frozen(&self, o: Connection) -> bool {
+        forall|k: PacketKind| (#[trigger] self.sent(k)).largest_acked_spec() == o.sent(k).largest_acked_spec() && (o.tx_live(k) ==> self.tx_live(k))
     }
 
     /// `rs_left`, and no packet logged as processed: every op but `on_datagram`, whose log is written last.
@@ -388,7 +447,7 @@ impl Connection {
     }
 
     /// N8: a Closed connection's 1-RTT records not yet moved to the teardown (`rec_one_rtt_left`).
-    pub closed spec fn rec_left_spec(&self) -> bool {
+    pub open(super) spec fn rec_left_spec(&self) -> bool {
         rec_one_rtt_left(self.phase_spec() is Closed, self.rs.view())
     }
 
@@ -450,6 +509,7 @@ impl Connection {
             crate::api_spec::ld_run::ld_quiet(o.rs.ld(), c.rs.ld()),
             c.rec_w() <= o.rec_w(),
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
+            !c.rec_left_spec(),
         ensures
             conn_rec_step(o.view_spec(), c.view_spec()),
             c.rec_measure_spec() <= o.rec_measure_spec(),
@@ -457,6 +517,8 @@ impl Connection {
     {
         o.lemma_rec_view();
         c.lemma_rec_view();
+        c.lemma_rec_parts();
+        super::bridge::lemma_bridge_phase_spec();
     }
 
     /// `rs_kept` composes.

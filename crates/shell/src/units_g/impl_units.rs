@@ -1970,6 +1970,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             cids_drawn(old(self).v@.route, final(self).v@.route, rnd@, N_RANGES as int),
             ring_popped(old(self).v@.backlog, final(self).v@.backlog, r.1@),
             pump_less(old(self).v@, final(self).v@, r.1@),
+            r.0 is None ==> !final(self).v@.slots.contains_key(r.1@),
             tail_ok(r, final(self).v@),
             unit_served(old(self).v@, r.1@, r.2@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
