@@ -351,6 +351,16 @@ pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
     &&& r.2@.last() == new
 }
 
+/// What the unit of a datagram that the table gives to Version Negotiation may ask: the answer's packet, or, where one of its
+/// owners takes it as a Stateless Reset (RFC 9000 §10.3.1), a call on that connection.
+pub open spec fn m_answered(old: SpecServer, d: Seq<u8>, from: Addr) -> nat {
+    if crate::theorem::shell_route(old, d, from) is VersionNegotiation {
+        quic::api_spec::mem_ask::m_vn()
+    } else {
+        quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
+    }
+}
+
 pub trait Units<'a>: Sized + private::Sealed {
     spec fn view(&self) -> SpecServer;
 
@@ -560,9 +570,9 @@ pub trait Units<'a>: Sized + private::Sealed {
             // no connection but the one the route names is touched; Version Negotiation touches none
             forall|c: ConnId| #[trigger] old(self).view().slots.contains_key(c) && route_spec(old(self).view().route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            route_spec(old(self).view().route, d@) is VersionNegotiation ==> r.0.0 is None,
+            crate::theorem::shell_route(old(self).view(), d@, from) is VersionNegotiation ==> r.0.0 is None,
             Self::capped() && route_spec(old(self).view().route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-                + quic::api_spec::mem_ask::m_vn(),
+                + m_answered(old(self).view(), d@, from),
             // what it leaves of its share pays for the connection told (`on_told`), if one is
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),

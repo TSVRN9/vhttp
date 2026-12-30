@@ -1261,9 +1261,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            route_spec(old(self).v@.route, d@) is VersionNegotiation ==> r.0.0 is None,
+            crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation ==> r.0.0 is None,
             calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-                + quic::api_spec::mem_ask::m_vn(),
+                + crate::units::m_answered(old(self).v@, d@, from),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
             r.1 is Some ==> dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
@@ -1308,9 +1308,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            route_spec(old(self).v@.route, d@) is VersionNegotiation ==> r.0.0 is None,
+            crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation ==> r.0.0 is None,
             calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-                + quic::api_spec::mem_ask::m_vn(),
+                + crate::units::m_answered(old(self).v@, d@, from),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
             r.1 is Some ==> dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
@@ -1411,9 +1411,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             timer_left(old(self).v@, now, r, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() + x_rt() <= x_datagram(d@.len() as nat, old(self).v@.size),
-            rt is VersionNegotiation ==> r.0 is None,
-            // a Version Negotiation's bytes are the lookup's: only a reset asks then
-            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + (if rt is VersionNegotiation { m_receive(d@.len()) + m_tail() } else {
+            crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation ==> r.0 is None,
+            // a Version Negotiation's bytes are the lookup's: only a reset that an owner of the token takes asks then
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + (if rt is VersionNegotiation {
+                if crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation { 0nat } else { m_receive(d@.len()) + m_tail() } } else {
                 m_datagram(d@.len()) }),
     {
         let ghost v0 = self.v@;
@@ -1579,8 +1580,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= OWNER_LOOKUP + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
-            // a Version Negotiation's bytes are the lookup's: only a reset asks then
-            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + (if past is VersionNegotiation { m_receive(d@.len()) + m_tail() } else {
+            // a Version Negotiation's bytes are the lookup's: only a reset that an owner of the token takes asks then
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + (if past is VersionNegotiation {
+                if crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation { 0nat } else { m_receive(d@.len()) + m_tail() } } else {
                 m_datagram(d@.len()) }),
     {
         hide(route_spec);

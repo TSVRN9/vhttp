@@ -3414,7 +3414,7 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
         r.3@.pumped is None,
         others_kept(old(u).view(), r.0, final(u).view()),
         U::capped() && route_spec(old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-            + quic::api_spec::mem_ask::m_vn(),
+            + crate::units::m_answered(old(u).view(), rx@.subrange(0, len as int), from),
         forall|c: ConnId| #[trigger] old(u).view().slots.contains_key(c) && route_spec(old(u).view().route, rx@.subrange(0, len as int))
             == quic::route::SpecRoute::Existing(c) ==> (r.0 matches Some(x) ==> x == c),
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
@@ -3538,7 +3538,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         old(b).n() - final(b).n() <= x_datagram(len as nat, old(u).view().size),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(len as nat),
         U::capped() && route_spec(old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-            + quic::api_spec::mem_ask::m_vn(),
+            + crate::units::m_answered(old(u).view(), rx@.subrange(0, len as int), from),
 {
     hide(crate::told_token::tell_due);
     let ghost v2 = u.view();
@@ -3884,9 +3884,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_middle(r.4@),
         // a Version Negotiation datagram's unit makes only its answer
-        U::capped() && !(old(u).view().backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _)) ==> route_spec(
+        U::capped() && !(old(u).view().backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, from)) ==> route_spec(
             old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-            + quic::api_spec::mem_ask::m_vn()),
+            + crate::units::m_answered(old(u).view(), rx@.subrange(0, len as int), from)),
 {
     let ghost v2 = u.view();
     proof {
@@ -5186,6 +5186,7 @@ proof fn lemma_work_room(n0: nat, np: nat, n3: nat, b0: nat, b1: nat, b3: nat, d
 proof fn lemma_looked_asked(din: nat)
     ensures
         2 * quic::api_spec::mem_ask::m_vn() <= m_middle(din),
+        quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(din) + crate::mem_ask::m_tail() <= m_middle(din),
         m_middle(0) <= m_middle(din),
 {
     quictls::api_spec::mem_ask::lemma_m_values();
@@ -6095,9 +6096,9 @@ fn work_one<'a, U: Units<'a>, I: Io>(
         ran_ahead matches Some(d) ==> (r.0 == Some(d) || r.0 is None && !final(u).view().slots.contains_key(d)),
         old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_middle(r.4@),
-        U::capped() && !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) && ran_ahead is None ==> (held matches Some((len, _))
+        U::capped() && !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) && ran_ahead is None ==> (held matches Some((len, from))
             ==> route_spec(vt.route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-            + quic::api_spec::mem_ask::m_vn()),
+            + crate::units::m_answered(vt, rx@.subrange(0, len as int), from)),
 {
     let ghost vp = u.view();
     let ghost q0 = more@;
