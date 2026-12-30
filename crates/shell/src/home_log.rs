@@ -1141,8 +1141,8 @@ proof fn lemma_lossless_acts(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
                 let v = r.at(w).v;
                 let t = r.steps[w].to.v;
                 let b = v.backlog[0];
-                let q = crate::woven::persist_acts(t, b, addrs, b.records.len() as int);
-                lemma_persists_only(t, b, addrs, b.records.len() as int);
+                let q = crate::woven::persist_acts(t, b, addrs, b.next + 1int);
+                lemma_persists_only(t, b, addrs, b.next + 1int);
                 assert(y[u] == q[u - 1]);
             }
         }
