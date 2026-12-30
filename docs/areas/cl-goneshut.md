@@ -95,13 +95,14 @@ be few; the statement does not force such a packet to end the connection, so the
 
 ## The call of TLS before the 1-RTT packet: what is proved, what is missing
 
-Proved (`quictls::qsg::fed_one`): `lemma_fed_pump` and `lemma_fed_receive` cut such a call where TLS had answered and the packet was not yet
+Proved (`quictls::qsg::fed_one`): `lemma_fed_pump` cuts such a call where TLS had answered and the packet was not yet
 taken (`fed_cut`): the recovery `z` the entries before the packet's left, the packet's first frames taken from it, and the client's transport
 parameters as the refeed found them (`qs_second::mid_told`, a new conjunct of `pump_mid`). Nothing in `shell` uses them yet, so the excuse is as
-before.
+before. A `receive`'s case of it was proved too and taken out for want of a caller (`lemma_fed_receive`, at commit
+dc0b95da8).
 
-Missing, the shell's half: `first_ended` for the acts up to the packet. For a `receive`, `z` went on from the slot's own recovery, so
-`gone_ended::lemma_cut_sync` should carry over. For a pump it went on from `pump_backlog`'s one backlog step before TLS's feed, which may count a
+Missing, the shell's half: `first_ended` for the acts up to the packet. For a `receive`, `z` goes on from the slot's own recovery, so
+`gone_ended::lemma_cut_sync` should carry over. For a pump it goes on from `pump_backlog`'s one backlog step before TLS's feed, which may count a
 waiting packet and, on the last of a batch found lost, establish persistent congestion (`Act::Counted`, `Act::Persist`). The ending unit's acts
 carry no act of recovery's, so the acts' `min_rtt` can then differ from recovery's (RFC 9002 §5.2). It needs either an invariant that nothing
 waits there, or the estimate compared across those acts. The acts cannot tell a `receive`'s case from a pump's without the history.
