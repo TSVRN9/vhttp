@@ -3044,6 +3044,8 @@ impl Paths {
             final(self).next == old(self).next,
             final(self).hist == old(self).hist,
             final(self).nh == old(self).nh,
+            final(self).names == old(self).names,
+            final(self).nn == old(self).nn,
     {
         proof { reveal(sent_told); }
         proof {

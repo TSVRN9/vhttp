@@ -1821,6 +1821,7 @@ impl Connection {
                 peer_used: Some(d),
                 peer_dcids: s0.paths.path(path).peer_dcids.push(d),
                 amp_trace: s0.paths.path(path).amp_trace.push(AmpEv::Used(d)),
+                heard: self.paths.path(path).heard,
                 ..s0.paths.path(path)
             }),
         ensures

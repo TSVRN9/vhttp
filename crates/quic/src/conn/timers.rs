@@ -2918,6 +2918,7 @@ impl Connection {
             forall|q: PathId| #[trigger] c.paths.path(q).state == m.paths.path(q).state && c.paths.path(q).mtu_failed == m.paths.path(q).mtu_failed
                 && (crate::path::timed(c.paths.path(q)) ==> c.paths.path(q) == m.paths.path(q)),
             crate::api_spec::path_heard::paths_step(m.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@),
+            crate::api_spec::path_heard::chals_held(m.paths, c.paths),
             crate::conn::chals_from(m.paths, c.paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
         ensures
