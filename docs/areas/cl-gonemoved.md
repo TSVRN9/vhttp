@@ -34,6 +34,20 @@ the end is tied to it whatever the addresses (`gone_lift::lemma_drop_side_quiet`
   lemmas (`lemma_home_path`, `lemma_home_take`, `lemma_home_push`) take every datagram from `x`. `rtts_at` of the views may replace them.
 - Retired IDs (`unretired`) come from `gone_home::lemma_unretired`, of one address.
 
+## A close held back on a later path
+
+`cl-recpaths5.md` hopes to rule it out with one `quic` invariant: the active path, not validated and never challenged, has
+`CLOSE_BARE_MAX` of budget. **That invariant is false**: `quic/tests/held_unasked.rs` runs a client to a held close on a second path with
+no PATH_CHALLENGE ever sent. What it takes: the old path's window full, a probe of the new path in a 40-byte datagram (so its challenge
+waits for 1200 bytes, `rca/2026-12-28-late-path-response.md`), a long ACK after the move. The server is within §8.1; `never_held` is
+simply not provable from a run, and `lemma_road_held`'s premise "on its first path" is not either.
+
+What would do instead: prove `lemma_unfit` for the active path, not for path 0 alone. That needs `amps_low` for every path (what a path
+counts as received is at least what came from its address), by induction over the run as for path 0. It is false once a path is evicted
+(`MAX_PATHS` = 16) and the address comes back: the server then counts from the new instance, the statement from the first datagram. So
+after 16 addresses the statement may say a close fits that the server held. Either the statement counts as the server does from there, or
+it excuses such a client: the coordinator's call.
+
 ## Checked
 
 `scripts/quick.sh shell/MOD` passes on seeds 0-4 for `gone_road`, `gone_held`, `gone_paths`, `gone_paths_took`, `gone_first`, `gone_kept`,
