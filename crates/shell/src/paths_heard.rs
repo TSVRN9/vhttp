@@ -1147,8 +1147,6 @@ proof fn lemma_from_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     ensures
         old.hist.len() < h.len() && ev_peer(h[old.hist.len() as int]) == u->Datagram_from,
 {
-    hide(delivered);
-    hide(initial_ok);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, now, rnd, new));
     assert(route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)) by {
