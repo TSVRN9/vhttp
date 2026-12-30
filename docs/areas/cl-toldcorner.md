@@ -36,3 +36,10 @@ The route table's own account at every view (`token_lives::lemma_tokens_given`) 
   `theorem::shell_route` (`shut_silent`, `gone_kept`, `begun`, `answers`, `critic::silent`). Run every module that names either, and `dispatch_ok`.
 - `own_reset::lemma_open_led` passed seed 0 and ran past the limit on seed 4 (or the other way round), a lemma whose body was one call. Asserting each
   precondition first did not make it stable; calling `lemma_open_unit` from the caller, after a short lemma for the facts, did (seeds 0-4).
+
+## What has not run, at the handover
+
+- No crate whole, no five seeds of a whole crate, no ct-check, ct-binary, interop, gate-demos or mutants.
+- origin/phase-srv-int is not merged (200 commits ahead, conflicts in quic and in shell files this branch's base had already changed): the integrator's.
+- One run of the 65 modules that read `shell_route`, together: `gone_pn::lemma_shut_on` went past the cap on seeds 1 and 2 (alone it passed seeds 0-4), and
+  `gone::lemma_over`, `master_proof::lemma_datagram_hist` and `closed_h3::lemma_who_next` stood at 98 to 99% of it.
