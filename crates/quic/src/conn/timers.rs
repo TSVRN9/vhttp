@@ -2920,6 +2920,7 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(m.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@),
             crate::conn::chals_from(m.paths, c.paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
+            crate::api_spec::path_heard::chals_held(m.paths, c.paths),
         ensures
             crate::api_spec::conn_paths::v_armed(c.view_spec()),
             Connection::on_timeout_ensures(o, c, now, rand),
