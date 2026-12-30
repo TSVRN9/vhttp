@@ -38,6 +38,11 @@ after a close; `uses_held::lemma_closed_unoffered` proves that nothing is owed. 
   `reset_ok` would loosen a statement. The fix that loosens none is in `quic`: a connection that a packet ended takes the IDs that any
   frame of that packet asked to retire for retired, in the reset check (RFC 9000 §10.3.1 lets it: the client asked). `quinn` and
   `ngtcp2` stop at the frame in error and so keep the token.
+  Tried (reverted): a `Connection` field `asked`, the largest Retire Prior To of any frame of a packet taken
+  (`scan_frames_b` can give it), and a reset check over the entries with those below it unmarked. The check and its specs are
+  small; the cost is the contracts above: a field written in `on_packet_b` is not carried by its ensures (`records_only`,
+  `rw_kept` and the rest), nor by those of the datagram loop, and `tokens_given` then needs the clause "each
+  NEW_CONNECTION_ID in `rx_log` asked for no more than `max(largest_rpt, asked)`" kept by every operation. A round of its own.
 - **Every drain of a closing connection shows its reset token**: `quictls` now promises `token_held` (`resets::drained_by`), which with
   the item above closed gives `reset_told`. What is left of it is that same case.
 
