@@ -1350,6 +1350,7 @@ mod crates/shell/src/critic/mod.rs pub begun ;
 mod crates/shell/src/critic/mod.rs pub busy ;
 mod crates/shell/src/critic/mod.rs pub caused ;
 mod crates/shell/src/critic/mod.rs pub clauses ;
+mod crates/shell/src/critic/mod.rs pub close_over ;
 mod crates/shell/src/critic/mod.rs pub closed ;
 mod crates/shell/src/critic/mod.rs pub closes ;
 mod crates/shell/src/critic/mod.rs pub closes_lawful ;
