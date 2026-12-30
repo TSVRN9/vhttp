@@ -1199,6 +1199,50 @@ proof fn lemma_dg_shook(g: Dg, k: int, q: SpecQuicServer)
     assert(g.log[g.n0 + (v - g.n0)] == g.log[v]);
 }
 
+/// What the view before a datagram says of the addresses the server holds: where a Handshake packet was processed, the tables agree with
+/// the acts; where none was, every 1-RTT packet of the unit comes after the handshake it completes.
+#[verifier::spinoff_prover]
+proof fn lemma_dg_agree(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, g: Dg)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        open_slot(run[i], c),
+        led_of(run, units, i).0.who.contains_key(c),
+        units[i] is Datagram || crate::dropped::slot_sound(run[i].slots[c].q),
+        answers_kept(h, run, units, i, c),
+        g.runs(),
+        g.n0 == run[i].slots[c].q.log.len(),
+        g.log.take(g.n0 as int) == run[i].slots[c].q.log,
+    ensures
+        quictls::api_spec::qs_gone::hs_got(run[i].slots[c].q.log) ==> ({
+            let (s, a) = (run[i].slots[c], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]);
+            frame_agree(h, a, s.q.h3s.conn.paths.paths, s.q.h3s.conn.hs.hs_path, s.addrs) && addrs_apart(s.addrs)
+        }),
+        !quictls::api_spec::qs_gone::hs_got(run[i].slots[c].q.log) ==> forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. }
+            && p.kind is OneRtt) ==> shook(g.log, g.n0 as int, k - g.n0),
+{
+    hide(server_ok_run);
+    let (old, u) = (run[i], units[i]);
+    let q = old.slots[c].q;
+    if quictls::api_spec::qs_gone::hs_got(q.log) {
+        assert(crate::dropped::slot_sound(q)) by {
+            if u is Datagram {
+                lemma_at_unit(h, cfg, run, units, i);
+                reveal(crate::dropped::slots_sound);
+            }
+        }
+        lemma_not_failed(h, cfg, run, units, i, c);
+        lemma_slot_hs(q);
+        lemma_view_agree(h, cfg, run, units, i, c);
+    } else {
+        assert forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt) implies shook(g.log, g.n0 as int, k - g.n0) by {
+            lemma_dg_shook(g, k, q);
+        }
+    }
+}
+
 /// The packets of a delivered datagram are `all_held` of the road hypothesis and of no answer lost (`paths_unit::roads_kept`,
 /// `answers_kept`, row mm-past-full).
 #[verifier::spinoff_prover]
@@ -1260,21 +1304,7 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         }
     }
     let q = old.slots[c].q;
-    if quictls::api_spec::qs_gone::hs_got(q.log) {
-        assert(crate::dropped::slot_sound(q)) by {
-            if u is Datagram {
-                lemma_at_unit(h, cfg, run, units, i);
-                reveal(crate::dropped::slots_sound);
-            }
-        }
-        lemma_not_failed(h, cfg, run, units, i, c);
-        lemma_slot_hs(q);
-        lemma_view_agree(h, cfg, run, units, i, c);
-    } else {
-        assert forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt) implies shook(g.log, g.n0 as int, k - g.n0) by {
-            lemma_dg_shook(g, k, q);
-        }
-    }
+    lemma_dg_agree(h, cfg, run, units, i, c, g);
     if new_case(run, units, i, c) {
         lemma_dg_new_agree(h, cfg, ls, run, units, i, c);
     }
