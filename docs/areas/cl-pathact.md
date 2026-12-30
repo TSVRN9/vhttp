@@ -167,3 +167,9 @@ that the connection's open challenges are the acts' unanswered ones (`asked_from
 The first of these is confirmed and is the server's: docs/rca/2026-12-30-expiry-replaced-before-the-timer.md (test in
 docs/areas/cl-pathact-wip/expiry-replaced-test.patch; not fixed, it needs a ruling). `paths_resp` and the other six files are the recpaths
 sessions' to port; they have (phase-cl-recpaths-dgleft, not Ready).
+
+## The merge of batch 15 (751e4b047, 2026-12-30)
+
+On the merged tree `quic` verifies whole on seed 0 (8358, 0 errors) with three functions over 8M. `Connection::timeout_ends` (9.40M) and
+`Connection::poll_transmit_b` (8.26M) are session quicseeds' to split (phase-cl-quicseeds, coordinator 2026-12-30) and are left as merged.
+`Connection::poll_open_b` (8.05M) is split here.
