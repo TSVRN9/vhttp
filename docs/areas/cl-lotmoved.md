@@ -1,7 +1,8 @@
 # cl-lotmoved: `persists_counted` of a client that moved
 
 Goal: the `!stays` arm of `act_ok::window_left` no longer asks `persists_counted`. Branch `phase-cl-lotmoved`, from
-`phase-cl-lotarm3` 46035be4b with `phase-cl-lotfloor` merged.
+`phase-cl-lotarm3` 46035be4b with `phase-cl-lotfloor` merged, then `phase-cl-lotarm3` e8edd181b (accepted: the
+staying arm no longer asks `persists_counted`).
 
 ## What in the staying chain reads "stayed at one address"
 
@@ -34,3 +35,17 @@ keeps the batch-end judgement. Cost: on a later path `ssthresh` can be set from 
 would have narrowed, as already happens in the Initial and Handshake spaces.
 
 `paths_lasts` of recpaths will meet declarations in the middle of a take for `q != 0` at the merge.
+
+## Left, in order
+
+1. Per-path state across steps, from `phase-cl-recpaths7`: `slot_addr(m,q) == to`, epoch and first sample of path `q`.
+2. `home_judged`'s invariant on `q`: `shown_in`, `awaited`, `shown_before`, `told_front` and `lemma_ends_declared` take the
+   path; off the first path `pc_before` leaves nothing to await.
+3. `home_judged_life`, `home_look` / `home_tidy` and `sent_persisted::lemma_counted_sent_end` of each address used, then
+   `window_left`'s `!stays` arm drops `persists_counted`.
+
+## Checked
+
+Seeds 0-4: the modules the server fix changes, `home_log`, `home_fired`, `lemma_counted_sent_end`'s modules after the merge.
+Direct users of the changed modules: seed 0. `cargo test` of quic, quictls, shell. Gates that fail here: `carryovers` and
+`requirements` (the clone is shallow), `proof-callers` (85 lines in `proof-uncalled.txt`, `MAX_UNCALLED` is the merge's).
