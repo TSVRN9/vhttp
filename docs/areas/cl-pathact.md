@@ -164,9 +164,8 @@ What can be proved is one direction: an `Expired` of the server is at or past `w
 `chal_wait::lemma_asked_waits`, under the active path's hypothesis, which needs recpaths5's road step), and then an invariant over the units
 that the connection's open challenges are the acts' unanswered ones (`asked_from::asks_by` has half of it). Not started.
 
-The first of these is confirmed and is the server's: docs/rca/2026-12-30-expiry-replaced-before-the-timer.md (test in
-docs/areas/cl-pathact-wip/expiry-replaced-test.patch; not fixed, it needs a ruling). `paths_resp` and the other six files are the recpaths
-sessions' to port; they have (phase-cl-recpaths-dgleft, not Ready).
+The first of these is confirmed and was the server's: docs/rca/2026-12-30-expiry-replaced-before-the-timer.md, fixed by
+cl-recpaths.
 
 ## The merge of batch 15 (751e4b047, 2026-12-30)
 
@@ -174,20 +173,7 @@ On the merged tree `quic` verifies whole on seed 0 (8358, 0 errors) with three f
 `Connection::poll_transmit_b` (8.26M) are session quicseeds' to split (phase-cl-quicseeds, coordinator 2026-12-30) and are left as merged.
 `Connection::poll_open_b` (8.05M) is split here.
 
-The replaced probe is fixed on cl-recpaths (55029c2f7: a turn serves the due timer of the work's connection first), not merged here yet. Once it
-is: apply `docs/areas/cl-pathact-wip/history-on-55029c2f7.patch` (the history through the server, `tests/respond_g.rs
-an_expired_probe_is_given_up_before_the_client_turns_away`, and one citation), drop it and `expiry-replaced-test.patch` (the quic-level form, which
-fails for good: quic's datagram step is unchanged by ruling), and mark the RCA closed. The test passes on 55029c2f7; it passes without the unit
-ahead too, so `a_validation_over_is_acted_on_before_the_datagram` is the one that tells the fix apart.
+## The join of cl-recpaths8 and cl-recpaths9 (2026-12-30)
 
-An answer before its challenge: cl-recpaths9 (baedb10c8) has `given_up` and `path_failed` read only answers that count (`answer_counts` over the
-acts before the response), so `master::challenged` is not changed here.
-
-## Open for the coordinator: the merge of 55029c2f7
-
-Not merged here: 55029c2f7 conflicts with this head in 24 files, and phase-cl-recpaths8 (0af035180, WIP) already has it and
-conflicts in `conn/cids.rs`, `path.rs` and `docs/carryovers.tsv` only. Proposed: recpaths8 merges phase-cl-pathact; then this
-area applies `cl-pathact-wip/history-on-55029c2f7.patch`, drops it and `expiry-replaced-test.patch`, and closes the RCA.
-
-For recpaths9, from reading and not run: if the same 8 bytes are drawn twice for one address, the answer to the first also
-counts the second as met, since `taken_for` does not ask the answer to come after that act.
+By the coordinator's order the join is made here: cl-recpaths8 (0af035180, WIP, which has 55029c2f7) and cl-recpaths9's
+310c38dde. `master::taken_for` takes the act that asked, so only an answer got after it meets that act.

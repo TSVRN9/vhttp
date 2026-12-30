@@ -2122,3 +2122,49 @@ fn a_starved_draw_drops_no_datagram_of_a_connection() {
     assert!(starved >= 2);
     check_response(&got.iter().find(|(id, _)| *id == 0).expect("the request is answered").1);
 }
+
+/// The history of docs/rca/2026-12-30-expiry-replaced-before-the-timer.md: `b` is validated by a small challenge, the probe of 1200 bytes there
+/// has no answer in time, and the client turns back to `a` before its timer had a turn of its own. The timer is served before the datagram, so
+/// the path is given up (RFC 9000 §14.2) and the server does not follow the client back to `b`. In this schedule a turn's timer half reaches the
+/// connection before its datagrams, so it passes without the unit ahead too; `a_validation_over_is_acted_on_before_the_datagram` is the one that
+/// fails without it.
+#[test]
+fn an_expired_probe_is_given_up_before_the_client_turns_away() {
+    let (mut r, mut c, [a, b, o], _, challenge) = challenged_elsewhere();
+    // the small challenge is answered in time, and the probe of 1200 bytes goes
+    let ds = c.datagrams(Some(vec![Frame::PathResponse(challenge)]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    r.io.until = Some(0);
+    for _ in 0..3 {
+        r.turn();
+    }
+    r.io.until = None;
+    let mut probe = false;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b != o.b {
+            let n = d.len();
+            for (_, fs) in c.absorb(&d) {
+                probe |= to.b == b.b && n >= 1200 && fs.iter().any(|f| matches!(f, Frame::PathChallenge(x) if *x != challenge));
+            }
+        }
+    }
+    assert!(probe, "no probe of 1200 bytes on the new path");
+    // its time passes; the client is heard from `a`, then from `b`
+    r.io.now += 10_000_000;
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, a)));
+    r.turn();
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    r.turn();
+    let probing = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding);
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b != o.b {
+            for (_, fs) in c.absorb(&d) {
+                assert!(to.b != b.b || fs.iter().all(probing), "sent on the path without its 1200 bytes: {fs:?}");
+            }
+        }
+    }
+}
