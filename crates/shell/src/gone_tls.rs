@@ -801,6 +801,43 @@ pub(crate) proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     (r1, heard_at(run[m], units[m], w, c), draw_ix(run[m].hist))
 }
 
+/// The whole acts after a unit are those before, and then but for recovery's its own.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_unit_strip(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+    ensures
+        ({
+            let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+            let xs = led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int);
+            &&& f0.is_prefix_of(f1)
+            &&& strip(f1) == strip(f0) + strip(xs)
+        }),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let f0 = whole_of(run, units, m)[j];
+    let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_went_on(h, cfg, run, units, m);
+    crate::slept::lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
+    assert(w.ls.len() <= w1.ls.len()) by {
+        reveal(grows);
+    }
+    reveal(whole_next);
+    assert(whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m)));
+    assert(j < whole_of(run, units, m).len()) by {
+        crate::wrote::lemma_led_heard(h, cfg, run, units, m);
+        reveal(wholes);
+    }
+    if crate::lives::led(w1, j) {
+        crate::woven::lemma_one_strip(run[m], units[m], run[m + 1], crate::wrote::leader(w1, j), f0, xs);
+    } else {
+        crate::woven::lemma_put_all_strip(f0, xs);
+    }
+}
+
 /// The unit's acts stand after the life's in their order, the first next to them: recovery's may be among them.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_spread(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int, r0: Seq<Act>, r1: Seq<Act>)
@@ -826,20 +863,7 @@ proof fn lemma_unit_spread(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let f1 = whole_of(run, units, m + 1)[j];
     let xs = r0 + r1;
     lemma_ender_whole(h, cfg, run, units, m, c, j);
-    lemma_went_on(h, cfg, run, units, m);
-    crate::slept::lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
-    assert(w.ls.len() <= w1.ls.len()) by {
-        reveal(grows);
-    }
-    assert(f0.is_prefix_of(f1) && strip(f1) == strip(f0) + strip(xs)) by {
-        reveal(whole_next);
-        assert(whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m)));
-        if crate::lives::led(w1, j) {
-            crate::woven::lemma_one_strip(run[m], units[m], run[m + 1], crate::wrote::leader(w1, j), f0, xs);
-        } else {
-            crate::woven::lemma_put_all_strip(f0, xs);
-        }
-    }
+    lemma_unit_strip(h, cfg, run, units, m, j);
     if xs.len() > 0 {
         assert(!is_rec(xs[0]));
         if crate::ending_heard::cuts_here(run[m], units[m], run[m + 1], w1, j) {

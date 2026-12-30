@@ -233,6 +233,33 @@ pub proof fn lemma_spread_intro(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>)
     assert((strip(f0) + strip(xs)).skip(k) =~= strip(xs));
 }
 
+/// An act after `f0` that is none of recovery's is one of the unit's.
+pub proof fn lemma_new_one(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>, v: int) -> (t: int)
+    requires
+        f0.is_prefix_of(f1),
+        strip(f1) == strip(f0) + strip(xs),
+        all_plain(xs),
+        f0.len() <= v < f1.len(),
+        !is_rec(f1[v]),
+    ensures
+        0 <= t < xs.len(),
+        blank(f1[v]) == blank(xs[t]),
+{
+    lemma_strip_plain(xs);
+    let s = f1.skip(f0.len() as int);
+    assert(f0 + s =~= f1);
+    lemma_strip_cat(f0, s);
+    let k = strip(f0).len() as int;
+    assert((strip(f0) + strip(s)).skip(k) =~= strip(s));
+    assert((strip(f0) + strip(xs)).skip(k) =~= strip(xs));
+    let u = v - f0.len();
+    assert(s[u] == f1[v]);
+    lemma_kept_at(s, u);
+    let t = strip(s.take(u)).len() as int;
+    assert(strip(xs)[t] == blank(xs[t]));
+    t
+}
+
 /// The first act of the unit is next to `f0`.
 pub proof fn lemma_spread_head(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>)
     requires
