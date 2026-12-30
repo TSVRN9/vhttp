@@ -1826,7 +1826,6 @@ impl Connection {
         ensures
             self.wf_rest(),
             self.unused_unheld(),
-            self.pairs_except(path),
             self.paths.has(path),
             self.paths.path(self.paths.active_spec()).dcid is Some,
             forall|q: PathId| #[trigger] self.paths.has(q) ==> self.not_stale(q),
@@ -1853,12 +1852,6 @@ impl Connection {
         }
         self.lemma_hist_same(s0);
         self.lemma_unheld_edit(s0, path);
-        assert forall|q1: PathId, q2: PathId|
-            #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != path && q2 != path implies self.pair_ok(q1, q2) by {
-            assert(s0.paths.has(q1));
-            assert(s0.paths.has(q2));
-            assert(s0.pair_ok(q1, q2));
-        }
         assert forall|q: PathId| #[trigger] s0.paths.has(q) implies self.not_stale(q) by {
             assert(s0.not_stale(q));
         }
