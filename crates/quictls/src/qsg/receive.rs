@@ -1038,6 +1038,7 @@ proof fn lemma_refeed_logged(v0: SpecQuicServer, m: SpecQuicServer, nv: quic::ae
     lemma_refeed_ok(v0, m, qs_nn(v0), d, path, now, rand);
     lemma_core_kept_g(v0, m, dgram_g(d));
     let l = lemma_refeed_log(v0, qs_nn(v0), d, path, now, rand, m);
+    crate::resets::lemma_drained_refeed_rx(v0, d, path, now, rand, m);
     lemma_logged(v0, m, SpecQuicServer { log: l, ..m }, d);
     l
 }

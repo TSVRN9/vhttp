@@ -167,6 +167,28 @@ proof fn lemma_drained_passes(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecK
     lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
 }
 
+/// Before the token at the datagram's end: the passes drain an open connection by the peer's CONNECTION_CLOSE alone, and one they leave
+/// open has no close recorded.
+pub(crate) proof fn lemma_passes_unpended(w: PassCx, a: SpecConn, m: SpecConn, path: PathId, len: usize, rx: quic::protect::SpecRx, now: u64,
+    rand: Seq<u8>, off: nat, kp: Option<SpecKeyPhase>, f: nat, c1: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        conn_step_on_datagram(a, m, path, len, rx.packets, rx.error, now, rand),
+        passes(w, m, off, kp, f, c1, kp1, f1),
+    ensures
+        drained_by(a, c1, None),
+        c1.v_phase_spec() is Open ==> c1.v_close_spec() is None,
+{
+    lemma_pass_why(a, m, path, len, rx.packets, rx.error, now, rand, true);
+    lemma_drained_packets(a, m, path, len, rx, now, rand, true);
+    lemma_drained_passes(w, m, off, kp, f, c1, kp1, f1);
+    lemma_drained_trans(a, m, c1, None);
+    let inv = |x: SpecConn| x.v_phase_spec() is Open ==> x.v_close_spec() is None;
+    assert forall|x: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, y: SpecConn| inv(x) && #[trigger] pass_at(w, x, z, k, g, y) implies inv(y) by {
+        reveal(pass_at);
+    }
+    lemma_passes_keep(w, m, off, kp, f, c1, kp1, f1, inv);
+}
+
 /// A walk that met no error ran to the end of the datagram.
 proof fn lemma_no_error_ends(d: Seq<u8>, off: nat, keys: Seq<Option<quic::aead::SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat,
     largest: Seq<Option<u64>>, nn: quic::aead::SpecKeyPair, now: u64, pto: u64)
@@ -300,16 +322,28 @@ proof fn lemma_drained_refed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 {
     lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh);
     let (a, b, c) = (s2.h3s.conn, s2b.h3s.conn, s3.h3s.conn);
+    lemma_drained_refeed_rx(s2, d, path, now, r.refeed, s2b);
+    lemma_drained_not(b, c);
+    lemma_drained_trans(a, b, c, None);
+}
+
+/// The refeed's pass: it drains an open connection by the peer's CONNECTION_CLOSE alone (it looks at no token).
+pub(crate) proof fn lemma_drained_refeed_rx(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s2b: SpecQuicServer)
+    requires
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rand, s2b.h3s, s2b.kp, s2b.failed_lh),
+    ensures
+        drained_by(s2.h3s.conn, s2b.h3s.conn, None),
+{
+    lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rand, s2b.h3s, s2b.kp, s2b.failed_lh);
+    let (a, b) = (s2.h3s.conn, s2b.h3s.conn);
     assert(drained_by(a, b, None)) by {
         reveal(quic::api_spec::numbered::shut_kept);
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(a, seq![None, None, s2.keys[2]], s2.kp, s2.failed_lh, qs_nn(s2), d, now).0;
-        if conn_step_on_datagram(a, b, path, quic::api_spec::pipe_step::again_len(a, path, d), rx.packets, rx.error, now, r.refeed) {
-            lemma_drained_packets(a, b, path, quic::api_spec::pipe_step::again_len(a, path, d), rx, now, r.refeed, true);
+        if conn_step_on_datagram(a, b, path, quic::api_spec::pipe_step::again_len(a, path, d), rx.packets, rx.error, now, rand) {
+            lemma_drained_packets(a, b, path, quic::api_spec::pipe_step::again_len(a, path, d), rx, now, rand, true);
         }
     }
-    lemma_drained_not(b, c);
-    lemma_drained_trans(a, b, c, None);
 }
 
 /// The end of `d` as `receive` looks at it: 16 bytes of a datagram long enough to be a Stateless Reset (RFC 9000 §10.3).

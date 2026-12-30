@@ -575,6 +575,8 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& super::qs_link::pkts_told(o) ==> super::qs_link::pkts_told(n)
     &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
+    // ... also where the token at the datagram's end drained it, with the CONNECTION_CLOSE unsent
+    &&& drain_told(o, n.h3s.conn, n.log)
     &&& recs_told(o, n)
 }
 
@@ -589,6 +591,18 @@ pub open spec fn recs_told(o: SpecQuicServer, n: SpecQuicServer) -> bool {
 /// `sent` and the log's new entries give the reason a connection closed.
 pub open spec fn reason_in(sent: Seq<quic::datagram::SpecOutDatagram>, a: Seq<TlsCall>, b: Seq<TlsCall>, code: u64) -> bool {
     exists|i: int| a.len() <= i < b.len() && closes_for(sent, #[trigger] b[i], code)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// The end of a datagram drained `c`, which its packets had closed for an error first: it drains from an open `o` with a CONNECTION_CLOSE
+/// unsent, and none of the peer's. The reason is told all the same, by `o`'s log and the entries `b` has more.
+pub open spec fn drain_told(o: SpecQuicServer, c: SpecConn, b: Seq<TlsCall>) -> bool {
+    o.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Draining && c.v_close_spec() is Some && !crate::resets::peer_closed(o.h3s.conn, c)
+        ==> (c.v_close_spec() matches Some((app, x, w)) && !app && w.len() == 0 && reason_in(o.h3s.conn.v_out_log(), o.log, b, x)
+        && closed_told(c, o.log, b, x))
 }
 
 /// Why packets closed the connection `c` with `code`: a frame of the last one it took (`frame_ended`), or the packet refused that
