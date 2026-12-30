@@ -482,7 +482,7 @@ proof fn lemma_on_chain(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, pa
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
-//# loss_delay = kTimeThreshold * max(latest_rtt, smoothed_rtt)
+//# max(kTimeThreshold * max(smoothed_rtt, latest_rtt), kGranularity)
 /// A received datagram's loss passes and loss times are all by the time threshold of one path: the one the connection was on
 /// as the datagram arrived.
 pub proof fn theorem_heard_on_rfc9002_6_1_2(
