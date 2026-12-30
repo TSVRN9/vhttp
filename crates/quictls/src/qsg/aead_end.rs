@@ -21,7 +21,10 @@ use crate::api_spec::qs_tls::tls_fold;
 use crate::api_spec::qs_view::*;
 use crate::api_spec::tls_broke::*;
 use crate::glue::TlsCall;
+use tls::flight::Level;
 use tls::rfc8446_run::params_in;
+use crate::api_spec::qs_refused::rfc_crypto_late;
+use crate::api_spec::tls_stop::{stopped, tls_stop};
 use quic::api_spec::conn_step::conn_step_close;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::h3s_compose::*;
@@ -242,16 +245,54 @@ proof fn lemma_again_code(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     lemma_tls_code(s2b, s3);
 }
 
-/// TLS's configuration is one across them.
+/// TLS's step keeps its configuration,
+#[verifier::spinoff_prover]
+proof fn lemma_step_cfg(a: SpecQuicServer, b: SpecQuicServer, r: SpecRand)
+    requires
+        exists|now: u64, max: nat| #[trigger] qs_ensures_tls_step(a, b, now, r, max),
+    ensures
+        b.tls.cfg == a.tls.cfg && b.tls.tp == a.tls.tp,
+{
+    hide(quic::conn::conn_cids_by);
+    hide(initial_fed);
+    hide(stopped);
+    hide(tls_stop);
+    hide(open_told);
+    hide(rfc_crypto_late);
+    let (now, max) = choose|now: u64, max: nat| #[trigger] qs_ensures_tls_step(a, b, now, r, max);
+    assert(tls::rfc8446_run::tls_fed_by(a.tls, b.tls, r.tls));
+    tls::rfc8446_run::lemma_fed_same(a.tls, b.tls, r.tls);
+}
+
+/// ... and so does a feed of it.
+proof fn lemma_feed_cfg(a: SpecQuicServer, b: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(a, b, Level::OneRtt, now, r, true, max, ok, w, wb),
+    ensures
+        b.tls.cfg == a.tls.cfg && b.tls.tp == a.tls.tp,
+{
+    reveal(qs_ensures_feed);
+}
+
+/// TLS's configuration is one across the steps.
 #[verifier::spinoff_prover]
 proof fn lemma_steps_tls(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
-        s2.tls.cfg == new.tls.cfg && s2.tls.tp == new.tls.tp,
-        s3.tls.cfg == new.tls.cfg && s3.tls.tp == new.tls.tp,
+        s2.tls.cfg == old.tls.cfg && s2.tls.tp == old.tls.tp,
+        s3.tls.cfg == old.tls.cfg && s3.tls.tp == old.tls.tp,
+        new.tls == s3.tls,
 {
+    assert(s1.tls == old.tls);
+    assert(exists|t: u64, max: nat| #[trigger] qs_ensures_tls_step(s1, s2, t, r, max));
+    lemma_step_cfg(s1, s2, r);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        assert(s2b.tls == s2.tls);
+        lemma_feed_cfg(s2b, s3, now, r, feed_max(d));
+    }
+    assert(s3c.tls == s3.tls);
 }
 
 /// The logs of the steps.
@@ -364,6 +405,21 @@ proof fn lemma_fold_at(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq
     lemma_fold_unfed(cfg, tp, a, b, b.len() as int);
 }
 
+/// TLS has not failed on an open connection.
+proof fn lemma_open_fold(o: SpecQuicServer)
+    requires
+        unbroken(o),
+        o.h3s.conn.v_phase_spec() is Open,
+    ensures
+        tls_fold(o.tls.cfg, o.tls.tp, o.log).2 is None,
+{
+    reveal(clean);
+    reveal(tls_broke);
+    if let Some(e) = tls_fold(o.tls.cfg, o.tls.tp, o.log).2 {
+        assert(tls_broke(o.tls.cfg, o.tls.tp, o.log, o.h3s.conn.v_client_scid_spec(), v_report_code(e)));
+    }
+}
+
 /// The call that took that packet and ended the connection for the AEAD's limits: loss recovery took all the packet's frames.
 #[verifier::spinoff_prover]
 pub proof fn lemma_one_aead(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int)
@@ -374,7 +430,7 @@ pub proof fn lemma_one_aead(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u6
         one_got(old.log, new.log, k),
         new.log[k]->Got_seen <= k,
         acts_ok(new.tls.cfg, new.tls.tp, new.log),
-        tls_fold(new.tls.cfg, new.tls.tp, new.log).2 is None,
+        unbroken(old),
     ensures
         took_first(old.h3s.conn, new.h3s.conn, new.log, k, new.log[k]->Got_p.frames.len() as int, clamped(t, old.h3s.conn.now)),
 {
@@ -388,6 +444,19 @@ pub proof fn lemma_one_aead(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u6
     lemma_steps_tls(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_steps_log(old, d, path, t, r, new, ev, s1, s2, s2b, s3, s3c);
     assert(unfed(old.log, new.log));
+    lemma_open_fold(old);
+    assert(tls_fold(new.tls.cfg, new.tls.tp, new.log).2 is None) by {
+        assert(log_ext(new.log, new.log)) by {
+            reveal(log_ext);
+        }
+        assert(old.log.len() <= new.log.len()) by {
+            reveal(log_ext);
+        }
+        assert(log_ext(old.log, old.log)) by {
+            reveal(log_ext);
+        }
+        lemma_fold_at(new.tls.cfg, new.tls.tp, old.log, new.log, old.log);
+    }
     assert(old.log.len() <= s2.log.len() && old.log.len() <= s3.log.len()) by {
         reveal(log_ext);
     }
