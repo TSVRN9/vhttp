@@ -1082,8 +1082,13 @@ proof fn lemma_none_offered(g: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
             lemma_sents_stripped(a);
             lemma_sents_stripped(l.acts);
             let log = q.h3s.conn.v_out_log();
+            assert(sents(strip(a)) == sents(strip(l.acts)));
+            assert(sents(a) == sents(l.acts));
+            assert(log.map_values(|d: SpecOutDatagram| d.packets)[n] == log[n].packets);
+            assert(log[n].packets == a[i]->Sent_ps);
             assert(log[n].packets[j].kind is Handshake);
             quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(q.h3s.conn);
+            assert(q.h3s.conn.out_log[n].packets[j].kind is Handshake);
         }
         if a[i]->Sent_ps[j].kind is Initial && tls_messages(tls(g, cfg, z, a.take(i)).1, Level::Handshake).len() > 0 && exists|m: int|
             0 <= m < a[i]->Sent_ps[j].frames.len() && #[trigger] a[i]->Sent_ps[j].frames[m] is Crypto {
