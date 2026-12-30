@@ -282,6 +282,25 @@ proof fn lemma_sat_one_slot(r: crate::api_spec::ld_run::LdRun)
     reveal(crate::api_spec::ld_run::sat_d3);
 }
 
+/// The handshake's path is held, and each of the one controller's slots is a path's.
+proof fn lemma_sat_rec_paths(z: SpecConn)
+    requires
+        z.paths.paths.ids() == seq![0u64],
+        crate::api_spec::ld_told::sat_run(z.ld),
+    ensures
+        crate::api_spec::held::rec_paths(z),
+{
+    reveal(crate::api_spec::held::rec_paths);
+    crate::api_spec::evict::lemma_slots(z.paths.paths.ids());
+    let ids = z.paths.paths.ids();
+    lemma_sat_one_slot(z.ld);
+    assert(ids =~= seq![0u64]);
+    assert(crate::api_spec::evict::slots(ids) =~= seq![0u64]);
+    assert forall|s: PathId| #[trigger] crate::api_spec::evict::slots(ids).contains(s) <==> z.ld.now_state().v.cc.contains_key(s) by {
+        assert(seq![0u64][0] == 0u64);
+    }
+}
+
 /// Of one packet received none is before the last, and the handshake's path is held.
 proof fn lemma_sat_held(z: SpecConn)
     requires
@@ -295,17 +314,9 @@ proof fn lemma_sat_held(z: SpecConn)
         z.paths.paths.has(z.hs.hs_path),
         crate::api_spec::held::rec_paths(z),
 {
-    assert(crate::api_spec::held::rec_paths(z)) by {
-        reveal(crate::api_spec::held::rec_paths);
-        crate::api_spec::evict::lemma_slots(z.paths.paths.ids());
-        let ids = z.paths.paths.ids();
-        lemma_sat_one_slot(z.ld);
-        assert(ids =~= seq![0u64]);
-        assert(crate::api_spec::evict::slots(ids) =~= seq![0u64]);
-        assert forall|s: PathId| #[trigger] crate::api_spec::evict::slots(ids).contains(s) <==> z.ld.now_state().v.cc.contains_key(s) by {
-            assert(seq![0u64][0] == 0u64);
-        }
-    }
+    hide(crate::api_spec::ld_told::sat_run);
+    hide(crate::api_spec::held::rec_paths);
+    lemma_sat_rec_paths(z);
     reveal(crate::api_spec::held::hs_logged);
     reveal(crate::api_spec::held::one_path);
     assert(z.paths.paths.ids()[0] == 0u64);
