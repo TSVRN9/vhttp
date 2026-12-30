@@ -1,0 +1,29 @@
+# `cl-gonemoved`: `Gone` of a client that moved (premise `acts_allowed`)
+
+Branch `phase-cl-gonemoved`, on `phase-cl-recpaths6` (c5530dba9). **`gone_idle::gone_excused` is unchanged: it still has `!one_address`.**
+The arms below are proved over premises that no lemma yet gives for a client that moved.
+
+## Proved (`shell/gone_road.rs`), whatever addresses the client used
+
+| Lemma | Arm | Its premises on the road |
+|---|---|---|
+| `lemma_road_timer` | a timer of ours closed it | `stays` from the unit that ran the timer out; `timed_slot` |
+| `lemma_road_stop` | a server asked to stop closed it | `stays(s+1)` at every `stop_close_at(s)`; a moved slot was never held back (`never_held`) |
+| `lemma_road_ours` | our close went out after a datagram we sent | as `gone_moved`'s arms |
+| `lemma_road_held` | our close was held back and never sent | `stays(s+1)`, the current path is that of the life's first datagram, the packet does not ask to retire IDs; a slot found holding back with its handshake complete was on its first path |
+| `lemma_views_rtts` | | `view_told` at every open view gives `gone_paths::rtts_told` |
+
+All also ask `gone_paths::rtts_told` and `ends_road`, and `gone::gone_took`.
+
+## Not proved
+
+- `rtts_told` comes from the views only under `dg_held` and `open_carried` (`paths_run::lemma_paths_views`); `stays` and `ends_road` also need
+  `road_upto::road_step`. All three are `cl-recpaths`' open items.
+- A close held back on a path other than the first: `amps_low` bounds the received bytes of path 0 only. It needs, of `quic`: the active path, not
+  validated and never challenged, has a budget of `CLOSE_BARE_MAX` (`cl-recpaths5.md`).
+- A close held back after a packet that has us retire IDs (`cl-recpaths.md`, "Open").
+- `timed_slot` for a moved client: `lemma_gone_how_dry` and `lemma_gone_how` have a `moved_about` disjunct from the held case, so they say
+  nothing there. A variant under `never_held` would give it.
+- The TLS and birth arms (`closed_by_tls`, `closed_at_birth`): they read `rtt(x)` through `home_rtt::stayed`, which asks every datagram of the life to
+  come from `x`. A moved client needs that chain (`gone_tls`, `born_shut`) restated over the current path.
+- Retired IDs (`unretired`) come from `gone_home::lemma_unretired`, of one address.
