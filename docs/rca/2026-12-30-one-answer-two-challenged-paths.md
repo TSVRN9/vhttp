@@ -1,0 +1,19 @@
+# One answer validates one of two paths challenged with the same data (open)
+
+- **Defect** (row `mm-past-full`): `Paths::on_response` validates the first path that takes the data. `master::validated`
+  counts an answer for every address that a challenge with that data went to. Where two draws give the same eight bytes (one
+  in 2^64; `master::asks_anew` allows it) and go to two addresses, the statement has both validated and the server has one.
+  Found by reading the code, proving `answers_kept`; no test reproduces it yet.
+- **Escape**: `response_data` asks that one taking path be validated (`exists`), and `takes_fed` and `frame_kept` except
+  `other_takes`, so no proof had to say what happens to the second.
+- **Class**: a lookup by a value taken to be unique, where the statement quantifies over runs in which it is not.
+- **Fix, not made**: validate every path that takes the data (RFC 9000 §8.2.3: the response validates the path the challenge
+  was sent on, and it was sent on both). More than `on_response`: the callers say one path changes
+  (`cids.rs` `on_path_response_v`: `newly_validated(q) <==> r.1 == Some(q)`, every other path as before), and so do the
+  recovery reset (`ld_resp::resp_step`), `path_heard`'s steps, the frame's events (`RxRecEv::Validated`, one a frame) and
+  `shell` `paths_resp`. Each needs restating over a set of paths.
+- **Rejected**: the server not sending data that another path takes (the next of its four draws, else later). Where all four
+  collide an owed challenge goes unsent on a turn that no excuse of `waits` counts (`bad_draw` is about connection IDs), so it
+  needs a wider excuse.
+- **Also**: `master::last_valid` takes `choose` among the addresses one act validated. With two, no server can be shown to
+  revert to the one chosen. That is in the statement, and fixing the server does not remove it.

@@ -427,3 +427,7 @@ Left:
    the server: validate every path that takes the data (RFC 9000 §8.2.3 validates the path the challenge was sent on), which
    changes `response_data`, the one-path `ensures` of `on_response` and the history of last validated paths. Not done: no test,
    no RCA.
+
+Ruling asked and not yet acted on (docs/rca/2026-12-30-one-answer-two-challenged-paths.md): RFC 9000 §8.2.3 has an answer
+validate every path whose challenge had its data. The server validates the first. The fix restates the one-path `ensures`
+from `on_response` to `shell` `paths_resp`; avoiding the draw instead needs a wider excuse.
