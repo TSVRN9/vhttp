@@ -172,5 +172,6 @@ is `last_valid`'s" as an open condition, until the statement or the server chang
 ## The pump of a kept datagram
 
 `road_dgram::lemma_road_datagram` covers it (a pump writes its acts as a delivered datagram does), with
-`quictls::pkts_run::lemma_pump_short`. Left of the pump: one of a slot that keeps nothing.
+`quictls::pkts_run::lemma_pump_short`.
+Of a slot that keeps nothing too.
 Checked at dcc2f70fc: `quick.sh quictls/{one_short,pkts_run} shell/road_dgram` seeds 0-4, `cargo test --workspace`, textgate, comment_gate.
