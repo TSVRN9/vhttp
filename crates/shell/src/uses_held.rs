@@ -169,12 +169,21 @@ proof fn lemma_unanswered(g: Seq<Ev>, h: Seq<Ev>, z: Life, a: Seq<Act>, n: int, 
     assert forall|e: int| 0 <= e < a.len() implies !(#[trigger] a[e] is Dropped) by {}
     lemma_not_dropped(a, x);
     if answered_in(g, a, x, false) {
-        let (o, f) = choose|o: int, f: int| #![trigger frames_out(g, a)[o], frames_in(g, a)[f]] 0 <= o < frames_out(g, a).len() && 0 <= f
-            < frames_in(g, a).len() && frames_out(g, a)[o].peer == x && (frames_out(g, a)[o].f matches SpecFrame::PathChallenge(d)
-            && frames_in(g, a)[f].f == SpecFrame::PathResponse(d));
-        assert(a.is_prefix_of(a));
-        crate::uses_rest::lemma_no_response(g, h, z, a, a, n, x, frames_out(g, a)[o].f->PathChallenge_0);
-        lemma_counted(frames_in(g, a), f);
+        reveal(answered_in);
+        let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(g, a.take(i), x, d, false);
+        let b = a.take(i + 1);
+        assert(b.is_prefix_of(a));
+        crate::uses_rest::lemma_no_response(g, h, z, a, b, n, x, d);
+        assert(b.drop_last() =~= a.take(i));
+        assert(b.last() == a[i]);
+        let at = a[i]->Opened_at;
+        let pk = a[i]->Opened_p;
+        let f = choose|f: int| 0 <= f < pk.frames.len() && pk.frames[f] == SpecFrame::PathResponse(d);
+        let more = frs(pk.kind, pk.pn, time_of(g, b), ev_peer(g[at]), pk.frames);
+        assert(more[f].f == pk.frames[f]);
+        let v = frames_in(g, a.take(i)).len() + f;
+        assert(frames_in(g, b)[v] == more[f]);
+        lemma_counted(frames_in(g, b), v);
     }
 }
 

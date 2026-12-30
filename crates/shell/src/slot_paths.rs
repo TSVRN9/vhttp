@@ -436,6 +436,10 @@ pub proof fn lemma_gained(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
             crate::units_g::qsg_needs::lemma_qsg_part(old.slots[e].q, new.slots[e].q, end, now);
             lemma_gained_same(old, new, c, e);
         },
+        Unit::Told { c: e, .. } => {
+            lemma_qsg_paths(old.slots[e].q, new.slots[e].q, 0);
+            lemma_gained_same(old, new, c, e);
+        },
         Unit::Observe { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } => {
             assert(new.slots == old.slots);
             lemma_gained_kept(old, new, c);
