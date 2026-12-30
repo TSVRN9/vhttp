@@ -1,0 +1,2973 @@
+diff --git a/crates/quic/src/amp.rs b/crates/quic/src/amp.rs
+index 19cff88d0..39a0a1459 100644
+--- a/crates/quic/src/amp.rs
++++ b/crates/quic/src/amp.rs
+@@ -257,6 +257,17 @@ impl AmpBudget {
+         assert(self.trace@.take(self.trace@.len() as int) =~= self.trace@);
+     }
+ 
++    /// The budget is what the history leaves: two budgets with one history are equal.
++    pub proof fn lemma_budget_of_trace(&self, o: &AmpBudget)
++        requires
++            self.wf(),
++            o.wf(),
++            self.trace() == o.trace(),
++        ensures
++            self.budget_spec() == o.budget_spec(),
++    {
++    }
++
+     /// Once the address is validated the budget holds nothing back.
+     pub proof fn lemma_budget_free(&self)
+         requires
+diff --git a/crates/quic/src/api/p4d.rs b/crates/quic/src/api/p4d.rs
+index 90a335f1e..0167cd356 100644
+--- a/crates/quic/src/api/p4d.rs
++++ b/crates/quic/src/api/p4d.rs
+@@ -285,7 +285,7 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
+             r == self.view().v_pto_spec(),
+             old(b).n() - final(b).n() <= x_conn(0),
+     ;
+-    /// Whether no packet record is free and a PATH_RESPONSE is owed (`conn_table_stuck`).
++    /// Whether no packet record is free and a PATH_RESPONSE or HANDSHAKE_DONE is owed (`conn_table_stuck`).
+     fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+         requires
+             self.wf(),
+@@ -450,7 +450,7 @@ pub trait H3sKpApi: H3ServerApi {
+                 * d@.packets.len(),
+     ;
+ 
+-    /// Whether no packet record is free and a PATH_RESPONSE is owed (`conn_table_stuck`; row echo-held-records).
++    /// Whether no packet record is free and a PATH_RESPONSE or HANDSHAKE_DONE is owed (`conn_table_stuck`; row echo-held-records).
+     fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+         requires
+             self.wf(),
+diff --git a/crates/quic/src/api_spec/conn_held.rs b/crates/quic/src/api_spec/conn_held.rs
+index 6f56b3a72..85e255648 100644
+--- a/crates/quic/src/api_spec/conn_held.rs
++++ b/crates/quic/src/api_spec/conn_held.rs
+@@ -34,7 +34,7 @@ pub open spec fn begun(d: HsDone) -> bool {
+ /// `told_held`, of a connection that is open; and once its handshake is complete it began to send the frame (RFC 9001 §4.1.2).
+ pub open spec fn held(v: SpecConn) -> bool {
+     v.v_phase_spec() is Open ==> {
+-        &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
++        &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done)) && done_late(v.ld, v.hs.hs_done, v.live.complete)
+         &&& set_held(v.ld, conn_out(v), conn_got(v))
+         // RFC 9000 §5.1.2: what waits for its acknowledgment is on its way.
+         &&& waits_held(v.ld, v.cids.peer_cids.retire_unacked_spec())
+@@ -117,6 +117,7 @@ pub proof fn lemma_sat_held(v: SpecConn)
+         held(v),
+ {
+     reveal(conn_ld_ok);
++    super::ld_once::lemma_lone_sat(v.ld, v.hs.hs_done);
+     lemma_told_low(v.ld, v.hs.hs_done);
+     if v.v_phase_spec() is Open {
+         reveal(unmarked);
+@@ -194,7 +195,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
+         n.hs.hs_done is Sent ==> o.hs.hs_done is Sent,
+         n.hs.hs_done is Acked ==> o.hs.hs_done is Acked,
+         n.v_phase_spec() is Open ==> conn_ids_kept(o, n) || n.cids == o.cids,
+-        n.hs.hs_done is Pending || n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete,
++        n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete || n.hs.hs_done is Pending && n.live.complete && !o.live.complete,
+         n.v_phase_spec() is Open ==> crate::conn::streams_told(o.streams.streams, n.streams.streams),
+         n.v_phase_spec() is Open && o.streams.streams is Some ==> n.streams.streams is Some,
+         ({
+@@ -216,6 +217,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
+         reveal(ld_by);
+     }
+     if n.v_phase_spec() is Open {
++        lemma_gen_prefix(o.ld, n.ld);
+         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
+         lemma_tidy_still(o, n);
+         if n.cids != o.cids {
+@@ -292,6 +294,15 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
+             lemma_told_pump(o.ld, n.ld, act, o.hs.hs_done);
+             assert(low(o.ld.now_state())) by {
+                 reveal(told_held);
++                reveal(told_kept);
++            }
++            assert(n.ld.grew(o.ld)) by {
++                reveal(LdRun::grew);
++                assert(n.ld.steps.subrange(0, o.ld.steps.len() as int) =~= o.ld.steps);
++            }
++            lemma_gen_prefix(o.ld, n.ld);
++            if n.ld.now_state().v.space_gen[2] == 0 {
++                lemma_late_pump(o.ld, o.hs.hs_done, o.live.complete);
+             }
+             lemma_set_pump(o.ld, n.ld, act, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+             lemma_waits_acked(o.ld, n.ld, act, o.cids, n.cids);
+@@ -331,6 +342,7 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
+     reveal(conn_took_logged);
+     reveal(super::ld_from::ld_from);
+     if n.v_phase_spec() is Open {
++        lemma_gen_prefix(o.ld, n.ld);
+         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
+         crate::conn::lemma_streams_tidy(o, n);
+         lemma_tidy_still(o, n);
+@@ -357,6 +369,7 @@ pub proof fn lemma_unheld_rejects(v: SpecConn)
+         !held(v),
+ {
+     reveal(told_held);
++    reveal(told_kept);
+ }
+ 
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+diff --git a/crates/quic/src/api_spec/ld_held.rs b/crates/quic/src/api_spec/ld_held.rs
+index e48d1ff9d..0d8b7823d 100644
+--- a/crates/quic/src/api_spec/ld_held.rs
++++ b/crates/quic/src/api_spec/ld_held.rs
+@@ -11,6 +11,10 @@ use super::ld_run::*;
+ #[cfg(verus_keep_ghost)]
+ use super::ld_sent::*;
+ #[cfg(verus_keep_ghost)]
++use super::ld_once::*;
++#[cfg(verus_keep_ghost)]
++use crate::conn::one_a_level;
++#[cfg(verus_keep_ghost)]
+ use crate::api::recovery::*;
+ use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+ use crate::conn::HsDone;
+@@ -91,9 +95,69 @@ pub open spec fn low(s: LdState) -> bool {
+         0 <= i < s.v.backlog.len() && s.v.backlog[i].space != 2 && 0 <= j < s.v.backlog[i].records.len() ==> low_ok(#[trigger] s.v.backlog[i].records[j])
+ }
+ 
+-/// HANDSHAKE_DONE's state `done` is what became of the packets that carried it.
++/// HANDSHAKE_DONE's state `done` is what became of the packets that carried it, and at most one record carries it (`lone_done`).
+ #[verifier::opaque]
+ pub open spec fn told_held(r: LdRun, done: HsDone) -> bool {
++    &&& told_kept(r, done)
++    &&& lone_done(r, done)
++}
++
++/// A space given up stays so.
++pub proof fn lemma_gen_prefix(o: LdRun, n: LdRun)
++    requires
++        ld_ok(n),
++        n.grew(o),
++    ensures
++        n.now_state().v.space_gen[2] == 0 ==> o.now_state().v.space_gen[2] == 0,
++{
++    let i = o.steps.len() as int;
++    assert(i <= n.steps.len()) by {
++        reveal(LdRun::grew);
++    }
++    lemma_run_at(o, n, i);
++    if n.now_state().v.space_gen[2] == 0 {
++        lemma_gen_back(n, i, n.steps.len() as int);
++    }
++}
++
++/// HANDSHAKE_DONE counts as sent, or as acknowledged, only once the handshake is complete (RFC 9000 §19.20).
++pub open spec fn done_late(r: LdRun, done: HsDone, complete: bool) -> bool {
++    (done is Sent || done is Acked) && r.now_state().v.space_gen[2] == 0 ==> complete
++}
++
++/// A report moves the frame's state only out of Sent.
++pub proof fn lemma_late_pump(r: LdRun, done: HsDone, complete: bool)
++    requires
++        ld_ok(r),
++        told_held(r, done),
++        done_late(r, done, complete),
++        r.now_state().v.space_gen[2] == 0,
++    ensures
++        done_report(done, pump_report(r.now_state().v)) != done ==> done is Sent,
++{
++    let v = r.now_state().v;
++    lemma_at_shape(r, r.steps.len() as int);
++    reveal(told_held);
++    reveal(told_kept);
++    if let Some((_, q)) = pump_report(v) {
++        lemma_done_in(q.frames);
++        if q.frames.contains(RecFrame::HandshakeDone) {
++            reveal(low);
++            let b = v.backlog[0];
++            assert(b.next < b.records.len());
++            if b.space != 2 {
++                assert(low_ok(b.records[b.next as int]));
++                let i = choose|i: int| 0 <= i < q.frames.len() && q.frames[i] == RecFrame::HandshakeDone;
++                assert(q.frames[i] is Crypto);
++            }
++            super::ld_once::lemma_report_sent(r, done);
++        }
++    }
++}
++
++/// `told_held` but for the records' count.
++#[verifier::opaque]
++pub open spec fn told_kept(r: LdRun, done: HsDone) -> bool {
+     &&& low(r.now_state())
+     &&& r.now_state().v.space_gen[2] == 0 && done is Sent ==> carry(r.now_state(), Claim::Is(RecFrame::HandshakeDone))
+     &&& done is Acked ==> acked_once(r, r.steps.len() as int, Claim::Is(RecFrame::HandshakeDone))
+@@ -536,7 +600,9 @@ pub proof fn lemma_told_none(r: LdRun, done: HsDone)
+         told_held(r, done),
+ {
+     reveal(told_held);
++    reveal(told_kept);
+     reveal(low);
++    super::ld_once::lemma_lone_start(r, done);
+ }
+ 
+ proof fn lemma_low_start(r: LdRun)
+@@ -552,12 +618,26 @@ pub proof fn lemma_told_low(r: LdRun, done: HsDone)
+         ld_ok(r),
+         forall|i: int| 0 <= i < r.steps.len() ==> sends_low((#[trigger] r.steps[i]).act),
+         !(done is Sent) && !(done is Acked),
++        lone_done(r, done),
+     ensures
+         told_held(r, done),
+ {
+     lemma_low_start(r);
+     lemma_low_on(r, 0, r.steps.len() as int);
+     reveal(told_held);
++    reveal(told_kept);
++}
++
++/// The send-only level opened: HANDSHAKE_DONE is no more owed for it (half_rtt.rs).
++pub proof fn lemma_told_early(r: LdRun)
++    requires
++        told_held(r, HsDone::No),
++    ensures
++        told_held(r, HsDone::Early),
++{
++    reveal(told_held);
++    reveal(told_kept);
++    super::ld_once::lemma_lone_change(r, r.steps.len() as int, HsDone::No, HsDone::Early);
+ }
+ 
+ /// The history went on with no report, and nothing more counts as sent.
+@@ -567,13 +647,54 @@ pub proof fn lemma_told_on(o: LdRun, n: LdRun, done: HsDone, done2: HsDone)
+         told_held(o, done),
+         n.grew(o),
+         ok_kept(o, n),
+-        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Pump) && sends_low(n.steps[i].act),
++        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Pump) && sends_low(n.steps[i].act)
++            && !sends_done(n.steps[i].act),
+         done2 is Sent ==> done is Sent,
+         done2 is Acked ==> done is Acked,
++        n.now_state().v.space_gen[2] == 0 ==> (done is Sent ==> done2 is Sent) && (done is Acked ==> done2 is Acked),
+     ensures
+         told_held(n, done2),
+ {
+     reveal(told_held);
++    lemma_kept_on(o, n, done, done2);
++    let (i, m) = (o.steps.len() as int, n.steps.len() as int);
++    assert(i <= m) by {
++        reveal(LdRun::grew);
++    }
++    lemma_ld_ok_on(o, n);
++    super::ld_once::lemma_lone_prefix(o, n, done);
++    if n.now_state().v.space_gen[2] == 0 {
++        super::ld_once::lemma_lone_on(n, i, m, done);
++        super::ld_once::lemma_lone_change(n, m, done, done2);
++    } else {
++        reveal(super::ld_once::lone_at);
++    }
++}
++
++proof fn lemma_ld_ok_on(o: LdRun, n: LdRun)
++    requires
++        ld_ok(o),
++        ok_kept(o, n),
++    ensures
++        ld_ok(n),
++{
++    reveal(ok_kept);
++}
++
++/// `lemma_told_on` of all but the records' count, sends at 1-RTT or not.
++proof fn lemma_kept_on(o: LdRun, n: LdRun, done: HsDone, done2: HsDone)
++    requires
++        ld_ok(o),
++        told_kept(o, done),
++        n.grew(o),
++        ok_kept(o, n),
++        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Pump) && sends_low(n.steps[i].act),
++        done2 is Sent ==> done is Sent,
++        done2 is Acked ==> done is Acked,
++    ensures
++        told_kept(n, done2),
++{
++    reveal(told_kept);
+     let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
+     if done2 is Acked {
+         lemma_acked_more(o, n, f);
+@@ -625,6 +746,7 @@ pub proof fn lemma_told_pump(o: LdRun, n: LdRun, act: LdAct, done: HsDone)
+     super::ld_thm::lemma_at(n, m);
+     lemma_at_shape(n, m);
+     reveal(told_held);
++    reveal(told_kept);
+     assert(low(n.now_state())) by {
+         lemma_low_step(n.at(m), act, n.at(m + 1));
+     }
+@@ -639,6 +761,8 @@ pub proof fn lemma_told_pump(o: LdRun, n: LdRun, act: LdAct, done: HsDone)
+             assert(r.frames[i] is Crypto);
+         }
+     }
++    assert(super::ld_once::reports_low(o.now_state().v));
++    super::ld_once::lemma_lone_pump(o, n, act, done, d2);
+     if d2 is Acked {
+         if done is Acked {
+             lemma_acked_more(o, n, f);
+@@ -717,6 +841,9 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
+         forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
+         told_held(o, done),
+         done2 == done || done2 is Sent && exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone),
++        // It goes only while it is owed, and in one packet: one a level (RFC 9000 §12.2).
++        forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone) ==> done is Pending && done2 is Sent,
++        one_a_level(ps),
+     ensures
+         told_held(n, done2),
+ {
+@@ -739,11 +866,193 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
+     assert(b.len() == a.len() + flying(ps).len()) by {
+         reveal(sent_more);
+     }
+-    lemma_told_on(o, n, done, done);
++    reveal(told_held);
++    lemma_kept_on(o, n, done, done);
++    lemma_ld_ok_on(o, n);
+     if done2 != done {
+         assert forall|i: int| 0 <= i < ps.len() implies frames_sendable((#[trigger] ps[i]).frames, ps[i].kind) by {}
+         lemma_told_done(o, n, ps, q, t, done);
+     }
++    assert(sent_from(o, n, ps)) by {
++        assert(sents(n.steps.take(i0)) == a);
++        lemma_sent_from(o, n, ps, q, t);
++    }
++    lemma_lone_stretch(o, n, ps, done, done2);
++}
++
++/// Each 1-RTT step since `o` that sends HANDSHAKE_DONE sends a packet of `ps` that carries it.
++spec fn sent_from(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>) -> bool {
++    forall|t: int| #![trigger n.steps[t]] o.steps.len() <= t < n.steps.len() && sends_done(n.steps[t].act) ==> {
++        let y = sents(n.steps.take(t)).len() - sents(o.steps).len();
++        &&& 0 <= y < flying(ps).len()
++        &&& flying(ps)[y].kind is OneRtt
++        &&& flying(ps)[y].frames.contains(SpecFrame::HandshakeDone)
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_sent_from(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
++    requires
++        o.steps.len() <= n.steps.len(),
++        n.steps.take(o.steps.len() as int) == o.steps,
++        forall|x: int| sents(o.steps).len() <= x < sents(n.steps).len() ==> carries(sents(n.steps)[x], #[trigger] flying(ps)[x - sents(o.steps).len()], q, t),
++        sents(n.steps).len() == sents(o.steps).len() + flying(ps).len(),
++    ensures
++        sent_from(o, n, ps),
++{
++    let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
++    let (a, b) = (sents(o.steps), sents(n.steps));
++    assert(n.steps.take(m) =~= n.steps);
++    assert forall|s: int| #![trigger n.steps[s]] i0 <= s < m && sends_done(n.steps[s].act) implies {
++        let y = sents(n.steps.take(s)).len() - a.len();
++        &&& 0 <= y < flying(ps).len()
++        &&& flying(ps)[y].kind is OneRtt
++        &&& flying(ps)[y].frames.contains(SpecFrame::HandshakeDone)
++    } by {
++        let x = lemma_sent_at(n, s, i0, m);
++        assert(x == sents(n.steps.take(s)).len());
++        let p = flying(ps)[x - a.len()];
++        assert(carries(b[x], p, q, t));
++        lemma_done_desc(p.frames);
++    }
++}
++
++/// A packet's record carries HANDSHAKE_DONE only if a frame of it is one.
++proof fn lemma_done_desc(fs: Seq<SpecFrame>)
++    ensures
++        descs(fs).contains(RecFrame::HandshakeDone) ==> fs.contains(SpecFrame::HandshakeDone),
++    decreases fs.len(),
++{
++    if fs.len() > 0 && descs(fs).contains(RecFrame::HandshakeDone) {
++        let d = descs(fs.drop_last());
++        lemma_done_desc(fs.drop_last());
++        let z = choose|z: int| 0 <= z < descs(fs).len() && descs(fs)[z] == RecFrame::HandshakeDone;
++        if z < d.len() {
++            assert(d[z] == descs(fs)[z]);
++            let i = choose|i: int| 0 <= i < fs.drop_last().len() && fs.drop_last()[i] == SpecFrame::HandshakeDone;
++            assert(fs[i] == SpecFrame::HandshakeDone);
++        } else {
++            assert(desc_spec(fs.last()) == Some(RecFrame::HandshakeDone));
++            assert(fs[fs.len() - 1] == SpecFrame::HandshakeDone);
++        }
++    }
++}
++
++/// One packet a level, among those in flight too.
++proof fn lemma_flying_level(ps: Seq<SpecOutPacket>)
++    requires
++        one_a_level(ps),
++    ensures
++        one_a_level(flying(ps)),
++    decreases ps.len(),
++{
++    reveal(one_a_level);
++    reveal_with_fuel(flying, 2);
++    if ps.len() > 0 {
++        let d = ps.drop_last();
++        assert forall|i: int, j: int| 0 <= i < j < d.len() implies (#[trigger] d[i]).kind != (#[trigger] d[j]).kind by {
++            assert(d[i] == ps[i] && d[j] == ps[j]);
++            assert(ps[i].kind != ps[j].kind);
++        }
++        lemma_flying_level(d);
++        let (f, g) = (flying(d), flying(ps));
++        assert forall|i: int, j: int| 0 <= i < j < g.len() implies (#[trigger] g[i]).kind != (#[trigger] g[j]).kind by {
++            if j < f.len() {
++                assert(g[i] == f[i] && g[j] == f[j]);
++            } else {
++                let x = lemma_flying_of_at(d, i);
++                assert(d[x] == ps[x]);
++                assert(g[i] == ps[x] && g[j] == ps[ps.len() - 1]);
++            }
++        }
++    }
++}
++
++/// The records' count over a stretch that sent `ps` and reported nothing.
++#[verifier::spinoff_prover]
++proof fn lemma_lone_stretch(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, done: HsDone, done2: HsDone)
++    requires
++        ld_ok(o),
++        ld_ok(n),
++        n.grew(o),
++        lone_done(o, done),
++        forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Pump),
++        sent_from(o, n, ps),
++        sents(n.steps).len() == sents(o.steps).len() + flying(ps).len(),
++        forall|x: int| sents(o.steps).len() <= x < sents(n.steps).len() ==> (#[trigger] sents(n.steps)[x]).1.frames == descs(flying(ps)[x - sents(o.steps).len()].frames)
++            && sents(n.steps)[x].0 == flying(ps)[x - sents(o.steps).len()].kind,
++        n.steps.take(o.steps.len() as int) == o.steps,
++        done2 == done || done2 is Sent && exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone),
++        forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone) ==> done is Pending && done2 is Sent,
++        forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
++        one_a_level(ps),
++    ensures
++        lone_done(n, done2),
++{
++    let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
++    let (a, b) = (sents(o.steps), sents(n.steps));
++    super::ld_once::lemma_lone_prefix(o, n, done);
++    if n.now_state().v.space_gen[2] != 0 {
++        reveal(super::ld_once::lone_at);
++        return;
++    }
++    assert(n.steps.take(m) =~= n.steps);
++    assert(i0 <= m) by {
++        reveal(LdRun::grew);
++    }
++    if exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone) {
++        let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone);
++        let z = choose|z: int| 0 <= z < ps[i].frames.len() && ps[i].frames[z] == SpecFrame::HandshakeDone;
++        assert(frames_sendable(ps[i].frames, ps[i].kind));
++        assert(frame_permitted(spec_frame_type(ps[i].frames[z]), ps[i].kind));
++        assert(ps[i].kind is OneRtt);
++        assert(elic(ps[i]));
++        let y = lemma_flying_has(ps, i);
++        lemma_descs_has(ps[i].frames, z);
++        let x = a.len() + y;
++        let t0 = lemma_sent_when(n, m, i0, x);
++        assert(b[x].1.frames == descs(flying(ps)[x - a.len()].frames));
++        assert(sends_done(n.steps[t0].act));
++        lemma_flying_level(ps);
++        reveal(one_a_level);
++        assert forall|t: int| i0 <= t < m && t != t0 implies !sends_done((#[trigger] n.steps[t]).act) by {
++            if sends_done(n.steps[t].act) {
++                let x1 = lemma_sent_at(n, t, i0, m);
++                let x0 = lemma_sent_at(n, t0, i0, m);
++                lemma_sent_apart(n, t, t0);
++                lemma_sent_apart(n, t0, t);
++                let (y1, y0) = (x1 - a.len(), sents(n.steps.take(t0)).len() - a.len());
++                assert(x0 == sents(n.steps.take(t0)).len());
++                assert(y1 != y0);
++                assert(flying(ps)[y1].kind is OneRtt && flying(ps)[y0].kind is OneRtt);
++            }
++        }
++        super::ld_once::lemma_lone_sent(n, i0, t0, m);
++    } else {
++        assert forall|t: int| i0 <= t < m implies !sends_done((#[trigger] n.steps[t]).act) by {
++            if sends_done(n.steps[t].act) {
++                let y = sents(n.steps.take(t)).len() - a.len();
++                let j = lemma_flying_of_at(ps, y);
++                assert(ps[j].frames.contains(SpecFrame::HandshakeDone));
++            }
++        }
++        super::ld_once::lemma_lone_on(n, i0, m, done);
++    }
++}
++
++/// Two sends are of two records.
++proof fn lemma_sent_apart(r: LdRun, t: int, u: int)
++    requires
++        0 <= t < r.steps.len(),
++        0 <= u < r.steps.len(),
++        r.steps[t].act is Sent,
++    ensures
++        t < u ==> sents(r.steps.take(t)).len() < sents(r.steps.take(u)).len(),
++{
++    if t < u {
++        super::ld_fate::lemma_sents_take(r.steps, t);
++        super::ld_fate::lemma_sents_grow(r.steps, t + 1, u);
++    }
+ }
+ 
+ /// `lemma_told_sent`, where one of `ps` carried HANDSHAKE_DONE (split from it for the rlimit).
+@@ -751,7 +1060,7 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
+ proof fn lemma_told_done(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64, done: HsDone)
+     requires
+         ld_ok(n),
+-        told_held(n, done),
++        told_kept(n, done),
+         o.steps.len() <= n.steps.len(),
+         n.steps.take(o.steps.len() as int) == o.steps,
+         forall|i: int| o.steps.len() <= i < n.steps.len() ==> mute_act((#[trigger] n.steps[i]).act),
+@@ -760,7 +1069,7 @@ proof fn lemma_told_done(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId,
+         forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
+         exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone),
+     ensures
+-        told_held(n, HsDone::Sent),
++        told_kept(n, HsDone::Sent),
+ {
+     let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
+     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
+@@ -775,7 +1084,7 @@ proof fn lemma_told_done(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId,
+     let x = a.len() + y;
+     assert(carries(b[x], flying(ps)[x - a.len()], q, t));
+     let t0 = lemma_sent_when(n, m, i0, x);
+-    reveal(told_held);
++    reveal(told_kept);
+     if n.now_state().v.space_gen[2] == 0 {
+         lemma_at_shape(n, t0);
+         super::ld_thm::lemma_at(n, t0);
+@@ -795,6 +1104,9 @@ pub proof fn lemma_told_unsent(o: LdRun, n: LdRun, done: HsDone)
+         told_held(n, done),
+ {
+     lemma_more_none(sents(o.steps), 0, 0);
++    assert(one_a_level(Seq::<SpecOutPacket>::empty())) by {
++        reveal(one_a_level);
++    }
+     lemma_told_sent(o, n, Seq::empty(), 0, 0, done, done);
+ }
+ 
+@@ -897,6 +1209,7 @@ pub(super) proof fn lemma_sent_at(r: LdRun, t: int, i: int, m: int) -> (x: int)
+     ensures
+         sents(r.steps.take(i)).len() <= x < sents(r.steps.take(m)).len(),
+         sents(r.steps.take(m))[x] == (r.steps[t].act->Sent_k, r.steps[t].act->Sent_r),
++        x == sents(r.steps.take(t)).len(),
+ {
+     let x = sents(r.steps.take(t)).len() as int;
+     super::ld_fate::lemma_sents_take(r.steps, t);
+diff --git a/crates/quic/src/api_spec/ld_once.rs b/crates/quic/src/api_spec/ld_once.rs
+new file mode 100644
+index 000000000..d06e16b49
+--- /dev/null
++++ b/crates/quic/src/api_spec/ld_once.rs
+@@ -0,0 +1,711 @@
++//! RFC 9000 §13.3: at most one record ever carries HANDSHAKE_DONE at a time, so an owed one is carried by none. `lone_done` says of
++//! the records of the 1-RTT space (in flight, or detected and not reported) that at most one carries the frame, and only while it
++//! counts as sent; and an acknowledged one that is not reported is still among them.
++#![allow(unused_imports)]
++use vstd::prelude::*;
++
++#[cfg(verus_keep_ghost)]
++use super::ld_held::*;
++use super::ld_run::*;
++#[cfg(verus_keep_ghost)]
++use super::ld_sent::*;
++#[cfg(verus_keep_ghost)]
++use crate::api::recovery::*;
++#[cfg(verus_keep_ghost)]
++use super::ld_heard::did_one;
++use crate::api_spec::conn_api::{SpecRecBatch, SpecRecord, SpecRecovery};
++use crate::conn::HsDone;
++use crate::payload::PacketKind;
++use crate::sent::RecFrame;
++
++verus! {
++
++pub open spec fn holds_done(r: SpecRecord) -> bool {
++    r.frames.contains(RecFrame::HandshakeDone)
++}
++
++/// How many of `rs` carry HANDSHAKE_DONE.
++pub open spec fn done_in(rs: Seq<SpecRecord>) -> nat
++    decreases rs.len(),
++{
++    if rs.len() == 0 {
++        0
++    } else {
++        done_in(rs.drop_last()) + if holds_done(rs.last()) { 1nat } else { 0nat }
++    }
++}
++
++/// ... of the records of batch `b` that wait for their report.
++pub open spec fn batch_done(b: SpecRecBatch) -> nat {
++    if b.space == 2 { done_in(b.records.skip(b.next as int)) } else { 0 }
++}
++
++pub open spec fn done_waiting(b: Seq<SpecRecBatch>) -> nat
++    decreases b.len(),
++{
++    if b.len() == 0 {
++        0
++    } else {
++        done_waiting(b.drop_last()) + batch_done(b.last())
++    }
++}
++
++/// The records of the 1-RTT space, in flight or waiting for their report, that carry HANDSHAKE_DONE.
++pub open spec fn done_held(s: LdState) -> nat {
++    done_in(s.fl[2]) + done_waiting(s.v.backlog)
++}
++
++/// An acknowledged one waits for its report.
++#[verifier::opaque]
++pub open spec fn ack_waits(v: SpecRecovery) -> bool {
++    exists|i: int, j: int|
++        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].space == 2 && v.backlog[i].next <= j < v.backlog[i].records.len()
++            && holds_done(#[trigger] v.backlog[i].records[j])
++}
++
++/// The invariant after `m` steps.
++#[verifier::opaque]
++pub open spec fn lone_at(r: LdRun, m: int, done: HsDone) -> bool {
++    let s = r.at(m);
++    s.v.space_gen[2] == 0 ==> {
++        &&& done_held(s) <= 1
++        &&& !(done is Sent) ==> done_held(s) == 0
++        &&& acked_once(r, m, Claim::Is(RecFrame::HandshakeDone)) ==> done is Acked || ack_waits(s.v)
++    }
++}
++
++pub open spec fn lone_done(r: LdRun, done: HsDone) -> bool {
++    lone_at(r, r.steps.len() as int, done)
++}
++
++/// A step that sends HANDSHAKE_DONE at 1-RTT.
++pub open spec fn sends_done(act: LdAct) -> bool {
++    act matches LdAct::Sent { k, r, .. } && k is OneRtt && holds_done(r)
++}
++
++// =====================================================================================================================
++// Counting
++// =====================================================================================================================
++
++pub proof fn lemma_done_in_add(a: Seq<SpecRecord>, b: Seq<SpecRecord>)
++    ensures
++        done_in(a + b) == done_in(a) + done_in(b),
++    decreases b.len(),
++{
++    if b.len() == 0 {
++        assert(a + b =~= a);
++    } else {
++        assert((a + b).drop_last() =~= a + b.drop_last());
++        assert((a + b).last() == b.last());
++        lemma_done_in_add(a, b.drop_last());
++    }
++}
++
++/// The same frames, the same count.
++pub proof fn lemma_done_in_same(a: Seq<SpecRecord>, b: Seq<SpecRecord>)
++    requires
++        a.len() == b.len(),
++        forall|x: int| 0 <= x < a.len() ==> (#[trigger] a[x]).frames == b[x].frames,
++    ensures
++        done_in(a) == done_in(b),
++    decreases a.len(),
++{
++    if a.len() > 0 {
++        assert(a.last().frames == b.last().frames);
++        assert forall|x: int| 0 <= x < a.drop_last().len() implies (#[trigger] a.drop_last()[x]).frames == b.drop_last()[x].frames by {
++            assert(a[x].frames == b[x].frames);
++        }
++        lemma_done_in_same(a.drop_last(), b.drop_last());
++    }
++}
++
++/// One that carries it is counted.
++pub proof fn lemma_done_in_has(rs: Seq<SpecRecord>, x: int)
++    requires
++        0 <= x < rs.len(),
++        holds_done(rs[x]),
++    ensures
++        done_in(rs) > 0,
++    decreases rs.len(),
++{
++    if x < rs.len() - 1 {
++        assert(rs.drop_last()[x] == rs[x]);
++        lemma_done_in_has(rs.drop_last(), x);
++    }
++}
++
++pub proof fn lemma_waiting_push(b: Seq<SpecRecBatch>, x: SpecRecBatch)
++    ensures
++        done_waiting(b.push(x)) == done_waiting(b) + batch_done(x),
++{
++    assert(b.push(x).drop_last() =~= b);
++}
++
++/// The front batch and the rest.
++pub proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
++    requires
++        b.len() > 0,
++    ensures
++        done_waiting(b) == batch_done(b[0]) + done_waiting(b.skip(1)),
++    decreases b.len(),
++{
++    if b.len() == 1 {
++        assert(b.skip(1) =~= Seq::<SpecRecBatch>::empty());
++        assert(b.drop_last() =~= Seq::<SpecRecBatch>::empty());
++    } else {
++        lemma_waiting_front(b.drop_last());
++        assert(b.skip(1).drop_last() =~= b.drop_last().skip(1));
++        assert(b.skip(1).last() == b.last());
++        assert(b.drop_last()[0] == b[0]);
++    }
++}
++
++/// Some batch's record that waits and carries it is counted.
++pub proof fn lemma_waiting_has(b: Seq<SpecRecBatch>, i: int, j: int)
++    requires
++        0 <= i < b.len(),
++        b[i].space == 2,
++        b[i].next <= j < b[i].records.len(),
++        holds_done(b[i].records[j]),
++    ensures
++        done_waiting(b) > 0,
++    decreases b.len(),
++{
++    if i == b.len() - 1 {
++        let t = b[i].records.skip(b[i].next as int);
++        assert(t[j - b[i].next] == b[i].records[j]);
++        lemma_done_in_has(t, j - b[i].next);
++    } else {
++        assert(b.drop_last()[i] == b[i]);
++        lemma_waiting_has(b.drop_last(), i, j);
++    }
++}
++
++pub proof fn lemma_ack_waits_counted(v: SpecRecovery)
++    requires
++        ack_waits(v),
++    ensures
++        done_waiting(v.backlog) > 0,
++{
++    reveal(ack_waits);
++    let (i, j) = choose|i: int, j: int|
++        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].space == 2 && v.backlog[i].next <= j < v.backlog[i].records.len()
++            && holds_done(#[trigger] v.backlog[i].records[j]);
++    lemma_waiting_has(v.backlog, i, j);
++}
++
++/// Detected records join the backlog: they are counted there, and what waited waits.
++proof fn lemma_push_count(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
++    requires
++        detected(v, w, k, lost, recs),
++    ensures
++        done_waiting(w.backlog) == done_waiting(v.backlog) + if k is OneRtt { done_in(recs) } else { 0nat },
++        ack_waits(v) ==> ack_waits(w),
++        !lost && k is OneRtt && done_in(recs) > 0 ==> ack_waits(w),
++{
++    if recs.len() > 0 {
++        let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k), est: v.rtt };
++        assert(w.backlog == v.backlog.push(x));
++        lemma_waiting_push(v.backlog, x);
++        assert(recs.skip(0) =~= recs);
++        if ack_waits(v) {
++            reveal(ack_waits);
++            let (i, j) = choose|i: int, j: int|
++                0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].space == 2 && v.backlog[i].next <= j < v.backlog[i].records.len()
++                    && holds_done(#[trigger] v.backlog[i].records[j]);
++            assert(w.backlog[i] == v.backlog[i]);
++            assert(holds_done(w.backlog[i].records[j]));
++        }
++        if !lost && k is OneRtt && done_in(recs) > 0 {
++            let j = lemma_done_in_where(recs);
++            reveal(ack_waits);
++            let i = v.backlog.len() as int;
++            assert(w.backlog[i] == x);
++            assert(holds_done(w.backlog[i].records[j]));
++        }
++    } else {
++        assert(done_in(recs) == 0);
++    }
++}
++
++pub proof fn lemma_done_in_where(rs: Seq<SpecRecord>) -> (x: int)
++    requires
++        done_in(rs) > 0,
++    ensures
++        0 <= x < rs.len(),
++        holds_done(rs[x]),
++    decreases rs.len(),
++{
++    if holds_done(rs.last()) {
++        rs.len() - 1
++    } else {
++        let x = lemma_done_in_where(rs.drop_last());
++        assert(rs.drop_last()[x] == rs[x]);
++        x
++    }
++}
++
++// =====================================================================================================================
++// One step but a report's
++// =====================================================================================================================
++
++#[verifier::spinoff_prover]
++proof fn lemma_count_acked(a: LdState, b: LdState, k: PacketKind, lo: u64, hi: u64, i: int, j: int)
++    requires
++        a.fl.len() == 3,
++        acked_step(a, b, k, lo, hi, i, j),
++    ensures
++        done_held(b) == done_held(a),
++        ack_waits(a.v) ==> ack_waits(b.v),
++        k is OneRtt && done_in(a.fl[2].subrange(i, j)) > 0 ==> ack_waits(b.v),
++        b.v.space_gen == a.v.space_gen,
++{
++    let s = a.fl[sp(k)];
++    let (x, y, z) = (s.subrange(0, i), s.subrange(i, j), s.subrange(j, s.len() as int));
++    lemma_push_count(a.v, b.v, k, false, y);
++    if k is OneRtt {
++        let z2 = first_after_acked(z);
++        assert forall|q: int| 0 <= q < z2.len() implies (#[trigger] z2[q]).frames == z[q].frames by {}
++        lemma_done_in_same(z2, z);
++        assert(b.fl[2] == x + z2);
++        assert(s =~= x + y + z);
++        lemma_done_in_add(x, z2);
++        lemma_done_in_add(x, y);
++        lemma_done_in_add(x + y, z);
++    } else {
++        assert(b.fl[2] == a.fl[2]);
++    }
++}
++
++/// The first `n` in flight go to the backlog as lost (`Lost`, `Evicted`).
++#[verifier::spinoff_prover]
++proof fn lemma_count_lost(a: LdState, b: LdState, k: PacketKind, n: int)
++    requires
++        a.fl.len() == 3,
++        0 <= n <= a.fl[sp(k)].len(),
++        detected(a.v, b.v, k, true, a.fl[sp(k)].take(n)),
++        b.fl == a.fl.update(sp(k), a.fl[sp(k)].skip(n)),
++    ensures
++        done_held(b) == done_held(a),
++        ack_waits(a.v) ==> ack_waits(b.v),
++{
++    let s = a.fl[sp(k)];
++    lemma_push_count(a.v, b.v, k, true, s.take(n));
++    if k is OneRtt {
++        assert(s =~= s.take(n) + s.skip(n));
++        lemma_done_in_add(s.take(n), s.skip(n));
++    } else {
++        assert(b.fl[2] == a.fl[2]);
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_count_sent(a: LdState, b: LdState, k: PacketKind, r: SpecRecord, probe: bool)
++    requires
++        a.fl.len() == 3,
++        sent_step(a, b, k, r, probe),
++    ensures
++        done_held(b) == done_held(a) + if sends_done(LdAct::Sent { k, r, probe }) { 1nat } else { 0nat },
++        ack_waits(a.v) ==> ack_waits(b.v),
++        b.v.space_gen == a.v.space_gen,
++{
++    assert(b.v.backlog == a.v.backlog);
++    if ack_waits(a.v) {
++        reveal(ack_waits);
++    }
++    if k is OneRtt {
++        assert(b.fl[2] == a.fl[2].push(r));
++        assert(a.fl[2].push(r).drop_last() =~= a.fl[2]);
++    } else {
++        assert(b.fl[2] == a.fl[2]);
++    }
++}
++
++/// A step but a report's moves the records that carry it, and adds one only by sending it.
++#[verifier::spinoff_prover]
++proof fn lemma_count_step(a: LdState, act: LdAct, b: LdState)
++    requires
++        a.fl.len() == 3,
++        a.v.space_gen.len() == 3,
++        ld_step(a, act, b),
++        !(act is Pump),
++        b.v.space_gen[2] == 0,
++    ensures
++        a.v.space_gen[2] == 0,
++        done_held(b) == done_held(a) + if sends_done(act) { 1nat } else { 0nat },
++        ack_waits(a.v) ==> ack_waits(b.v),
++        act matches LdAct::Acked { k, i, j, .. } && k is OneRtt && done_in(a.fl[2].subrange(i, j)) > 0 ==> ack_waits(b.v),
++{
++    match act {
++        LdAct::Sent { k, r, probe } => lemma_count_sent(a, b, k, r, probe),
++        LdAct::Acked { k, lo, hi, i, j } => lemma_count_acked(a, b, k, lo, hi, i, j),
++        LdAct::Lost { k, now, q, n } => {
++            assert(b.fl == a.fl.update(sp(k), a.fl[sp(k)].skip(n)));
++            lemma_count_lost(a, b, k, n);
++        },
++        LdAct::Evicted { k } => {
++            assert(b.fl == a.fl.update(sp(k), a.fl[sp(k)].skip(1)));
++            lemma_count_lost(a, b, k, 1);
++        },
++        _ => {
++            assert(b.fl[2] == a.fl[2] && b.v.backlog == a.v.backlog);
++            if ack_waits(a.v) {
++                reveal(ack_waits);
++            }
++        },
++    }
++}
++
++/// The acknowledgments of one step more.
++proof fn lemma_acked_step_one(r: LdRun, t: int, f: Claim)
++    requires
++        acked_once(r, t + 1, f),
++        !acked_once(r, t, f),
++        0 <= t,
++    ensures
++        r.steps[t].act matches LdAct::Acked { k, i, j, .. } && k is OneRtt && exists|x: int| i <= x < j && bears(#[trigger] r.at(t).fl[2][x].frames, f),
++{
++    reveal(acked_once);
++    let (u, x) = choose|u: int, x: int| 0 <= u < t + 1 && #[trigger] acks_rec(r, u, x) && bears(r.at(u).fl[2][x].frames, f);
++    assert(u == t) by {
++        if u < t {
++            assert(acks_rec(r, u, x));
++        }
++    }
++}
++
++/// Step `t` is no report: the invariant goes on, the frame's state the same, or Sent if the step sends it while it was owed.
++#[verifier::spinoff_prover]
++proof fn lemma_lone_step(r: LdRun, t: int, done: HsDone, done2: HsDone)
++    requires
++        ld_ok(r),
++        0 <= t < r.steps.len(),
++        !(r.steps[t].act is Pump),
++        lone_at(r, t, done),
++        r.at(t + 1).v.space_gen[2] == 0,
++        if sends_done(r.steps[t].act) { done is Pending && done2 is Sent } else { done2 == done },
++    ensures
++        lone_at(r, t + 1, done2),
++{
++    let (a, act, b) = (r.at(t), r.steps[t].act, r.at(t + 1));
++    let f = Claim::Is(RecFrame::HandshakeDone);
++    super::ld_held::lemma_at_shape(r, t);
++    super::ld_thm::lemma_at(r, t);
++    reveal(lone_at);
++    lemma_count_step(a, act, b);
++    if acked_once(r, t + 1, f) {
++        if !acked_once(r, t, f) {
++            lemma_acked_step_one(r, t, f);
++            let (i, j) = (act->Acked_i, act->Acked_j);
++            let x = choose|x: int| i <= x < j && bears(#[trigger] a.fl[2][x].frames, f);
++            let y = a.fl[2].subrange(i, j);
++            assert(acked_step(a, b, act->Acked_k, act->Acked_lo, act->Acked_hi, i, j));
++            assert(y[x - i] == a.fl[2][x]);
++            lemma_done_in_has(y, x - i);
++        } else if ack_waits(a.v) {
++            lemma_ack_waits_counted(a.v);
++        }
++    }
++}
++
++/// Along a stretch that reports nothing and sends it in no step.
++pub proof fn lemma_lone_on(r: LdRun, i: int, m: int, done: HsDone)
++    requires
++        ld_ok(r),
++        0 <= i <= m <= r.steps.len(),
++        forall|t: int| i <= t < m ==> !((#[trigger] r.steps[t]).act is Pump) && !sends_done(r.steps[t].act),
++        r.at(m).v.space_gen[2] == 0 ==> lone_at(r, i, done),
++        r.at(m).v.space_gen[2] == 0,
++    ensures
++        lone_at(r, m, done),
++    decreases m - i,
++{
++    if i < m {
++        super::ld_held::lemma_gen_back(r, m - 1, m);
++        lemma_lone_on(r, i, m - 1, done);
++        lemma_lone_step(r, m - 1, done, done);
++    }
++}
++
++/// ... and one that sends it at step `t0`.
++pub proof fn lemma_lone_sent(r: LdRun, i: int, t0: int, m: int)
++    requires
++        ld_ok(r),
++        0 <= i <= t0 < m <= r.steps.len(),
++        forall|t: int| i <= t < m ==> !((#[trigger] r.steps[t]).act is Pump),
++        forall|t: int| i <= t < m && t != t0 ==> !sends_done((#[trigger] r.steps[t]).act),
++        sends_done(r.steps[t0].act),
++        lone_at(r, i, HsDone::Pending),
++        r.at(m).v.space_gen[2] == 0,
++    ensures
++        lone_at(r, m, HsDone::Sent),
++{
++    super::ld_held::lemma_gen_back(r, t0 + 1, m);
++    super::ld_held::lemma_gen_back(r, t0, m);
++    lemma_lone_on(r, i, t0, HsDone::Pending);
++    lemma_lone_step(r, t0, HsDone::Pending, HsDone::Sent);
++    lemma_lone_on(r, t0 + 1, m, HsDone::Sent);
++}
++
++/// The frame's state moves with no record: not from Sent or Acked.
++pub proof fn lemma_lone_change(r: LdRun, m: int, done: HsDone, done2: HsDone)
++    requires
++        lone_at(r, m, done),
++        done is Sent ==> done2 is Sent,
++        done is Acked ==> done2 is Acked,
++    ensures
++        lone_at(r, m, done2),
++{
++    reveal(lone_at);
++    let s = r.at(m);
++    if s.v.space_gen[2] == 0 && ack_waits(s.v) {
++        lemma_ack_waits_counted(s.v);
++    }
++}
++
++/// The history went on; what was at `m` is so still.
++pub proof fn lemma_lone_prefix(o: LdRun, n: LdRun, done: HsDone)
++    requires
++        n.grew(o),
++        lone_done(o, done),
++    ensures
++        lone_at(n, o.steps.len() as int, done),
++{
++    let m = o.steps.len() as int;
++    reveal(lone_at);
++    super::ld_held::lemma_run_at(o, n, m);
++    let f = Claim::Is(RecFrame::HandshakeDone);
++    if acked_once(n, m, f) {
++        reveal(acked_once);
++        reveal(LdRun::grew);
++        let (t, x) = choose|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(n, t, x) && bears(n.at(t).fl[2][x].frames, f);
++        super::ld_held::lemma_run_at(o, n, t);
++        assert(n.steps.subrange(0, m)[t] == n.steps[t]);
++        assert(acks_rec(o, t, x));
++        assert(acked_once(o, m, f));
++    }
++}
++
++/// Nothing was sent: at the start.
++pub proof fn lemma_lone_start(r: LdRun, done: HsDone)
++    ensures
++        lone_at(r, 0, done),
++{
++    reveal(lone_at);
++    reveal(acked_once);
++    assert(r.at(0).fl[2] =~= Seq::<SpecRecord>::empty());
++    assert(r.at(0).v.backlog =~= Seq::<SpecRecBatch>::empty());
++}
++
++/// A history that acknowledged nothing and holds no 1-RTT record.
++proof fn lemma_lone_bare(r: LdRun, done: HsDone)
++    requires
++        r.now_state().fl[2].len() == 0,
++        r.now_state().v.backlog.len() == 0,
++        forall|t: int| 0 <= t < r.steps.len() ==> !((#[trigger] r.steps[t]).act is Acked),
++    ensures
++        lone_done(r, done),
++{
++    let m = r.steps.len() as int;
++    reveal(lone_at);
++    reveal(acked_once);
++    assert(r.now_state().fl[2] =~= Seq::<SpecRecord>::empty());
++    assert(r.now_state().v.backlog =~= Seq::<SpecRecBatch>::empty());
++    if acked_once(r, m, Claim::Is(RecFrame::HandshakeDone)) {
++        let (t, x) = choose|t: int, x: int| 0 <= t < m && #[trigger] acks_rec(r, t, x)
++            && bears(r.at(t).fl[2][x].frames, Claim::Is(RecFrame::HandshakeDone));
++        assert(r.steps[t].act is Acked);
++    }
++}
++
++/// The satisfiability witnesses' histories (`ld_told::sat_run`): no 1-RTT record.
++pub proof fn lemma_lone_sat(r: LdRun, done: HsDone)
++    requires
++        super::ld_told::sat_run(r),
++    ensures
++        lone_done(r, done),
++{
++    reveal(sat_d1);
++    reveal(sat_d2);
++    reveal(sat_d3);
++    lemma_lone_bare(r, done);
++}
++
++// =====================================================================================================================
++// A report
++// =====================================================================================================================
++
++/// The popped record leaves the count; the others stay, and what was acknowledged among them.
++#[verifier::spinoff_prover]
++proof fn lemma_count_pump(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
++    requires
++        rec_inv(v),
++        rec_step_pump(v, w, mad, now),
++        v.space_gen[2] == 0,
++    ensures
++        w.space_gen == v.space_gen,
++        done_waiting(w.backlog) + (if pump_report(v) matches Some(p) && holds_done(p.1) && v.backlog[0].space == 2 { 1nat } else { 0nat })
++            == done_waiting(v.backlog),
++        ack_waits(v) && !(pump_report(v) matches Some(p) && holds_done(p.1) && !p.0) ==> ack_waits(w),
++{
++    if v.teardown > 0 || v.backlog.len() == 0 {
++        assert(w.backlog == v.backlog);
++        if ack_waits(v) {
++            reveal(ack_waits);
++        }
++    } else {
++        let b = v.backlog[0];
++        assert(b.next < b.records.len());
++        assert(b.gen <= v.space_gen[b.space as int]);
++        let t = b.records.skip(b.next as int);
++        let t2 = b.records.skip(b.next as int + 1);
++        assert(t =~= seq![b.records[b.next as int]] + t2);
++        lemma_done_in_add(seq![b.records[b.next as int]], t2);
++        let one = seq![b.records[b.next as int]];
++        assert(one.drop_last() =~= Seq::<SpecRecord>::empty());
++        assert(done_in(one.drop_last()) == 0);
++        assert(done_in(one) == if holds_done(b.records[b.next as int]) { 1nat } else { 0nat });
++        lemma_waiting_front(v.backlog);
++        if b.next + 1 >= b.records.len() {
++            assert(w.backlog =~= v.backlog.skip(1));
++            assert(t2 =~= Seq::<SpecRecord>::empty());
++            assert(done_in(t2) == 0);
++        } else {
++            let b2 = SpecRecBatch { next: b.next + 1, ..b };
++            assert(w.backlog =~= v.backlog.update(0, b2));
++            lemma_waiting_front(w.backlog);
++            assert(w.backlog.skip(1) =~= v.backlog.skip(1));
++        }
++        if ack_waits(v) && !(pump_report(v) matches Some(p) && holds_done(p.1) && !p.0) {
++            reveal(ack_waits);
++            let (i, j) = choose|i: int, j: int|
++                0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].space == 2 && v.backlog[i].next <= j < v.backlog[i].records.len()
++                    && holds_done(#[trigger] v.backlog[i].records[j]);
++            assert(v.backlog[i].gen <= v.space_gen[2]);
++            if i == 0 && j == b.next {
++                // It is the popped one: the space lives, so it is reported.
++                assert(b.gen == v.space_gen[2]);
++            } else if b.next + 1 >= b.records.len() {
++                assert(w.backlog[i - 1] == v.backlog[i]);
++                assert(holds_done(w.backlog[i - 1].records[j]));
++            } else {
++                assert(w.backlog[i].records == v.backlog[i].records);
++                assert(holds_done(w.backlog[i].records[j]));
++            }
++        }
++    }
++}
++
++/// What a report says of a batch that is not 1-RTT's: no HANDSHAKE_DONE.
++pub open spec fn reports_low(v: SpecRecovery) -> bool {
++    pump_report(v) matches Some(p) ==> v.backlog[0].space == 2 || !holds_done(p.1)
++}
++
++/// A report told to the frame's state.
++#[verifier::spinoff_prover]
++pub proof fn lemma_lone_pump(o: LdRun, n: LdRun, act: LdAct, done: HsDone, done2: HsDone)
++    requires
++        ld_ok(o),
++        did_one(o, n, act),
++        act is Pump,
++        lone_done(o, done),
++        reports_low(o.now_state().v),
++        done2 == (match pump_report(o.now_state().v) {
++            Some(p) if holds_done(p.1) => if p.0 && !(done is Acked) { HsDone::Pending } else { HsDone::Acked },
++            _ => done,
++        }),
++    ensures
++        lone_done(n, done2),
++{
++    let m = o.steps.len() as int;
++    let f = Claim::Is(RecFrame::HandshakeDone);
++    assert(n.grew(o) && n.steps.len() == m + 1 && n.steps[m].act == act) by {
++        reveal(LdRun::grew);
++        assert(n.steps.subrange(0, m) =~= o.steps);
++    }
++    lemma_lone_prefix(o, n, done);
++    super::ld_held::lemma_run_at(o, n, m);
++    super::ld_thm::lemma_at(n, m);
++    super::ld_held::lemma_at_shape(n, m);
++    let (a, b) = (n.at(m), n.at(m + 1));
++    assert(ld_step(a, act, b));
++    assert(b.fl == a.fl && rec_step_pump(a.v, b.v, act->Pump_mad, act->Pump_now));
++    reveal(lone_at);
++    if b.v.space_gen[2] == 0 {
++        assert(a.v.space_gen[2] == 0);
++        lemma_count_pump(a.v, b.v, act->Pump_mad, act->Pump_now);
++        if acked_once(n, m + 1, f) && !acked_once(n, m, f) {
++            lemma_acked_step_one(n, m, f);
++        }
++        if acked_once(n, m, f) && ack_waits(a.v) {
++            lemma_ack_waits_counted(a.v);
++        }
++    }
++}
++
++/// A report of a record that carries it is of the Sent frame.
++pub proof fn lemma_report_sent(r: LdRun, done: HsDone)
++    requires
++        ld_ok(r),
++        lone_done(r, done),
++        r.now_state().v.space_gen[2] == 0,
++        pump_report(r.now_state().v) matches Some(p) && holds_done(p.1),
++        r.now_state().v.backlog[0].space == 2,
++    ensures
++        done is Sent,
++{
++    let v = r.now_state().v;
++    super::ld_held::lemma_at_shape(r, r.steps.len() as int);
++    reveal(lone_at);
++    let b = v.backlog[0];
++    assert(b.next < b.records.len());
++    lemma_waiting_has(v.backlog, 0, b.next as int);
++}
++
++/// The invariant refuses an owed HANDSHAKE_DONE that a record carries, or that was acknowledged.
++pub proof fn lemma_pending_carried_rejects(r: LdRun)
++    requires
++        ld_ok(r),
++        r.now_state().v.space_gen[2] == 0,
++        carry(r.now_state(), Claim::Is(RecFrame::HandshakeDone)) || acked_once(r, r.steps.len() as int, Claim::Is(RecFrame::HandshakeDone)),
++    ensures
++        !lone_done(r, HsDone::Pending),
++{
++    if lone_done(r, HsDone::Pending) {
++        lemma_pending_bare(r, HsDone::Pending);
++    }
++}
++
++/// An owed HANDSHAKE_DONE: no record carries it and none was acknowledged.
++pub proof fn lemma_pending_bare(r: LdRun, done: HsDone)
++    requires
++        ld_ok(r),
++        lone_done(r, done),
++        done is Pending,
++        r.now_state().v.space_gen[2] == 0,
++    ensures
++        !carry(r.now_state(), Claim::Is(RecFrame::HandshakeDone)),
++        !acked_once(r, r.steps.len() as int, Claim::Is(RecFrame::HandshakeDone)),
++{
++    let (s, f) = (r.now_state(), Claim::Is(RecFrame::HandshakeDone));
++    super::ld_held::lemma_at_shape(r, r.steps.len() as int);
++    reveal(lone_at);
++    if ack_waits(s.v) {
++        lemma_ack_waits_counted(s.v);
++    }
++    if carry(s, f) {
++        if aloft(s, f) {
++            reveal(aloft);
++            let x = choose|x: int| 0 <= x < s.fl[2].len() && bears((#[trigger] s.fl[2][x]).frames, f);
++            lemma_done_in_has(s.fl[2], x);
++        } else {
++            reveal(waits);
++            let (i, j) = choose|i: int, j: int|
++                0 <= i < s.v.backlog.len() && s.v.backlog[i].space == 2 && s.v.backlog[i].next <= j < s.v.backlog[i].records.len()
++                    && bears((#[trigger] s.v.backlog[i].records[j]).frames, f);
++            lemma_waiting_has(s.v.backlog, i, j);
++        }
++    }
++}
++
++} // verus!
+diff --git a/crates/quic/src/api_spec/mod.rs b/crates/quic/src/api_spec/mod.rs
+index badc3b007..e4618247a 100644
+--- a/crates/quic/src/api_spec/mod.rs
++++ b/crates/quic/src/api_spec/mod.rs
+@@ -69,6 +69,8 @@ pub mod held;
+ pub mod hs_home;
+ pub mod numbered;
+ pub mod ld_held;
++#[cfg(verus_keep_ghost)]
++pub mod ld_once;
+ pub mod ld_set;
+ pub mod ld_caught;
+ pub mod ld_sized;
+diff --git a/crates/quic/src/conn/api_impl.rs b/crates/quic/src/conn/api_impl.rs
+index 07edefd57..f083f0cc0 100644
+--- a/crates/quic/src/conn/api_impl.rs
++++ b/crates/quic/src/conn/api_impl.rs
+@@ -196,8 +196,10 @@ impl ConnApi for Connection {
+                 assert(self.wf_went());
+             }
+             if r is None && super::conn_table_stuck(self.view_spec()) {
+-                let p = choose|p: PathId| #[trigger] super::owed_ch(self.view_spec(), p) > 0;
+-                assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
++                if !super::done_owed(self.view_spec()) {
++                    let p = choose|p: PathId| #[trigger] super::owed_ch(self.view_spec(), p) > 0;
++                    assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
++                }
+                 Connection::lemma_counted(o);
+                 assert(super::conn_table_stuck(o.view_spec()));
+             }
+diff --git a/crates/quic/src/conn/api_lemmas.rs b/crates/quic/src/conn/api_lemmas.rs
+index 954a786e3..8a3f7c0bf 100644
+--- a/crates/quic/src/conn/api_lemmas.rs
++++ b/crates/quic/src/conn/api_lemmas.rs
+@@ -46,7 +46,7 @@ pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
+         c.view_spec().v_phase_spec() is Open && o.streams is Some ==> c.streams is Some,
+         c.hs_done is Sent ==> o.hs_done is Sent,
+         c.hs_done is Acked ==> o.hs_done is Acked,
+-        c.hs_done is Pending || c.hs_done == o.hs_done && c.complete == o.complete,
++        c.hs_done == o.hs_done && c.complete == o.complete || c.hs_done is Pending && c.complete && !o.complete,
+         ({
+             let (a, b) = (o.view_spec(), c.view_spec());
+             ||| b.ld == a.ld
+diff --git a/crates/quic/src/conn/dues.rs b/crates/quic/src/conn/dues.rs
+index ba4cad982..c4962feb2 100644
+--- a/crates/quic/src/conn/dues.rs
++++ b/crates/quic/src/conn/dues.rs
+@@ -14,17 +14,18 @@ use crate::rec_frames::{desc_spec, descs};
+ use crate::sent::RecFrame;
+ use crate::streams::Streams;
+ 
+-use super::{extends, rets_kept, rets_out, rets_sent, retire_due, sent_frames, Connection};
++use super::{HsDone, extends, rets_kept, rets_out, rets_sent, retire_due, sent_frames, Connection};
+ #[cfg(verus_keep_ghost)]
+ use crate::api_spec::ld_caught::got_on;
+ 
+ verus! {
+ 
+-/// What says what is owed: the streams, and both sides' connection IDs.
++/// What says what is owed: the streams, both sides' connection IDs, and HANDSHAKE_DONE's state.
+ pub ghost struct Dues {
+     pub st: Option<Streams>,
+     pub l: LocalCids,
+     pub p: PeerCids,
++    pub done: HsDone,
+ }
+ 
+ impl Dues {
+@@ -43,7 +44,7 @@ impl Dues {
+ 
+ impl Connection {
+     pub open(super) spec fn dues(&self) -> Dues {
+-        Dues { st: self.streams, l: self.local_cids, p: self.peer_cids }
++        Dues { st: self.streams, l: self.local_cids, p: self.peer_cids, done: self.hs_done }
+     }
+ }
+ 
+@@ -57,9 +58,17 @@ pub open spec fn framed(fs: Seq<SpecFrame>, q: Claim) -> bool {
+     exists|i: int| 0 <= i < fs.len() && says(#[trigger] fs[i], q)
+ }
+ 
++/// HANDSHAKE_DONE's state across frames `f0` to `f1`: it moves only from owed to sent, and a frame of it built since did that.
++pub open spec fn done_framed(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>) -> bool {
++    &&& f0.contains(SpecFrame::HandshakeDone) ==> f1.contains(SpecFrame::HandshakeDone)
++    &&& w1.done == w0.done || w0.done is Pending && w1.done is Sent
++    &&& f1.contains(SpecFrame::HandshakeDone) && !f0.contains(SpecFrame::HandshakeDone) ==> w0.done is Pending && w1.done is Sent
++}
++
+ /// What is owed went from `w0` to `w1` and the frames from `f0` to `f1`.
+ #[verifier::opaque]
+ pub open spec fn dues_out(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>) -> bool {
++    &&& done_framed(w0, f0, w1, f1)
+     &&& rets_out(w0.rets(), f0, w1.rets(), f1)
+     // one that begins to wait for its acknowledgment is in a frame built since
+     &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || framed(f1,
+@@ -93,8 +102,17 @@ pub open spec fn dues_sent(o: Dues, c: Dues, r: Option<SpecOutDatagram>) -> bool
+     })
+ }
+ 
++/// A poll that sent nothing does not come to owe HANDSHAKE_DONE.
++pub proof fn lemma_dues_none_done(w0: Dues, w1: Dues)
++    ensures
++        dues_sent(w0, w1, None) && w1.done is Pending ==> w0.done is Pending,
++{
++    reveal(dues_out);
++}
++
+ /// Nothing more counts as sent or acknowledged, and none of the retirements owed left.
+ pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
++    &&& w1.done == w0.done
+     &&& forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s)
+     &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s)
+     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
+@@ -147,6 +165,7 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1:
+         dues_kept(w0, w1),
+         extends(f0, f1),
+         no_tx_from(f1, f0.len() as int),
++        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
+     ensures
+         dues_out(w0, f0, w1, f1),
+ {
+@@ -172,12 +191,20 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
+         extends(f0, f1),
+         forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) ==> framed(f0, q) || st_all(w1.st, q),
+         forall|q: Claim| #[trigger] st_all(w1.st, q) ==> st_all(w0.st, q) || framed(f1, q),
++        w1.done == w0.done,
++        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
+     ensures
+         dues_out(w0, f0, w1, f1),
+ {
+     reveal(rets_out);
+     reveal(dues_out);
+     lemma_framed_more(f0, f1);
++    assert(done_framed(w0, f0, w1, f1)) by {
++        if f0.contains(SpecFrame::HandshakeDone) {
++            let i = choose|i: int| 0 <= i < f0.len() && f0[i] == SpecFrame::HandshakeDone;
++            assert(f1[i] == f0[i]);
++        }
++    }
+     let (p0, p1) = (w0.rets(), w1.rets());
+     assert forall|s: u64| #[trigger] retire_due(p0, f0, s) implies retire_due(p1, f1, s) by {
+         if f0.contains(SpecFrame::RetireConnectionId(s)) {
+@@ -201,6 +228,8 @@ pub(super) proof fn lemma_dues_ids(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: S
+     requires
+         w1.p == w0.p,
+         w1.st == w0.st,
++        w1.done == w0.done,
++        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
+         extends(f0, f1),
+         no_tx_from(f1, f0.len() as int),
+         forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(w1.l, s) ==> crate::api_spec::conn_marks::id_out(w0.l, s)
+@@ -228,7 +257,8 @@ pub(super) proof fn lemma_dues_ids(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: S
+ /// The streams' frames joined those built.
+ pub(super) proof fn lemma_dues_said(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
+     requires
+-        w1.l == w0.l && w1.p == w0.p,
++        w1.l == w0.l && w1.p == w0.p && w1.done == w0.done,
++        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
+         streams_said(w0.st, w1.st, f1.skip(f0.len() as int)),
+         extends(f0, f1),
+     ensures
+@@ -311,6 +341,7 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
+         forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || g
+             == SpecFrame::RetireConnectionId(s),
+         !(g is Stream) && !(g is ResetStream),
++        if g is HandshakeDone { w0.done is Pending && w1.done is Sent } else { w1.done == w0.done },
+     ensures
+         dues_out(w0, f0, w1, f0.push(g)),
+ {
+@@ -320,6 +351,23 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
+     let (p0, p1) = (w0.rets(), w1.rets());
+     lemma_framed_more(f0, f1);
+     assert(f1.last() == g);
++    assert(done_framed(w0, f0, w1, f1)) by {
++        assert forall|x: SpecFrame| f1.contains(x) <==> f0.contains(x) || x == g by {
++            if f0.contains(x) {
++                let i = choose|i: int| 0 <= i < f0.len() && f0[i] == x;
++                assert(f1[i] == x);
++            }
++            if f1.contains(x) {
++                let i = choose|i: int| 0 <= i < f1.len() && f1[i] == x;
++                if i < f0.len() {
++                    assert(f0[i] == x);
++                }
++            }
++            if x == g {
++                assert(f1[f0.len() as int] == x);
++            }
++        }
++    }
+     assert forall|s: u64| #[trigger] retire_due(p0, f0, s) implies retire_due(p1, f1, s) by {
+         if f0.contains(SpecFrame::RetireConnectionId(s)) {
+             let i = choose|i: int| 0 <= i < f0.len() && f0[i] == SpecFrame::RetireConnectionId(s);
+@@ -373,6 +421,8 @@ pub(super) proof fn lemma_dues_idle(w0: Dues, w1: Dues, f: Seq<SpecFrame>)
+     reveal(rets_out);
+     reveal(dues_out);
+     let (p0, p1) = (w0.rets(), w1.rets());
++    assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
++    assert(done_framed(w0, f, w1, f));
+     assert forall|s: u64| #[trigger] retire_due(p0, f, s) implies retire_due(p1, f, s) by {
+         if p0.contains(s) {
+             assert(retire_due(p0, Seq::empty(), s));
+@@ -399,6 +449,20 @@ pub(super) proof fn lemma_dues_packet(w0: Dues, w1: Dues, s: Seq<SpecOutPacket>,
+     assert(b == a + v.frames);
+     assert(extends(a, b));
+     lemma_framed_more(a, b);
++    assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
++    assert(done_framed(w0, a, w1, b)) by {
++        let hd = SpecFrame::HandshakeDone;
++        if a.contains(hd) {
++            let i = choose|i: int| 0 <= i < a.len() && a[i] == hd;
++            assert(b[i] == hd);
++        } else if b.contains(hd) {
++            let i = choose|i: int| 0 <= i < b.len() && b[i] == hd;
++            if i < a.len() {
++                assert(a[i] == hd);
++            }
++            assert(v.frames[i - a.len()] == hd);
++        }
++    }
+     assert forall|x: u64| #[trigger] retire_due(p0, a, x) implies retire_due(p1, b, x) by {
+         let r = SpecFrame::RetireConnectionId(x);
+         if a.contains(r) {
+@@ -537,6 +601,53 @@ pub proof fn lemma_packs_framed(ps: Seq<SpecOutPacket>, q: Claim)
+     }
+ }
+ 
++/// Packets of PATH frames alone say no HANDSHAKE_DONE.
++pub(super) proof fn lemma_packets_no_hd(ps: Seq<SpecOutPacket>)
++    requires
++        forall|m: int, j: int| 0 <= m < ps.len() && 0 <= j < ps[m].frames.len() ==> !((#[trigger] ps[m].frames[j]) is HandshakeDone),
++    ensures
++        !sent_frames(ps).contains(SpecFrame::HandshakeDone),
++    decreases ps.len(),
++{
++    if ps.len() > 0 {
++        let (a, b) = (sent_frames(ps.drop_last()), sent_frames(ps));
++        assert forall|m: int, j: int| 0 <= m < ps.drop_last().len() && 0 <= j < ps.drop_last()[m].frames.len() implies !((#[trigger] ps.drop_last()[m].frames[j]) is HandshakeDone) by {
++            assert(ps.drop_last()[m] == ps[m]);
++        }
++        lemma_packets_no_hd(ps.drop_last());
++        assert(b == a + ps.last().frames);
++        if b.contains(SpecFrame::HandshakeDone) {
++            let i = choose|i: int| 0 <= i < b.len() && b[i] == SpecFrame::HandshakeDone;
++            if i < a.len() {
++                assert(a[i] == b[i]);
++            } else {
++                assert(ps[ps.len() - 1].frames[i - a.len()] is HandshakeDone);
++            }
++        }
++    }
++}
++
++proof fn lemma_sent_frames_has(ps: Seq<SpecOutPacket>, i: int, f: SpecFrame)
++    requires
++        0 <= i < ps.len(),
++        ps[i].frames.contains(f),
++    ensures
++        sent_frames(ps).contains(f),
++    decreases ps.len(),
++{
++    let (a, b) = (sent_frames(ps.drop_last()), sent_frames(ps));
++    assert(b == a + ps.last().frames);
++    if i < ps.len() - 1 {
++        assert(ps.drop_last()[i] == ps[i]);
++        lemma_sent_frames_has(ps.drop_last(), i, f);
++        let j = choose|j: int| 0 <= j < a.len() && a[j] == f;
++        assert(b[j] == f);
++    } else {
++        let j = choose|j: int| 0 <= j < ps[i].frames.len() && ps[i].frames[j] == f;
++        assert(b[a.len() + j] == f);
++    }
++}
++
+ /// What the packets a poll sent do to them.
+ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec_fn(Claim) -> bool, g1: spec_fn(Claim) -> bool, o2: spec_fn(Claim) -> bool,
+     g2: spec_fn(Claim) -> bool)
+@@ -552,8 +663,14 @@ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec
+         forall|q: Claim| #[trigger] st_all(n.st, q) ==> st_all(m.st, q) || packs(ps, q),
+         forall|s: u64| #[trigger] n.p.retire_unacked_spec().contains(s) ==> m.p.retire_unacked_spec().contains(s) || packs(ps,
+             Claim::Is(RecFrame::RetireConnectionId(s))),
++        forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone) ==> m.done is Pending && n.done is Sent,
+ {
+     reveal(dues_out);
++    assert forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone) implies m.done is Pending
++        && n.done is Sent by {
++        assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
++        lemma_sent_frames_has(ps, i, SpecFrame::HandshakeDone);
++    }
+     assert forall|s: u64| #[trigger] n.p.retire_unacked_spec().contains(s) implies m.p.retire_unacked_spec().contains(s) || packs(ps,
+         Claim::Is(RecFrame::RetireConnectionId(s))) by {
+         if !m.p.retire_unacked_spec().contains(s) {
+@@ -612,6 +729,13 @@ pub(super) proof fn lemma_dues_quiet(fs: Seq<SpecFrame>)
+     }
+     reveal(rets_out);
+     reveal(dues_out);
++    assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
++    assert(!fs.contains(SpecFrame::HandshakeDone)) by {
++        if fs.contains(SpecFrame::HandshakeDone) {
++            let i = choose|i: int| 0 <= i < fs.len() && fs[i] == SpecFrame::HandshakeDone;
++            assert(!ack_eliciting(spec_frame_type(fs[i])));
++        }
++    }
+     assert forall|w0: Dues, w1: Dues| #[trigger] dues_out(w0, Seq::empty(), w1, fs) implies dues_out(w0, Seq::empty(), w1, Seq::empty()) by {
+         assert forall|s: u64| #[trigger] retire_due(w0.rets(), Seq::empty(), s) implies retire_due(w1.rets(), Seq::empty(), s) by {
+             assert(retire_due(w1.rets(), fs, s));
+diff --git a/crates/quic/src/conn/half_rtt.rs b/crates/quic/src/conn/half_rtt.rs
+index 95ae91cda..c06087453 100644
+--- a/crates/quic/src/conn/half_rtt.rs
++++ b/crates/quic/src/conn/half_rtt.rs
+@@ -62,7 +62,12 @@ impl Connection {
+             Connection::freed_frame(o, m),
+             Connection::streams_quiet(o, m),
+     {
+-        reveal(crate::api_spec::ld_held::told_held);
++        if crate::api_spec::ld_held::told_held(o.rs.ld(), o.hs_done) && !(e.hs_done == o.hs_done) {
++            crate::api_spec::ld_held::lemma_told_early(o.rs.ld());
++        }
++        if crate::api_spec::ld_held::told_held(f.rs.ld(), f.hs_done) && !(m.hs_done == f.hs_done) {
++            crate::api_spec::ld_held::lemma_told_early(f.rs.ld());
++        }
+     }
+ 
+     /// `is_live`, for `tx_live`.
+diff --git a/crates/quic/src/conn/moved.rs b/crates/quic/src/conn/moved.rs
+index e58a3c070..555e1651d 100644
+--- a/crates/quic/src/conn/moved.rs
++++ b/crates/quic/src/conn/moved.rs
+@@ -106,6 +106,8 @@ impl Connection {
+         &&& c.tokens_registered == o.tokens_registered
+         // N7 (COORD-R3): a send moves no path in or out.
+         &&& c.paths.ids() == o.paths.ids()
++        // ... and none is taken up: that is an arriving packet's doing.
++        &&& c.paths.active_spec() == o.paths.active_spec()
+         &&& c.rx_log == o.rx_log
+         &&& Connection::n9_tx(o, c)
+         // Nor does it retire one of the client's connection IDs or take one into use.
+diff --git a/crates/quic/src/conn/rec_room.rs b/crates/quic/src/conn/rec_room.rs
+index 6f52e3d63..f6f572d5c 100644
+--- a/crates/quic/src/conn/rec_room.rs
++++ b/crates/quic/src/conn/rec_room.rs
+@@ -257,6 +257,37 @@ pub open(super) spec fn free_ask() -> nat {
+     byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
+ }
+ 
++/// ... and HANDSHAKE_DONE still counts as sent only of a complete handshake.
++proof fn lemma_free_late(c0: Connection, c1: Connection, c2: Connection, act: crate::api_spec::ld_run::LdAct)
++    requires
++        c0.rs.wf(),
++        c1.rs.wf(),
++        crate::api_spec::ld_held::told_held(c1.rs.ld(), c0.hs_done),
++        crate::api_spec::ld_held::done_late(c0.rs.ld(), c0.hs_done, c0.complete),
++        crate::api_spec::ld_run::ld_mute(c0.rs.ld(), c1.rs.ld()),
++        crate::api_spec::ld_heard::did_one(c1.rs.ld(), c2.rs.ld(), act),
++        act is Pump,
++        c2.hs_done == done_report(c0.hs_done, pump_report(c1.rs.view())),
++        c2.complete == c0.complete,
++    ensures
++        crate::api_spec::ld_held::done_late(c2.rs.ld(), c2.hs_done, c2.complete),
++{
++    let (r0, r1, r2, done) = (c0.rs.ld(), c1.rs.ld(), c2.rs.ld(), c0.hs_done);
++    c1.rs.lemma_wf();
++    c1.rs.lemma_ld_state();
++    assert(r1.grew(r0) && r2.grew(r1)) by {
++        reveal(crate::api_spec::ld_run::ld_dry);
++        reveal(crate::api_spec::ld_run::ld_unloaded);
++        reveal(crate::api_spec::ld_run::LdRun::grew);
++        assert(r2.steps.subrange(0, r1.steps.len() as int) =~= r1.steps);
++    }
++    if r2.now_state().v.space_gen[2] == 0 {
++        crate::api_spec::ld_held::lemma_gen_prefix(r1, r2);
++        crate::api_spec::ld_held::lemma_gen_prefix(r0, r1);
++        crate::api_spec::ld_held::lemma_late_pump(r1, done, c0.complete);
++    }
++}
++
+ /// One given up (`c1`), if any, and one reported by `act`: what counts as sent still does, or is owed again.
+ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: crate::api_spec::ld_run::LdAct)
+     requires
+@@ -270,6 +301,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
+         act is Pump,
+         c2.hs_done == done_report(c0.hs_done, pump_report(c1.rs.view())),
+         Connection::ids_left(c1, c2),
++        c2.complete == c1.complete,
+         super::ids_report(c1.peer_cids, c1.local_cids, pump_report(c1.rs.view()), c2.peer_cids, c2.local_cids),
+         super::told_report(c1.streams, pump_report(c1.rs.view()), c2.streams),
+         (c1.streams is Some) == (c2.streams is Some),
+@@ -283,6 +315,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
+         r1.lemma_ld_state();
+         crate::api_spec::ld_held::lemma_told_unsent(r0.ld(), r1.ld(), done);
+         crate::api_spec::ld_held::lemma_told_pump(r1.ld(), r2.ld(), act, done);
++        lemma_free_late(c0, c1, c2, act);
+         let (o0, g0) = (marks_out(c0.streams, c0.local_cids, c0.peer_cids), marks_got(c0.streams, c0.local_cids, c0.peer_cids));
+         crate::api_spec::ld_set::lemma_set_unsent(r0.ld(), r1.ld(), o0, g0, o0, g0);
+         let w0 = c0.peer_cids.retire_unacked_spec();
+@@ -291,6 +324,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
+         crate::api_spec::ld_set::lemma_waits_on(r0.ld(), r1.ld(), w0, c1.peer_cids.retire_unacked_spec());
+         assert(crate::api_spec::ld_held::low(r1.ld().now_state())) by {
+             reveal(crate::api_spec::ld_held::told_held);
++            reveal(crate::api_spec::ld_held::told_kept);
+         }
+         crate::api_spec::conn_marks::lemma_marks_reported(
+             pump_report(r1.view()), c1.streams, c1.local_cids, c1.peer_cids, c2.streams, c2.local_cids, c2.peer_cids);
+@@ -323,6 +357,7 @@ impl Connection {
+     /// What counts as sent, or as acknowledged, is so by the recovery's history (`conn_held::held`).
+     pub open(super) spec fn marked_held(c: Connection) -> bool {
+         &&& told_held(c.rs.ld(), c.hs_done)
++        &&& crate::api_spec::ld_held::done_late(c.rs.ld(), c.hs_done, c.complete)
+         &&& set_held(c.rs.ld(), marks_out(c.streams, c.local_cids, c.peer_cids), marks_got(c.streams, c.local_cids, c.peer_cids))
+         &&& waits_held(c.rs.ld(), c.peer_cids.retire_unacked_spec())
+         &&& caught(c.rs.ld(), c.streams)
+diff --git a/crates/quic/src/conn/stuck.rs b/crates/quic/src/conn/stuck.rs
+index e202190c9..714d65b75 100644
+--- a/crates/quic/src/conn/stuck.rs
++++ b/crates/quic/src/conn/stuck.rs
+@@ -1,4 +1,4 @@
+-//! The table of packets sent is full and a PATH_RESPONSE is owed (row echo-held-records, ruled 2026-12-28). A response may take
++//! The table of packets sent is full and a PATH_RESPONSE or HANDSHAKE_DONE is owed (row echo-held-records, ruled 2026-12-28). A response may take
+ //! the records kept for probes, but not the last one: with all `MAX_RECORDS` in flight none is free, and no packet of it goes until the
+ //! client acknowledges one. RFC 9000 §8.2.2 lets only congestion control delay it, so the glue ends the connection instead
+ //! (`table_stuck`). Recovery's queue is empty then, so every record is of a packet in flight.
+@@ -78,17 +78,31 @@ impl Connection {
+             o.wf(),
+             m.wf(),
+             n.wf(),
+-            m.rs.view().records_total >= MAX_RECORDS ==> m.rs == o.rs,
++            m.rs.view().records_total >= MAX_RECORDS ==> m.rs == o.rs && (m.hs_done is Pending ==> o.hs_done is Pending) && m.complete
++                == o.complete,
++            n.phase_spec() is Open ==> super::dues_sent(m.dues(), n.dues(), None),
+             !(o.phase_spec() is Open) ==> m == o,
+             Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
+             Connection::sent_counted(m, n, None),
+             Connection::marked(n, c),
+             n.phase_spec() is Open ==> m.phase_spec() is Open,
+             c.phase_spec() is Open,
++            // nothing went: no path's history or budget moved
++            m.paths == o.paths,
++            n.paths.active_spec() == m.paths.active_spec(),
++            crate::api_spec::path_heard::tr_same(m.paths, n.paths),
+         ensures
+             o.view_spec().v_phase_spec() is Open,
+-            view_full(c.view_spec()) ==> view_full(o.view_spec()),
++            view_full(c.view_spec()) ==> view_full(o.view_spec()) && (done_owed(c.view_spec()) ==> done_owed(o.view_spec())),
+     {
++        super::lemma_dues_none_done(m.dues(), n.dues());
++        reveal(parts::wf_parts);
++        assert(o.paths.wf() && c.paths.wf()) by {
++            reveal(parts::wf_pn);
++        }
++        o.paths.lemma_wf();
++        c.paths.lemma_wf();
++        o.paths.lemma_budget_same(c.paths, o.paths.active_spec());
+         lemma_bridge_stuck(o);
+         lemma_bridge_stuck(c);
+         reveal(Connection::tx_frame);
+@@ -115,12 +129,19 @@ pub open spec fn table_counted(v: SpecConn) -> bool {
+     v.rs matches Some(r) && rec_exact(r) && r == v.ld.now_state().v
+ }
+ 
+-/// Open, every record of a packet in flight, and a PATH_RESPONSE queued on a path.
++/// The handshake is complete and HANDSHAKE_DONE is owed: no record carries it and none was acknowledged (`held`). And the active path
++/// may be sent a close: where §8.1 lets less go (`CLOSE_DATAGRAM_MAX`), no full datagram may go either, so HANDSHAKE_DONE is not due
++/// there, and the close that would end the connection for it could not be sent at once.
++pub open spec fn done_owed(v: SpecConn) -> bool {
++    v.hs.hs_done is Pending && v.live.complete && v.paths.paths.budget_spec(v.paths.paths.active_spec()) >= CLOSE_DATAGRAM_MAX
++}
++
++/// Open, every record of a packet in flight, and HANDSHAKE_DONE owed or a PATH_RESPONSE queued on a path.
+ pub open spec fn conn_table_stuck(v: SpecConn) -> bool {
+     &&& v.v_phase_spec() is Open
+     &&& table_counted(v)
+     &&& view_full(v)
+-    &&& exists|p: PathId| #[trigger] owed_ch(v, p) > 0
++    &&& done_owed(v) || exists|p: PathId| #[trigger] owed_ch(v, p) > 0
+ }
+ 
+ impl Connection {
+@@ -156,6 +177,9 @@ impl Connection {
+         if !matches!(self.lc.phase(), Phase::Open) || !self.rs.table_full_core() || self.rs.has_backlog_core() {
+             return false;
+         }
++        if matches!(self.hs_done, HsDone::Pending) && self.complete && self.paths.budget(self.paths.active()) >= CLOSE_DATAGRAM_MAX {
++            return true;
++        }
+         let n = self.paths.len();
+         let mut i: usize = 0;
+         while i < n
+@@ -202,6 +226,8 @@ proof fn lemma_bridge_stuck(cn: Connection)
+         cn.view_spec().rs == Some(cn.rs.view()),
+         cn.view_spec().ld == cn.rs.ld(),
+         cn.view_spec().paths.paths == cn.paths,
++        cn.view_spec().hs.hs_done == cn.hs_done,
++        cn.view_spec().live.complete == cn.complete,
+         forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q),
+ {
+     super::bridge::lemma_bridge_phase_spec();
+diff --git a/crates/quic/src/conn/tx_build.rs b/crates/quic/src/conn/tx_build.rs
+index 8e166920e..54e1a7d4d 100644
+--- a/crates/quic/src/conn/tx_build.rs
++++ b/crates/quic/src/conn/tx_build.rs
+@@ -171,10 +171,21 @@ impl Connection {
+             r matches Some(d) ==> done_sent(m.hs_done, n.hs_done, d@) && forall|i: int| 0 <= i < d@.packets.len() ==> crate::payload::frames_sendable(
+                 (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
+             Connection::streams_first(m, n, r),
++            n.rs.wf(),
++            r matches Some(d) ==> one_a_level(d@.packets) && forall|i: int, j: int| 0 <= i < d@.packets.len() && 0 <= j < d@.packets[i].frames.len()
++                && #[trigger] d@.packets[i].frames[j] is HandshakeDone ==> n.complete,
++            n.complete == m.complete,
+         ensures
+             Connection::marked_held(n),
+     {
+         m.rs.lemma_wf();
++        n.rs.lemma_wf();
++        n.rs.lemma_ld_state();
++        assert(n.rs.ld().grew(m.rs.ld())) by {
++            reveal(crate::api_spec::ld_run::ld_dry);
++            reveal(crate::api_spec::ld_run::ld_unloaded);
++        }
++        crate::api_spec::ld_held::lemma_gen_prefix(m.rs.ld(), n.rs.ld());
+         let (o1, g1) = (marks_out(m.streams, m.local_cids, m.peer_cids), marks_got(m.streams, m.local_cids, m.peer_cids));
+         let (o2, g2) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
+         let ps = match r { Some(d) => d@.packets, None => Seq::empty() };
+@@ -213,7 +224,12 @@ impl Connection {
+             Connection::marked_held(f),
+     {
+         n.rs.lemma_wf();
++        n.rs.lemma_ld_state();
+         reveal(crate::api_spec::ld_run::ld_marked);
++        assert(f.rs.ld().grew(n.rs.ld()));
++        if f.rs.ld().now_state().v.space_gen[2] == 0 {
++            crate::api_spec::ld_held::lemma_gen_prefix(n.rs.ld(), f.rs.ld());
++        }
+         crate::api_spec::ld_held::lemma_told_on(n.rs.ld(), f.rs.ld(), n.hs_done, f.hs_done);
+         let (o1, g1) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
+         crate::api_spec::ld_set::lemma_set_on(n.rs.ld(), f.rs.ld(), o1, g1, o1, g1);
+@@ -1641,7 +1657,8 @@ impl Connection {
+             held(old(self).view_spec()) ==> held(final(self).view_spec()),
+             // A poll that sent nothing fills no table.
+             r is None && final(self).view_spec().v_phase_spec() is Open ==> old(self).view_spec().v_phase_spec() is Open
+-                && (view_full(final(self).view_spec()) ==> view_full(old(self).view_spec())),
++                && (view_full(final(self).view_spec()) ==> view_full(old(self).view_spec()) && (crate::conn::done_owed(final(self).view_spec())
++                ==> crate::conn::done_owed(old(self).view_spec()))),
+             // ... and no STREAM frame begins with what the client is known to have.
+             held(old(self).view_spec()) ==> poll_anew(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+@@ -1674,6 +1691,8 @@ impl Connection {
+             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
+             super::bridge::lemma_bridge_phase_spec();
+             if r is None && self.phase_spec() is Open {
++                reveal(crate::api_spec::path_heard::paths_sent);
++                reveal(Connection::tx_frame);
+                 Connection::lemma_unsent_full(*old(self), m, n, *self);
+             }
+         }
+@@ -1706,7 +1725,8 @@ impl Connection {
+             !final(self).room_short(),
+             final(self).phase_spec() is Open && final(self).flight_sent() ==> final(self).tx_open(),
+             final(self).half_opened(*old(self)),
+-            final(self).rs.view().records_total >= MAX_RECORDS ==> final(self).rs == old(self).rs,
++            final(self).rs.view().records_total >= MAX_RECORDS ==> final(self).rs == old(self).rs && (final(self).hs_done is Pending
++                ==> old(self).hs_done is Pending) && final(self).complete == old(self).complete,
+             old(bud).n() - final(bud).n() <= c_free(),
+     {
+         proof {
+@@ -3298,6 +3318,7 @@ impl Connection {
+                 assert(no_tx_from(sent_frames(d@.packets), 0)) by {
+                     lemma_packets_no_tx(d@.packets);
+                 }
++                lemma_packets_no_hd(d@.packets);
+                 lemma_dues_more(s0.dues(), Seq::empty(), self.dues(), sent_frames(d@.packets));
+                 assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= s0.local_cids.sent_spec());
+                 lemma_transmit_pn_max(o, *self, d@);
+diff --git a/crates/quic/src/conn/tx_collect.rs b/crates/quic/src/conn/tx_collect.rs
+index 992fd066a..66dbb7d79 100644
+--- a/crates/quic/src/conn/tx_collect.rs
++++ b/crates/quic/src/conn/tx_collect.rs
+@@ -22,6 +22,50 @@ spec fn cid_frames_on(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, w: SpecTlsOut, g:
+     &&& plain_frames(f0) ==> plain_frames(f1)
+     &&& frame_pieces(f1) == frame_pieces(f0)
+     &&& no_crypto_from(f1, f0.len() as int)
++    &&& f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone)
++}
++
++/// `cid_frames_on` of no frame added.
++proof fn lemma_cid_frames_start(f0: Seq<SpecFrame>, w: SpecTlsOut, g: Seq<Seq<u8>>, q: PeerCids)
++    ensures
++        cid_frames_on(f0, f0, w, g, q),
++{
++    reveal(cid_frames_on);
++}
++
++/// What `cid_frames_on` says.
++proof fn lemma_cid_frames_out(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, w: SpecTlsOut, g: Seq<Seq<u8>>, q: PeerCids)
++    requires
++        cid_frames_on(f0, f1, w, g, q),
++    ensures
++        extends(f0, f1),
++        no_stream(f0) ==> no_stream(f1),
++        crypto_of(f0, PacketKind::OneRtt, w) ==> crypto_of(f1, PacketKind::OneRtt, w),
++        frames_drawn(g, f0) ==> frames_drawn(g, f1),
++        frames_retire(f0, q) ==> frames_retire(f1, q),
++        plain_frames(f0) ==> plain_frames(f1),
++        frame_pieces(f1) == frame_pieces(f0),
++        no_crypto_from(f1, f0.len() as int),
++        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
++{
++    reveal(cid_frames_on);
++}
++
++/// The frames since `f0` and the one RETIRE_CONNECTION_ID `g` just committed.
++proof fn lemma_dues_retired(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>, w2: Dues, g: SpecFrame)
++    requires
++        dues_out(w0, f0, w1, f1),
++        w2.st == w1.st && w2.l == w1.l && w2.done == w1.done,
++        w2.p.acked() == w1.p.acked() && w2.p.largest_rpt_spec() == w1.p.largest_rpt_spec(),
++        g is RetireConnectionId,
++        w2.rets() == w1.rets() || w1.rets().len() > 0 && w2.rets() == w1.rets().drop_first() && g == SpecFrame::RetireConnectionId(w1.rets()[0]),
++        forall|s: u64| #[trigger] w2.p.retire_unacked_spec().contains(s) ==> w1.p.retire_unacked_spec().contains(s) || g
++            == SpecFrame::RetireConnectionId(s),
++    ensures
++        dues_out(w0, f0, w2, f1.push(g)),
++{
++    lemma_dues_push(w1, f1, w2, g);
++    lemma_dues_trans(w0, f0, w1, f1, w2, f1.push(g));
+ }
+ 
+ /// `cid_frames_on` one more such frame.
+@@ -40,6 +84,13 @@ proof fn lemma_cid_frame_on(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, f2: Seq<Spec
+ {
+     reveal(cid_frames_on);
+     assert(f2 =~= f1.push(f2.last()));
++    assert(f2.contains(SpecFrame::HandshakeDone) ==> f1.contains(SpecFrame::HandshakeDone)) by {
++        if f2.contains(SpecFrame::HandshakeDone) {
++            let i = choose|i: int| 0 <= i < f2.len() && f2[i] == SpecFrame::HandshakeDone;
++            assert(i < f1.len());
++            assert(f1[i] == f2[i]);
++        }
++    }
+     lemma_drawn_push(g, f1, f2, f2.last());
+     lemma_retire_push(f1, f2.last(), q);
+     lemma_crypto_push(f1, f2, PacketKind::OneRtt, w);
+@@ -559,7 +610,14 @@ impl Connection {
+                         assert(v2[i] == v1[i]);
+                     }
+                 }
+-                lemma_dues_more(s0.dues(), v0, s1.dues(), v1);
++                if v1.len() == v0.len() {
++                    assert(v1 =~= v0);
++                    lemma_dues_more(s0.dues(), v0, s1.dues(), v1);
++                } else {
++                    let g = SpecFrame::HandshakeDone;
++                    assert(v1 =~= v0.push(g));
++                    lemma_dues_push(s0.dues(), v0, s1.dues(), g);
++                }
+                 lemma_dues_trans(s0.dues(), v0, s1.dues(), v1, s2.dues(), v2);
+                 lemma_dues_trans(s0.dues(), v0, s2.dues(), v2, self.dues(), frames_view(fs@));
+             }
+@@ -741,7 +799,7 @@ impl Connection {
+             lemma_ids_out_none(s0.local_cids.sent_spec(), sf0, sf0);
+         }
+         proof { self.local_cids.lemma_wf(); }
+-        proof { reveal(cid_frames_on); }
++        proof { lemma_cid_frames_start(sf0, s0.tls_out@, s0.issued_g@, s0.peer_cids); }
+         loop
+             invariant_except_break
+                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_find() + 2),
+@@ -849,7 +907,10 @@ impl Connection {
+                 }
+             }
+         }
+-        proof { lemma_dues_ids(s0.dues(), sf0, self.dues(), frames_view(fs@)); }
++        proof {
++            lemma_cid_frames_out(sf0, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids);
++            lemma_dues_ids(s0.dues(), sf0, self.dues(), frames_view(fs@));
++        }
+     }
+ 
+     /// Each RETIRE_CONNECTION_ID that fits, stopping at the first that does not.
+@@ -913,7 +974,7 @@ impl Connection {
+         let ghost slack = self.peer_cids.retire_slack() + fs@.len();
+         proof { self.peer_cids.lemma_wf(); }
+         proof { lemma_dues_more(s0.dues(), sf0, s0.dues(), sf0); }
+-        proof { reveal(cid_frames_on); }
++        proof { lemma_cid_frames_start(sf0, s0.tls_out@, s0.issued_g@, s0.peer_cids); }
+         loop
+             invariant_except_break
+                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
+@@ -969,12 +1030,11 @@ impl Connection {
+             self.peer_cids.commit_retire();
+             proof {
+                 assert(frames_view(fs@) =~= sf1.push(g));
+-                let p2 = self.dues();
+-                lemma_dues_push(p1, sf1, p2, g);
+-                lemma_dues_trans(s0.dues(), sf0, p1, sf1, p2, sf1.push(g));
++                lemma_dues_retired(s0.dues(), sf0, p1, sf1, self.dues(), g);
+                 assert(sf1.push(g).drop_last() =~= sf1);
+             }
+         }
++        proof { lemma_cid_frames_out(sf0, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids); }
+     }
+ 
+     /// QC6-CUT5: a probe of space `k` is owed (RFC 9002 A.9 `OnLossDetectionTimeout`): `rs`'s count.
+@@ -1342,6 +1402,7 @@ impl Connection {
+             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+             // P9: the streams give no HANDSHAKE_DONE.
+             hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), false),
++            frames_view(final(fs)@).contains(SpecFrame::HandshakeDone) ==> frames_view(old(fs)@).contains(SpecFrame::HandshakeDone),
+             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
+                 PacketKind::OneRtt, old(self).tls_out@),
+             final(self).polled@ == old(self).polled@ + frames_view(final(fs)@).skip(old(fs)@.len() as int),
+@@ -1667,6 +1728,8 @@ impl Connection {
+             c.peer_cids == c1.peer_cids,
+             super::streams_said(c1.streams, c.streams, f1.skip(mid.len() as int)),
+             ids_of(f1) == ids_of(mid),
++            f1.contains(SpecFrame::HandshakeDone) ==> mid.contains(SpecFrame::HandshakeDone),
++            c.hs_done == c1.hs_done,
+         ensures
+             in_tail(c.polled@, f1, base),
+             tracks(f0, f1, o.pend@.o, c.pend@.o),
+diff --git a/crates/quic/src/conn/tx_spec.rs b/crates/quic/src/conn/tx_spec.rs
+index ef7ea7bd4..72c1e117e 100644
+--- a/crates/quic/src/conn/tx_spec.rs
++++ b/crates/quic/src/conn/tx_spec.rs
+@@ -998,9 +998,20 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
+         forall|k: int| 0 <= k < out1.len() - out0.len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
+     ensures
+         hd_ok(frames_view(out0), false) ==> hd_ok(frames_view(out1), false),
++        frames_view(out1).contains(SpecFrame::HandshakeDone) ==> frames_view(out0).contains(SpecFrame::HandshakeDone),
+ {
+     let (a, b) = (frames_view(out0), frames_view(out1));
+     let new = out1.skip(out0.len() as int);
++    if b.contains(SpecFrame::HandshakeDone) {
++        let i = choose|i: int| 0 <= i < b.len() && b[i] == SpecFrame::HandshakeDone;
++        if i < a.len() {
++            assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
++            assert(a[i] == b[i]);
++        } else {
++            assert(new[i - out0.len()]@ == b[i]);
++            assert(polled_rule(s0, new[i - out0.len()]@));
++        }
++    }
+     assert forall|i: int| hd_ok(a, false) && 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
+         if i < a.len() {
+             assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
+diff --git a/crates/quic/src/path.rs b/crates/quic/src/path.rs
+index 8b208f86f..707ea25a0 100644
+--- a/crates/quic/src/path.rs
++++ b/crates/quic/src/path.rs
+@@ -1852,6 +1852,28 @@ impl Paths {
+         }
+     }
+ 
++    /// Paths with one history have one budget on each path held.
++    pub proof fn lemma_budget_same(&self, o: Paths, id: PathId)
++        requires
++            self.wf(),
++            o.wf(),
++            self.has(id),
++            o.has(id),
++            crate::api_spec::path_heard::tr_same(*self, o),
++        ensures
++            self.budget_spec(id) == o.budget_spec(id),
++    {
++        let i = self.index_spec(id)->0 as int;
++        let j = o.index_spec(id)->0 as int;
++        assert(self.ids()[i] == id && o.ids()[j] == id);
++        assert(path_wf(self.paths@[i]) && path_wf(o.paths@[j]));
++        assert(self.ever(id) && o.ever(id));
++        assert(crate::api_spec::path_heard::tr(o, id) == crate::api_spec::path_heard::tr(*self, id)) by {
++            reveal(crate::api_spec::path_heard::tr_same);
++        }
++        self.paths@[i].amp.lemma_budget_of_trace(&o.paths@[j].amp);
++    }
++
+     /// Path `id`'s budget, before its address is validated, is what its history leaves (§8.1).
+     pub proof fn lemma_budget_is(&self, id: PathId)
+         requires
+diff --git a/crates/shell/src/beside.rs b/crates/shell/src/beside.rs
+new file mode 100644
+index 000000000..e257f5e98
+--- /dev/null
++++ b/crates/shell/src/beside.rs
+@@ -0,0 +1,66 @@
++//! Row echo-held-records, the narrowed reading of D1 ruled for the plain lives (docs/areas/cl-echofull.md). The plain lives have no act of
++//! loss recovery, so they cannot show that a HANDSHAKE_DONE was declared lost. For that one ground, a close with INTERNAL_ERROR over a full
++//! table with the HANDSHAKE_DONE lost, the whole life's acts at the same point may stand for the plain ones (`closes_beside`). Every other
++//! close still needs its ground on the plain acts. NOT YET what `story::accounted_by` says: nothing closes on this ground there yet.
++use vstd::prelude::*;
++
++use crate::master::*;
++use crate::strip::strip;
++use crate::theorem::*;
++use quic::api::recovery::MAX_RECORDS;
++use quic::codes::INTERNAL_ERROR;
++use quic::datagram::SpecOutPacket;
++use quic::frame::SpecFrame;
++
++verus! {
++
++/// `full_at` by the HANDSHAKE_DONE alone.
++pub open spec fn done_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
++    &&& 0 <= n <= a.len()
++    &&& tracked(h, cfg, l, a.take(n)) >= MAX_RECORDS
++    &&& done_dropped(h, cfg, l, a.take(n))
++    &&& forall|i: int| n <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, .. } ==> only_closes(ps))
++}
++
++/// Act `t` of `m` is act `i` of `l`, the two lists before them one but for loss recovery's acts, and `m`'s acts until then give the ground.
++pub open spec fn done_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int, t: int) -> bool {
++    &&& 0 <= t < m.acts.len()
++    &&& m.acts[t] == l.acts[i]
++    &&& strip(m.acts.take(t)) == strip(l.acts.take(i))
++    &&& exists|n: int| #[trigger] done_at(h, cfg, m, m.acts.take(t), n)
++}
++
++/// `dgram_closes` of act `i` of `l`, with that one ground taken from `m` too.
++pub open spec fn dgram_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int, ps: Seq<SpecOutPacket>) -> bool {
++    forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() ==> (#[trigger] ps[j].frames[x] matches SpecFrame::ConnectionClose {
++        app,
++        error_code,
++        frame_type,
++        reason,
++    } ==> frame_type == 0 && reason.len() == 0 && (close_known(h, cfg, l, l.acts.take(i), ps[j].kind, app, error_code) || !app && error_code
++        == INTERNAL_ERROR && exists|t: int| #[trigger] done_beside(h, cfg, l, m, i, t)))
++}
++
++/// `closes_known` of the life `l`, `m` being `l` with loss recovery's acts.
++pub open spec fn closes_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life) -> bool {
++    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> dgram_beside(h, cfg, l, m, i, ps))
++}
++
++/// `accounts_proved` of the plain lives `ls`, whose whole lives are `ms`: word for word but for `closes_beside`.
++pub open spec fn accounts_beside(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
++    &&& accounts_woven(h, cfg, ls)
++    &&& forall|j: int| 0 <= j < ls.len() ==> closes_beside(h, cfg, #[trigger] ls[j], ms[j]) && errors_end(h, cfg, ls[j]) && dgrams_sealed(h, cfg, ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_spun(#[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> resets_unreplied(#[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> closes_first(h, cfg, #[trigger] ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j])
++    &&& forall|j: int| 0 <= j < ls.len() ==> refused_live(h, cfg, #[trigger] ls[j])
++}
++
++} // verus!
+diff --git a/crates/shell/src/critic/table_close.rs b/crates/shell/src/critic/table_close.rs
+index 73ae54063..29b4f8620 100644
+--- a/crates/shell/src/critic/table_close.rs
++++ b/crates/shell/src/critic/table_close.rs
+@@ -1,11 +1,16 @@
+-//! The glue's close over a full table of packets sent (row echo-held-records): `may_close` has that ground and no wider one. A witness that
+-//! some acts give it, and that the same close over a table with room, with no other ground, is refused.
++//! The close over a full table of packets sent (row echo-held-records): `may_close` has that ground and no wider one. Witnesses that
++//! some acts give it, for a PATH_RESPONSE and for a HANDSHAKE_DONE (dropped, or never sent), and that it is refused over a table with
++//! room, for a HANDSHAKE_DONE that was not declared lost, and before the handshake is complete.
+ #![allow(unused_imports)]
+ use vstd::prelude::*;
+ 
+ #[cfg(verus_keep_ghost)]
+ use crate::critic::closes::lemma_groundless_rejects;
++#[cfg(verus_keep_ghost)]
++use crate::beside::{accounts_beside, closes_beside, dgram_beside, done_at, done_beside};
+ use crate::master::*;
++#[cfg(verus_keep_ghost)]
++use crate::strip::{is_rec, strip};
+ use crate::theorem::*;
+ use quic::api::recovery::MAX_RECORDS;
+ use quic::codes::*;
+@@ -33,6 +38,42 @@ pub open spec fn brim() -> Seq<Act> {
+     ]
+ }
+ 
++/// A packet of one HANDSHAKE_DONE, numbered 1.
++pub open spec fn done_packet() -> SpecOutPacket {
++    SpecOutPacket { kind: PacketKind::OneRtt, pn: 1, frames: seq![SpecFrame::HandshakeDone], ..arbitrary::<SpecOutPacket>() }
++}
++
++/// Padding alone, under another number.
++pub open spec fn filler0() -> SpecOutPacket {
++    SpecOutPacket { pn: 0, ..filler() }
++}
++
++/// A HANDSHAKE_DONE sent and declared lost, and then a table's worth of packets sent.
++pub open spec fn dropped_brim() -> Seq<Act> {
++    seq![
++        Act::Sent { at: 0, ps: seq![done_packet()], gens: Seq::empty() },
++        Act::Lost { k: PacketKind::OneRtt, pn: 1, est: arbitrary() },
++        Act::Sent { at: 0, ps: Seq::new(MAX_RECORDS as nat, |i: int| filler0()), gens: Seq::empty() },
++    ]
++}
++
++/// The frames that some of the acts sent, all of them sent, in the same places.
++proof fn lemma_out_prefix(h: Seq<Ev>, a: Seq<Act>, m: int)
++    requires
++        0 <= m <= a.len(),
++    ensures
++        frames_out(h, a.take(m)).is_prefix_of(frames_out(h, a)),
++    decreases a.len(),
++{
++    if m < a.len() {
++        let b = a.drop_last();
++        assert(a.take(m) =~= b.take(m));
++        lemma_out_prefix(h, b, m);
++    } else {
++        assert(a.take(m) =~= a);
++    }
++}
++
+ proof fn lemma_all_kept<T>(s: Seq<T>, p: spec_fn(T) -> bool)
+     requires
+         forall|i: int| 0 <= i < s.len() ==> p(#[trigger] s[i]),
+@@ -127,6 +168,219 @@ pub proof fn lemma_brim_close_witness(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+     assert(full_at(h, cfg, l, a, a.len() as int));
+ }
+ 
++/// The ground is had for a HANDSHAKE_DONE too: declared lost, none sent since, and every record in flight.
++#[verifier::spinoff_prover]
++proof fn lemma_dropped_done_close_witness(h: Seq<Ev>, cfg: SpecConfig, l: Life)
++    requires
++        hs_complete(h, cfg, l, dropped_brim()),
++    ensures
++        full_table(h, cfg, l, dropped_brim()),
++        may_close(h, cfg, l, dropped_brim(), false, INTERNAL_ERROR),
++        done_at(h, cfg, l, dropped_brim(), dropped_brim().len() as int),
++{
++    hide(tls);
++    let a = dropped_brim();
++    let (first, two) = (a.drop_last().drop_last(), a.drop_last());
++    let ps = a[2]->Sent_ps;
++    assert(first =~= seq![a[0]]);
++    assert(two =~= seq![a[0], a[1]]);
++    assert(first.drop_last() =~= Seq::<Act>::empty());
++    assert(first.last() == a[0] && two.last() == a[1] && a.last() == a[2]);
++    assert(a.take(a.len() as int) =~= a);
++    // the records
++    let done = a[0]->Sent_ps.map_values(|p: SpecOutPacket| pkt_of(ev_now(h[0]), ev_peer(h[0]), p));
++    let sent = ps.map_values(|p: SpecOutPacket| pkt_of(ev_now(h[0]), ev_peer(h[0]), p));
++    assert(pkts(h, first) =~= done) by {
++        reveal_with_fuel(pkts, 3);
++    }
++    assert(pkts(h, two) =~= done) by {
++        assert(pkts(h, two) =~= pkts(h, first));
++    }
++    assert(pkts(h, a) =~= done + sent) by {
++        assert(pkts(h, a) =~= pkts(h, two) + sent);
++    }
++    let out = |x: Pkt| x.counts && outstanding(h, cfg, l, a, x);
++    assert forall|i: int| 0 <= i < sent.len() implies out(#[trigger] sent[i]) by {
++        assert(ps[i] == filler0());
++        assert(sent[i].k == PacketKind::OneRtt && sent[i].pn == 0);
++        assert(!is_acked(a, sent[i].k, sent[i].pn));
++        assert(!is_lost(a, sent[i].k, sent[i].pn));
++    }
++    lemma_all_kept(sent, out);
++    assert(tracked(h, cfg, l, a) >= MAX_RECORDS) by {
++        Seq::filter_distributes_over_add(done, sent, out);
++        reveal(tracked);
++    }
++    // the HANDSHAKE_DONE dropped
++    let fs = frs(PacketKind::OneRtt, 1, ev_now(h[0]), ev_peer(h[0]), done_packet().frames);
++    assert forall|i: int| 0 <= i < ps.len() implies (#[trigger] ps[i]).frames.len() == 0 by {
++        assert(ps[i] == filler0());
++    }
++    lemma_no_frames(ev_now(h[0]), ev_peer(h[0]), ps);
++    assert(frames_of(ev_now(h[0]), ev_peer(h[0]), a[0]->Sent_ps) =~= fs) by {
++        reveal_with_fuel(frames_of, 3);
++    }
++    assert(frames_out(h, a) =~= fs) by {
++        assert(frames_out(h, first) =~= fs) by {
++            reveal_with_fuel(frames_out, 3);
++        }
++        assert(frames_out(h, two) =~= frames_out(h, first));
++        assert(frames_out(h, a) =~= frames_out(h, two) + Seq::<Fr>::empty());
++    }
++    assert(fs.len() == 1 && fs[0].f is HandshakeDone && fs[0].k == PacketKind::OneRtt && fs[0].pn == 1);
++    assert(is_lost(a, PacketKind::OneRtt, 1)) by {
++        assert(a[1] is Lost);
++    }
++    assert(done_dropped(h, cfg, l, a)) by {
++        reveal(done_dropped);
++    }
++    assert(a.take(a.len() as int) =~= a);
++    assert(full_at(h, cfg, l, a, a.len() as int));
++}
++
++/// A table's worth of packets sent, and no HANDSHAKE_DONE among them.
++pub open spec fn unsent_brim() -> Seq<Act> {
++    seq![Act::Sent { at: 0, ps: Seq::new(MAX_RECORDS as nat, |i: int| filler0()), gens: Seq::empty() }]
++}
++
++/// One never sent is owed: with the handshake complete and every record in flight, the server may close.
++#[verifier::spinoff_prover]
++proof fn lemma_unsent_done_close_witness(h: Seq<Ev>, cfg: SpecConfig, l: Life)
++    requires
++        hs_complete(h, cfg, l, unsent_brim()),
++    ensures
++        full_table(h, cfg, l, unsent_brim()),
++        may_close(h, cfg, l, unsent_brim(), false, INTERNAL_ERROR),
++{
++    hide(tls);
++    let a = unsent_brim();
++    let ps = a[0]->Sent_ps;
++    assert(a.drop_last() =~= Seq::<Act>::empty());
++    assert(a.last() == a[0]);
++    assert(a.take(a.len() as int) =~= a);
++    let sent = ps.map_values(|p: SpecOutPacket| pkt_of(ev_now(h[0]), ev_peer(h[0]), p));
++    assert(pkts(h, a) =~= sent) by {
++        reveal_with_fuel(pkts, 3);
++    }
++    let out = |x: Pkt| x.counts && outstanding(h, cfg, l, a, x);
++    assert forall|i: int| 0 <= i < sent.len() implies out(#[trigger] sent[i]) by {
++        assert(ps[i] == filler0());
++        assert(!is_acked(a, sent[i].k, sent[i].pn));
++        assert(!is_lost(a, sent[i].k, sent[i].pn));
++    }
++    lemma_all_kept(sent, out);
++    assert(tracked(h, cfg, l, a) >= MAX_RECORDS) by {
++        reveal(tracked);
++    }
++    assert forall|i: int| 0 <= i < ps.len() implies (#[trigger] ps[i]).frames.len() == 0 by {
++        assert(ps[i] == filler0());
++    }
++    lemma_no_frames(ev_now(h[0]), ev_peer(h[0]), ps);
++    assert(frames_out(h, a) =~= Seq::<Fr>::empty()) by {
++        reveal_with_fuel(frames_out, 3);
++    }
++    assert(done_dropped(h, cfg, l, a)) by {
++        reveal(done_dropped);
++    }
++    assert(full_at(h, cfg, l, a, a.len() as int));
++}
++
++/// Before the handshake is complete no HANDSHAKE_DONE is owed: with no response owed either, a close of INTERNAL_ERROR that nothing
++/// else gives is refused, full as the table may be.
++pub proof fn lemma_early_done_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
++    requires
++        0 <= k < ls.len(),
++        0 <= n < ls[k].acts.len(),
++        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
++            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == INTERNAL_ERROR),
++        !broken(h, cfg, ls[k], ls[k].acts.take(n), false, INTERNAL_ERROR),
++        !may_close_read(h, cfg, ls[k], ls[k].acts.take(n), false, INTERNAL_ERROR),
++        !closed_by_them(h, ls[k].acts.take(n)),
++        forall|m: int, x: Addr| 0 <= m <= n ==> #[trigger] echoes_due(h, ls[k].acts.take(n).take(m), x) <= 0,
++        forall|m: int| 0 <= m <= n ==> !#[trigger] hs_complete(h, cfg, ls[k], ls[k].acts.take(n).take(m)),
++    ensures
++        !accounts_proved(h, cfg, ls),
++{
++    let a = ls[k].acts.take(n);
++    assert(!full_table(h, cfg, ls[k], a)) by {
++        assert forall|m: int| !#[trigger] full_at(h, cfg, ls[k], a, m) by {
++            if 0 <= m <= a.len() {
++                let b = a.take(m);
++                assert(!hs_complete(h, cfg, ls[k], b));
++                assert(!done_dropped(h, cfg, ls[k], b)) by {
++                    reveal(done_dropped);
++                }
++                assert forall|x: Addr| !(#[trigger] echoes_due(h, b, x) > 0) by {}
++            }
++        }
++    }
++    lemma_groundless_rejects(h, cfg, ls, k, n, j, i, INTERNAL_ERROR);
++}
++
++/// The ground is had for a HANDSHAKE_DONE too, with every record in flight and the handshake complete: one never sent, and one
++/// declared lost and not sent since.
++#[verifier::spinoff_prover]
++pub proof fn lemma_done_close_witness(h: Seq<Ev>, cfg: SpecConfig, l: Life)
++    ensures
++        hs_complete(h, cfg, l, unsent_brim()) ==> may_close(h, cfg, l, unsent_brim(), false, INTERNAL_ERROR),
++        hs_complete(h, cfg, l, dropped_brim()) ==> may_close(h, cfg, l, dropped_brim(), false, INTERNAL_ERROR),
++{
++    if hs_complete(h, cfg, l, unsent_brim()) {
++        lemma_unsent_done_close_witness(h, cfg, l);
++    }
++    if hs_complete(h, cfg, l, dropped_brim()) {
++        lemma_dropped_done_close_witness(h, cfg, l);
++    }
++    // and of the plain lives, by the whole acts
++    let m = Life { acts: dropped_brim().push(internal_close()), ..l };
++    if hs_complete(h, cfg, m, dropped_brim()) {
++        lemma_beside_done_witness(h, cfg, Life { acts: seq![dropped_brim()[0], dropped_brim()[2], internal_close()], ..l }, m);
++    }
++}
++
++/// With no response owed, a HANDSHAKE_DONE sent and not declared lost gives no ground: a close of INTERNAL_ERROR that nothing else
++/// gives is refused, full as the table may be.
++pub proof fn lemma_flying_done_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int, d: int)
++    requires
++        0 <= k < ls.len(),
++        0 <= n < ls[k].acts.len(),
++        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (ps[j].frames[i]
++            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == INTERNAL_ERROR),
++        !broken(h, cfg, ls[k], ls[k].acts.take(n), false, INTERNAL_ERROR),
++        !may_close_read(h, cfg, ls[k], ls[k].acts.take(n), false, INTERNAL_ERROR),
++        !closed_by_them(h, ls[k].acts.take(n)),
++        forall|m: int, x: Addr| 0 <= m <= n ==> #[trigger] echoes_due(h, ls[k].acts.take(n).take(m), x) <= 0,
++        // the HANDSHAKE_DONE at `d` among the frames sent, never declared lost
++        0 <= d < frames_out(h, ls[k].acts.take(n)).len() && frames_out(h, ls[k].acts.take(n))[d].f is HandshakeDone,
++        !is_lost(ls[k].acts.take(n), frames_out(h, ls[k].acts.take(n))[d].k, frames_out(h, ls[k].acts.take(n))[d].pn),
++        // and it was out before any table filled
++        forall|m: int| 0 <= m <= n && #[trigger] tracked(h, cfg, ls[k], ls[k].acts.take(n).take(m)) >= MAX_RECORDS ==> d < frames_out(
++            h, ls[k].acts.take(n).take(m)).len(),
++    ensures
++        !accounts_proved(h, cfg, ls),
++{
++    let a = ls[k].acts.take(n);
++    assert(!full_table(h, cfg, ls[k], a)) by {
++        assert forall|m: int| !#[trigger] full_at(h, cfg, ls[k], a, m) by {
++            if 0 <= m <= a.len() && tracked(h, cfg, ls[k], a.take(m)) >= MAX_RECORDS {
++                let b = a.take(m);
++                lemma_out_prefix(h, a, m);
++                assert(frames_out(h, b)[d] == frames_out(h, a)[d]);
++                let y = frames_out(h, a)[d];
++                if is_lost(b, y.k, y.pn) {
++                    let t = choose|t: int| 0 <= t < b.len() && ((#[trigger] b[t]) matches Act::Lost { k: k2, pn: q, .. } && k2 == y.k && q == y.pn);
++                    assert(a[t] == b[t]);
++                }
++                assert(!done_dropped(h, cfg, ls[k], b)) by {
++                    reveal(done_dropped);
++                }
++                assert forall|x: Addr| !(#[trigger] echoes_due(h, b, x) > 0) by {}
++            }
++        }
++    }
++    lemma_groundless_rejects(h, cfg, ls, k, n, j, i, INTERNAL_ERROR);
++}
++
+ /// With room in the table after every act, a close of INTERNAL_ERROR that nothing else gives is refused.
+ pub proof fn lemma_room_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, j: int, i: int)
+     requires
+@@ -152,4 +406,130 @@ pub proof fn lemma_room_close_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
+     lemma_groundless_rejects(h, cfg, ls, k, n, j, i, INTERNAL_ERROR);
+ }
+ 
++/// The HANDSHAKE_DONE at `d` among the frames `a` sent was not declared lost, and was out before any table filled.
++pub open spec fn flying_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: int) -> bool {
++    &&& 0 <= d < frames_out(h, a).len() && frames_out(h, a)[d].f is HandshakeDone
++    &&& !is_lost(a, frames_out(h, a)[d].k, frames_out(h, a)[d].pn)
++    &&& forall|n: int| 0 <= n <= a.len() && #[trigger] tracked(h, cfg, l, a.take(n)) >= MAX_RECORDS ==> d < frames_out(h, a.take(n)).len()
++}
++
++/// Where the whole acts stand for the plain ones (`closes_beside`): a HANDSHAKE_DONE still in flight gives no ground there either. A close of
++/// INTERNAL_ERROR that the plain acts do not know is refused.
++pub proof fn lemma_beside_flying_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int, j: int, x: int)
++    requires
++        0 <= i < l.acts.len(),
++        l.acts[i] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() && (ps[j].frames[x]
++            matches SpecFrame::ConnectionClose { app, error_code, .. } && !app && error_code == INTERNAL_ERROR),
++        !close_known(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[j].kind, false, INTERNAL_ERROR),
++        // wherever that datagram is among the whole acts, a HANDSHAKE_DONE was out before any table filled and was not declared lost
++        forall|t: int| 0 <= t < m.acts.len() && #[trigger] m.acts[t] == l.acts[i] && strip(m.acts.take(t)) == strip(l.acts.take(i)) ==> exists|d: int| #[trigger] flying_done(h, cfg, m, m.acts.take(t), d),
++    ensures
++        !closes_beside(h, cfg, l, m),
++{
++    let ps = l.acts[i]->Sent_ps;
++    assert forall|t: int| !#[trigger] done_beside(h, cfg, l, m, i, t) by {
++        if 0 <= t < m.acts.len() && m.acts[t] == l.acts[i] && strip(m.acts.take(t)) == strip(l.acts.take(i)) {
++            let a = m.acts.take(t);
++            let d = choose|d: int| #[trigger] flying_done(h, cfg, m, a, d);
++            assert forall|n: int| !#[trigger] done_at(h, cfg, m, a, n) by {
++                if 0 <= n <= a.len() && tracked(h, cfg, m, a.take(n)) >= MAX_RECORDS {
++                    let b = a.take(n);
++                    lemma_out_prefix(h, a, n);
++                    assert(frames_out(h, b)[d] == frames_out(h, a)[d]);
++                    let y = frames_out(h, a)[d];
++                    if is_lost(b, y.k, y.pn) {
++                        let s = choose|s: int| 0 <= s < b.len() && ((#[trigger] b[s]) matches Act::Lost { k: k2, pn: q, .. } && k2 == y.k && q == y.pn);
++                        assert(a[s] == b[s]);
++                    }
++                    assert(!done_dropped(h, cfg, m, b)) by {
++                        reveal(done_dropped);
++                    }
++                }
++            }
++        }
++    }
++    if closes_beside(h, cfg, l, m) {
++        assert(dgram_beside(h, cfg, l, m, i, ps));
++        assert(ps[j].frames[x] is ConnectionClose);
++    }
++}
++
++/// No other close may be met by the whole acts: one that the plain acts do not know is refused, whatever the whole acts hold.
++pub proof fn lemma_beside_other_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int, j: int, x: int)
++    requires
++        0 <= i < l.acts.len(),
++        l.acts[i] matches Act::Sent { ps, .. } && 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() && (ps[j].frames[x]
++            matches SpecFrame::ConnectionClose { app, error_code, .. } && (app || error_code != INTERNAL_ERROR) && !close_known(
++            h, cfg, l, l.acts.take(i), ps[j].kind, app, error_code)),
++    ensures
++        !closes_beside(h, cfg, l, m),
++{
++    let ps = l.acts[i]->Sent_ps;
++    if closes_beside(h, cfg, l, m) {
++        assert(dgram_beside(h, cfg, l, m, i, ps));
++        assert(ps[j].frames[x] is ConnectionClose);
++    }
++}
++
++/// `accounts_beside` differs from `accounts_proved` in `closes_beside` for `closes_known` and nothing else: what `accounts_proved` refuses
++/// of lives whose closes the plain acts know, it refuses too.
++pub proof fn lemma_beside_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
++    requires
++        !accounts_proved(h, cfg, ls),
++        forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]),
++    ensures
++        !accounts_beside(h, cfg, ls, ms),
++{
++}
++
++/// A CONNECTION_CLOSE of INTERNAL_ERROR alone.
++pub open spec fn internal_close() -> Act {
++    Act::Sent {
++        at: 0,
++        ps: seq![SpecOutPacket {
++            kind: PacketKind::OneRtt,
++            pn: 2,
++            frames: seq![SpecFrame::ConnectionClose { app: false, error_code: INTERNAL_ERROR, frame_type: 0, reason: Seq::empty() }],
++            ..arbitrary::<SpecOutPacket>()
++        }],
++        gens: Seq::empty(),
++    }
++}
++
++/// The whole-acts case is met (`closes_beside`): the plain life `l` is `m` without the one act of loss recovery, the Lost of the
++/// HANDSHAKE_DONE, and its close over the full table is taken for known by what `m` has there.
++pub proof fn lemma_beside_done_witness(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
++    requires
++        hs_complete(h, cfg, m, dropped_brim()),
++        m.acts == dropped_brim().push(internal_close()),
++        l.acts == seq![dropped_brim()[0], dropped_brim()[2], internal_close()],
++    ensures
++        closes_beside(h, cfg, l, m),
++{
++    lemma_dropped_done_close_witness(h, cfg, m);
++    let d = dropped_brim();
++    let plain = seq![d[0], d[2]];
++    assert(m.acts.take(3) =~= d);
++    assert(l.acts.take(2) =~= plain);
++    assert(strip(d) == strip(plain)) by {
++        assert(d.drop_last() =~= seq![d[0], d[1]]);
++        assert(d.drop_last().drop_last() =~= seq![d[0]]);
++        assert(plain.drop_last() =~= seq![d[0]]);
++        assert(is_rec(d[1]) && !is_rec(d[2]) && !is_rec(d[0]));
++        assert(d.last() == d[2] && plain.last() == d[2]);
++        assert(d.drop_last().last() == d[1]);
++        reveal_with_fuel(strip, 4);
++    }
++    assert(done_at(h, cfg, m, m.acts.take(3), d.len() as int));
++    assert(done_beside(h, cfg, l, m, 2, 3));
++    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> dgram_beside(h, cfg, l, m, i, ps)) by {
++        if i == 1 {
++            assert(l.acts[1] == d[2]);
++            assert forall|x: int| 0 <= x < MAX_RECORDS implies (#[trigger] d[2]->Sent_ps[x]).frames.len() == 0 by {
++                assert(d[2]->Sent_ps[x] == filler0());
++            }
++        }
++    }
++}
++
+ } // verus!
+diff --git a/crates/shell/src/home_held.rs b/crates/shell/src/home_held.rs
+index ce3e721a8..decf5e02d 100644
+--- a/crates/shell/src/home_held.rs
++++ b/crates/shell/src/home_held.rs
+@@ -363,6 +363,7 @@ proof fn lemma_done_begun(q: SpecQuicServer)
+     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
+     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(v);
+     reveal(told_held);
++    reveal(quic::api_spec::ld_held::told_kept);
+ }
+ 
+ proof fn lemma_done_carried(h: Seq<Ev>, a: Seq<Act>)
+diff --git a/crates/shell/src/lib.rs b/crates/shell/src/lib.rs
+index 50fcea230..06267e06f 100644
+--- a/crates/shell/src/lib.rs
++++ b/crates/shell/src/lib.rs
+@@ -14,6 +14,9 @@ pub mod act_ok;
+ pub mod amps;
+ /// Proof only.
+ #[cfg(verus_keep_ghost)]
++pub mod beside;
++/// Proof only.
++#[cfg(verus_keep_ghost)]
+ pub mod placed;
+ /// Proof only.
+ #[cfg(verus_keep_ghost)]
+diff --git a/crates/shell/src/master/errors.rs b/crates/shell/src/master/errors.rs
+index c1dd6e697..729412f0d 100644
+--- a/crates/shell/src/master/errors.rs
++++ b/crates/shell/src/master/errors.rs
+@@ -373,10 +373,10 @@ pub open spec fn first_scid(a: Seq<Act>) -> Seq<u8> {
+     }
+ }
+ 
+-/// At some act before, with a table of `MAX_RECORDS` packets outstanding, a PATH_RESPONSE was owed, and every datagram since has
+-/// been of CONNECTION_CLOSE alone. No record is free for the response until the client acknowledges a packet, and RFC 9000 §8.2.2
+-/// lets only congestion control delay it: a server that cannot send what it must ends the connection (ruled 2026-12-28, row
+-/// echo-held-records).
++/// At some act before, with a table of `MAX_RECORDS` packets outstanding, a PATH_RESPONSE or the HANDSHAKE_DONE was owed
++/// (`done_dropped`), and every datagram since has been of CONNECTION_CLOSE alone. No record is free for the frame until the
++/// client acknowledges a packet, and RFC 9000 §8.2.2 lets only congestion control delay a response: a server that cannot send what
++/// it must ends the connection (§20.1; ruled 2026-12-28 and 2026-12-30, row echo-held-records).
+ pub open spec fn full_table(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+     exists|n: int| #[trigger] full_at(h, cfg, l, a, n)
+ }
+@@ -385,10 +385,22 @@ pub open spec fn full_table(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
+ pub open spec fn full_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+     &&& 0 <= n <= a.len()
+     &&& tracked(h, cfg, l, a.take(n)) >= MAX_RECORDS
+-    &&& exists|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0
++    &&& (exists|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0) || done_dropped(h, cfg, l, a.take(n))
+     &&& forall|i: int| n <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, .. } ==> only_closes(ps))
+ }
+ 
++//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
++//# The server MUST send a
++//# HANDSHAKE_DONE frame as soon as the handshake is complete.
++/// The handshake is complete, and every packet sent with a HANDSHAKE_DONE, if any, was declared lost: it is to be sent. One never
++/// sent is owed. An ACK that names a lost one later changes nothing, as the server has dropped its record.
++#[verifier::opaque]
++pub open spec fn done_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    let out = frames_out(h, a);
++    &&& hs_complete(h, cfg, l, a)
++    &&& forall|i: int| 0 <= i < out.len() && (#[trigger] out[i]).f is HandshakeDone ==> is_lost(a, out[i].k, out[i].pn)
++}
++
+ /// An error an RFC lets us, but does not make us, end the connection with.
+ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
+     ||| may_close_read(h, cfg, l, a, app, c)
+diff --git a/crates/shell/src/over_why.rs b/crates/shell/src/over_why.rs
+index aa3589533..0c48e96dc 100644
+--- a/crates/shell/src/over_why.rs
++++ b/crates/shell/src/over_why.rs
+@@ -2,6 +2,7 @@
+ //! sent of it (`reasons.rs` has it of the closes sent), or it was closed by the client or reset, or its time was up (`gone_told.rs`). So the excuse
+ //! that a life takes nothing in any more (`over::over_since`) is no excuse for a server that goes deaf.
+ #![allow(unused_imports)]
++use crate::tabled_chain::{echo_at, echo_table};
+ use vstd::prelude::*;
+ 
+ use crate::aead_cause::{lemma_spent_may, lemma_worn_for};
+@@ -130,7 +131,7 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
+ /// A close of INTERNAL_ERROR that the connection's record gives no reason for stands over a full table.
+ pub open spec fn table_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: Life, wa: Seq<Act>, q: SpecQuicServer) -> bool {
+     q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && c == INTERNAL_ERROR && !reason_by((false, false), q, c)
+-        ==> full_table(h, cfg, l, a) && full_table(h, cfg, m, wa)
++        ==> echo_table(h, cfg, l, a) && echo_table(h, cfg, m, wa)
+ }
+ 
+ /// The grounds of a close of INTERNAL_ERROR that read a life's acts but for how full the table is.
+@@ -141,7 +142,7 @@ pub open spec fn read_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+ /// A close the acts `a` of `l` know, and, where only a full table gives it, one over the acts `wa` of `m` too.
+ pub open spec fn close_moves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: Life, wa: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
+     &&& close_known(h, cfg, l, a, k, app, c)
+-    &&& !app && c == INTERNAL_ERROR && !read_ground(h, cfg, l, a) ==> full_table(h, cfg, m, wa)
++    &&& !app && c == INTERNAL_ERROR && !read_ground(h, cfg, l, a) ==> echo_table(h, cfg, m, wa)
+ }
+ 
+ /// Of a connection of the run, as `tabled` has it.
+diff --git a/crates/shell/src/shut_silent.rs b/crates/shell/src/shut_silent.rs
+index d87cc210d..0ac12d31d 100644
+--- a/crates/shell/src/shut_silent.rs
++++ b/crates/shell/src/shut_silent.rs
+@@ -2,6 +2,7 @@
+ //! loss recovery among them or not. From the act that ended it on it took nothing in and read nothing (`lemma_over_still`). So it is `master::lapsed` if
+ //! its handshake had taken too long, and `master::ending` if what it received has to close it, the close sent or not; what is left is `unshown`.
+ #![allow(unused_imports)]
++use crate::tabled_chain::{echo_at, echo_table};
+ use vstd::prelude::*;
+ 
+ use crate::blind::lemma_flip;
+@@ -79,7 +80,7 @@ pub open spec fn over_moves(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
+ 
+ /// `wa`, a full table, begins the life `m` and is `x` but for loss recovery.
+ pub open spec fn full_moves(h: Seq<Ev>, cfg: SpecConfig, m: Life, wa: Seq<Act>, x: Seq<Act>) -> bool {
+-    full_table(h, cfg, m, wa) && wa.is_prefix_of(m.acts) && strip(wa) == strip(x) && starts(wa)
++    echo_table(h, cfg, m, wa) && wa.is_prefix_of(m.acts) && strip(wa) == strip(x) && starts(wa)
+ }
+ 
+ // =====================================================================================================================
+diff --git a/crates/shell/src/tabled.rs b/crates/shell/src/tabled.rs
+index 995916d4c..a4b170144 100644
+--- a/crates/shell/src/tabled.rs
++++ b/crates/shell/src/tabled.rs
+@@ -1,6 +1,7 @@
+ //! Row echo-held-records. A close with INTERNAL_ERROR has a reason that its connection's record gives, as before, or it is the glue's for a
+ //! full table: then the acts before it have `MAX_RECORDS` packets outstanding and owe an echo (`full_table`). One induction over the units of
+ //! a run: a connection closing with INTERNAL_ERROR alone has both lists of acts of its life full, the plain and the whole.
++use crate::tabled_chain::{echo_at, echo_table};
+ use vstd::prelude::*;
+ 
+ use crate::aead_worn::lemma_slot_called;
+@@ -148,20 +149,20 @@ pub proof fn lemma_sends_decide(a: Seq<Act>, xs: Seq<Act>)
+ /// A full table stays one while only closes are sent after it, or nothing.
+ pub proof fn lemma_full_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+     requires
+-        full_table(h, cfg, l, a),
++        echo_table(h, cfg, l, a),
+         a.is_prefix_of(b),
+         forall|i: int| a.len() <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)),
+     ensures
+-        full_table(h, cfg, l, b),
++        echo_table(h, cfg, l, b),
+ {
+-    let n = choose|n: int| #[trigger] full_at(h, cfg, l, a, n);
++    let n = choose|n: int| #[trigger] echo_at(h, cfg, l, a, n);
+     assert(b.take(n) =~= a.take(n));
+     assert forall|i: int| n <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
+         if i < a.len() {
+             assert(b[i] == a[i]);
+         }
+     }
+-    assert(full_at(h, cfg, l, b, n));
++    assert(echo_at(h, cfg, l, b, n));
+ }
+ 
+ pub proof fn lemma_sents_strip(a: Seq<Act>)
+diff --git a/crates/shell/src/tabled_chain.rs b/crates/shell/src/tabled_chain.rs
+index 5ff43aa16..2d62dbe94 100644
+--- a/crates/shell/src/tabled_chain.rs
++++ b/crates/shell/src/tabled_chain.rs
+@@ -39,10 +39,20 @@ use crate::tabled::{lemma_tracked_more, lemma_sends_decide, lemma_full_grows, le
+ 
+ verus! {
+ 
++/// `full_table` by its PATH_RESPONSE arm, the one the server closes by: it carries to more or fewer of loss recovery's acts.
++pub open spec fn echo_table(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    full_table(h, cfg, l, a) && exists|n: int| #[trigger] echo_at(h, cfg, l, a, n)
++}
++
++/// The act `n` of `echo_table`.
++pub open spec fn echo_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
++    full_at(h, cfg, l, a, n) && exists|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0
++}
++
+ /// Both lists of acts of a life have a full table: the plain `la`, of the life `l`, and the whole `wa`, of `m`.
+ #[verifier::opaque]
+ pub open spec fn both_full(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, la: Seq<Act>, wa: Seq<Act>) -> bool {
+-    full_table(h, cfg, l, la) && full_table(h, cfg, m, wa)
++    echo_table(h, cfg, l, la) && echo_table(h, cfg, m, wa)
+ }
+ 
+ /// The whole list of the life after `lo` datagrams of the unit, `g`: the view's, with what recovery did among them.
+@@ -515,8 +525,8 @@ pub proof fn lemma_full_both(h: Seq<Ev>, cfg: SpecConfig, l: Life, mm: Life, a0:
+         echoes_due(h, a0 + ys, x) > 0,
+         tracked(h, cfg, l, b0 + ys) >= MAX_RECORDS,
+     ensures
+-        full_table(h, cfg, l, a0 + ys),
+-        full_table(h, cfg, mm, b0 + ys),
++        echo_table(h, cfg, l, a0 + ys),
++        echo_table(h, cfg, mm, b0 + ys),
+ {
+     let (a, b) = (a0 + ys, b0 + ys);
+     crate::woven::lemma_strip_cat(a0, ys);
+@@ -535,8 +545,8 @@ pub proof fn lemma_full_both(h: Seq<Ev>, cfg: SpecConfig, l: Life, mm: Life, a0:
+     lemma_folds(h, cfg, l, mm, a, b);
+     assert(echoes_due(h, b, x) == echoes_due(h, a, x));
+     assert(a.take(a.len() as int) =~= a && b.take(b.len() as int) =~= b);
+-    assert(full_at(h, cfg, l, a, a.len() as int));
+-    assert(full_at(h, cfg, mm, b, b.len() as int));
++    assert(echo_at(h, cfg, l, a, a.len() as int));
++    assert(echo_at(h, cfg, mm, b, b.len() as int));
+ }
+ 
+ /// The states of the unit: `why_so` holds at each, with the table full, or not, by the acts so far.
+@@ -889,19 +899,48 @@ pub proof fn lemma_known_both(h: Seq<Ev>, cfg: SpecConfig, l: Life, mm: Life, a:
+     }
+ }
+ 
++/// The act and the address of `echo_table`.
++proof fn lemma_echo_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> (w: (int, Addr))
++    requires
++        echo_table(h, cfg, l, a),
++    ensures
++        0 <= w.0 <= a.len(),
++        tracked(h, cfg, l, a.take(w.0)) >= MAX_RECORDS,
++        echoes_due(h, a.take(w.0), w.1) > 0,
++        forall|i: int| w.0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)),
++{
++    let n = choose|n: int| #[trigger] echo_at(h, cfg, l, a, n);
++    let x = choose|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0;
++    (n, x)
++}
++
++/// ... and those give it.
++proof fn lemma_echo_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
++    requires
++        0 <= n <= a.len(),
++        tracked(h, cfg, l, a.take(n)) >= MAX_RECORDS,
++        echoes_due(h, a.take(n), x) > 0,
++        forall|i: int| n <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)),
++    ensures
++        echo_table(h, cfg, l, a),
++{
++    assert(full_at(h, cfg, l, a, n));
++    assert(echo_at(h, cfg, l, a, n));
++}
++
+ /// A full table stays one over the same acts with more, or fewer, of loss recovery's: both lists begin the life's.
+ #[verifier::spinoff_prover]
+ pub proof fn lemma_full_moved(h: Seq<Ev>, cfg: SpecConfig, m: Life, wa: Seq<Act>, y: Seq<Act>)
+     requires
+-        full_table(h, cfg, m, wa),
++        echo_table(h, cfg, m, wa),
+         wa.is_prefix_of(m.acts) && y.is_prefix_of(m.acts),
+         strip(wa) == strip(y),
+         starts(wa) && starts(y),
+     ensures
+-        full_table(h, cfg, m, y),
++        echo_table(h, cfg, m, y),
+ {
+-    let n = choose|n: int| #[trigger] full_at(h, cfg, m, wa, n);
+-    let x = choose|x: Addr| #[trigger] echoes_due(h, wa.take(n), x) > 0;
++    hide(echo_table);
++    let (n, x) = lemma_echo_parts(h, cfg, m, wa);
+     if wa.len() <= y.len() {
+         let rest = y.skip(wa.len() as int);
+         assert(y =~= wa + rest);
+@@ -919,13 +958,13 @@ pub proof fn lemma_full_moved(h: Seq<Ev>, cfg: SpecConfig, m: Life, wa: Seq<Act>
+                 assert(y[i] == wa[i]);
+             }
+         }
+-        assert(full_at(h, cfg, m, y, n));
++        lemma_echo_here(h, cfg, m, y, n, x);
+     } else if n <= y.len() {
+         assert(y.take(n) =~= wa.take(n));
+         assert forall|i: int| n <= i < y.len() implies ((#[trigger] y[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
+             assert(y[i] == wa[i]);
+         }
+-        assert(full_at(h, cfg, m, y, n));
++        lemma_echo_here(h, cfg, m, y, n, x);
+     } else {
+         let a = wa.take(n);
+         assert(a =~= y + a.skip(y.len() as int));
+@@ -954,7 +993,7 @@ pub proof fn lemma_full_moved(h: Seq<Ev>, cfg: SpecConfig, m: Life, wa: Seq<Act>
+         lemma_folds(h, cfg, m, m, a, y);
+         assert(echoes_due(h, y, x) == echoes_due(h, a, x));
+         assert(y.take(y.len() as int) =~= y);
+-        assert(full_at(h, cfg, m, y, y.len() as int));
++        lemma_echo_here(h, cfg, m, y, y.len() as int, x);
+     }
+ }
+ 
+diff --git a/docs/areas/cl-echofull.md b/docs/areas/cl-echofull.md
+index 7fecdc906..3d57b102a 100644
+--- a/docs/areas/cl-echofull.md
++++ b/docs/areas/cl-echofull.md
+@@ -3,7 +3,7 @@
+ | Step | What | State |
+ |---|---|---|
+ | 1 | The close for a PATH_RESPONSE; `Duty::Echo` without `tracked < MAX_RECORDS` | done |
+-| 2 | The same for HANDSHAKE_DONE and `Duty::Done` | open: see below |
++| 2 | The same for HANDSHAKE_DONE and `Duty::Done` | the ground and its critics are stated (2026-12-30); the server's close is not built: see below |
+ 
+ ## Rulings
+ 
+@@ -18,7 +18,87 @@
+ - **quictls's reason for a close** takes a witness pair (`why_known`: the AEAD limit, the table), so that a close of INTERNAL_ERROR with
+   no reason in the connection's record stands over a full table (`shell::tabled`, `tabled_chain`).
+ 
+-## HANDSHAKE_DONE: ruled, not built (cl-goneshut-done, 2026-12-29)
++## The HANDSHAKE_DONE ground (cl-goneshut-done, 2026-12-30)
++
++Second ruling, relayed by the coordinator from the reviewing session as approved by the owner: close, not path datagrams (RFC 9000 §9.1);
++the late ACK is settled in the ground, not the server.
++
++- `full_at` has a second arm, `master::errors::done_dropped`: the handshake is complete and every packet sent with a HANDSHAKE_DONE,
++  if any, was declared lost.
++- **Never sent is read as owed** (coordinator, 2026-12-30), from the reviewing session's first sentence: HANDSHAKE_DONE owed and all
++  1,024 records in use. It differs from that session's wording for the arm ("a HANDSHAKE_DONE among the acts was declared lost, none
++  was sent since"). Without it the history under "Keeping the last record does not work", with the frame never sent in step 1, has no
++  ground.
++- Critics in `critic::table_close`: `lemma_done_close_witness` (had, never sent and dropped); `lemma_room_close_rejects` (a free record
++  refuses, either arm); `lemma_flying_done_close_rejects` (one sent and not declared lost refuses); `lemma_early_done_close_rejects`
++  (before the handshake is complete).
++
++### Not built: the server's close, and `lifted` for Duty::Done at any `tracked`
++
++The server can close when `hs_done` is `Pending`, the handshake is complete and the table is full (`conn_table_stuck`), with no memory
++of losses. What that needs, none of it written:
++
++1. **quic**: `Pending` means that no record carries HANDSHAKE_DONE and none was acknowledged. `ld_held::told_held` has only the
++   other direction (`Sent` means that one is carried). A report of a loss sets `Pending`, so this needs that at most one record ever
++   carries the frame: an invariant over `fl[2]` and the backlog, through sending, acknowledging, detecting and pumping.
++2. **shell**: such a state's acts give `done_dropped`: each HANDSHAKE_DONE packet that no record carries or had acknowledged is
++   `is_lost`.
++3. **shell, the reason carried between a run's two lists of acts**: `tabled` and `tabled_chain` hold that the plain list (no `Lost`) and
++   the whole one both give the reason (`both_full`). The plain one gives the new arm only for a frame never sent. `echo_table` is the
++   PATH_RESPONSE arm alone; the new arm needs the plain side to take the whole one's reason, as `moved_over` does for an end.
++4. Then `master::lifted` and `rest_held`: no rest with the frame `Pending` over a full table (as `settled::owes_none` for a response).
++
++### The quic invariant (cl-goneshut-done2, 2026-12-30): done
++
++`told_held` holds `ld_once::lone_done`: among the 1-RTT records in flight and those waiting for their report, at most one carries
++HANDSHAKE_DONE; none does, and none that carried it was acknowledged, while `hs_done` is `Pending` (`lemma_pending_bare`, refused near
++case `lemma_pending_carried_rejects`). `held` also has `done_late`: `Sent` or `Acked` only once the handshake is complete. Item 1 above is
++done; items 2 to 4 are not.
++
++### The plain lives: why the close is not built
++
++`story::accounted_by`, which every turn of the server ensures, has `accounts_proved` of the plain lives (no act of loss recovery) as well
++as of the whole ones, and both have `closes_known`. `done_dropped` asks that each HANDSHAKE_DONE sent is `is_lost`, and a plain list has
++no `Lost`. So after the frame was sent, lost and the table filled, the close has no ground on the plain life (read off the definitions).
++The PATH_RESPONSE arm has no such case: a plain list has no fewer packets outstanding than a whole one. Neither a weaker conjunct of
++`accounted_by` nor a wider ground is allowed without a ruling.
++
++Not tried: the plain lives carry the `Lost` acts of the packets with HANDSHAKE_DONE. `accounted_by` would read the same, over other lives
++(`led_of`). Such a `Lost` also makes the packet's other frames owed again there and lowers `tracked`, and `strip` and `plain_acts` split
++plain from whole by those acts; no clause over plain lives was checked against it.
++
++### Way A, narrowed: the statement (cl-goneshut-done2-close; not wired)
++
++The reviewing session ruled that `closes_known` on the plain lives may be met by the whole life's acts at the same point only for the
++`done_dropped` ground. `shell::beside` states it (`closes_beside`, `accounts_beside`); `master::accounts_proved` and `done_dropped`
++are as they were. `critic::table_close` refuses a close over a HANDSHAKE_DONE still in flight, any other close that the plain acts do
++not know, and shows that nothing else of `accounts_proved` changed. `story::accounted_by` does not use it yet, and the shell's
++`tabled_chain::lemma_stuck_echo` still fails on this branch and the branch does not verify. It weakens one conjunct, against the
++task's rule, and is not to be merged until the user says yes.
++
++Built since (ruled by the coordinator: the budget condition is fine if `Duty::Done` is owed only where a full datagram may go):
++
++- `conn::done_owed`, and so `conn_table_stuck`'s HANDSHAKE_DONE arm, asks `CLOSE_DATAGRAM_MAX` of budget on the active path. Then a
++  close by it can go at once: the shell's lemmas about a closing connection (`over_why::lemma_closing_end`, `lemma_held_said`,
++  `shut_silent::lemma_over_still`) ask `close_known` of the plain acts until the close is among them, which this ground has not.
++  With it: `Connection::tx_frame` says no send takes up another path, and a path's budget is what its history leaves
++  (`amp::lemma_budget_of_trace`, `path::lemma_budget_same`), so a poll that sends nothing leaves the condition as it was.
++- `critic::table_close::lemma_beside_done_witness`: the whole-acts case is met.
++
++Left to do:
++
++1. That the condition adds no excuse is not yet proved. `Duty::Done` asks `may_fly` (room for 1200 bytes); it follows where
++   `gone_held::lemma_only_path`'s argument is turned round (no room for a close on the path ⇒ no room for a full datagram by the
++   acts). If it does not prove, the history goes here and the condition comes out.
++2. That the transmit that closes sends the close (`v_close_out`: a closing connection polled to None has sent one or has no budget).
++3. That a state stuck by the HANDSHAKE_DONE has `done_dropped` on the whole acts. quic gives that no record carries the frame and
++   none that did was acknowledged (`ld_once`); `decided::all_there` gives that a packet sent is decided or in flight. Missing: a
++   sent packet's record holds its HANDSHAKE_DONE (the converse of `home_held::lemma_record_told`), and an `Act::Acked` is an
++   acknowledging step of the history (the converse of `acked_run::lemma_step_got`).
++4. `tabled`, `tabled_chain` (`lemma_stuck_echo` fails), `blind_rest`, `plain`, `reasons`, `lifted`, `story::accounted_by`.
++5. `master::lifted` has `Duty::Done` at any `tracked`; then the row closes.
++
++## HANDSHAKE_DONE: the first ruling (cl-goneshut-done, 2026-12-29)
+ 
+ Ruling, relayed by the reviewing session as approved by the owner: a HANDSHAKE_DONE owed (as a PATH_RESPONSE) with all `MAX_RECORDS`
+ (1,024) records in use closes with INTERNAL_ERROR; allow that ground and no wider. No code or statement was changed for it.
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index 4ce1c9590..3de8023ed 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -377,7 +377,7 @@ mm-stream-held	12	closed	fn:lemma_none_in_flight_rejects	docs/areas/cl-owes3.md
+ mm-held-records	12	closed	fn:lemma_full_records_owed_rejects	docs/areas/cl-owes3.md	MM-102: `master::may_go` knows a full record table (`tracked` below N_DATA, 992: the last 32 of the 1024 places are kept for probes, so that is where `send_room_spec` stops new data; no RFC gives a number) and a path that carries no 1200 bytes (`too_small`, RFC 9000 §14.2). Accepted and refused histories: critic/held.rs, critic/held_bytes.rs (`lemma_table_with_room_rejects`: at 991 the server must send).
+ mm-ended-owes	12	closed	fn:lemma_quiet_before_idle_end_rejects	docs/areas/cl-owes3.md	Closed: `debt` owes nothing of a connection that has `lapsed`: past its idle end or its handshake's deadline, or with a close an RFC allows and no room to send it. Before the deadlines, with room, the server is still refused (critic/silences.rs). The RCA is docs/rca/2026-12-27-statement-refused-lawful-waits.md (cl-debt). Was: For a ruling. `moves::lives_asleep` asks (since cl-soon) that a connection no longer Open owes no `Tls`, `Read`, `Fin` or `Reply` duty at any clock read. `master::debt` excuses one only if it is `ending` or has `no_path`, and two lawful ends are neither. (a) A passed idle timeout or handshake deadline: the timer makes the connection Closed, and its slot stays until the backlog has freed it (`dropped::drop_turns`), with no act that says so. If bytes received were still queued when the deadline passed (a loaded server; the handshake's deadline does not move when packets come), they are owed at the clock reads until the drop, by a connection that must do nothing more. `gone_ok` has both deadlines, `debt` neither. (b) A close for a reason that the RFC allows and does not demand (`may_close`: the AEAD's limits, connection IDs, keys), while its CONNECTION_CLOSE has not gone out, as when the address has no budget: `closed_by_us` reads the datagram sent, and `must_close` does not hold. Proposed: `debt`'s `live` leaves out a time at or past `idle_at` or `hs_deadline`, and for (b) either the same for `may_close` or the clause only from the close sent on; each with a critic that still refuses a server which goes quiet before its deadline. Not proved false by a critic: read off the definitions. The other ends are of the acts, and their lift is row owes-lift (1): `closed_by_them` (the client's close, or its reset), `closed_by_us`, `must_close`, `spent`, `no_path`.
+ owes-lift	12	open	-	docs/areas/cl-owes3.md	E1, E3 and E7 over the lives (master::asleep_ok). Proved over the run: `settled::settled`, in `turns_of`. Proved over the lives (`master::rests`, in `recovery_proved`, of a client that stayed at one address, at each wait of a connection that was open, as `open_then` tells: its acts until then give no reason why it should be over (`end_known`; whatever became of it later), or it went on, or it timed out later, `open_from`; `master::lifted` is the exact list): Duty::Settle, Tls, Read, Fin, Done (while `tracked` is below MAX_RECORDS, row echo-held-records), Echo, Retire, Stop, Control, Challenge (but the second one of 1200 bytes, `owes_wide`, RFC 9000 §8.2.1: it needs row dq-second-probe), Probe of 1-RTT; Crypto and Probe of the handshake's packets once the handshake is complete, and Probe before that from the client's first Handshake packet on, while fewer than 2^23 Handshake packets went (`under_way`), and Crypto in that time of each byte already sent (`crypto_sent`, cl-shake), and of any byte while no packet neither acknowledged nor lost has CRYPTO data of the level (`crypto_out`), or while 256 bytes or more were never sent and no ACK frame received names a CRYPTO packet of the level (`crypto_unheld`, cl-lift2-hs); before the client's first Handshake packet (`early`), while the datagrams the acts opened or refused leave room for a full one (`heard_room`, narrower than `roomy`): Probe of Initial and Handshake, Crypto of the Handshake level on the same conditions, Wake for an ACK of any Initial packet but the life's first act (`first_ack_by`) and for the Initial and Handshake probe timeouts while no ACK named an Initial packet or one in flight is as old as the loss threshold (`first_pto_at`); Data and StreamData under `params_ok`, and Streams when moreover no ten streams are busy; Stream of bytes and ends sent before, and of new bytes; Reply when a full datagram may go and no ten streams are busy; Reset of a stream we reset, that the client stopped, with a `cut_ground` (a request of which only a FIN came too), or of a request read of that a GOAWAY of ours excludes, sent (`turned_away`) or not yet (`turns_away`) (cl-lift2-stream); Wake at a loss time, for an acknowledgement of a 1-RTT packet, for the 1-RTT probe timeout, in the time of `under_way` for an ACK of a Handshake packet and for that space's probe timeout, and at the idle end (`idle_at(.., true)`; all in `timer_at`). r7's `woken_by` has the handshake deadline. Missing: (1) a wait of a connection that was open although its acts gave a reason why it might be over (`end_known`: a PATH_CHALLENGE not answered yet, connection IDs just retired, a close that the RFC allows and ours had not made, or the advertised idle timeout passed and three probe timeouts not), and that then neither went on nor timed out; and a wait of one that is not open: that it is `ending`, with a close whose reason is of the acts, for Duty::Close (only `must_end`, that a connection which must end does, is known; the closing deadline is row e5-deadlines). (2) Crypto before the handshake is complete of a byte never sent while other CRYPTO data is out, once an ACK named a CRYPTO packet of the level or fewer than 256 bytes are left unsent: it may wait behind 4 short pieces or 64 ranges, which `able` does not say (a ruling, as `kept_back` for streams; what the proof needs of quic is in docs/areas/cl-lift2-hs.md); before the client's first Handshake packet: CRYPTO data of the Initial level, and all of the above where `roomy` holds though `heard_room` does not (row owes-pathless). (3) Duty::NewId: owed while no draw since the client was last heard from repeated an ID, which the lift has to read off the draws of quic's `issue_cids`. For NewId the server does not fit that excuse (read off the code, not shown by a run): `issue_cids` runs when the handshake completes, on a retirement and on a timer, not on every datagram, so after a refused draw the client can be heard from and nothing is drawn again (row mm-id-draw was closed on the belief that a datagram draws). The lift needs the server to try again (docs/areas/cl-newid.md). (4) Duty::Persist: every `persistent_seen` is judged. (5) Wake for an ACK of the Initial packet that is the life's first act, which `due_at` dates to time 0 (`time_of(h, a.take(0))`), and the Initial probe timeout once an ACK named an Initial packet and none in flight is past the loss threshold. (6) Reset of a request answered although its bytes had ended in a stream error at an earlier clock read (no `replied_first`, so `owes_reset` asks the reset; `cut_ground` asks that there is no response): not shown impossible, nor lifted (docs/areas/cl-lift2-stream.md).
+-echo-held-records	12	open	-	docs/rca/2026-12-27-response-behind-the-probe-reserve.md	RFC 9000 §8.2.2: "An endpoint MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion control." The halves from 992 records on are mended: a path datagram and a packet with HANDSHAKE_DONE take of the records kept for probes (`cc_gated`, `gate_room`; docs/rca/2026-12-28-lost-handshake-done-behind-the-probe-reserve.md). Ruled (coordinator, 2026-12-28): owed one of the two with all 1024 records in flight, the server closes with INTERNAL_ERROR. PATH_RESPONSE half done (cl-echofull2, docs/areas/cl-echofull.md): the server closes, `master::lifted` has Duty::Echo at any `tracked`, and the reasons to be over are carried from the plain lives to the whole ones off the run. Left, HANDSHAKE_DONE: with all 1024 in flight our server still delays it until a record is free; `master::able` gives no excuse (`may_reach`, `may_fly`; `critic::held_bytes::lemma_done_waits_for_table_rejects`), so `asleep_ok` refuses our server there, and `master::lifted` has Duty::Done only while `tracked` is below MAX_RECORDS. Missing: the same ground for a HANDSHAKE_DONE owed. Ruled again for this half (relayed by the reviewing session as approved by the owner, 2026-12-29): when a HANDSHAKE_DONE is owed and all 1024 records are in use, the server closes with INTERNAL_ERROR; that ground and no wider. Not built: the ground cannot be both exact and justified by our server as it is. `master::owes_done` asks that every packet that carried HANDSHAKE_DONE be `missing`: declared lost and named by no ACK frame since. quic keeps nothing of a lost packet once its report is taken (`done_report`), so an ACK that names it later is ignored and `hs_done` stays `Pending`: a close on `Pending` and a full table would then be one where nothing is owed. Read off the code, not shown by a run or a proof. To close, one of: a ruling that the ground counts a packet declared lost whatever ACK came after (wider than `owes_done`, RFC 9000 §13.3 'SHOULD avoid'); quic remembering the packet numbers of HANDSHAKE_DONE (no bound on their number is known); or no close at all, the last record kept for the HANDSHAKE_DONE while one is `Pending`. Either of the first two also needs, in quic, that `Pending` means every packet with HANDSHAKE_DONE was declared lost (`ld_held::told_held` says only what `Sent` and `Acked` mean). The third, looked through (2026-12-30), does not work: docs/areas/cl-echofull.md, "Keeping the last record does not work".
++echo-held-records	12	open	-	docs/rca/2026-12-27-response-behind-the-probe-reserve.md	RFC 9000 §8.2.2: "An endpoint MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion control." The halves from 992 records on are mended: a path datagram and a packet with HANDSHAKE_DONE take of the records kept for probes (`cc_gated`, `gate_room`; docs/rca/2026-12-28-lost-handshake-done-behind-the-probe-reserve.md). Ruled (coordinator, 2026-12-28): owed one of the two with all 1024 records in flight, the server closes with INTERNAL_ERROR. PATH_RESPONSE half done (cl-echofull2, docs/areas/cl-echofull.md): the server closes, `master::lifted` has Duty::Echo at any `tracked`, and the reasons to be over are carried from the plain lives to the whole ones off the run. Left, HANDSHAKE_DONE: with all 1024 in flight our server still delays it until a record is free; `master::able` gives no excuse (`may_reach`, `may_fly`; `critic::held_bytes::lemma_done_waits_for_table_rejects`), so `asleep_ok` refuses our server there, and `master::lifted` has Duty::Done only while `tracked` is below MAX_RECORDS. Missing: the same ground for a HANDSHAKE_DONE owed. Ruled again for this half (relayed by the reviewing session as approved by the owner, 2026-12-29): when a HANDSHAKE_DONE is owed and all 1024 records are in use, the server closes with INTERNAL_ERROR; that ground and no wider. Not built: the ground cannot be both exact and justified by our server as it is. `master::owes_done` asks that every packet that carried HANDSHAKE_DONE be `missing`: declared lost and named by no ACK frame since. quic keeps nothing of a lost packet once its report is taken (`done_report`), so an ACK that names it later is ignored and `hs_done` stays `Pending`: a close on `Pending` and a full table would then be one where nothing is owed. Read off the code, not shown by a run or a proof. To close, one of: a ruling that the ground counts a packet declared lost whatever ACK came after (wider than `owes_done`, RFC 9000 §13.3 'SHOULD avoid'); quic remembering the packet numbers of HANDSHAKE_DONE (no bound on their number is known); or no close at all, the last record kept for the HANDSHAKE_DONE while one is `Pending`. Either of the first two also needs, in quic, that `Pending` means every packet with HANDSHAKE_DONE was declared lost (`ld_held::told_held` says only what `Sent` and `Acked` mean). The third, looked through (2026-12-30), does not work: docs/areas/cl-echofull.md, "Keeping the last record does not work". Ruled again (2026-12-30, the coordinator relaying the reviewing session): the ground has a second arm (`done_dropped`: handshake complete, every HANDSHAKE_DONE sent, possibly none, declared lost), stated with its critics. Open: the server does not close by it and `lifted` still has Duty::Done only below `MAX_RECORDS` (area doc, "Not built"). cl-goneshut-done2 (2026-12-30): quic now has that a Pending hs_done means no record carries the frame and none that did was acknowledged (api_spec/ld_once.rs, `lone_done` in `told_held`). Still not built: the server's close, and Duty::Done at any `tracked`. The close needs a ruling: `story::accounted_by` has `accounts_proved` of the plain lives too, whose acts have no Lost, so `done_dropped` is false there once the frame was sent (docs/areas/cl-echofull.md, "The plain lives"). The quic close alone is on branch cl-goneshut-done2-close, where shell::tabled_chain::lemma_stuck_echo fails. On cl-goneshut-done2-close: the reviewing session ruled that closes_known on the plain lives may take the done_dropped ground from the whole acts; stated in shell::beside with critics in critic/table_close.rs, not wired into accounted_by, not to be merged without the user's yes (area doc, "Way A, narrowed").
+ mm-held-close-late	12	closed	test:a_late_close_for_a_stop_of_an_unsent_control_stream_restarts_the_period	docs/rca/2026-12-29-late-held-close-deadline.md	Closed (cl-goneshut, 3c4689b8f): the close marks the stop of a control stream with nothing sent (`Streams::part_reset_unsent_b`), so its period restarts at the send. The row had been taken out of this file; it is back, closed.
+ dq-lost-in-poll	12	closed	fn:lemma_unsent_rejects	docs/areas/cl-owes.md	RFC 9000 §13.3: a RETIRE_CONNECTION_ID or NEW_CONNECTION_ID lost is sent again. `backlog_step` says it (`ids_report`); `poll_transmit` may itself take reports of lost records, to free room in the record table (`rs_freed`), and of those it says only that no retirement counts as acknowledged without proof (`rets_acked`) and that each one stays queued or sent (`conn_ids_sent`). A server that in those rounds alone leaves a lost retirement marked as sent, or a lost NEW_CONNECTION_ID unqueued, would verify; ours handles both by the same fn as `backlog_step`. HANDSHAKE_DONE is said no finer (`done_polled`). Close: `ids_report` folded over the rounds, as `ids_lost_to` folds it over a record's frames, in `poll_transmit`'s ensures.
+ close-unkeyed	12	closed	fn:tx_sealed	docs/areas/cl-owes.md	Asked by cl-tlsens2 (its docs/areas/cl-tlsens2.md, 'Needed of quic', and docs/rca/2026-12-24-logged-not-sent.md): quictls's seal passes over a packet it has no keys for, and quic's `out_log` keeps it, so the log names a packet never sent. Two ensures of `conn_step_poll_transmit` close it. (1) A Handshake packet is built only once TLS has written at the Handshake level (`v_tls_out().h` not empty); `build_close` takes every live level and Handshake is live from the start, so a close before that builds an Initial and a Handshake packet: the code must leave the second out. (2) The 1-RTT packets sent while closing under one key are at most `conf_limit() - ku_close_at()`: needs a bound on the closes a Closing connection answers with, since the key phase is quictls's and quic has no count per key. Then quictls's `transmit_step` can ensure `out.len() == packets_len(..)`. Closed with mm-logged-unsent (the same finding).
+diff --git a/tools/proof-uncalled.txt b/tools/proof-uncalled.txt
+index 3defc8331..ec82f2d55 100644
+--- a/tools/proof-uncalled.txt
++++ b/tools/proof-uncalled.txt
+@@ -67,6 +67,7 @@ quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T
+ quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
+ quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
+ shell::lemma_brim_close_witness	spec sanity witness: a life whose table is full and may close (row echo-held-records), no caller by design
++shell::lemma_done_close_witness	spec sanity witness: lives with a HANDSHAKE_DONE owed over a full table may close (row echo-held-records), no caller by design
+ shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
+ shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
+ shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
+diff --git a/tools/textgate-pins.txt b/tools/textgate-pins.txt
+index 64dcd0d1d..a235aedea 100644
+--- a/tools/textgate-pins.txt
++++ b/tools/textgate-pins.txt
+@@ -641,6 +641,7 @@ mod crates/quic/src/api_spec/mod.rs pub held ;
+ mod crates/quic/src/api_spec/mod.rs pub hs_home ;
+ mod crates/quic/src/api_spec/mod.rs pub numbered ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_held ;
++mod crates/quic/src/api_spec/mod.rs pub ld_once ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_set ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_caught ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_sized ;
+@@ -1440,6 +1441,7 @@ ask crates/shell/src/host.rs push
+ attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
+ mod crates/shell/src/lib.rs pub act_ok ;
+ mod crates/shell/src/lib.rs pub amps ;
++mod crates/shell/src/lib.rs pub beside ;
+ mod crates/shell/src/lib.rs pub placed ;
+ mod crates/shell/src/lib.rs pub whole_heard ;
+ mod crates/shell/src/lib.rs pub stand ;

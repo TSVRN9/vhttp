@@ -258,3 +258,7 @@ ground, ruled by the coordinator and not merged (the task forbids weakening the 
 Checked at 935885807 (a handshake TLS failed in a lone 1-RTT packet, complete before the turn). Its author's `quick.sh` runs on the changed
 modules and users are of this same tree; here the cheap gates and `cargo test --workspace` pass. Not run: whole crates, ct-check. Open:
 `gone_tls::lemma_newborn` is over the limit under `dev.sh SEED=1` (112%), at the base of this step too (`quick.sh SEED=1` passes); being fixed.
+
+`docs/areas/cl-goneshut-close.patch` is NOT applied: the unfinished HANDSHAKE_DONE close (side branch at afec9e761, against 2d4774166). It
+does not verify (`shell::tabled_chain::lemma_stuck_echo`), and it is meant to make one conjunct of `accounted_by` weaker, which waits for
+the owner's yes. Kept so that it is not lost and can be reviewed. `git apply` it on a branch at 2d4774166.
