@@ -321,18 +321,34 @@ the changed ones and their direct users (22 modules of `shell`), seeds 0-4 of `g
 `dev.sh` (every fn under 8M), the cheap gates and `cargo test --workspace`. Not run: a whole crate, ct-check, `closes`, `mutants`; no
 run is exhibited that satisfies `closed_halted`.
 
-## A close held back, the state still there after its period (left)
+## A close held back, the state still there after its period (left, for the owner to rule on)
 
-"A Closed slot is removed before the next clock read" is false. A unit that closes leaves the slot on the backlog; only a later Pump
-unit takes it away, and the turns are clock read, due timer, then backlog step or datagram by turns. So: turn N reads the clock at or
-after the closing deadline, the timer unit makes the slot Closed, and the turn's other unit is a datagram of the client's (large,
-dropped by the Closed connection, and counted by `bytes_from`, the connection's ids still naming it). Turn N+1 reads the clock without
-waiting while the slot is still there; a later Pump removes it. At that last read the client's bytes include the datagram of turn N, so
-`close_fits` can hold, `shut_unsaid` fails, and no other disjunct of `gone_ok` holds (a close never sent does not end a connection for
-`end_at`). RFC 9000 §10.2: "Once its closing or draining period ends, an endpoint SHOULD discard all connection state." The server
-does; what came after the period was over gives it no duty to send. The statement counts bytes up to the last read before `Gone`, not
-up to the read at which the period ended. It is not changed here (that would be a change to the master theorem). This history is read
-off the code, not run as a test.
+**History** (one client address `x`, never proved). "A Closed slot is removed before the next clock read" is false: a unit that closes
+leaves the slot on the backlog, only a later Pump unit takes it away, and the turns are clock read, due timer, then backlog step or
+datagram by turns.
+1. The server opens a packet that gives it a reason to close. Its CONNECTION_CLOSE does not fit under three times the bytes from `x`
+   (RFC 9000 §8.1), so it does not go. Nothing of ours goes to `x` after it.
+2. Turn N reads the clock at or after the closing deadline. The timer unit makes the slot Closed. The turn's other unit is a large
+   datagram from `x`: the Closed connection drops it, but `bytes_from` counts it, the connection's IDs still naming it.
+3. Turn N+1 reads the clock without waiting, the slot still there. At this read the bytes from `x` include turn N's datagram, so a
+   close would fit.
+4. A later Pump unit removes the slot (`Gone`).
+
+**Clause met.** `Gone` needs `master::progress::gone_ok`. Its disjunct for a close that could not go is `shut_unsaid`, whose last line is
+`last_tick(a) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, to)`: no room by the LAST clock read before `Gone`, here turn
+N+1's. There is room there, so `shut_unsaid` fails, and no other disjunct holds (a close never sent does not end a connection for
+`end_at`). `gone_excused` excuses it.
+
+**RFC 9000 §10.2**: "Once its closing or draining state ends, an endpoint SHOULD discard all connection state." And: "These states
+SHOULD persist for at least three times the current PTO interval as defined in [QUIC-RECOVERY]." The server discards once the period is
+over; bytes that arrive after that give it no duty to send.
+
+**Smallest change of words** (in `shut_unsaid`; not made). "and by the last reading of the clock the limit of §8.1 had no room for its
+CONNECTION_CLOSE" becomes "and by the first reading of the clock at or past the end of those three PTOs the limit of §8.1 had no room
+for its CONNECTION_CLOSE". In the body, `t` is the first `Tick` of `a` whose time is at least
+`time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false)` in place of `last_tick(a)`; the line above it already says there is one.
+**It weakens the statement**: the bytes from `x` only grow, so every history `shut_unsaid` holds of today it still holds of, and it also
+holds of the one above, where only bytes that came after the period make room. Read off the code, not run as a test.
 
 **Checked (`closed_early`)**: seeds 0 to 4 by `dev.sh` of `shell/{early_acts,early_facts,early_period,early_view,gone_early,gone_woken,
 gone_idle}`. `early_*` are separate modules to keep each proof's context small: with the lemmas in one module they passed alone and
