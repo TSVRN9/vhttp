@@ -23,16 +23,17 @@ server does not end a connection short of three PTOs (RFC 9000 §10.1). What was
 For a moved client, `gone_paths::lemma_paths_due` also asks `rtts_told` and `ends_road`, which are not proved over a run (`docs/areas/cl-recpaths.md`, "The join").
 
 ## `went_still`, the `closes_free` half: what is left, by reading (nothing here is proved or run)
-`free_still` is a connection that decided to close and at the clock read has sent no CONNECTION_CLOSE (one that had is `ending`). quic holds a close back
-only while the path's budget is under `CLOSE_BARE_MAX` (64) after the handshake and under `CLOSE_DATAGRAM_MAX` (292) before
-(`conn_vocab::unfold::lemma_unfold_v_close_out`). So two facts remove it:
-1. At a clock read a closing connection has sent its close or its budget is short. `uses_close` and `uses_held::close_held` leave such a connection out
-   of the premise for `Duty::Close` only; they do not show that the close went.
-2. A short budget gives `!may_answer`, the budget related to the acts' own count (`amps`). Then `lapsed`'s third arm holds, for a `may_close` reason.
+`free_still` is a connection that decided to close and at the clock read has sent no CONNECTION_CLOSE (one that had is `ending`). Much of the proof exists:
+- `gone::lemma_clock_holds`: a closing connection with no close sent at a clock read is held back (`gone::holds_back`, budget under `CLOSE_DATAGRAM_MAX`).
+- `gone_held` turns a held close into `!close_fits` of the acts' own count. `close_fits` asks for 292 bytes and `may_answer` (`roomy`) for 1200, so
+  `!close_fits` gives `!may_answer`, and with a `may_close` reason `lapsed`'s third arm.
 
-For a reason that only an RFC's SHOULD gives (`broken` and not `must_close`, e.g. RFC 9000 §13.1, an ACK of a packet never sent), step 2 does not hold:
-`lapsed` asks `may_close`, while `shuts` (in `act_ok`) takes any `close_known`. Whether a lawful history gets there with a short budget I did not
-establish (a new datagram adds three times its size, so it needs a path whose budget was already spent), so this is no ruling on the statement.
+So the next step, for a client that stayed and a `may_close` reason, is that lemma at the clock read of a slot still `Closing`. The arm narrows only once
+it also holds of a slot that left `Closing` by a timer or a drain before the read, which needs an induction over views like `gone_pn::lemma_count_why`.
+
+For a reason that only an RFC's SHOULD gives (`broken` and not `must_close`, e.g. RFC 9000 §13.1, an ACK of a packet never sent), the second point does
+not hold: `lapsed` asks `may_close`, while `shuts` (in `act_ok`) takes any `close_known`. Whether a lawful history gets there with a short budget I did
+not establish (a new datagram adds three times its size, so it needs a path whose budget was already spent), so this is no ruling on the statement.
 
 ## The other arms: where each stops
 - Idle, client moved: `gone_paths::lemma_paths_due` asks `rtts_told` and `ends_road` over a run.
