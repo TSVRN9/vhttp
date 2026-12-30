@@ -65,6 +65,9 @@ Merged since: `phase-cl-goneshut` 8eea9dc81, `phase-cl-gone2` 92cd8eb08, `phase-
   (`gone_tls::lemma_unit_strip`), so `lemma_late_woven` and `gone_late::lemma_put_slight` are gone.
 - For the rlimit: `gone_pn::lemma_dry_step`, `gone_tls_lone::lemma_none_refused`; `quictls` `lemma_pipe_cids` hides `pipe_mid`.
 - `quic`: `lemma_probed_timeout` passes `v_armed` on, and `lemma_free_step` reveals it.
+- Run after it: `quic`, `quictls`, `h3`, `shell` whole on seed 0; `cargo test`; cheap gates. Seeds 1-4 were not run after batch 13.
+  Before it, `quic` `Connection::timeout_ends` took 9.15M on seed 3 (that module alone), over the cap; its contract was not
+  changed here. `carryovers` is red on this branch alone: the subject of merge 040944b98 reads as a merge into main.
 
 ## Not in this branch
 
