@@ -452,7 +452,7 @@ pub(crate) proof fn lemma_stayed_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 
 /// What the lives of the view are, as `resting::lemma_rested_told` asks it.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_view_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int)
+proof fn lemma_view_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
