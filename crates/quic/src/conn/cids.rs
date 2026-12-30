@@ -3427,6 +3427,8 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
             old(self).paths.may_ask(q),
+            // a challenge that went and whose time runs is not replaced (RFC 9000 §8.2.3)
+            crate::path::timed(old(self).paths.path(q)) ==> crate::path::expired(old(self).paths.path(q), now),
         ensures
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -3961,6 +3963,7 @@ impl Connection {
             old(self).paths.has(q),
             old(self).chal_used <= 3,
             go ==> old(self).paths.may_ask(q),
+            go && crate::path::timed(old(self).paths.path(q)) ==> crate::path::expired(old(self).paths.path(q), now),
         ensures
             Connection::asks(*old(self), *final(self), now, rand@),
             final(self).wf(),

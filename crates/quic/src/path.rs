@@ -2661,6 +2661,8 @@ impl Paths {
             old(self).wf(),
             old(self).has(id),
             old(self).may_ask(id),
+            // a challenge that went and whose time runs is not replaced (RFC 9000 §8.2.3)
+            timed(old(self).path(id)) ==> expired(old(self).path(id), now),
         ensures
             final(self).wf(),
             kept(*old(self), *final(self), id),
