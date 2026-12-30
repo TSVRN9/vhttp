@@ -59,3 +59,9 @@ In a later datagram the width needs a server that did nothing live at all in bet
 Its one ground was `shut_ticks::went_silent`: the datagram that has the server close, retires the client's ID and is its
 stateless reset. It is recorded as `Act::Reset` now, so `drain_told` refutes the view (`shut_ticks::lemma_view_unsaid`).
 `went_silent` is gone and `order_left` asks only of a client that does not stay (mm-rec-paths). Tightening only.
+
+## Checked (at 0e0fa1df8)
+
+Seeds 0-4 on the changed modules and their direct users in `quic`, `quictls` and `shell`, `cargo test`, and the cheap
+gates but `carryovers`, which fails on e8b4df42b's subject, as on the base (cl-asleep9). No crate was run whole, and
+`verify.sh` was not run.
