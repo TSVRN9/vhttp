@@ -119,9 +119,32 @@ impl Connection {
         reset_match(self.peer_cids.entries(), tail)
     }
 
-    /// ... and has sent with on path `path`'s slot.
+    /// ... and has sent with on path `path`'s slot (§10.3.1: the token counts for that path's address).
     pub open(super) spec fn reset_matches_on(&self, tail: Seq<u8>, path: PathId) -> bool {
         reset_match_on(self.peer_cids.entries(), tail, path)
+    }
+
+    /// The tokens `takes_reset` compares, with the paths they count on.
+    pub fn token_marks(&self) -> (r: crate::cid::TokenMarks)
+        requires
+            self.wf(),
+        ensures
+            forall|t: Seq<u8>, p: PathId| #[trigger] self.reset_matches_on(t, p) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, p),
+    {
+        proof { reveal(parts::wf_parts); }
+        self.peer_cids.token_marks()
+    }
+
+    /// `reset_matches_on`, asked: whether `tail` is the reset token of a CID sent with on path `path`.
+    pub fn takes_reset(&self, tail: &[u8; 16], path: PathId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.reset_matches_on(tail@, path),
+    {
+        proof { reveal(parts::wf_parts); }
+        self.peer_cids.takes_reset(tail, path)
     }
 
     /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
@@ -181,6 +204,7 @@ impl Connection {
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             old(self).reset_matches_on(tail@, path) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).reset_matches_on(tail@, path) && old(self).phase_spec() is Closing ==> final(self).phase_spec() is Draining,
             old(self).reset_matches_on(tail@, path) ==> !(final(self).phase_spec() is Open),
             !old(self).reset_matches_on(tail@, path) ==> final(self).phase_spec() == old(self).phase_spec(),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
@@ -197,6 +221,7 @@ impl Connection {
             final(self).streams is None && old(self).reset_matches_on(tail@, path) || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
             Connection::shut_after(*old(self), *final(self)),
+            old(self).phase_spec() is Open && now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -210,7 +235,24 @@ impl Connection {
             if now > self.now {
                 self.now = now;
             }
-            proof { Connection::lemma_retired_same(*old(self), *self); }
+            proof {
+                Connection::lemma_retired_same(*old(self), *self);
+                // a match of nothing moves the clock alone, which no timer's term reads
+                let o = *old(self);
+                if o.phase_spec() is Open && o.timers_later(now) {
+                    assert(self.pto_spec() == o.pto_spec());
+                    assert(later(self.idle_term(), now));
+                    assert(later(self.hs_term(), now));
+                    assert(later(self.redraw_term(), now));
+                    assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
+                        assert(later(o.rs_term(k), now));
+                    }
+                    assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q)) by {
+                        assert(o.paths.has(q) && timed(o.paths.path(q)));
+                    }
+                    assert(self.timers_later(now));
+                }
+            }
         }
     }
 
@@ -227,7 +269,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).phase_spec() is Open || old(self).phase_spec() is Closing ==> final(self).phase_spec() is Draining,
             !(final(self).phase_spec() is Open),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes() && final(self).owed_kept(*old(self)),
@@ -240,6 +282,7 @@ impl Connection {
             final(self).streams is None || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
             Connection::shut_after(*old(self), *final(self)),
+            old(self).phase_spec() is Open && now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {

@@ -23,12 +23,11 @@ use quic::rfc_cids::contradicts;
 
 verus! {
 
-/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone, or a key
-/// of the life makes an error of one of its packets, or opens one as a 1-RTT packet of a number not opened under those keys before (`own_errless`),
-/// or another life was given the token too (the client's fault, §10.3.1). A connection that was over is no corner (`over_by`), and neither is a token
-/// that was retired or contradicted: then `reset_seen` asks nothing (`lemma_token_then`).
+/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone
+/// (`names_no_other`), or another life was given the token too (the client's fault, §10.3.1). A connection that was over is no corner
+/// (`over_by`), and neither is a token that was retired or contradicted: then `reset_seen` asks nothing (`lemma_token_then`).
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !(names_nobody(h, ls, at) || own_errless(h, cfg, ls, at, j)) || given_elsewhere(h, ls, at, j)
+    !(names_nobody(h, ls, at) || names_no_other(h, ls, at, j)) || given_elsewhere(h, ls, at, j)
 }
 
 /// `reset_seen` asks something of the datagram: by all that the connection had done when it came, it ends in a token it must take.
@@ -411,7 +410,7 @@ proof fn lemma_reset_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, 
     lemma_reset_ends(h, cfg, m, at, k);
 }
 
-/// A packet that a life opened, it opened with loss recovery's acts among its own.
+/// A packet that a life decrypted, it decrypted with loss recovery's acts among its own.
 #[verifier::spinoff_prover]
 proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
@@ -420,8 +419,11 @@ proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     ensures
         opened_by_one(ms, at),
 {
-    let (j, i) = choose|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && (ls[j].acts[i] matches Act::Opened { at: n, .. }
-        && n == at);
+    let (j, i) = choose|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && match ls[j].acts[i] {
+        Act::Opened { at: n, .. } => n == at,
+        Act::Refused { at: n, .. } => n == at,
+        _ => false,
+    };
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);
     }
@@ -430,7 +432,11 @@ proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     }
     let k = lemma_act_in(ls[j].acts, ms[j].acts, i);
     assert(blank(ms[j].acts[k]) == blank(ls[j].acts[i]));
-    assert(ms[j].acts[k] matches Act::Opened { at: n, .. } && n == at);
+    assert(match ms[j].acts[k] {
+        Act::Opened { at: n, .. } => n == at,
+        Act::Refused { at: n, .. } => n == at,
+        _ => false,
+    });
 }
 
 /// **`reset_seen` of every life but in the corners**: `ms` are the lives `ls` with loss recovery's acts among them.

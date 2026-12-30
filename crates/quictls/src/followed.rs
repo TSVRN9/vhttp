@@ -578,8 +578,44 @@ proof fn lemma_followed_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
     hide(qs_ensures_settle);
     hide(conn_step_backlog_step);
     hide(qs_kp_glue);
+    hide(pump_mid);
+    hide(crate::api_spec::qs_ensures::open_told);
     let (a, b) = (old.h3s.conn, v2.h3s.conn);
     lemma_stood_early(old, now, r, new, ev, v1, v2, v3);
+    lemma_mid_parts(old, now, r, new, ev, v1, v2, v3);
+    lemma_followed_end(a, v2, v3, new, now, r, ev, path);
+}
+
+/// The refeed and the settle of those steps.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer)
+    requires
+        pump_mid(old, now, r, new, ev, v1, v2, v3),
+    ensures
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, new, Seq::empty(), ev),
+        stash_path(v2) == stash_path(old),
+{
+    hide(qs_ensures_settle);
+    hide(qs_kp_glue);
+    hide(conn_step_backlog_step);
+}
+
+/// ... from where the steps before the refeed left it.
+#[verifier::spinoff_prover]
+proof fn lemma_followed_end(a: SpecConn, v2: SpecQuicServer, v3: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>,
+    path: PathId)
+    requires
+        stood(a, v2.h3s.conn),
+        pump_refeed(v2, v3, now, r),
+        stash_path(v2) matches Some(p) ==> p == path,
+        qs_ensures_settle(v3, new, Seq::empty(), ev),
+    ensures
+        came_along(a, new.h3s.conn, path),
+{
+    hide(qs_ensures_settle);
+    let b = v2.h3s.conn;
     lemma_told_stash(v2, v3, now, r, path);
     lemma_told_after(a, b, v3.h3s.conn, path);
     lemma_stood_settle(v3, new, Seq::empty(), ev);

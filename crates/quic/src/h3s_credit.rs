@@ -1,6 +1,6 @@
-//! RFC 9000 §4.2 at rest: of an open connection that holds no stream event, has no delivery queued and owes no frame, the client can
-//! send on. What it sent is read and its credit given back (`lemma_part_back`), so a limit it used up would have been raised
-//! (`lemma_not_full`, `lemma_window_not_full`): only the largest limit there is stands.
+//! RFC 9000 §4.2: of an open connection that holds no stream event and owes no frame, queued or not, the client can send on. What was
+//! delivered is taken, so where nothing it sent is missing no stream lags, and a limit it used up was raised (`lemma_not_full`,
+//! `lemma_window_not_full`, on `streams::spent`): only the largest limit there is stands.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -9,7 +9,7 @@ use crate::api_spec::conn_rx::*;
 use crate::api_spec::conn_view::SpecConn;
 use crate::api_spec::conn_vocab::unfold::*;
 use crate::frame::SpecFrame;
-use crate::h3s_rest::lemma_part_rests;
+use crate::h3s_rest::lemma_handed;
 use crate::reassembly::{lemma_contiguous_exists, lemma_contiguous_le, rfc_contiguous, rfc_received};
 use crate::recv_stream::*;
 use crate::api_spec::conn_marks::{conn_got, conn_out, st_got, st_out};
@@ -18,7 +18,7 @@ use crate::conn::rxq_of;
 use crate::rfc_close::{data_limit, got, got_next, stream_limit, streams_tied, used};
 use crate::rfc_conn::{ends_of, frames_of, log_frames, no_stream_frame, q_tied, rx_of as rx_frames};
 use crate::sent::RecFrame;
-use crate::streams::{all_here, chunks_in, end_counted, frame_stream_id, lemma_all_back, lemma_data_told, lemma_stop_told, lemma_window_told, rst_in, Streams};
+use crate::streams::{all_here, chunks_in, end_counted, frame_stream_id, lemma_data_room, lemma_data_told, lemma_stop_told, lemma_window_room, lemma_window_told, rst_in, Streams};
 use wire::varint::VARINT_MAX;
 
 verus! {
@@ -28,50 +28,60 @@ pub open spec fn in_order(fs: Seq<SpecFrame>, x: u64) -> nat {
     rfc_contiguous(rfc_received(chunks_in(fs, x)))
 }
 
-/// An open connection that took the frames `fs` since `accept`, at rest.
-pub open spec fn rests(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>) -> bool {
-    &&& c0.streams.streams is None
-    &&& conn_rx_run(c0, c, fs)
-    &&& c.v_phase_spec() is Open
-    &&& conn_inv(c)
-    &&& c.v_events_spec().len() == 0
-    &&& !c.v_stream_backlog()
-    &&& c.streams.streams is Some
-}
-
-/// Every byte of stream `x` that is there in order is read, and once all it sent is, or it was reset, all its credit is given back.
-pub proof fn lemma_part_back(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64)
+/// With no event held, no stream lags whose bytes are all here: all that was delivered is taken (`lemma_handed`), and there is no gap.
+pub proof fn lemma_none_lags(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64)
     requires
-        rests(c0, c, fs),
+        c0.streams.streams is None,
+        conn_rx_run(c0, c, fs),
+        c.v_phase_spec() is Open,
+        conn_inv(c),
+        c.v_events_spec().len() == 0,
+        c.streams.streams is Some,
     ensures
         ({
             let r = c.streams.streams->0.rx_spec(x);
-            &&& r.final_size is None ==> polled(r) == in_order(fs, x)
-            &&& all_here(r) || counted(r) <= in_order(fs, x) ==> credited(r) == counted(r)
+            // a stream not over holds all the frames brought
+            &&& !terminal(r.state) ==> rfc_contiguous(rfc_received(r.ins)) == in_order(fs, x) && in_order(fs, x) <= r.high
+            &&& all_here(r) || counted(r) <= in_order(fs, x) ==> !lagging(r)
+            &&& r.final_size is None && r.high <= in_order(fs, x) ==> !lagging(r)
         }),
 {
     lemma_unfold_v_events_spec(c);
-    lemma_unfold_v_stream_backlog(c);
     assert(rx_run_one(c0, c, fs, x)) by {
         reveal(conn_rx_run);
     }
     lemma_fresh_part(x);
+    let t = c.streams.streams->0;
     let r = conn_rx(c, x);
     let all = chunks_in(fs, x);
     assert(conn_rx(c0, x).ins + all =~= all);
-    lemma_recv_inv(x, 0, Seq::empty());
-    lemma_part_rests(c, x);
+    lemma_recv_inv(x, t.rx_window(x), t.rx_trace(x));
+    assert(r == t.rx_spec(x));
+    let m = rfc_received(r.ins);
+    assert(!m.contains_key(r.high));
+    lemma_contiguous_le(m, r.high);
+    lemma_handed(c);
+    assert(r.taken == r.events.len());
     assert(recv_queued(r) =~= Seq::<SpecStreamEvent>::empty());
-    assert(r.events.take(r.taken as int) =~= r.events);
-    assert(data_of(r.events).len() == r.delivered);
+    assert(data_of(recv_queued(r)) =~= Seq::<u8>::empty());
+    assert(unpolled(r) == 0);
+    if !terminal(r.state) {
+        assert(r.ins == all);
+    }
+    if r.state is DataRecvd || r.state is DataRead {
+        assert(counted(r) <= rfc_contiguous(m));
+    }
 }
 
 /// The client has not used up the connection's credit, if nothing it sent is missing, unless there is no more to give.
 pub proof fn lemma_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
     requires
-        rests(c0, c, fs),
-        c.v_owed_clear(),
-        c.streams.streams->0.init_max_data() > 0,
+        c0.streams.streams is None,
+        conn_rx_run(c0, c, fs),
+        c.v_phase_spec() is Open,
+        conn_inv(c),
+        c.v_events_spec().len() == 0,
+        c.streams.streams matches Some(t) && t.wf() && t.tx_clear() && t.init_max_data() > 0,
         forall|x: u64| all_here(#[trigger] c.streams.streams->0.rx_spec(x)) || counted(c.streams.streams->0.rx_spec(x)) <= in_order(fs, x),
     ensures
         ({
@@ -80,28 +90,22 @@ pub proof fn lemma_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
         }),
 {
     let t = c.streams.streams->0;
-    lemma_unfold_v_owed_clear(c);
-    lemma_unfold_v_events_spec(c);
-    lemma_unfold_v_stream_backlog(c);
-    assert(t.wf()) by {
-        lemma_part_rests(c, 0);
+    assert forall|x: u64| !lagging(#[trigger] t.rx_spec(x)) by {
+        lemma_none_lags(c0, c, fs, x);
     }
-    assert forall|x: u64| #[trigger] credited(t.rx_spec(x)) == counted(t.rx_spec(x)) by {
-        lemma_part_back(c0, c, fs, x);
-    }
-    lemma_all_back(t);
-    lemma_data_told(t);
+    lemma_data_room(t);
 }
 
-/// Nor that of stream `x`, whose end is not known and which we did not stop, if all it may send is here in order.
+/// Nor that of stream `x`, whose end is not known and which we did not stop, of all it sent that is here in order.
 pub proof fn lemma_window_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64)
     requires
-        rests(c0, c, fs),
-        c.v_owed_clear(),
-        c.streams.streams->0.rx_window(x) > 0,
-        c.streams.streams->0.rx_trace(x).len() > 0,
-        c.streams.streams->0.rx_spec(x).stop is None,
-        c.streams.streams->0.rx_spec(x).final_size is None,
+        c0.streams.streams is None,
+        conn_rx_run(c0, c, fs),
+        c.v_phase_spec() is Open,
+        conn_inv(c),
+        c.v_events_spec().len() == 0,
+        c.streams.streams matches Some(t) && t.wf() && t.tx_clear() && t.rx_window(x) > 0 && t.rx_trace(x).len() > 0
+            && t.rx_spec(x).stop is None && t.rx_spec(x).final_size is None,
     ensures
         ({
             let r = c.streams.streams->0.rx_spec(x);
@@ -109,14 +113,12 @@ pub proof fn lemma_window_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>
         }),
 {
     let t = c.streams.streams->0;
-    lemma_unfold_v_owed_clear(c);
-    lemma_unfold_v_events_spec(c);
-    lemma_unfold_v_stream_backlog(c);
-    assert(t.wf()) by {
-        lemma_part_rests(c, 0);
-    }
-    lemma_part_back(c0, c, fs, x);
+    lemma_none_lags(c0, c, fs, x);
+    lemma_recv_inv(x, t.rx_window(x), t.rx_trace(x));
     lemma_window_told(t, x);
+    if t.rx_spec(x).high <= in_order(fs, x) {
+        lemma_window_room(t, x);
+    }
 }
 
 // =====================================================================================================================
@@ -217,7 +219,6 @@ pub proof fn lemma_data_left(c0: SpecConn, c: SpecConn)
         c0.streams.streams is None,
         conn_rx_run(c0, c, logs(c).1),
         c.streams.streams is Some ==> c.v_events_spec().len() == 0,
-        !c.v_stream_backlog(),
         logs(c).0.initial_max_data > 0,
         forall|x: u64| rst_in(logs(c).1, x) || #[trigger] got(logs(c).1, x).0 <= in_order(logs(c).1, x),
     ensures
@@ -277,7 +278,6 @@ pub proof fn lemma_window_left(c0: SpecConn, c: SpecConn, x: u64) -> (code: Opti
         c0.streams.streams is None,
         conn_rx_run(c0, c, logs(c).1),
         c.streams.streams is Some ==> c.v_events_spec().len() == 0,
-        !c.v_stream_backlog(),
         x % 2 == 0,
         (if x % 4 == 0 { logs(c).0.initial_max_stream_data_bidi_remote } else { logs(c).0.initial_max_stream_data_uni }) > 0,
         got(logs(c).1, x).0 > 0,

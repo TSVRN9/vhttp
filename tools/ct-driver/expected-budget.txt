@@ -76,6 +76,8 @@ cost-rel quic::protect_b::short_prefix_c
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
+cost-rel quic::route::owners::cmp
+cost-rel quic::route::owners::padded
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
@@ -83,7 +85,7 @@ cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
 cost-rel shell::units_g::draw::among
 cost-rel shell::units_g::draw::clash
-cost-rel shell::units_g::impl_units::addr_at
+cost-rel shell::units_g::owners::key_of
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
 cost-rel tls::flight_s::ser_36_b
@@ -125,7 +127,7 @@ none byteq::arena::Arena::push_slice_b Unsupported
 none h3::conn::H3Conn::start_b Unsupported
 none h3::conn::H3Conn::start_into_b Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::answerable Unsupported
-none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::drain_step Unsupported
+none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::drain_all Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::drop_empty Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::is_droppable Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::new Unsupported
@@ -137,6 +139,7 @@ none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::send_respon
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::shutdown Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::start Unsupported
 none h3::conn::api_impl::<impl h3::api::H3Api for h3::conn::H3Conn>::tracked Unsupported
+none h3::conn::drain::<impl h3::conn::H3Conn>::drain_all_b Unsupported
 none h3::conn::drain::<impl h3::conn::H3Conn>::drain_req Unsupported
 none h3::conn::drain::<impl h3::conn::H3Conn>::drain_step_b Unsupported
 none h3::conn::drain::<impl h3::conn::H3Conn>::drain_uni Unsupported
@@ -345,7 +348,9 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_unread Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::crypto_write Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::drop_empty Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::events_waiting Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::first_cid Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::free_closed Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::handshake_complete Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_backlog Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::has_records Unsupported
@@ -370,6 +375,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::poll_cid_updates Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::poll_stream_events Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::poll_transmit Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::reset_matches_on Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::retire Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_release Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_reset Unsupported
@@ -378,7 +384,10 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_unread Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_was_reset Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_write Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::taken_mark Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::takes_reset Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::teardown_pending Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::token_marks Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::largest_acked_1rtt Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::pto Unsupported
 none quic::conn::api_impl::<impl quic::conn::Connection>::pass Unsupported
@@ -407,6 +416,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::fresh_dcid Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::home_first Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::is_stale Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::keep_id Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::leave_active Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::leave_to Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_crypto_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_other_rec_b Unsupported
@@ -458,7 +468,6 @@ none quic::conn::rec_room::<impl quic::conn::Connection>::free_one_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unsupported
 none quic::conn::rec_room::rs_evict Unsupported
-none quic::conn::rec_room::rs_relose Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::admit_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
@@ -526,6 +535,7 @@ none quic::conn::tls::<impl quic::conn::Connection>::deliver_streams_b Unsupport
 none quic::conn::tls::<impl quic::conn::Connection>::discard_closed_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::discard_closed_body_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::drop_dead_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::free_closed_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_crx_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_send_td_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_b Unsupported
@@ -780,6 +790,28 @@ none quic::ring::Ring::insert_bytes_b Unsupported
 none quic::ring::Ring::scan_b Unsupported
 none quic::ring::Ring::take_page_b Unsupported
 none quic::ring::new_page_b Unsupported
+none quic::route::owners::add Unresolved
+none quic::route::owners::del Unresolved
+none quic::route::owners::find Unresolved
+none quic::route::owners::first_under Unresolved
+none quic::route::owners::fork Unresolved
+none quic::route::owners::ins Unresolved
+none quic::route::owners::join Unresolved
+none quic::route::owners::lean_l Unresolved
+none quic::route::owners::lean_r Unresolved
+none quic::route::owners::mk Unresolved
+none quic::route::owners::new Unsupported
+none quic::route::owners::pop Unresolved
+none quic::route::owners::put Unresolved
+none quic::route::owners::remove Unresolved
+none quic::route::owners::rot_l Unresolved
+none quic::route::owners::rot_ll Unresolved
+none quic::route::owners::rot_lr Unresolved
+none quic::route::owners::rot_r Unresolved
+none quic::route::owners::rot_rl Unresolved
+none quic::route::owners::rot_rr Unresolved
+none quic::route::owners::seek Unsupported
+none quic::route::owners::unlink Unresolved
 none quic::route::route Unresolved
 none quic::route::table::RouteTable::add_cid_commit Unsupported
 none quic::route::table::RouteTable::add_cid_op Unsupported
@@ -816,12 +848,13 @@ none quic::send_stream::SendStream::want_b Unsupported
 none quic::send_stream::SendStream::write_b Unsupported
 none quic::sent_store::SentStore::first_b Unsupported
 none quic::sent_store::SentStore::on_sent_b Unsupported
-none quic::sent_store::SentStore::pop_front_b Unsupported
+none quic::sent_store::SentStore::pop_second_b Unsupported
 none quic::sent_store::SentStore::sent_time_b Unsupported
 none quic::sent_store::SentStore::split_lost_b Unsupported
 none quic::sent_store::SentStore::take_range_b Unsupported
 none quic::sent_store::cut3_b Unsupported
 none quic::sent_store::lost_split_b Unsupported
+none quic::sent_store::mark_head_b Unsupported
 none quic::sent_store::mark_join_b Unsupported
 none quic::sent_store::pop2_lost Unsupported
 none quic::sent_store::pop_if_lost Unsupported

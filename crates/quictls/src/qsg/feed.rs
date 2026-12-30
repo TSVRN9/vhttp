@@ -389,6 +389,7 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
     quic::api_spec::conn_rx::lemma_rx_run_same(o, c);
     quic::api_spec::conn_on::lemma_on_kept(o, c);
     quic::api_spec::ld_frames::lemma_shed_op(o, c);
+    quic::api_spec::numbered::lemma_shut_kept(o, c);
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_fed::lemma_fed_kept(o, c, None, 0);
     lemma_unfold_v_phase_spec(o);
@@ -1710,6 +1711,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_feed_read(max as nat) + 1,
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
     {
+        proof {
+            reveal(quic::api_spec::conn_paths::v_armed);
+        }
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();

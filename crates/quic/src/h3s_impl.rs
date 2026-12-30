@@ -211,6 +211,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::next_request(self, Tracked(b))
     }
 
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::free_closed(self, Tracked(b))
+    }
+
     fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>) {
         H3ServerG::<C, H>::drain_h3(self, Tracked(b))
     }
@@ -227,12 +231,32 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::h3_started(self, Tracked(b))
     }
 
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::events_waiting(self, Tracked(b))
+    }
+
+    fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::reset_matches_on(self, tail, path, Tracked(b))
+    }
+
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark) {
+        H3ServerG::<C, H>::taken_mark(self, Tracked(b))
+    }
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {
         H3ServerG::<C, H>::phase(self, Tracked(b))
     }
 
     fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::has_path(self, q, Tracked(b))
+    }
+
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks) {
+        H3ServerG::<C, H>::token_marks(self, Tracked(b))
+    }
+
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::takes_reset(self, tail, q, Tracked(b))
     }
 
     fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

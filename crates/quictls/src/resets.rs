@@ -79,6 +79,8 @@ pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> boo
     &&& n.v_phase_spec() is Closed && (o.v_phase_spec() is Closed ==> conn_stranded(o)) ==> conn_stranded(n)
     &&& n.v_phase_spec() is Draining && !(o.v_phase_spec() is Draining) ==> peer_closed(o, n) || (t matches Some(x) && token_told(n.rx_log, x)
         && token_held(n, x))
+    // RFC 9000 §12.3: what keeps a closing connection that can number nothing unable to
+    &&& quic::api_spec::numbered::shut_kept(o, n)
     &&& o.v_phase_spec() is Open ==> {
         &&& n.v_phase_spec() is Closing ==> n.v_close_spec() is Some
         &&& quiet(n) ==> peer_closed(o, n) || (t matches Some(x) && reset_told(n, x))
@@ -103,9 +105,10 @@ pub proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Optio
         lemma_unfold_v_out_log(c);
         quic::rfc_resets::lemma_token_held_logs(b, c, t->Some_0);
     }
+    quic::api_spec::numbered::lemma_shut_trans(a, b, c);
 }
 
-proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
+pub(crate) proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
     requires
         drained_by(a, b, None),
     ensures
@@ -114,12 +117,13 @@ proof fn lemma_drained_more(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
 }
 
 /// A step that sends nothing and drains nothing open.
-proof fn lemma_drained_not(o: SpecConn, n: SpecConn)
+pub(crate) proof fn lemma_drained_not(o: SpecConn, n: SpecConn)
     requires
         n.v_out_log() == o.v_out_log(),
         conn_why_kept(o, n),
         conn_rx_ended(o, n),
         o.v_phase_spec() is Open && !(n.v_phase_spec() is Open) ==> n.v_phase_spec() is Closing && n.v_close_spec() is Some,
+        quic::api_spec::numbered::shut_kept(o, n),
     ensures
         drained_by(o, n, None),
 {
@@ -149,6 +153,7 @@ proof fn lemma_drained_passes(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecK
 {
     let inv = |x: SpecConn| drained_by(m, x, None);
     assert(inv(m)) by {
+        reveal(quic::api_spec::numbered::shut_kept);
         assert(conn_close_kept(m, m));
         assert(conn_ended_less(m, m));
     }
@@ -189,6 +194,7 @@ proof fn lemma_drained_packets(o: SpecConn, n: SpecConn, path: PathId, len: usiz
     ensures
         drained_by(o, n, None),
 {
+    quic::api_spec::numbered::lemma_shut_kept(o, n);
     lemma_unfold_v_out_log(o);
     lemma_unfold_v_out_log(n);
     if o.v_phase_spec() is Open && n.v_phase_spec() is Draining {
@@ -200,12 +206,13 @@ proof fn lemma_drained_packets(o: SpecConn, n: SpecConn, path: PathId, len: usiz
 }
 
 /// The token at the end: only one to take.
-proof fn lemma_drained_tail(o: SpecConn, n: SpecConn, t: Seq<u8>, now: u64)
+pub(crate) proof fn lemma_drained_tail(o: SpecConn, n: SpecConn, t: Seq<u8>, now: u64)
     requires
         conn_step_on_reset_candidate(o, n, t, now),
     ensures
         drained_by(o, n, Some(t)),
 {
+    quic::api_spec::numbered::lemma_shut_kept(o, n);
     lemma_unfold_v_out_log(o);
     lemma_unfold_v_out_log(n);
 }
@@ -219,6 +226,10 @@ pub proof fn lemma_drained_pump(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEve
         o.conn.v_phase_spec() is Open && !(n.conn.v_phase_spec() is Open) ==> n.conn.v_phase_spec() is Closing,
         conn_rx_ended(o.conn, n.conn),
 {
+    assert(quic::api_spec::numbered::shut_kept(o.conn, n.conn)) by {
+        reveal(h3s_step_pump);
+        quic::api_spec::numbered::lemma_shut_kept(o.conn, n.conn);
+    }
     lemma_pump_cids(o, n, a0, a1);
     reveal(h3s_step_pump);
     reveal(h3s_pump_closes);
@@ -235,7 +246,7 @@ pub proof fn lemma_drained_pump(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEve
     lemma_drained_not(o.conn, n.conn);
 }
 
-proof fn lemma_drained_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub(crate) proof fn lemma_drained_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
@@ -247,18 +258,22 @@ proof fn lemma_drained_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppE
     if n.h3s != m {
         lemma_unfold_v_out_log(m.conn);
         lemma_unfold_v_out_log(n.h3s.conn);
+        quic::api_spec::numbered::lemma_shut_kept(m.conn, n.h3s.conn);
         assert(drained_by(m.conn, n.h3s.conn, None));
         lemma_drained_trans(o.h3s.conn, m.conn, n.h3s.conn, None);
     }
 }
 
-proof fn lemma_drained_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+pub(crate) proof fn lemma_drained_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
         qs_aead_close(o, n, now),
     ensures
         drained_by(o.h3s.conn, n.h3s.conn, None),
 {
     crate::qsg::kp::lemma_aead_close_kept(o, n, now);
+    if n.h3s.conn != o.h3s.conn {
+        quic::api_spec::numbered::lemma_shut_kept(o.h3s.conn, n.h3s.conn);
+    }
     lemma_drained_not(o.h3s.conn, n.h3s.conn);
 }
 
@@ -286,6 +301,7 @@ proof fn lemma_drained_refed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh);
     let (a, b, c) = (s2.h3s.conn, s2b.h3s.conn, s3.h3s.conn);
     assert(drained_by(a, b, None)) by {
+        reveal(quic::api_spec::numbered::shut_kept);
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(a, seq![None, None, s2.keys[2]], s2.kp, s2.failed_lh, qs_nn(s2), d, now).0;
         if conn_step_on_datagram(a, b, path, quic::api_spec::pipe_step::again_len(a, path, d), rx.packets, rx.error, now, r.refeed) {
@@ -344,7 +360,7 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
 
 /// Packets of which none is marked leave the state as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_marks_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+pub(crate) proof fn lemma_marks_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
         marks_run(v, path, len, first, ps, took, v2),
         forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i],
@@ -427,6 +443,34 @@ proof fn lemma_untaken_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(c, t, path);
 }
 
+/// The first pass of such a datagram: an open connection stays open, has taken no token and looks for the ones it did, or has logged a packet.
+#[verifier::spinoff_prover]
+proof fn lemma_untaken_mid(a: SpecConn, m: SpecConn, path: PathId, len: usize, rx: quic::protect::SpecRx, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, m, path, len, rx.packets, rx.error, now, rand),
+        rx.error is None,
+        rx.reset_tail is Some,
+        a.v_phase_spec() is Open,
+    ensures
+        drained_by(a, m, None),
+        rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() ==> {
+            &&& m.v_phase_spec() is Open
+            &&& m.v_reset_matches(rx.reset_tail->Some_0) == a.v_reset_matches(rx.reset_tail->Some_0)
+            &&& m.v_reset_matches_on(rx.reset_tail->Some_0, path) == a.v_reset_matches_on(rx.reset_tail->Some_0, path)
+            &&& m.rx_log == a.rx_log
+            &&& m.v_close_spec() is None
+        },
+{
+    lemma_pass_why(a, m, path, len, rx.packets, rx.error, now, rand, true);
+    lemma_drained_packets(a, m, path, len, rx, now, rand, true);
+    if rx.packets.len() == 0 {
+        assert(rx.packets =~= Seq::empty());
+    }
+    if rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() {
+        lemma_untaken_kept(a, m, path, len, rx.packets, now, rand, rx.reset_tail->Some_0);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
@@ -463,22 +507,15 @@ pub proof fn lemma_untaken_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId,
     lemma_no_error_ends(d, 0, w.keys, old.kp, old.failed_lh, w.largest, w.nn, w.now, w.pto);
     assert(rx.end == d.len());
     lemma_passes_ended(w, m, rx.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
-    let t = rx.reset_tail->Some_0;
     crate::cids::lemma_mid_cids(w, a, rx, x.1, x.2, m, c1, b, s1.kp, s1.failed_lh);
-    lemma_drained_packets(a, c1, path, d.len() as usize, rx, now, rand, true);
-    lemma_drained_tail(c1, b, t, now);
-    if rx.packets.len() == 0 {
-        assert(rx.packets =~= Seq::empty());
-    }
-    if rx.packets.len() == 0 || c1.rx_log.len() == a.rx_log.len() {
-        lemma_untaken_kept(a, c1, path, d.len() as usize, rx.packets, now, rand, t);
-    }
+    lemma_untaken_mid(a, m, path, d.len() as usize, rx, now, rand);
+    lemma_drained_tail(c1, b, rx.reset_tail->Some_0, now);
 }
 
 /// The rest of `receive`, behind the pipeline's pass (`s1`): TLS, the refeed, AEAD_LIMIT_REACHED and `settle` take no token and end nothing for
 /// the peer but by a CONNECTION_CLOSE, which none of them reads again.
 #[verifier::spinoff_prover]
-proof fn lemma_receive_rest(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub(crate) proof fn lemma_receive_rest(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
@@ -603,7 +640,10 @@ pub proof fn lemma_reset_heard_on(old: SpecQuicServer, tail: Seq<u8>, path: Path
         qs_reset_at(old, tail, path, now, new, ev),
     ensures
         old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches_on(tail, path) ==> !(new.h3s.conn.v_phase_spec() is Open),
-        // It drains only for a token of an ID that went under on the path's slot.
+        // It drains only for a token it looks for on the path ...
+        conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Draining
+            ==> old.h3s.conn.v_reset_matches_on(tail, path),
+        // ... and only for a token of an ID that went under on the path's slot.
         conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Draining ==> reset_told_on(
             old.h3s.conn,
             tail,
@@ -675,7 +715,12 @@ proof fn lemma_drained_fed(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: 
         drained_by(v1.h3s.conn, v2.h3s.conn, None),
 {
     reveal(pump_feed);
+    reveal(quic::api_spec::numbered::shut_kept);
     if v2 != v1 {
+        let (l, ok, w, wb) = choose|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), quic::conn::B_PUMP as nat, ok, w, wb)
+                && crate::api_spec::qs_step::pump_level(v1, l);
+        assert(v_fed_kept(v2.v_conn_spec(), v1.v_conn_spec()));
         lemma_drained_not(v1.h3s.conn, v2.h3s.conn);
     }
 }
@@ -689,6 +734,7 @@ proof fn lemma_drained_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r
         drained_by(v2.h3s.conn, v3.h3s.conn, None),
 {
     reveal(pump_refeed);
+    reveal(quic::api_spec::numbered::shut_kept);
     if v3 != (SpecQuicServer { stash: v3.stash, ..v2 }) {
         let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
             pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
@@ -696,6 +742,31 @@ proof fn lemma_drained_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r
         lemma_drained_aead(s3, v3, now);
         lemma_drained_trans(v2.h3s.conn, s3.h3s.conn, v3.h3s.conn, None);
     }
+}
+
+/// A pump's steps keep a connection that is not open (`shut_kept`).
+pub proof fn lemma_pump_shut(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
+    v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        crate::qsg::pump::drain_post(v0, va, drained),
+        crate::qsg::pump::step_post(va, v1),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        quic::api_spec::numbered::shut_kept(v0.h3s.conn, v4.h3s.conn),
+{
+    assert(quic::api_spec::numbered::shut_kept(v0.h3s.conn, v1.h3s.conn)) by {
+        reveal(crate::qsg::pump::drain_post);
+        reveal(crate::qsg::pump::step_post);
+        quic::api_spec::numbered::lemma_shut_backlog(va.h3s.conn, v1.h3s.conn);
+    }
+    lemma_drained_fed(v1, v2, now, r);
+    lemma_drained_stash(v2, v3, now, r);
+    lemma_drained_settle(v3, v4, Seq::empty(), ev);
+    quic::api_spec::numbered::lemma_shut_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
+    quic::api_spec::numbered::lemma_shut_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn);
+    quic::api_spec::numbered::lemma_shut_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn);
 }
 
 /// `pump_backlog`: only the packets of the datagram kept, opened again, end the connection for the peer.
@@ -713,6 +784,7 @@ pub proof fn lemma_pump_drained(old: SpecQuicServer, now: u64, r: SpecRand, new:
             pump_mid(old, now, r, new, ev, v1, v2, v3);
         let b = v1.h3s.conn;
         assert(drained_by(a, b, None)) by {
+            quic::api_spec::numbered::lemma_shut_backlog(a, b);
             lemma_unfold_v_out_log(a);
             lemma_unfold_v_out_log(b);
         }
@@ -732,6 +804,7 @@ pub proof fn lemma_timeout_drained(old: SpecQuicServer, now: u64, rand: Seq<u8>,
     requires
         timeout_step(old, now, rand, new, ev),
     ensures
+        quic::api_spec::numbered::shut_kept(old.h3s.conn, new.h3s.conn),
         new.h3s.conn.v_phase_spec() is Draining ==> old.h3s.conn.v_phase_spec() is Draining,
         new.h3s.conn.v_phase_spec() is Closed && old.h3s.conn.v_phase_spec() is Open ==> exists|m: SpecConn| #[trigger]
             quic::api_spec::conn_step::conn_step_on_timeout(old.h3s.conn, m, now, rand) && m.v_phase_spec() is Closed,
@@ -741,6 +814,8 @@ pub proof fn lemma_timeout_drained(old: SpecQuicServer, now: u64, rand: Seq<u8>,
     let m = choose|m: SpecH3Server| #[trigger] quic::api_spec::conn_step::conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     lemma_drained_pump(m, new.h3s, Seq::empty(), ev);
+    quic::api_spec::numbered::lemma_shut_kept(old.h3s.conn, m.conn);
+    quic::api_spec::numbered::lemma_shut_trans(old.h3s.conn, m.conn, new.h3s.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(m.conn, old.h3s.conn, now);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(old.h3s.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(m.conn);

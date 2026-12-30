@@ -87,6 +87,8 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         0 <= i < chain.len(),
     ensures
         moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false, false),
+        // a transmit takes no packet in, so what closes a connection for good in one is its numbers
+        !(chain[0].h3s.conn.v_phase_spec() is Closed) && chain[i].h3s.conn.v_phase_spec() is Closed ==> spent_all(chain[i].h3s.conn.out_log),
     decreases i,
 {
     if i > 0 {
@@ -106,6 +108,47 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
             lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
         }
         quic::api_spec::numbered::lemma_spent_grown(p.h3s.conn.out_log, q.h3s.conn.out_log);
+        assert(!(p.h3s.conn.v_phase_spec() is Closed) && q.h3s.conn.v_phase_spec() is Closed ==> spent_all(q.h3s.conn.out_log)) by {
+            reveal(call_over);
+            reveal(quictls::resets::last_retires);
+        }
+    }
+}
+
+/// A datagram, of a slot there before and after.
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_as(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, true, false),
+{
+    reveal(dispatch_ok);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_still_as(p.h3s.conn);
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(e) => {
+            if e == c && delivered(old, c, d, from, now, rnd, new) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+                lemma_over_receive(p, d, path, now, rnd, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, tail_of(d), false, true);
+            }
+        },
+        SpecRoute::Reset(e) => {
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                lemma_over_reset(p, t, now, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
+            }
+        },
+        SpecRoute::NewInitial => {
+            assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+        },
+        _ => {},
     }
 }
 
@@ -118,7 +161,7 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         old.slots.contains_key(c),
         new.slots.contains_key(c),
     ensures
-        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram, u is Timer),
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, u is Datagram || u is Told, u is Timer),
         // and a timer that does so is one that would by itself
         u is Timer && old.slots[c].q.h3s.conn.v_phase_spec() is Open && new.slots[c].q.h3s.conn.v_phase_spec() is Closed ==> crate::gone::times_out(old, u, new, c),
 {
@@ -129,27 +172,14 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         Unit::Datagram { d, from, now, rnd } => {
             reveal(dispatch_ok);
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match shell_route(old, d, from) {
-                SpecRoute::Existing(e) => {
-                    if e == c && delivered(old, c, d, from, now, rnd, new) {
-                        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
-                        lemma_over_receive(p, d, path, now, rnd, q, ev);
-                        lemma_as_over(p.h3s.conn, q.h3s.conn, tail_of(d), false, true);
-                    }
-                },
-                SpecRoute::Reset(e) => {
-                    if e == c {
-                        let t = d.subrange(d.len() - 16, d.len() as int);
-                        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
-                        lemma_over_reset(p, t, now, q, ev);
-                        lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
-                    }
-                },
-                SpecRoute::NewInitial => {
-                    assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
-                },
-                _ => {},
+            lemma_datagram_as(old, d, from, now, rnd, new, c);
+        },
+        Unit::Told { c: e, d, from, now } => {
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                lemma_over_reset(p, t, now, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
             }
         },
         Unit::Timer { now, rnd } => {
@@ -237,6 +267,7 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
+        unit_turn(old, u),
         old.hist.is_prefix_of(new.hist),
         all_told(old, w),
         world_ok(new, acts_next(old, u, new, w)),
@@ -275,7 +306,7 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
                 assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
             }
             if quiet(b) && !crate::gone::peer_end(b) && a.v_phase_spec() is Open {
-                assert(u is Datagram);
+                assert(u is Datagram || u is Told);
                 lemma_reset_said(old, u, new, w, c);
             } else if quiet(b) && !crate::gone::peer_end(b) {
                 assert(b.rx_log == a.rx_log);
@@ -332,7 +363,8 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
-        u is Datagram,
+        unit_turn(old, u),
+        u is Datagram || u is Told,
         world_ok(new, acts_next(old, u, new, w)),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
@@ -346,21 +378,23 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     let w2 = acts_next(old, u, new, w);
     let m = moved_next(old, u, new, w);
     crate::h3_told::lemma_moved(old, u, new, w);
-    assert(w2 == said_next(old, new, m)) by {
+    assert(w2 == said_next(old, u, new, m)) by {
         reveal(acts_next);
     }
     let j = w2.who[c];
     assert(m.who.contains_key(c) && m.who[c] == j);
     assert(0 <= j < m.ls.len());
-    lemma_said_of(old, new, m, j);
+    lemma_said_of(old, u, new, m, j);
     assert(led(m, j));
     let d = leader(m, j);
     assert(m.who.contains_key(d) && m.who[d] == j);
     assert(d == c);
-    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, new));
+    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new));
     assert(at is Some) by {
-        let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(dispatch_ok(old, dg, from, now, rnd, new));
+        if u is Datagram {
+            let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+            assert(dispatch_ok(old, dg, from, now, rnd, new));
+        }
     }
     assert(reset_now(p, q, at->Some_0.1));
     assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->Some_0.0 }]);

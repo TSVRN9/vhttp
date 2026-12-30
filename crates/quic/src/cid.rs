@@ -45,6 +45,9 @@ pub const LOCAL_CID_LEN: usize = 8;
 pub const ISSUE_CAP_ACTIVE: u64 = 4;
 
 // Lifetime cap on CIDs issued (§5.1.1 MAY).
+/// How long after a draw that repeated an ID before the next (µs): the timer's own granularity (RFC 9002 §6.1.2).
+pub const REDRAW_WAIT: u64 = 1_000;
+
 pub const ISSUE_CAP_LIFETIME: usize = 16;
 
 /// The highest local `active_connection_id_limit` that `local_tp_ok` allows.
@@ -119,10 +122,11 @@ pub open spec fn id_ended(l: LocalCids, s: u64) -> bool {
     s < l.issued().len() && !local_has_seq(l.active_spec(), s)
 }
 
-/// From `l` to `l2` no ID of ours went out of use.
+/// From `l` to `l2` no ID of ours went out of use, and none came back into it.
 #[verifier::opaque]
 pub open spec fn ids_stay(l: LocalCids, l2: LocalCids) -> bool {
-    forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+    &&& forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+    &&& forall|s: u64| #[trigger] id_ended(l, s) ==> id_ended(l2, s)
 }
 
 /// How many of the IDs sent, `t`, are not in use by `a`: a NEW_CONNECTION_ID of an ID in use leaves it as it is.
@@ -197,6 +201,19 @@ pub open spec fn ever_has_cid(v: Seq<([u8; 8], [u8; 16])>, c: Seq<u8>) -> bool {
 
 pub open spec fn ever_has_token(v: Seq<([u8; 8], [u8; 16])>, t: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < v.len() && (#[trigger] v[i]).1@ == t
+}
+
+/// An ID more may be issued under the peer's limit `limit` and ours.
+pub open spec fn room_for_id(l: LocalCids, limit: u64) -> bool {
+    &&& l.active_spec().len() < limit
+    &&& l.active_spec().len() < ISSUE_CAP_ACTIVE
+    &&& l.ever_spec().len() < ISSUE_CAP_LIFETIME
+}
+
+/// One of the first `n` draws of `rand` held a connection ID issued before, or one whose reset token was (`LocalCids::issue` refuses it).
+pub open spec fn draw_refused(l: LocalCids, rand: Seq<u8>, n: int) -> bool {
+    exists|j: int| 0 <= j < n && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
+        || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))))
 }
 
 /// Every reset token of `v` is the one its CID has under the static key `key`. Opaque (rlimit): the
@@ -719,6 +736,26 @@ impl LocalCids {
         lemma_step_one(self.sent@, s, c, self.ever@[s as int].0@);
     }
 
+    /// With no NEW_CONNECTION_ID frame waiting, every ID issued has been sent; and those in use are in the order of their numbers.
+    pub proof fn lemma_all_sent(&self)
+        requires
+            self.wf(),
+            self.pending_spec().len() == 0,
+        ensures
+            self.ever_spec().len() == self.issued().len(),
+            forall|s: u64| 1 <= s < self.issued().len() ==> #[trigger] self.sent_spec().contains((s, self.issued()[s as int])),
+            forall|i: int, j: int| 0 <= i < j < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < (#[trigger] self.active_spec()[j]).0,
+    {
+        reveal(local_steps_ok);
+        self.lemma_wf();
+        assert forall|s: u64| 1 <= s < self.issued().len() implies #[trigger] self.sent_spec().contains((s, self.issued()[s as int])) by {
+            if s > self.max_sent {
+                assert(self.pending@.contains(s));
+            }
+            assert(sent_no(self.ever@, self.sent@, s));
+        }
+    }
+
     /// An ID issued and in use still is in the list of those in use.
     pub proof fn lemma_id_held(&self, s: u64)
         requires
@@ -770,6 +807,7 @@ impl LocalCids {
                 &&& r.reset_key_spec() == key@
                 &&& r.active_spec() == seq![(0u64, cid0, o.1)]
                 &&& r.issued() == seq![cid0@]
+                &&& r.ever_spec() == seq![(cid0, o.1)]
                 &&& r.next_seq_spec() == 1
                 &&& r.max_sent_spec() == 0
                 &&& r.pending_spec().len() == 0
@@ -1048,6 +1086,8 @@ impl LocalCids {
                     old(self).next_seq_spec(),
                 )
                 &&& final(self).max_sent_spec() == old(self).max_sent_spec()
+                &&& final(self).ever_spec().len() == old(self).ever_spec().len() + 1
+                &&& final(self).ever_spec().drop_last() == old(self).ever_spec()
             },
             r ==> final(self).active_spec().len() <= peer_limit,
             !r ==> *final(self) == *old(self),
@@ -1730,6 +1770,51 @@ pub proof fn lemma_match_on_any(e: Seq<PeerEntry>, t: Seq<u8>, p: u64)
     let i = choose|i: int| 0 <= i < e.len() && sent_on((#[trigger] e[i]).4, p) && tok_is(e[i].2, t);
     let (m, b) = (e[i].4, (p % 16) as u16);
     assert(m & (1u16 << b) != 0 ==> m != 0) by (bit_vector);
+}
+
+/// A connection's tokens and their marks (`PeerCids::token_marks`), a slot for each entry it can hold.
+pub type TokenMarks = [Option<([u8; 16], u16)>; 8];
+
+/// Slot `j` of `token_marks` after the first `n` entries.
+pub open spec fn mark_at(e: Seq<PeerEntry>, j: int, n: int) -> Option<([u8; 16], u16)> {
+    if 0 <= j < n && e[j].2 is Some {
+        Some((e[j].2->0, e[j].4))
+    } else {
+        None
+    }
+}
+
+/// Slot `i` of `m` holds the token `t` of an ID sent with on path `p`'s slot.
+pub open spec fn marked_at(m: Seq<Option<([u8; 16], u16)>>, i: int, t: Seq<u8>, p: u64) -> bool {
+    m[i] matches Some(x) && x.0@ == t && sent_on(x.1, p)
+}
+
+/// `m` says which token counts on which path, as the entries `e` do.
+pub open spec fn marks_say(m: Seq<Option<([u8; 16], u16)>>, e: Seq<PeerEntry>) -> bool {
+    &&& m.len() == 8
+    &&& forall|t: Seq<u8>, p: u64| #[trigger] reset_match_on(e, t, p) <==> exists|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p)
+}
+
+proof fn lemma_marks_say(m: Seq<Option<([u8; 16], u16)>>, e: Seq<PeerEntry>)
+    requires
+        m.len() == 8,
+        e.len() <= 8,
+        forall|j: int| 0 <= j < 8 ==> #[trigger] m[j] == mark_at(e, j, e.len() as int),
+    ensures
+        marks_say(m, e),
+{
+    assert forall|t: Seq<u8>, p: u64| #[trigger] reset_match_on(e, t, p) <==> exists|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p) by {
+        if reset_match_on(e, t, p) {
+            let i = choose|i: int| 0 <= i < e.len() && sent_on((#[trigger] e[i]).4, p) && tok_is(e[i].2, t);
+            assert(m[i] == mark_at(e, i, e.len() as int));
+            assert(marked_at(m, i, t, p));
+        }
+        if exists|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p) {
+            let i = choose|i: int| 0 <= i < 8 && #[trigger] marked_at(m, i, t, p);
+            assert(m[i] == mark_at(e, i, e.len() as int));
+            assert(sent_on(e[i].4, p) && tok_is(e[i].2, t));
+        }
+    }
 }
 
 /// How many entries have a sequence number below `rpt`.
@@ -3752,6 +3837,52 @@ impl PeerCids {
     //# When comparing a datagram to stateless reset token values, endpoints
     //# MUST perform the comparison without leaking information about the
     //# value of the token.
+    /// `matches_reset`'s answer, asked without a buffer: each token of an ID sent with on `path` against `tail`, in constant
+    /// time (`ct_eq_token`). The shell asks it of its connections before it gives one a datagram by its token.
+    pub fn takes_reset(&self, tail: &[u8; 16], path: u64) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == reset_match_on(self.entries(), tail@, path),
+    {
+        proof { reveal(rings_of); }
+        let ghost e = self.active@;
+        let n = self.active.len();
+        let bit = 1u16 << ((path % 16) as u16);
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                self.rings_ok(),
+                e == self.active@,
+                n == e.len(),
+                i <= n,
+                bit == slot_bit(path),
+                forall|j: int| 0 <= j < i ==> !(sent_on((#[trigger] e[j]).4, path) && tok_is(e[j].2, tail@)),
+            decreases n - i,
+        {
+            proof { reveal(rings_of); }
+            if self.active.get(i).4 & bit != 0 {
+                if let Some(t) = &self.active.get(i).2 {
+                    if crate::route::ct_eq_token(t, tail.as_slice()) {
+                        assert(sent_on(e[i as int].4, path) && tok_is(e[i as int].2, tail@));
+                        return true;
+                    }
+                }
+            }
+            i += 1;
+        }
+        false
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# An endpoint MUST NOT check for any stateless reset tokens associated
+    //# with connection IDs it has not used or for connection IDs that have
+    //# been retired.
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# When comparing a datagram to stateless reset token values, endpoints
+    //# MUST perform the comparison without leaking information about the
+    //# value of the token.
     /// Whether `tail` (a datagram's last 16 bytes) is the reset token of an active CID we
     /// have sent with on path `path`, which the datagram came by. The tokens are gathered into one flat buffer (copies, branching only on whether
     /// an entry has a token), and the comparison is `reset_scan`, a CT root.
@@ -3825,6 +3956,46 @@ impl PeerCids {
                 let j = choose|j: int| 0 <= j < e.len() && sent_on((#[trigger] e[j]).4, path) && tok_is(e[j].2, tail@);
                 assert(live@[j] != 0 && toks@.subrange(16 * j, 16 * j + 16) == tail@);
             }
+        }
+        r
+    }
+
+    /// Every token `matches_reset` compares, with the paths its ID was sent on (`PeerEntry`'s mark), copied: the shell
+    /// indexes them by path address (RFC 9000 §10.3.1).
+    pub fn token_marks(&self) -> (r: TokenMarks)
+        requires
+            self.wf(),
+        ensures
+            marks_say(r@, self.entries()),
+    {
+        proof { reveal(rings_of); }
+        let ghost e = self.active@;
+        let n = self.active.len();
+        assert(n <= PEER_CID_CAP);
+        let mut r: TokenMarks = [None; 8];
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                self.rings_ok(),
+                e == self.active@,
+                n == e.len() <= 8,
+                i <= n,
+                r@.len() == 8,
+                forall|j: int| 0 <= j < 8 ==> #[trigger] r@[j] == mark_at(e, j, i as int),
+            decreases n - i,
+        {
+            proof { reveal(rings_of); }
+            let x = self.active.get(i);
+            match x.2 {
+                Some(t) => {
+                    r[i] = Some((t, x.4));
+                },
+                None => {},
+            }
+            i += 1;
+        }
+        proof {
+            lemma_marks_say(r@, e);
         }
         r
     }

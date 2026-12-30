@@ -2686,7 +2686,7 @@ proof fn lemma_walk_on(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, o: Option<SpecK
 
 /// One pass's places, and then those of the passes behind it.
 proof fn lemma_pass_places(off: nat, here: Seq<nat>, rest: Seq<bool>, xo: Seq<nat>, xt: Seq<bool>, n: nat, tk: Seq<bool>, yo: Seq<nat>, yt: Seq<bool>,
-    zo: Seq<nat>, zt: Seq<bool>)
+    zo: Seq<nat>, zt: Seq<bool>, offs: Seq<nat>, marks: Seq<bool>)
     requires
         xo.len() == xt.len(),
         n <= 1,
@@ -2695,9 +2695,11 @@ proof fn lemma_pass_places(off: nat, here: Seq<nat>, rest: Seq<bool>, xo: Seq<na
         yo == xo + if n > 0 { seq![off] } else { Seq::<nat>::empty() },
         yt == xt + tk,
         marked_off(zo, zt) == marked_off(yo, yt) + marked_off(here, rest),
+        offs == seq![off] + here,
+        marks == seq![n > 0 && tk[0]] + rest,
     ensures
-        marked_off(zo, zt) == marked_off(xo, xt) + marked_off(seq![off] + here, seq![n > 0 && tk[0]] + rest),
-        (seq![n > 0 && tk[0]] + rest).len() <= (seq![off] + here).len(),
+        marked_off(zo, zt) == marked_off(xo, xt) + marked_off(offs, marks),
+        marks.len() <= offs.len(),
 {
     let mk = n > 0 && tk[0];
     let poffs = if n > 0 { seq![off] } else { Seq::<nat>::empty() };
@@ -2830,6 +2832,7 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
         walked(w.d, ks, v.kp, w.largest, kp2),
     decreases w.d.len() - off,
 {
+    hide(opens_each);
     let d = w.d;
     if !pass_due(w, m, off, kp, f) {
         lemma_ext_refl(x.g);
@@ -2873,7 +2876,8 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
             assert(flat_marks(w, m, off, kp, f, n, kp2, f1) == seq![r.0.len() > 0 && tk[0]] + rest);
             assert(offs_from(w, off, kp, f) == seq![off] + offs_from(w, r.4, r.2, r.3));
             lemma_acc_len(v, w.d, kp2, t, m, x);
-            lemma_pass_places(off, offs_from(w, r.4, r.2, r.3), rest, x.offs, x.took, r.0.len(), tk, y.offs, y.took, z.offs, z.took);
+            lemma_pass_places(off, offs_from(w, r.4, r.2, r.3), rest, x.offs, x.took, r.0.len(), tk, y.offs, y.took, z.offs, z.took,
+                offs_from(w, off, kp, f), flat_marks(w, m, off, kp, f, n, kp2, f1));
             z
         }
     }
@@ -3316,11 +3320,6 @@ proof fn lemma_receive_parts(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pat
     ensures
         received_by(v, nn, d, path, now, rand, m, r.0, r.1),
 {
-    hide(rx_of_kp);
-    hide(conn_step_on_datagram);
-    hide(passes);
-    hide(conn_inv);
-    hide(conn_step_on_reset_candidate);
     reveal(h3s_step_receive_kp);
     reveal(received_by);
     let c0 = v.h3s.conn;
@@ -3680,6 +3679,7 @@ proof fn lemma_refeed_walk(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path:
         opened_by(d, refeed_keys(v), v.kp, largest3(v.h3s.conn), m.kp, r.0),
         conn_step_on_datagram(v.h3s.conn, m.h3s.conn, path, quic::api_spec::pipe_step::again_len(v.h3s.conn, path, d), r.0, r.1, now, rand),
         kp_ok(v) ==> walk_rests(v.kp, m.kp, dgram_gen(v, d), r.0, r.1),
+        r.0.len() + (if r.1 is Some { 1int } else { 0int }) <= 1,
 {
     reveal(h3s_step_refeed_kp);
     let c0 = v.h3s.conn;
@@ -3689,7 +3689,41 @@ proof fn lemma_refeed_walk(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path:
     if kp_ok(v) {
         lemma_refeed_rests(v, nn, d, now, m.kp);
     }
+    assert(rx.packets.len() + (if rx.error is Some { 1int } else { 0int }) <= 1) by {
+        lemma_app_one(d, 0, refeed_keys(v), v.kp, v.failed_lh, largest3(c0), nn, now, c0.v_pto_spec());
+    }
     (rx.packets, rx.error)
+}
+
+/// Under 1-RTT keys alone a walk comes to one packet at most: a long header's are passed over, and a short header's is the rest of
+/// the datagram (RFC 9000 §12.2).
+#[verifier::spinoff_prover]
+proof fn lemma_app_one(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+    nn: SpecKeyPair, now: u64, pto: u64)
+    requires
+        keys.len() == 3,
+        keys[0] is None,
+        keys[1] is None,
+    ensures
+        ({
+            let r = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
+            r.0.len() + (if r.1 is Some { 1int } else { 0int }) <= 1
+        }),
+    decreases d.len() - off,
+{
+    hide(rfc_open);
+    hide(rfc_open_1rtt);
+    hide(kp_rx_next);
+    if off < d.len() {
+        let b = d.skip(off as int);
+        let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+        let s = walk_step(b, u.0);
+        if off + s.1 < d.len() && s.1 > 0 {
+            lemma_app_one(d, off + s.1, keys, u.1, u.2, largest, nn, now, pto);
+        } else {
+            assert(open_from_kp(d, off + s.1, keys, u.1, u.2, largest, nn, now, pto).0.len() == 0);
+        }
+    }
 }
 
 /// The walk of a refeed.
@@ -3801,6 +3835,7 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         only_app(v.log, b),
         rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
         m.h3s.conn == v.h3s.conn ==> b == v.log,
+        one_got(v.log, b),
 {
     let (c0, n) = (v.h3s.conn, m.h3s.conn);
     lemma_refeed_walked(v, nn, d, path, now, rand, m);
@@ -3808,12 +3843,52 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     lemma_refeed_keys(v);
     if n == c0 {
         lemma_refeed_still(v, nn, d, path, now, rand, m);
+        assert(one_got(v.log, v.log)) by {
+            reveal(one_got);
+        }
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);
         let offs = lemma_some_offs(d, refeed_keys(v), v.kp, largest3(v.h3s.conn), m.kp, ps);
         quic::api_spec::pipe_step::lemma_again_len(v.h3s.conn, path, d);
-        lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, quic::api_spec::pipe_step::again_len(v.h3s.conn, path, d), now, rand, m.kp, offs)
+        let b = lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, quic::api_spec::pipe_step::again_len(v.h3s.conn, path, d), now, rand, m.kp, offs);
+        lemma_one_entry(v, m.kp, n, b, d, dgram_gen(v, d), ps, e);
+        b
+    }
+}
+
+/// One packet at most came of the datagram, and its number is taken once (RFC 9000 §12.3).
+#[verifier::spinoff_prover]
+proof fn lemma_one_entry(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, b: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>,
+    e: Option<(u64, SpecPlain)>)
+    requires
+        logs(v, kp, c, b, d),
+        enters(c, d, gn, ps, e, v.log, b),
+        ps.len() + (if e is Some { 1int } else { 0int }) <= 1,
+    ensures
+        one_got(v.log, b),
+{
+    reveal(logs);
+    reveal(rx_ext);
+    reveal(log_ext);
+    reveal(enters);
+    reveal(one_got);
+    assert forall|k: int, i: int| v.log.len() <= k < i < b.len() && (#[trigger] b[i]) is Got implies !((#[trigger] b[k]) is Got || b[k] is Bad) by {
+        assert(entered(c, d, gn, ps, e, b[i]));
+        assert(entered(c, d, gn, ps, e, b[k]));
+        if b[k] is Got {
+            let p = b[i]->Got_p;
+            assert(b[k]->Got_p == p);
+            assert(may_follow(v.tls.cfg, v.tls.tp, b.take(i), b[i])) by {
+                reveal(acts_ok);
+            }
+            assert(!was_got(b.take(i), p.kind, p.pn)) by {
+                reveal(got_ok);
+                reveal(may_take);
+            }
+            assert(got_is(b.take(i)[k], p.kind, p.pn));
+            reveal(was_got);
+        }
     }
 }
 
@@ -4266,11 +4341,6 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
         conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(x.c0)),
         r.0.packets.len() > 0 && p == r.0.packets[0] || r.0.packets.len() == 0 && (r.0.error matches Some((_, h)) && p == h),
 {
-    hide(accept_by);
-    hide(conn_step_on_datagram);
-    hide(conn_step_accept);
-    hide(passes);
-    hide(rfc_open_datagram);
     reveal(accept_run);
     let rx = accept_rx(d, k);
     let wx = accept_cx(d, path, now, rand, k, x.nn);

@@ -171,6 +171,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
 }
 
 /// `Connection::backlog_step`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -435,6 +436,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
 }
 
 /// `Connection::discard_closed`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -617,8 +619,8 @@ pub open spec fn conn_step_pass(
     &&& new.v_phase_spec() is Open ==> new.v_close_spec() is None
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
-    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).
-    &&& packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()
+    // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
+    &&& new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)
 }
 
 /// What `on_datagram` does: the first pass over its datagram, all of it unless a packet was in error (`conn_step_pass`).
@@ -716,6 +718,9 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& conn_spin_kept(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
+    // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
+    &&& !old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now
+    &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -809,7 +814,9 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& new.v_out_log() == old.v_out_log()
     // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
+    &&& old.v_phase_spec() is Open && now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
+    // It ends an open connection by draining it, and by nothing else (which token does so is `conn_reset_at`'s).
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> new.v_phase_spec() is Draining
     &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
     &&& new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing
@@ -842,6 +849,8 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
 /// other does (§10.3.1 compares with the tokens of the datagram's remote address).
 pub open spec fn conn_reset_at(old: SpecConn, new: SpecConn, tail: Seq<u8>, path: PathId) -> bool {
     &&& old.v_reset_matches_on(tail, path) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
+    // §10.3.1: one that was closing stops sending too.
+    &&& old.v_reset_matches_on(tail, path) && old.v_phase_spec() is Closing ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches_on(tail, path) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches_on(tail, path) ==> new.v_phase_spec() == old.v_phase_spec()
 }
@@ -897,11 +906,13 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_ended_less(old, new)
     &&& conn_owed_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
-    &&& conn_paths_kept(old, new)
+    &&& conn_paths_timer(old, new, rand)
     &&& conn_paths_timed(old, new)
     &&& crate::api_spec::echoes::echoes_out(old, new, None)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
+    // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
+    &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
 }
 
 /// `on_tls_alert` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -1078,6 +1089,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1094,6 +1106,11 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> initial_padded(d)
     // P3.
     &&& old.v_phase_spec() is Draining || old.v_phase_spec() is Closed ==> r is None
+    // RFC 9000 §12.3, §10.2: a closing connection that can number no packet in some space sends nothing, and stays unable to.
+    &&& old.v_phase_spec() is Closing && old.v_pn_out() ==> r is None && !(new.v_phase_spec() is Open) && (new.v_phase_spec() is Closing
+        ==> new.v_pn_out())
+    // §10.2: the first CONNECTION_CLOSE of choice restarts the closing period from this call.
+    &&& new.v_close_restarted(old)
     &&& r matches Some(d) ==> (old.v_phase_spec() is Closing ==> only_close(d) && new.v_close_sent(
         old,
         out_datagram_len(d),

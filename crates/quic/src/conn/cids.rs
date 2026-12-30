@@ -1990,7 +1990,7 @@ impl Connection {
 
     /// `no_pn_left`, opaque: a live space can number no packet more, so the connection can send no word of its end.
     #[verifier::opaque]
-    pub(super) open(super) spec fn pn_out(&self) -> bool {
+    pub open(super) spec fn pn_out(&self) -> bool {
         exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k)
     }
 
@@ -2003,6 +2003,8 @@ impl Connection {
             &&& c.crypto_backlog() <= o.crypto_backlog()
             &&& c.rec_w() <= o.rec_w()
             &&& o.closed_retired() ==> c.closed_retired()
+            // Closed teardown: 1-RTT records moved to the teardown do not come back.
+            &&& !o.rec_left_spec() ==> !c.rec_left_spec()
         }
     }
 
@@ -2027,9 +2029,11 @@ impl Connection {
         &&& o.phase_spec() is Closing && self.phase_spec() is Closing && self.owes_close() ==> o.owes_close()
     }
 
-    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`). It composes within the poll.
+    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`), and was open: a closing one keeps its period. It
+    /// composes within the poll.
     pub(super) open(super) spec fn tx_ground(o: Connection, c: Connection) -> bool {
-        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && !(o.phase_spec() is Closed) ==> o.phase_spec() is Open
     }
 
     /// `tx_ground`, and a connection Closed before the poll has no more left to free after it.
@@ -2392,6 +2396,60 @@ impl Connection {
             }
             return a;
         }
+        self.leave_active(a, cur.as_slice(), Tracked(bud))
+    }
+
+    /// `rewrite_active` with no ID left for `a`, which keeps none of the peer's it may send with: home, or closed silently (apart for
+    /// the rlimit).
+    #[verifier::spinoff_prover]
+    fn leave_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
+        requires
+            old(bud).n() >= c_home() + c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+            forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
+            old(self).two_paths(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
+            old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == r,
+            final(self).not_stale(r),
+            final(self).paths.ids() == old(self).paths.ids(),
+            // It moves only to a path it may send on, and closes only when there is none.
+            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            (exists|i: int|
+                0 <= i < old(self).peer_cids.entries().len() && !(
+                #[trigger] old(self).peer_cids.entries()[i]).3) ==> kept(
+                old(self).paths,
+                final(self).paths,
+                a,
+            ),
+            !kept(old(self).paths, final(self).paths, a) ==> final(self).phase_spec() is Closed || r != a,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        hide(kept);
+        proof { reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
         if let Some(v) = self.other_home(a, Tracked(bud)) {
             self.go_home(v);
             return v;
@@ -2401,7 +2459,7 @@ impl Connection {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
         }
-        self.strand_active(a, cur.as_slice(), Tracked(bud));
+        self.strand_active(a, cur, Tracked(bud));
         a
     }
 
@@ -3258,6 +3316,9 @@ impl Connection {
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
+            *final(self) == (Connection { paths: final(self).paths, chal_used: final(self).chal_used, ..*old(self) }),
+            crate::path::kept(old(self).paths, final(self).paths, q),
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -3588,7 +3649,7 @@ impl Connection {
     //
     /// The datagram moved the connection from `before` to the path now active: both are challenged, once the packets are
     /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
-    /// validation of it is underway or done; the old one unless a challenge to it is drawn and not sent yet, or was sent and
+    /// validation of it is underway or done, its 1200 bytes and all; the old one unless a challenge to it is drawn and not sent yet, or was sent and
     /// its time is not over: its answer is still taken (docs/rca/2026-12-26-earlier-challenge-forgotten.md).
     pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
@@ -3632,7 +3693,9 @@ impl Connection {
         }
         let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
-        let fresh = matches!(self.paths.state(path), PathState::Unvalidated);
+        // §8.2.1: and a path come back to that was validated in a short datagram alone gets its second validation here: the packets that moved
+        // the connection there came while it was not active (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
+        let fresh = matches!(self.paths.state(path), PathState::Unvalidated) || self.paths.needs_mtu_probe(path);
         proof { self.paths.lemma_two_paths(path, before); }
         self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
@@ -3756,7 +3819,7 @@ impl Connection {
     }
 
     /// `challenge_path`'s relations where nothing is asked.
-    proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
+    pub(super) proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
         ensures
             crate::api_spec::conn_paths::paths_stand(self.paths, self.paths),
             Connection::rx_calm(*self, *self),

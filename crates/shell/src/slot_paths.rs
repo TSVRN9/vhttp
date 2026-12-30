@@ -251,6 +251,10 @@ pub proof fn lemma_slots_step(old: SpecServer, u: Unit, new: SpecServer)
             crate::units_g::qsg_needs::lemma_qsg_part(old.slots[c].q, new.slots[c].q, end, now);
             lemma_slots_same(old, new, c);
         },
+        Unit::Told { c, .. } => {
+            lemma_qsg_paths(old.slots[c].q, new.slots[c].q, 0);
+            lemma_slots_same(old, new, c);
+        },
         Unit::Observe { .. } | Unit::Deferred { .. } | Unit::Dropped { .. } => {
             assert(new.slots == old.slots);
             reveal(slots_on_paths);

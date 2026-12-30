@@ -84,6 +84,9 @@ use crate::streams::{ev_pushed, Streams};
 
 verus! {
 
+/// What `takes_reset` costs at most: one token compared with each of a connection's `PEER_CID_CAP`.
+pub const X_TAKES: u64 = 0x200;
+
 impl SlotType for StreamEvent {
 
 }
@@ -290,6 +293,9 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] v_crypto_drained(new, k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == 0
     &&& frame_crypto_drop(old, new)
+    &&& new.redraw_at == old.redraw_at
+    &&& new.hs.peer_tp == old.hs.peer_tp
+    &&& new.live.complete == old.live.complete
     // QS-G: the recovery is kept as by every other op that does not send (`rs` is in no frame).
     &&& conn_rec_kept(old, new)
     &&& crate::conn::conn_rec_same(old, new)
@@ -727,6 +733,8 @@ pub trait ConnApi: Sized {
             final(self).wf(),
             conn_step_on_reset_candidate(old(self).view(), final(self).view(), tail@, now),
             conn_reset_at(old(self).view(), final(self).view(), tail@, path),
+            // loss recovery is not touched
+            crate::conn::v_has_records(final(self).view()) == crate::conn::v_has_records(old(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
@@ -810,6 +818,27 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// Everything a retired Closed connection still has to free, freed (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): no teardown is left, so only
+    /// its records can keep it from being droppable.
+    fn free_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(old(self).view().v_phase_spec() is Open),
+            old(self).view().v_phase_spec() is Closed,
+            old(self).view().v_closed_retired(),
+            old(b).n() >= x_free_closed(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            final(self).wf(),
+            conn_step_free_teardown(old(self).view(), final(self).view()),
+            !final(self).view().v_td_pending(),
+            final(self).view().v_closed_retired(),
+            // Nothing sent or received, no CID issued or owed (`Connection::free_closed_b`).
+            crate::conn::conn_cids_by(old(self).view(), final(self).view(), Seq::empty()),
+            crate::conn::conn_owed_kept(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_free_closed(),
+    ;
+
     /// Drops a connection that holds nothing to free beyond its fixed buffers, in constant time.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -850,6 +879,39 @@ pub trait ConnApi: Sized {
         ensures
             final(b).asked() <= old(b).asked(),
             r == self.view().v_phase_spec(),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Whether stream events wait for HTTP/3.
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == (self.view().v_events_spec().len() > 0),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Whether `tail` is the token of a CID sent with on `path`: what `on_reset_candidate` drains an open connection for (RFC 9000 §10.3.1).
+    fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == self.view().v_reset_matches_on(tail@, path),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// What tells whether a datagram was processed (`taken_mark`), read before and after it.
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == crate::taken_mark::taken_mark_of(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
@@ -1007,6 +1069,31 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// The tokens `takes_reset` compares, each with the paths it counts on (`cid::marks_say`): the shell indexes them by address.
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, q),
+    ;
+
+    /// Whether a datagram that came by path `q` and ends in `tail` is a Stateless Reset for this connection: `tail` is the
+    /// reset token of an ID it sent with on that path (RFC 9000 §10.3.1). The shell asks before it gives a datagram to a
+    /// connection by its token.
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == self.view().v_reset_matches_on(tail@, q),
+            old(b).n() - final(b).n() <= X_TAKES,
+    ;
+
     /// Some teardown slot holds something.
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
@@ -1081,6 +1168,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
     &&& !(z.v_phase_spec() is Open)
     &&& conn_step_crypto_drop(z, z)
+    &&& conn_step_free_teardown(z, z)
     &&& peer_tp_wf(tp_peer@)
     &&& conn_step_on_peer_params(z, z, tp_peer, None, 0)
     &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())
@@ -1126,6 +1214,13 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
     let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
+    proof {
+        let x = sat_rand().subrange(0, 8);
+        assert(local_cids.ever_spec()[0].0@ =~= x);
+        assert(sat_rand().subrange(24 * 0int, 24 * 0int + 8) =~= x);
+        assert(crate::cid::ever_has_cid(local_cids.ever_spec(), x));
+        assert(crate::cid::draw_refused(local_cids, sat_rand(), 4));
+    }
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -1511,6 +1606,7 @@ proof fn lemma_sat_budget()
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
+#[verifier::spinoff_prover]
 pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<SatOpen>)
     requires
         old(bud).n() >= crate::ack_track::c_rp_add(),
@@ -1560,6 +1656,13 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
     let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
+    proof {
+        let x = sat_rand().subrange(0, 8);
+        assert(local_cids.ever_spec()[0].0@ =~= x);
+        assert(sat_rand().subrange(24 * 0int, 24 * 0int + 8) =~= x);
+        assert(crate::cid::ever_has_cid(local_cids.ever_spec(), x));
+        assert(crate::cid::draw_refused(local_cids, sat_rand(), 4));
+    }
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -1654,7 +1757,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         streams: SpecStreams { streams: Some(s0), ..zp.streams },
         ..zp
     };
-    let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
+    let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, redraw_at: zq.now, ..zq };
     let ghost zd = SpecConn { paths: SpecPaths { paths: pd, ..zq.paths }, ..zq };
     let ghost zy = SpecConn {
         paths: SpecPaths { paths: py, ..zq.paths },
@@ -1670,6 +1773,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         hs: SpecHs { hs_done: HsDone::Pending, ..zy.hs },
         rs: Some(sat_d2()),
         ld: sat_ld2(),
+        redraw_at: zy.now,
         ..zy
     };
     let ghost pkt = SpecPlain {

@@ -151,7 +151,8 @@ pub enum PathWhy {
 /// Event `e` of a step at `now`, for the reason `w`.
 pub open spec fn why_ok(w: PathWhy, e: AmpEv, now: u64, rand: Seq<u8>) -> bool {
     match e {
-        AmpEv::Started { data, now: t } => t == now && drawn(rand, data) && !(w is Timer),
+        // (the timer's challenge is held to its draw by `conn_paths::conn_timer_chals`, which the timer's step gives)
+        AmpEv::Started { data, now: t } => t == now && (w is Timer || drawn(rand, data)),
         AmpEv::Answered(x) => w == PathWhy::Response(x),
         AmpEv::Expired { now: t, pto_us } => t == now && w == PathWhy::Timer(pto_us),
         _ => false,
@@ -176,6 +177,20 @@ pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq
     reveal(tr_same);
 }
 
+/// What a packet could start, the timer may (RFC 9000 §8.2.1's second validation).
+pub proof fn lemma_step_timed(a: Paths, b: Paths, pto_us: u64, now: u64, rand: Seq<u8>, rand2: Seq<u8>)
+    requires
+        paths_step(a, b, PathWhy::Packet, now, rand),
+    ensures
+        paths_step(a, b, PathWhy::Timer(pto_us), now, rand2),
+{
+    reveal(paths_step);
+    let w = PathWhy::Timer(pto_us);
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies why_ok(w, #[trigger] tr(b, q)[n], now, rand2) by {
+        assert(why_ok(PathWhy::Packet, tr(b, q)[n], now, rand));
+    }
+}
+
 /// One event `e` on `id`.
 pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy, now: u64, rand: Seq<u8>)
     requires
@@ -196,8 +211,8 @@ pub proof fn lemma_step_trans(a: Paths, b: Paths, c: Paths, w1: PathWhy, w2: Pat
     requires
         paths_step(a, b, w1, now, rand),
         paths_step(b, c, w2, now, rand),
-        w1 == w || w1 is Packet && !(w is Timer),
-        w2 == w || w2 is Packet && !(w is Timer),
+        w1 == w || w1 is Packet,
+        w2 == w || w2 is Packet,
     ensures
         paths_step(a, c, w, now, rand),
 {
@@ -722,6 +737,45 @@ pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now:
             &&& fs.len() > 0 || forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j])
         },
+    }
+}
+
+/// Each challenge a poll added to path `d`'s history, from `a` to `b`, is to be waited for three times `pto` (RFC 9000 §8.2.4).
+#[verifier::opaque]
+pub open spec fn asked_pto(a: Paths, b: Paths, d: PathId, pto: u64) -> bool {
+    forall|i: int| tr(a, d).len() <= i < tr(b, d).len() ==> (#[trigger] tr(b, d)[i] matches AmpEv::Asked { pto_us, .. } ==> pto_us == pto)
+}
+
+/// A datagram of no PATH frame asks nothing.
+pub proof fn lemma_asked_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64, pto: u64)
+    requires
+        paths_sent(a, b, Some(d), now),
+        forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j]),
+    ensures
+        asked_pto(a, b, d.path, pto),
+{
+    reveal(paths_sent);
+    reveal(asked_pto);
+    assert(path_frames(d).len() == 0) by {
+        if d.packets.len() == 1 && d.packets[0].frames.len() > 0 {
+            assert(!path_frame(d.packets[0].frames[0]));
+        }
+    }
+}
+
+/// The frames owed on a path, sent in one datagram, ask by the PTO they were taken with.
+pub proof fn lemma_asked_owed(a: Paths, b: Paths, d: PathId, p: SpecPath, padded: bool, now: u64, pto: u64, n: nat)
+    requires
+        tr(b, d) == tr(a, d) + owed_evs(p, padded, now, pto) + seq![AmpEv::Sent(n)],
+    ensures
+        asked_pto(a, b, d, pto),
+{
+    reveal(asked_pto);
+    let (t, es) = (tr(a, d), owed_evs(p, padded, now, pto));
+    assert forall|i: int| t.len() <= i < tr(b, d).len() implies (#[trigger] tr(b, d)[i] matches AmpEv::Asked { pto_us, .. } ==> pto_us == pto) by {
+        if i < t.len() + es.len() {
+            assert(tr(b, d)[i] == es[i - t.len()]);
+        }
     }
 }
 

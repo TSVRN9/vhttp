@@ -38,6 +38,35 @@ pub open spec fn conn_paths_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& conn_chals_kept(old, new)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To ensure that the path MTU is large enough, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// The timer starts at most one challenge, from the first challenge slice of `rand`, and only on a path that its fall back moved the
+/// connection to (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
+pub open spec fn conn_timer_chals(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
+    &&& chals_from(old.paths.paths, new.paths.paths, rand, 0, 1)
+    &&& forall|q: PathId| #[trigger] new.paths.paths.chals(q) != old.paths.paths.chals(q) ==> q == new.paths.paths.active_spec() && q
+        != old.paths.paths.active_spec()
+}
+
+/// The timer keeps the paths held, and starts no challenge but that one.
+pub open spec fn conn_paths_timer(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
+    &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) == old.paths.paths.has(q)
+    &&& conn_timer_chals(old, new, rand)
+}
+
+/// A step that started none is one the timer may take.
+pub proof fn lemma_kept_timer(old: SpecConn, new: SpecConn, rand: Seq<u8>)
+    requires
+        conn_paths_kept(old, new),
+    ensures
+        conn_paths_timer(old, new, rand),
+{
+    crate::conn::lemma_chals_kept(old.paths.paths, new.paths.paths, rand, 0);
+    crate::conn::lemma_chals_ext(old.paths.paths, new.paths.paths, old.paths.paths, new.paths.paths, rand, 0, 1);
+}
+
 /// A step holds at most path `p` more, and every path it held.
 pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> bool {
     &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
@@ -204,6 +233,18 @@ pub open spec fn v_wants_id(v: SpecConn) -> bool {
     &&& v.hs.peer_tp matches Some(t) && v.cids.local_cids.active_spec().len() < t.active_connection_id_limit
     &&& v.cids.local_cids.active_spec().len() < crate::cid::ISSUE_CAP_ACTIVE
     &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
+}
+
+/// Open and short of an ID only with the redraw armed (at the very end of the clock no wait can be added).
+#[verifier::opaque]
+pub open spec fn v_armed(v: SpecConn) -> bool {
+    v.v_phase_spec() is Open && v_wants_id(v) && v.now < u64::MAX - crate::cid::REDRAW_WAIT ==> v.redraw_at < u64::MAX
+}
+
+/// A call that leaves every connection armed that was so before it: an implication of atoms, which a chain of calls
+/// composes by itself.
+pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
+    v_armed(o) ==> v_armed(n)
 }
 
 /// And of any client: to stay on `b`, which has proved nothing, for want of the ID that `b` was given in place of the handshake's
@@ -422,14 +463,29 @@ pub open spec fn conn_chals_sent(old: SpecConn, r: Option<SpecOutDatagram>) -> b
             ==> old.paths.paths.chals(d.path).len() > 0 && old.paths.paths.chals(d.path).last().1 == y)
 }
 
+/// The PTO a challenge on path `q`, sent now, is waited for three times: the larger of the current path's and `q`'s, by the round trips held
+/// now; a path not yet measured has kInitialRtt's (RFC 9000 §8.2.4).
+pub open spec fn conn_chal_pto(s: SpecConn, q: PathId) -> u64 {
+    let (v, mad) = (s.rs->0, s.v_peer_mad_spec());
+    let a = crate::api::recovery::rtt_base(v.rtt[crate::api_spec::evict::path_slot(s.paths.paths.active_spec())], mad, crate::payload::PacketKind::OneRtt);
+    let b = crate::api::recovery::rtt_base(v.rtt[crate::api_spec::evict::path_slot(q)], mad, crate::payload::PacketKind::OneRtt);
+    if a < b {
+        b
+    } else {
+        a
+    }
+}
+
 /// What a poll that sent `r` did to the paths' histories (`path_heard::paths_sent`): RFC 9000 §8.1's count, §8.2.2's
 /// response to each challenge and §8.2.1's challenge, each as it went out.
 pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
-    super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
+    &&& super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
+    // Each challenge it sent keeps the wait that its round trips gave as it went.
+    &&& (r matches Some(d) ==> super::path_heard::asked_pto(old.paths.paths, new.paths.paths, d.path, conn_chal_pto(old, d.path)))
 }
 
-/// What the timer did to the paths' histories: it only abandoned validations, each at least three PTOs after its
-/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4).
+/// What the timer did to the paths' histories: it abandoned validations, each at least three PTOs after its
+/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4), and started at most the one of `conn_timer_chals`.
 pub open spec fn conn_paths_timed(old: SpecConn, new: SpecConn) -> bool {
     super::path_heard::paths_step(old.paths.paths, new.paths.paths, super::path_heard::PathWhy::Timer(old.v_pto_spec()), new.now, Seq::empty())
 }

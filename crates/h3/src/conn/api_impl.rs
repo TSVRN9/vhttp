@@ -45,24 +45,6 @@ proof fn lemma_level(c: H3Conn, id: u64)
     lemma_h_cost(ht_of(c, id), tracked_of(c, id), c_map(), c.mem_len());
 }
 
-/// A drain step's charge on either table fits the trait's call cost.
-proof fn lemma_drain_cost(c: H3Conn)
-    requires
-        c.wf(),
-    ensures
-        c_h3_drain(ht(c.reqs)) <= x_h3_call(c.mem_len()),
-        c_h3_drain(ht(c.unis)) <= x_h3_call(c.mem_len()),
-{
-    c.lemma_mem();
-    lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
-    lemma_ht_cost(c.unis, c_map(), c.mem_len());
-    lemma_ht_cost(c.reqs, c_map(), c.mem_len());
-    lemma_h3_cost_values();
-    assert(c_req_drop() + uni_tok::c_uni_drop() + 1 <= c_h3_unit()) by {
-        reveal_with_fuel(c_req_drop, 1);
-    }
-}
-
 /// An input call's cost on `d` bytes, with its output buffer, fits the trait's.
 proof fn lemma_in_cost(c: H3Conn, id: u64, d: nat)
     requires
@@ -248,11 +230,8 @@ impl H3Api for H3Conn {
         lemma_view_eq(*self);
     }
 
-    fn drain_step(&mut self, Tracked(b): Tracked<&mut Budget>) {
-        proof {
-            lemma_drain_cost(*self);
-        }
-        self.drain_step_b(Tracked(b));
+    fn drain_all(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        self.drain_all_b(Tracked(b));
         proof {
             lemma_seen_kept(old(self).spec_h3(), self.spec_h3());
             lemma_lim_kept(old(self).spec_h3(), self.spec_h3());

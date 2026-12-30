@@ -17,6 +17,9 @@ use crate::theorem::*;
 use crate::turn_lives::{lemma_slot_ticks, leads, ticks_all};
 use crate::moves::lemma_run_len;
 use quic::api_spec::conn_view::SpecConn;
+use quic::datagram::SpecOutDatagram;
+use quic::payload::PacketKind;
+use crate::outs::sents;
 use quic::route::ConnId;
 use quictls::resets::quiet;
 
@@ -36,6 +39,76 @@ pub proof fn lemma_close_at(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
     if a.len() > 0 {
         lemma_close_at(h, g, a.drop_last());
     }
+}
+
+/// It logged a CONNECTION_CLOSE in a packet of kind `k`.
+pub open spec fn closed_in(c: SpecConn, k: PacketKind) -> bool {
+    exists|n: int, j: int, m: int| #![trigger c.v_out_log()[n].packets[j].frames[m]]
+        0 <= n < c.v_out_log().len() && 0 <= j < c.v_out_log()[n].packets.len() && c.v_out_log()[n].packets[j].kind == k && 0 <= m
+            < c.v_out_log()[n].packets[j].frames.len() && c.v_out_log()[n].packets[j].frames[m] is ConnectionClose
+}
+
+/// Each of `sents` is the packets of one of the acts.
+proof fn lemma_sent_act(a: Seq<Act>, n: int) -> (i: int)
+    requires
+        0 <= n < sents(a).len(),
+    ensures
+        0 <= i < a.len() && a[i] is Sent && a[i]->Sent_ps == sents(a)[n],
+    decreases a.len(),
+{
+    if a.last() is Sent && n == sents(a).len() - 1 {
+        a.len() - 1
+    } else {
+        lemma_sent_act(a.drop_last(), n)
+    }
+}
+
+/// Slot `c`, at view `k` where the clock is read next, logged a close in a space: by the acts of life `j` until then one went out there.
+#[verifier::spinoff_prover]
+pub proof fn lemma_close_sent_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, pk: PacketKind)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        same_lives(ls, ms),
+        ticks_all(h, ls),
+        0 <= j < ms.len(),
+        life_timed(h, ms[j]),
+        crate::turn_lives::clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+        closed_in(run[k].slots[c].q.h3s.conn, pk),
+    ensures
+        ({
+            let n = run[k].hist.len() as int;
+            until_tick(ms[j], n) is Some && close_in(until_tick(ms[j], n)->0, pk)
+        }),
+{
+    hide(server_ok_run);
+    let n = run[k].hist.len() as int;
+    let w = led_of(run, units, k).0;
+    lemma_slot_ticks(h, cfg, run, units, ls, k, c);
+    let a = w.ls[j].acts;
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    let b = lemma_same_until(h, cfg, ls[j], ms[j], a, n);
+    lemma_run_len(h, cfg, run, units);
+    lemma_view_told(h, cfg, run, units, k, c);
+    let q = run[k].slots[c].q;
+    lemma_logs_as(h, run[k], w.ls[j], q);
+    let log = q.h3s.conn.v_out_log();
+    let (e, x, y) = choose|e: int, x: int, y: int| #![trigger log[e].packets[x].frames[y]]
+        0 <= e < log.len() && 0 <= x < log[e].packets.len() && log[e].packets[x].kind == pk && 0 <= y < log[e].packets[x].frames.len()
+            && log[e].packets[x].frames[y] is ConnectionClose;
+    assert(sents(a) == log.map_values(|l: SpecOutDatagram| l.packets)) by {
+        reveal(crate::gone_told::logs_as);
+    }
+    assert(sents(a)[e] == log[e].packets);
+    let i = lemma_sent_act(a, e);
+    let p = lemma_act_in(a, b, i);
+    assert(b[p] is Sent && b[p]->Sent_ps == log[e].packets);
+    assert(b[p]->Sent_ps[x].frames[y] is ConnectionClose);
 }
 
 /// `last_close` reads the frames alone.
@@ -97,7 +170,8 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         ({
             let n = run[k].hist.len() as int;
-            until_tick(ms[j], n) is Some && ending(h.take(n), cfg, ms[j], until_tick(ms[j], n)->0)
+            &&& until_tick(ms[j], n) is Some && ending(h.take(n), cfg, ms[j], until_tick(ms[j], n)->0)
+            &&& peer_end(run[k].slots[c].q.h3s.conn) ==> closed_by_them(h.take(n), until_tick(ms[j], n)->0)
         }),
 {
     hide(server_ok_run);
@@ -114,16 +188,16 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let q = run[k].slots[c].q;
     lemma_logs_as(h, run[k], w.ls[j], q);
     let g = h.take(n);
-    if closed_sent(q.h3s.conn) {
-        lemma_closed_told(h, a, q.h3s.conn);
-        lemma_strip_shut(h, a);
-        lemma_strip_shut(h, b);
-        lemma_close_at(h, g, b);
-    } else if peer_end(q.h3s.conn) {
+    if peer_end(q.h3s.conn) {
         lemma_peer_told(h, a, q.h3s.conn);
         crate::blind::lemma_came_in(h, b);
         crate::blind::lemma_came_in(g, b);
         lemma_last_close_same(frames_in(g, b), frames_in(h, b));
+    } else if closed_sent(q.h3s.conn) {
+        lemma_closed_told(h, a, q.h3s.conn);
+        lemma_strip_shut(h, a);
+        lemma_strip_shut(h, b);
+        lemma_close_at(h, g, b);
     } else {
         lemma_told_upto(h, cfg, run, units, k);
         assert(w.who.contains_key(c) && w.who[c] == j);

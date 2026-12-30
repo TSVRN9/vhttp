@@ -113,6 +113,54 @@ impl Connection {
         forall|k: PacketKind| #[trigger] self.no_pn(k) ==> !self.live(k) && !(k is OneRtt)
     }
 
+    /// A closing connection that can number no packet in some space sends nothing, and cannot after (RFC 9000 §12.3, §10.2).
+    pub open(super) spec fn dry_quiet(o: Connection, c: Connection, r: Option<OutDatagram>) -> bool {
+        o.phase_spec() is Closing && o.pn_out() ==> r is None && !(c.phase_spec() is Open) && (c.phase_spec() is Closing ==> c.pn_out())
+    }
+
+    /// With a number left in every space, none is out of them.
+    proof fn lemma_numbers_in(&self)
+        requires
+            self.nums_left(),
+        ensures
+            !self.pn_out(),
+    {
+        reveal(Connection::pn_out);
+        reveal(Connection::no_pn);
+        if self.pn_out() {
+            let k = choose|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k);
+            assert(self.no_pn(k));
+        }
+    }
+
+    /// The clock moving and nothing polled leaves a connection as out of numbers as it was.
+    pub(super) proof fn lemma_pn_out_clock(o: Connection, c: Connection)
+        requires
+            c == (Connection { now: c.now, polled: c.polled, ..o }),
+        ensures
+            c.pn_out() == o.pn_out(),
+    {
+        Connection::lemma_pn_out_same(o, c);
+    }
+
+    /// Spaces as in use and as numbered are as out of numbers.
+    pub(super) proof fn lemma_pn_out_same(o: Connection, c: Connection)
+        requires
+            forall|k: PacketKind| #![trigger c.tx_live(k)] #![trigger o.tx_live(k)] c.tx_live(k) == o.tx_live(k) && c.sent(k) == o.sent(k),
+        ensures
+            c.pn_out() == o.pn_out(),
+    {
+        reveal(Connection::pn_out);
+        if o.pn_out() {
+            let k = choose|k: PacketKind| #[trigger] o.tx_live(k) && o.pn_spent(k);
+            assert(c.tx_live(k) && c.pn_spent(k));
+        }
+        if c.pn_out() {
+            let k = choose|k: PacketKind| #[trigger] c.tx_live(k) && c.pn_spent(k);
+            assert(o.tx_live(k) && o.pn_spent(k));
+        }
+    }
+
     /// What `close_tx` reads of `close_built`.
     proof fn lemma_built_frame(&self, p: SpecOutPacket, k: PacketKind)
         requires
@@ -430,42 +478,6 @@ impl Connection {
         }
     }
 
-    /// A space in use is out of packet numbers (§12.3), or its next one can't be encoded against `largest_acked`: nothing more may go,
-    /// in another space either. The connection ends without a close (`build_close`, split for the rlimit).
-    fn close_unnumbered(&mut self)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-            old(self).phase_spec() is Closing,
-            exists|k: PacketKind| #[trigger] old(self).tx_live(k) && old(self).pn_spent(k),
-        ensures
-            final(self).idle == old(self).idle,
-            final(self).peer_cids == old(self).peer_cids,
-            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
-            Connection::tx_frame(*old(self), *final(self)),
-            final(self).wf(),
-            final(self).settled(),
-            final(self).polled == old(self).polled,
-            final(self).out_log() == old(self).out_log(),
-            final(self).lc.phase_spec() is Closed,
-            final(self).closes() == old(self).closes(),
-            final(self).tx_pns_same(*old(self)),
-            final(self).expiries_kept(*old(self)),
-            Connection::streams_cut(*old(self), *final(self)),
-            final(self).paths == old(self).paths,
-            Connection::tx_ended(*old(self), *final(self)),
-    {
-        proof { reveal(Connection::tx_frame); }
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        let ghost s0 = *self;
-        self.lc.close_silently();
-        proof {
-            let k = choose|k: PacketKind| #[trigger] s0.tx_live(k) && s0.pn_spent(k);
-            assert(self.tx_live(k) == s0.tx_live(k) && self.sent(k) == s0.sent(k));
-            self.lemma_spent_ground(k);
-        }
-    }
-
     /// `close_packets`' datagram is under the cap, packet by packet and whole.
     proof fn lemma_close_sized(&self, d: OutDatagram, spaces: Seq<PacketKind>)
         requires
@@ -531,6 +543,7 @@ impl Connection {
                 }))
         &&& m.expiries_kept(a)
         &&& crate::api_spec::path_heard::paths_sent(a.paths, m.paths, match r { Some(d) => Some(d@), None => None }, a.now)
+        &&& Connection::asks_timed(a, m, match r { Some(d) => Some(d@), None => None })
         &&& Connection::streams_cut(a, m)
         &&& Connection::tx_ended(a, m)
     }
@@ -552,6 +565,7 @@ impl Connection {
             old(self).tx_kept(o),
         ensures
             Connection::close_step(o, *old(self), *final(self), r),
+            Connection::dry_quiet(*old(self), *final(self), r),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_closing(),
             final(bud).n() == old(bud).n(),
@@ -577,10 +591,17 @@ impl Connection {
         };
         // Checked for every space in use, not only those the close would go in: the 1-RTT one may be open before the handshake is
         // complete (conn/half_rtt.rs).
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+        //# If the packet number for sending reaches 2^62-1, the sender MUST
+        //# close the connection without sending a CONNECTION_CLOSE frame or any
+        //# further packets;
+        // Closing already, it sends nothing more and keeps the period the client was told of (§10.2;
+        // docs/rca/2026-12-29-closing-forgotten-for-numbers.md).
         if !self.pns_left() {
-            self.close_unnumbered();
+            proof { reveal(Connection::pn_out); }
             return None;
         }
+        proof { old(self).lemma_numbers_in(); }
         proof { Budget::ask(bud, spaces_list()); }
         let keyed = self.is_hs_keyed();
         let spaces = close_spaces(self.complete, self.live_i, keyed, self.complete);
@@ -595,8 +616,8 @@ impl Connection {
                 proof {
                     let i = choose|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]);
                     assert(self.live(spaces@[i]) && self.tx_live(spaces@[i]));
+                    reveal(Connection::pn_out);
                 }
-                self.close_unnumbered();
                 return None;
             },
         };
@@ -696,6 +717,7 @@ impl Connection {
             },
             final(self).expiries_kept(*old(self)),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), old(self).now),
+            Connection::asks_timed(*old(self), *final(self), Some(d@)),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -734,6 +756,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).padding == 0 by {
                 assert(c0.close_built(s[i], spaces@[i]));
             }
+            crate::api_spec::path_heard::lemma_asked_plain(c.paths, self.paths, d@, c0.now, old(self).chal_pto_spec(d@.path));
         }
     }
 }

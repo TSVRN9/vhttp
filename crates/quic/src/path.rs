@@ -103,7 +103,7 @@ proof fn lemma_bits_apart(a: u32, b: u32, k: u32)
 }
 
 /// The challenges no longer waited for whose data a path keeps: the newest so many. Each was given up or replaced after its
-/// time (3 PTOs), so an answer is passed over only once this many later ones ended too (row mm-past-full).
+/// time (3 PTOs), so an answer is passed over only once this many later ones ended too (RFC 9000 §8.2.3; docs/rca/2026-12-28-abandoned-challenge-answer.md).
 pub const MAX_PAST: usize = 8;
 
 /// `s` with the challenge `e` (data, sent in 1200 bytes) kept: the oldest is forgotten when `MAX_PAST` are.

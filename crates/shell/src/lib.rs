@@ -165,6 +165,8 @@ pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
 #[cfg(verus_keep_ghost)]
+pub mod ending_heard;
+#[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]
 pub mod home_fits;
@@ -276,6 +278,10 @@ pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
+pub mod gone_late;
+#[cfg(verus_keep_ghost)]
+pub mod gone_latest;
+#[cfg(verus_keep_ghost)]
 pub mod gone_reset;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lift;
@@ -299,6 +305,14 @@ pub mod gone_app;
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls_lone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls_fed;
+#[cfg(verus_keep_ghost)]
+pub mod gone_lone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_spread;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
@@ -373,6 +387,10 @@ pub mod still;
 pub mod shut_silent;
 #[cfg(verus_keep_ghost)]
 pub mod uses_rest;
+#[cfg(verus_keep_ghost)]
+pub mod uses_close;
+#[cfg(verus_keep_ghost)]
+pub mod uses_held;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;
 #[cfg(verus_keep_ghost)]
@@ -551,6 +569,9 @@ pub mod rested;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod client_reset;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reset_drain;
 pub mod goaway;
 pub mod resets;
 pub mod said;
@@ -563,6 +584,12 @@ pub mod turns;
 pub mod timers;
 pub mod taken;
 pub mod theorem;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod told_token;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod told_clean;
 pub mod issued;
 pub mod units;
 pub mod units_g;
@@ -608,6 +635,10 @@ pub mod pathed_probe;
 #[cfg(verus_keep_ghost)]
 pub mod roads;
 /// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod redrawn;
+#[cfg(verus_keep_ghost)]
+pub mod id_quiet;
 #[cfg(verus_keep_ghost)]
 pub mod unreplied;
 pub mod woven;

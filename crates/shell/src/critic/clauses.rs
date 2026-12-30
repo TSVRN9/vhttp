@@ -1005,11 +1005,12 @@ pub proof fn lemma_reset_retired_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 }
 
 /// MM-112 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the
-/// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it.
+/// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it. So too where the packet broke
+/// the protocol there.
 pub proof fn lemma_token_beside_a_packet_unowed(ls: Seq<Life>, k: int, i: int, at: int)
     requires
         0 <= k < ls.len() && 0 <= i < ls[k].acts.len(),
-        ls[k].acts[i] is Opened && ls[k].acts[i]->Opened_at == at,
+        ls[k].acts[i] is Opened && ls[k].acts[i]->Opened_at == at || ls[k].acts[i] is Refused && ls[k].acts[i]->Refused_at == at,
     ensures
         opened_by_one(ls, at),
 {
@@ -1124,6 +1125,27 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
         reverts_to_close(h, cfg, l, a, to, ps),
 {
     reveal(reverts_to_close);
+}
+
+/// The two witnesses above together: what a late answer and a close said again on the last validated address are allowed.
+pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int,
+    ps: Seq<SpecOutPacket>, m: int)
+    requires
+        answered_by(x, d),
+        0 <= k < asks_sent_to(h, a, to).len(),
+        asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
+        asks_sent_to(h, a, to)[k].0 == d,
+        full ==> asks_sent_to(h, a, to)[k].1,
+        only_closes(ps),
+        Some(to) == last_valid(h, cfg, l, a, a.len()),
+        0 <= m < a.len(),
+        a[m] matches Act::Sent { at, ps: qs, .. } && only_closes(qs) && path_failed(h, cfg, l, a, ev_peer(h[at])),
+    ensures
+        answered_in(h, a.push(x), to, full),
+        reverts_to_close(h, cfg, l, a, to, ps),
+{
+    lemma_kept_answer_counts(h, a, x, to, d, full, k);
+    lemma_revert_allowed(h, cfg, l, a, to, ps, m);
 }
 
 } // verus!

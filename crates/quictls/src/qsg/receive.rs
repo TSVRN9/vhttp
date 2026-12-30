@@ -127,7 +127,9 @@ pub open spec fn refeed_post(
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..v0 })
     &&& rx_logged(v0, s2b, d)
     &&& only_app(v0.log, s2b.log)
+    &&& crate::api_spec::qs_taken::one_got(v0.log, s2b.log)
     &&& s2b.h3s.conn == v0.h3s.conn ==> s2b.log == v0.log
+    &&& s2b.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s2b.h3s.conn)
     &&& kp_ok(v)
     &&& qs_kp_glue(s2b, v)
     &&& crate::api_spec::tls_broke::tls_told(s2b, v)
@@ -160,6 +162,7 @@ pub open spec fn rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
     &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
     &&& rx_logged(v0, s1, d)
+    &&& s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s1.h3s.conn)
     &&& crate::api_spec::qs_drops::rx_placed(v0, s1, d, path, now, r.conn)
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
@@ -175,7 +178,9 @@ pub open spec fn refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuic
     &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
     &&& rx_logged(s2, s2b, d)
+    &&& s2b.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s2b.h3s.conn)
     &&& only_app(s2.log, s2b.log)
+    &&& crate::api_spec::qs_taken::one_got(s2.log, s2b.log)
     &&& qs_kp_glue(s2b, v)
     &&& crate::api_spec::tls_broke::tls_told(s2b, v)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
@@ -950,6 +955,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..v0 }),
         rx_logged(v0, s2b, d),
         only_app(v0.log, s2b.log),
+        crate::api_spec::qs_taken::one_got(v0.log, s2b.log),
         s2b.h3s.conn == v0.h3s.conn ==> s2b.log == v0.log,
         kp_ok(s2b),
         kp_step(s2b, v),
@@ -970,6 +976,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
             ..s2b
         }),
         conn_inv(v.h3s.conn),
+        conn_inv(s2b.h3s.conn),
     ensures
         refeed_post(v0, v, d, path, now, r, max, s2b),
 {
@@ -991,6 +998,7 @@ pub open spec fn refed(v0: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>, path: 
     &&& kp_ok(s)
     &&& rx_logged(v0, s, d)
     &&& only_app(v0.log, s.log)
+    &&& crate::api_spec::qs_taken::one_got(v0.log, s.log)
     &&& s.h3s.conn == v0.h3s.conn ==> s.log == v0.log
 }
 
@@ -1019,6 +1027,7 @@ proof fn lemma_refeed_logged(v0: SpecQuicServer, m: SpecQuicServer, nv: quic::ae
             qsg_core_ok(s) && kp_ok(s) && rx_logged(v0, s, d)
         }),
         only_app(v0.log, l),
+        crate::api_spec::qs_taken::one_got(v0.log, l),
         m.h3s.conn == v0.h3s.conn ==> l == v0.log,
 {
     let (c0, cb) = (v0.h3s.conn, m.h3s.conn);
@@ -1124,6 +1133,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
             only_app(old(self).view().log, final(self).view().log),
+            crate::api_spec::qs_taken::one_got(old(self).view().log, final(self).view().log),
             final(self).view().h3s.conn == old(self).view().h3s.conn ==> final(self).view().log == old(self).view().log,
             h3s_step_refeed_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.refeed@, final(self).view().h3s, final(self).view().kp,
@@ -1188,6 +1198,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         self.refeed_pipe(d, path, now, r, Tracked(b));
         let ghost s2b = self.view();
+        proof {
+            self.s.lemma_wf();
+        }
         let (ok, Ghost(wx)) = self.feed(Level::OneRtt, now, r, true, max, Tracked(b));
         proof {
             self.s.lemma_wf();
@@ -1361,6 +1374,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             MAX_FEED
         };
         let ghost s1 = self.view();
+        proof {
+            self.s.lemma_wf();
+        }
         self.tls_step(now, r, max, Tracked(b));
         proof {
             lemma_kp_step_glue(s1, self.view());

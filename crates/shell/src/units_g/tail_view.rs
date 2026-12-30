@@ -52,7 +52,7 @@ pub open spec fn drained(q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn tail_done(qs: Seq<SpecQuicServer>) -> bool {
     &&& exists|j: int| 0 <= j < qs.len() && #[trigger] met_at(qs, j)
-    &&& qs[0].v_conn_spec().v_phase_spec() is Closed ==> torn(qs.last())
+    &&& qs[0].v_conn_spec().v_phase_spec() is Closed ==> torn(qs.last()) && !qs.last().v_conn_spec().v_td_pending()
 }
 
 pub open spec fn met_at(qs: Seq<SpecQuicServer>, j: int) -> bool {

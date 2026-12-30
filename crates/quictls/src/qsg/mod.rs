@@ -38,6 +38,8 @@ pub mod events;
 pub mod feed;
 #[cfg(verus_keep_ghost)]
 pub mod given;
+#[cfg(verus_keep_ghost)]
+pub mod given_pump;
 pub mod got;
 pub mod hello;
 pub mod inv;

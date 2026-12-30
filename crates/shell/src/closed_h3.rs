@@ -434,6 +434,13 @@ proof fn lemma_unit_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x:
     lemma_no_close(a, b);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_app(old, d, from, now, rnd, new, c),
+        Unit::Told { c: e, d, from, now } => {
+            assert(c == e);
+            reveal(held);
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_reset_closed(a, tail, now, b, ev);
+        },
         Unit::Timer { now, rnd } => {
             let (k, ev) = choose|k: ConnId, ev: Seq<AppEvent>|
                 old.slots.contains_key(k) && new.slots.contains_key(k) && #[trigger]
@@ -714,7 +721,7 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         }
         lemma_stop_kept(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts);
     }
-    lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x, taken_up(old, new));
+    lemma_app_now(new.hist, u, w2.ls[j].acts, b, p, q, x, taken_up(old, u, new));
 }
 
 /// HTTP/3's bytes close with a code that says what broke: never that there is no error.
@@ -812,9 +819,6 @@ proof fn lemma_who_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         acts_next(run[m], units[m], run[m + 1], led_of(run, units, m).0).who.contains_key(c),
 {
-    hide(server_ok_run);
-    hide(unit_ok);
-    hide(led_of);
     lemma_led_heard(h, cfg, run, units, m + 1);
     assert(led_of(run, units, m + 1).0.who.dom().contains(c));
     lemma_led_same(run, units, m);
@@ -1016,7 +1020,7 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         reveal(went_on);
         assert((o.h3s.emitted)(3).is_prefix_of((q.h3s.emitted)(3)));
     }
-    lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q, taken_up(old, new));
+    lemma_slot_ended(old.hist, new.hist, w.ls[j].acts, w2.ls[j].acts, b, o, q, taken_up(old, u, new));
 }
 
 /// Every slot over a unit.

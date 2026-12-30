@@ -474,6 +474,8 @@ impl Connection {
                     let i = choose|i: int| 0 <= i < l.active_spec().len() && l.active_spec()[i] == e;
                     assert(l.active_spec()[i].0 == e.0);
                 }
+                l.lemma_wf();
+                assert(crate::cid::id_ended(l, s));
                 assert(local_retires(l, s, l));
             }
             Ok(())

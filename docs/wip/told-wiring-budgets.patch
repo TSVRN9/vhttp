@@ -1,0 +1,258 @@
+diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
+index c4fd50b11..da8ebfdd8 100644
+--- a/crates/shell/src/theorem.rs
++++ b/crates/shell/src/theorem.rs
+@@ -2232,7 +2232,13 @@ pub open spec fn x_unit(n: nat) -> nat {
+ /// `Units::on_datagram` for `d` received bytes (the answer it may send, Version Negotiation, is one
+ /// datagram of bounded size, within the unit term).
+ pub open spec fn x_datagram(d: nat, n: nat) -> nat {
+-    c_turn_byte() * (d + 1) + x_unit(n)
++    c_turn_byte() * (d + 1) + x_unit(n) + x_told_room()
++}
++
++/// What the datagram's share holds beside a unit's: the connection told of the datagram too (`Unit::Told`, RFC 9000
++/// §10.3.1), its drain and the poll that finds it sends nothing (`units_g::costs::x_told_all`).
++pub open spec fn x_told_room() -> nat {
++    0x1000_0000_0000
+ }
+ 
+ /// `Units::on_timer`: one due slot.
+@@ -2524,7 +2530,8 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
+     assert(x_timer(n_max()) == u);
+     assert(x_transmit(out_max(), n_max()) == c * out_max() + (u + p * q));
+     lemma_x_drain_bound();
+-    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + x_drain() + (c * out_max() + (u + p * q)) + x_spare());
++    let z = x_told_room();
++    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + z + x_drain() + (c * out_max() + (u + p * q)) + x_spare());
+     assert(x_transmit(out, n1) <= x_transmit(out, n_max()));
+     assert(x_timer(n0) <= u);
+     assert(u == 0x4000_0000_0000 + 0x4000 * 25);
+@@ -2541,7 +2548,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
+             q <= tp,
+     ;
+     assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
+-    assert(5 * u + x_clash() + x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
++    assert(5 * u + z + x_clash() + x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
+     assert(x_transmit(out_max(), n_max()) + x_drain() + x_half_max() + u + x_clash() <= X_TURN());
+ }
+ 
+diff --git a/crates/shell/src/units.rs b/crates/shell/src/units.rs
+index b0ce6c6f7..e2dd7da10 100644
+--- a/crates/shell/src/units.rs
++++ b/crates/shell/src/units.rs
+@@ -552,7 +552,8 @@ pub trait Units<'a>: Sized + private::Sealed {
+             // the schedule's view of the backlog ring (`fair`)
+             ring_grew(old(self).view().backlog, final(self).view().backlog),
+             timer_left(old(self).view(), now, r.0, final(self).view()),
+-            old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
++            // what it leaves of its share pays for the connection told (`on_told`), if one is
++            old(b).n() - final(b).n() + crate::units_g::costs::x_told_all(d@.len() as nat) <= x_datagram(d@.len() as nat, old(self).size()),
+             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
+     ;
+ 
+@@ -566,7 +567,7 @@ pub trait Units<'a>: Sized + private::Sealed {
+             21 <= d@.len() <= MAX_RECV,
+             crate::theorem::conn_open(old(self).view().slots[c as u64].q),
+             old(self).view().slots[c as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
+-            old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
++            old(b).n() >= crate::units_g::costs::x_told(d@.len() as nat),
+         ensures
+             final(self).wf(),
+             final(self).view().hist == old(self).view().hist,
+@@ -580,8 +581,8 @@ pub trait Units<'a>: Sized + private::Sealed {
+             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+             unit_frame(old(self).view(), final(self).view(), r.0),
+             ring_grew(old(self).view().backlog, final(self).view().backlog),
+-            old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
+-            Self::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_receive(d@.len()) + m_tail(),
++            old(b).n() - final(b).n() <= crate::units_g::costs::x_told(d@.len() as nat),
++            Self::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset() + m_tail(),
+     ;
+ 
+     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
+diff --git a/crates/shell/src/units_g/costs.rs b/crates/shell/src/units_g/costs.rs
+index 2038f30c3..f566e9255 100644
+--- a/crates/shell/src/units_g/costs.rs
++++ b/crates/shell/src/units_g/costs.rs
+@@ -75,6 +75,29 @@ pub open spec fn x_finish() -> nat {
+     x_tail() + 5 * x_q(0) + quic::api::route::x_route_remove(ROUTE_N as nat) + 2 * x_tm()
+ }
+ 
++/// The transmit of a connection that sends nothing: one call that says so, the slot's moves, and the poll of its CID updates.
++pub open spec fn x_silent() -> nat {
++    x_q(MAX_DATAGRAM as nat) + 8 * x_q(0) + 4 * x_tm() + super::slot_poll::x_slot_poll() + 0x1000
++}
++
++/// The connection told of a `d` byte datagram (`Unit::Told`), its drain, and its silent transmit.
++pub open spec fn x_told(d: nat) -> nat {
++    x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_finish()
++}
++
++pub open spec fn x_told_all(d: nat) -> nat {
++    x_told(d) + x_drain() + x_silent()
++}
++
++/// A silent transmit's share holds its calls.
++pub proof fn lemma_silent_room()
++    ensures
++        x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + 2 + super::slot_poll::x_slot_poll() + SHELL_OPS <= x_silent(),
++        x_q(MAX_DATAGRAM as nat) <= x_silent(),
++{
++    lemma_envelope_values();
++}
++
+ /// `drain`'s calls: the slot's look and count of each of at most `2 * MAX_RECORDS` records, one look more, the timer's
+ /// re-arm (`settle`) and the slot's moves.
+ pub open spec fn x_drain() -> nat {
+@@ -200,7 +223,7 @@ pub proof fn lemma_rt_mono(n: nat)
+ /// fixed calls), a timer or backlog unit, and one poll of a transmit.
+ pub proof fn lemma_unit_covers(d: nat, n: nat)
+     ensures
+-        x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) <= x_datagram(
++        x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) + x_told_all(d) <= x_datagram(
+             d,
+             n,
+         ),
+@@ -220,11 +243,12 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
+     assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1057105) + u);
+     quic::api::cost::lemma_conn_cost_values();
+     assert(x_adm(d) == 0x4_0000 * d + 0x4_0000 * 19 + 0x4_0000 * 258 + 0x100);
+-    assert(a * (d + 1057105) + 0x8_0000 * d <= c_turn_byte() * (d + 1) + a * 1057104) by (nonlinear_arith)
++    assert(a * (d + 1057105) + a * (d + 1057105) + 0x8_0000 * d <= c_turn_byte() * (d + 1) + a * 2114210) by (nonlinear_arith)
+         requires
+             a == 0x200_0000,
+             c_turn_byte() == 0x800_0000,
+     ;
++    lemma_x_drain_bound();
+     assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1139024 + u);
+     assert(x_q(QS_EVENTS_CAP as nat) == a * 1048913 + u);
+     assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);
+diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
+index 523072fdf..ea27a8dbe 100644
+--- a/crates/shell/src/units_g/dgram.rs
++++ b/crates/shell/src/units_g/dgram.rs
+@@ -846,7 +846,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             unit_end(old(self).v@, r.0, final(self).v@),
+             timer_left(old(self).v@, now, r.0, final(self).v@),
+             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+-            old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
++            old(b).n() - final(b).n() + crate::units_g::costs::x_told_all(d@.len() as nat) <= x_datagram(d@.len() as nat, old(self).v@.size),
+             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
+     {
+         let ghost v0 = self.v@;
+@@ -2287,7 +2287,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             r.1@ == c as u64,
+             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+             old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
+-            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
++            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset() + m_tail(),
+     {
+         hide(slot_on_paths);
+         let ghost a = *self;
+diff --git a/crates/shell/src/units_g/transmit.rs b/crates/shell/src/units_g/transmit.rs
+index 61d9e83d7..110aa9826 100644
+--- a/crates/shell/src/units_g/transmit.rs
++++ b/crates/shell/src/units_g/transmit.rs
+@@ -2,6 +2,10 @@
+ //! recorded with the result `send` gave (`sent_ok`), until the connection has nothing to send (`polled_out`), at most
+ //! `MAX_POLL_DGRAMS` of them by the connection's own measure (`v_poll_left`), so no cap is needed;
+ //! then the slot's bookkeeping (`settle`: its timer re-armed, T6's flag, the ring); last, the poll of its CID updates (`slot_poll`).
++#[allow(unused_imports)]
++use crate::told_token::silent;
++#[allow(unused_imports)]
++use crate::units_g::costs::x_silent;
+ use vstd::prelude::*;
+ 
+ use super::costs::*;
+@@ -712,8 +716,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             old(self).inv(),
+             old(self).v@.slots.contains_key(slot),
+             crate::theorem::none_waiting(old(self).v@.slots[slot].q),
+-            old(b).n() >= x_transmit(out_max(), old(self).v@.size),
++            old(b).n() >= x_transmit(out_max(), old(self).v@.size) || silent(old(self).v@.slots[slot].q) && old(b).n() >= x_silent(),
+         ensures
++            silent(old(self).v@.slots[slot].q) ==> old(b).n() - final(b).n() <= x_silent(),
+             kept(*old(io), *final(io)),
+             final(io).seen().only_sent(old(io).seen()),
+             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+@@ -737,6 +742,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+         self.transmit_sends(slot, now, io, Tracked(b));
+         let ghost v1 = self.v@;
+         proof {
++            crate::units_g::costs::lemma_silent_room();
+             lemma_poll_room(grown(v0.hist, v1.hist), v0.size);
+             lemma_tx_share(grown(v0.hist, v1.hist), v0.size);
+         }
+@@ -755,8 +761,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             old(self).inv(),
+             old(self).v@.slots.contains_key(slot),
+             crate::theorem::none_waiting(old(self).v@.slots[slot].q),
+-            old(b).n() >= x_transmit(out_max(), old(self).v@.size),
++            old(b).n() >= x_transmit(out_max(), old(self).v@.size) || silent(old(self).v@.slots[slot].q) && old(b).n() >= x_silent(),
+         ensures
++            silent(old(self).v@.slots[slot].q) ==> final(self).v@.hist.len() == old(self).v@.hist.len(),
+             kept(*old(io), *final(io)),
+             final(io).seen().only_sent(old(io).seen()),
+             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+@@ -782,12 +789,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+         let c = slot as usize;
+         proof {
+             lemma_turn_values();
+-            assert(b0 >= x_polls(n) + SHELL_OPS) by (nonlinear_arith)
+-                requires
+-                    c_turn_byte() == 0x800_0000,
+-                    out_max() == 673 * 1200 && SHELL_OPS == 0x300,
+-                    b0 >= x_transmit(out_max(), n),
+-            ;
++            crate::units_g::costs::lemma_silent_room();
++            if b0 >= x_transmit(out_max(), n) {
++                assert(b0 >= x_polls(n) + SHELL_OPS) by (nonlinear_arith)
++                    requires
++                        c_turn_byte() == 0x800_0000,
++                        out_max() == 673 * 1200 && SHELL_OPS == 0x300,
++                        b0 >= x_transmit(out_max(), n),
++                ;
++            }
+         }
+         let tmp = self.take_slot(c, Tracked(b));
+         let mut g = match tmp {
+@@ -1042,8 +1052,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             rested::<S>(s0.q),
+             tokens_held(s0.q.v_conn_spec()),
+             crate::theorem::none_waiting(s0.q),
+-            old(b).n() >= x_polls(n),
++            old(b).n() >= x_polls(n) || silent(s0.q) && old(b).n() >= x_q(MAX_DATAGRAM as nat),
+         ensures
++            silent(s0.q) ==> r.0 == 0,
+             kept(*old(io), *final(io)),
+             final(io).seen().only_sent(old(io).seen()),
+             old(io).seen().sent == sent_of(h0) ==> final(io).seen().sent == sent_of(
+@@ -1115,7 +1126,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+                 n0 == h0.len(),
+                 h.take(n0) == h0,
+                 forall|i: int| 0 <= i < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, i),
+-                b0 >= x_polls(n),
++                b0 >= x_polls(n) || silent(s0.q) && b0 >= x_q(MAX_DATAGRAM as nat),
++                silent(s0.q) ==> k == 0 && (!done ==> silent(g.q.view())),
+                 b0 - b.n() <= (k + (if done { 1int } else { 0int })) * x_q(MAX_DATAGRAM as nat),
+             decreases (if done { 0int } else { 1int }), polls_left(g.q.view()),
+         {
+@@ -1124,6 +1136,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+                 g.q.lemma_wf();
+                 lemma_q_le(MAX_DATAGRAM as nat, MAX_DATAGRAM as nat, g.q.mem_len());
+                 lemma_tx_room(k as nat, n);
++                assert(b.n() >= x_q(MAX_DATAGRAM as nat));
+             }
+             proof {
+                 assert((k + 1) * m_transmit() == k * m_transmit() + m_transmit()) by (nonlinear_arith);
+@@ -1147,6 +1160,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+                 lemma_sent_held(a1, now, g.q, p, out@);
+                 lemma_tx(a1, now, g.q.view(), p, out@);
+                 lemma_transmit_later(a1, now, g.q.view(), p, out@);
++                if silent(a1) {
++                    quictls::closing::lemma_close_dgram(a1, now, g.q.view(), p, out@);
++                    assert(p is None);
++                }
+                 if p is Some {
+                     lemma_tx_left(a1, now, g.q.view(), p, out@);
+                 }
