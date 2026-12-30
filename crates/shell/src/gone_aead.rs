@@ -281,6 +281,52 @@ proof fn lemma_closing_at(run: Seq<SpecServer>, c: ConnId, i: int, k: int)
     }
 }
 
+/// The life before the unit that ended the connection, and what the unit added.
+#[verifier::spinoff_prover]
+proof fn lemma_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, y: Act, l: Life)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        ended_first(h, cfg, run, units, l, m, c, j, y),
+    ensures
+        0 <= m < units.len(),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        forall|t: int| led_of(run, units, m).0.ls[j].acts.len() <= t < led_of(run, units, m + 1).0.ls[j].acts.len() ==> !((#[trigger] led_of(run, units,
+            m + 1).0.ls[j].acts[t]) is Sent),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+{
+    hide(server_ok_run);
+    hide(led_of);
+    lemma_quiet_after(h, cfg, run, units, l, m, c, j, y);
+    crate::gone_told::lemma_who_back(h, cfg, run, units, m, i, c);
+}
+
+/// The close that the life has sent by view `i`, shown right after unit `m`.
+#[verifier::spinoff_prover]
+proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        closed_aead(h, led_of(run, units, i).0.ls[j].acts),
+    ensures
+        run[i].slots[c].q.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == AEAD_LIMIT_REACHED,
+        shows(run, c, i, m + 1),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    hide(closed_aead);
+    assert(0 <= m < i);
+    lemma_over(h, cfg, run, units, m, i, c);
+    lemma_record_at(h, cfg, run, units, i, c, j);
+    lemma_back_to(h, cfg, run, units, m, i, c);
+}
+
 /// Unit `m` ended connection `c` for the last packet that life `j` took, and the life sends a close for the AEAD's limits by view `i`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_aead_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, y: Act, l: Life)
@@ -299,14 +345,8 @@ pub proof fn lemma_aead_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     hide(server_ok_run);
     hide(led_of);
     hide(closed_aead);
-    hide(conn_open);
-    lemma_quiet_after(h, cfg, run, units, l, m, c, j, y);
-    assert(led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j) by {
-        crate::gone_told::lemma_who_back(h, cfg, run, units, m, i, c);
-    }
-    lemma_record_at(h, cfg, run, units, i, c, j);
-    lemma_over(h, cfg, run, units, m, i, c);
-    lemma_back_to(h, cfg, run, units, m, i, c);
+    lemma_shown(h, cfg, run, units, m, i, c, j);
+    lemma_before(h, cfg, run, units, m, i, c, j, y, l);
     lemma_mute_after(h, cfg, run, units, m, c, j);
     lemma_closing_at(run, c, i, m + 1);
 }

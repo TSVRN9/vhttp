@@ -912,7 +912,19 @@ proof fn lemma_slot_unbroken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     hide(server_ok_run);
     hide(led_of);
     crate::why_run::lemma_led_known(h, cfg, run, units, m);
+    lemma_led_unbroken(run[m], led_of(run, units, m).0, c);
+}
+
+proof fn lemma_led_unbroken(s: SpecServer, w: World, c: ConnId)
+    requires
+        crate::why_run::all_led(s, w),
+        w.who.contains_key(c),
+    ensures
+        quictls::api_spec::tls_broke::unbroken(s.slots[c].q),
+{
+    hide(quictls::api_spec::tls_broke::unbroken);
     reveal(crate::why_run::all_led);
+    assert(crate::why_run::led_ok(w.ls[w.who[c]], s.slots[c].q));
 }
 
 #[verifier::spinoff_prover]
