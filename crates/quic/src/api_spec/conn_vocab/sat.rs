@@ -316,9 +316,6 @@ proof fn lemma_sat_held(z: SpecConn)
         crate::api_spec::held::rec_paths(z),
 {
     hide(crate::api_spec::ld_told::sat_run);
-    hide(crate::api_spec::held::hs_logged);
-    hide(crate::api_spec::held::one_path);
-    hide(crate::api_spec::held::rec_paths);
     lemma_sat_rec_paths(z);
     lemma_sat_logged(z);
 }
