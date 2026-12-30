@@ -1724,7 +1724,6 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(starts_at);
     }
     lemma_unit_flights(h, r, m, tx, o, b, xs);
-    assert(tied(sents(r.steps), flights(h, big), m));
     lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, u, new, big, b);
     assert(b.is_prefix_of(big));
 }
