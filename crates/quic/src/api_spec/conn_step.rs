@@ -849,6 +849,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
 /// other does (§10.3.1 compares with the tokens of the datagram's remote address).
 pub open spec fn conn_reset_at(old: SpecConn, new: SpecConn, tail: Seq<u8>, path: PathId) -> bool {
     &&& old.v_reset_matches_on(tail, path) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
+    // §10.3.1: one that was closing stops sending too.
     &&& old.v_reset_matches_on(tail, path) && old.v_phase_spec() is Closing ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches_on(tail, path) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches_on(tail, path) ==> new.v_phase_spec() == old.v_phase_spec()

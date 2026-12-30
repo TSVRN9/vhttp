@@ -1683,6 +1683,7 @@ impl Connection {
             // A send gives up a packet only when nothing waits, and takes it in at once: it leaves recovery's queue empty.
             !super::rec_view::v_has_records(old(self).view_spec()) ==> !super::rec_view::v_has_records(final(self).view_spec()),
     {
+        hide(Connection::streams_tx);  // `lemma_streams_first` says it (rlimit)
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         self.poll_ready(Tracked(bud));
