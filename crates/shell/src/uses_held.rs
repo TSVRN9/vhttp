@@ -312,7 +312,7 @@ proof fn lemma_names_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, at: int,
 }
 
 /// So what the statement counts by that history is no more than by the whole one.
-proof fn lemma_bytes_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, k: int, x: Addr)
+pub(crate) proof fn lemma_bytes_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, k: int, x: Addr)
     requires
         0 <= k <= n <= h.len(),
         life_timed(h, l),
@@ -335,7 +335,7 @@ proof fn lemma_bytes_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, k: int, 
 }
 
 /// What was sent, by that history as by the whole one.
-proof fn lemma_to_then(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_to_then(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     requires
         0 <= n <= h.len(),
         all_within(a, n),
@@ -357,7 +357,7 @@ proof fn lemma_to_then(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
 }
 
 /// The run's side of it: what the path of the view counted.
-proof fn lemma_view_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int, x: Addr)
+pub(crate) proof fn lemma_view_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -422,7 +422,7 @@ proof fn lemma_short(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
 
 /// The acts until the clock read are of events before it, as are those of the life until any earlier one.
 #[verifier::spinoff_prover]
-proof fn lemma_view_within(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, c: ConnId, z: Life, a: Seq<Act>)
+pub(crate) proof fn lemma_view_within(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, c: ConnId, z: Life, a: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -656,7 +656,7 @@ proof fn lemma_held_clock(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
 
 /// The view at the clock read `t.at[k]` is the run's before the unit of that read.
 #[verifier::spinoff_prover]
-proof fn lemma_held_run(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int)
+pub(crate) proof fn lemma_held_run(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         reads_at(t.r, k),

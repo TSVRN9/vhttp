@@ -56,16 +56,16 @@ pub proof fn lemma_free_held_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
     }
 }
 
-/// A connection that is closing at a clock read does nothing live after.
+/// A connection that is not open at a clock read does nothing live after.
 #[verifier::spinoff_prover]
-proof fn lemma_nothing_since(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+pub(crate) proof fn lemma_nothing_since(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         ms == whole(t.run, t.units, ls),
         reads_at(t.r, k),
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
-        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
     ensures
         !works_on(ms[j].acts, until_tick(ms[j], pos(t.r, k))->0.len() as int),
 {

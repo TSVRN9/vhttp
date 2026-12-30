@@ -1685,6 +1685,7 @@ mod crates/shell/src/lib.rs pub uses_rest ;
 mod crates/shell/src/lib.rs pub uses_close ;
 mod crates/shell/src/lib.rs pub uses_held ;
 mod crates/shell/src/lib.rs pub gone_free ;
+mod crates/shell/src/lib.rs pub gone_left ;
 mod crates/shell/src/lib.rs uses_initial ;
 mod crates/shell/src/lib.rs pub uses_hs ;
 mod crates/shell/src/lib.rs pub drain_told ;
