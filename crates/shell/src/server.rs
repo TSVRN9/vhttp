@@ -339,9 +339,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(one_opener_a_turn(units0)) by {
                         reveal(crate::fair::one_opener_a_turn);
                     }
-                    lemma_story_told(s2, run0, units0, led0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_told_boot(s0, run0, units0);
+                    lemma_story_told(s2, run0, units0, led0);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty(), boot: 0 });
                     lemma_peak_boot(s2.hist);
                     U::lemma_capped();
@@ -953,13 +953,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost mut led4 = led@;
         proof {
             u.lemma_wf();
+            crate::told_token::lemma_told_ran(run@, units@, run3, units3, Some(aside()));
+            crate::told_token::lemma_told_ran(run3, units3, run4, units4, None);
             let (q, l) = lemma_part_end(
                 v0, v4, run@, units@, run3, units3, run4, units4, led@, sched@, dgrams_next, mid, used, more, u.mem_len(), u.tables_mem(), steps@, asked@, boot@,
             );
             sched2 = q;
             led4 = l;
-            crate::told_token::lemma_told_ran(run@, units@, run3, units3, Some(aside()));
-            crate::told_token::lemma_told_ran(run3, units3, run4, units4, None);
         }
         Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), asked: Ghost(asked@.push(more)), boot, run: Ghost(run4), units: Ghost(units4), led: Ghost(led4), rx, held }
     }
@@ -1480,6 +1480,7 @@ proof fn lemma_part_none(
     boot: nat,
 ) -> (q: Run)
     requires
+        crate::told_token::all_told(run, units),
         run_at(sched, v0, an),
         woven(sched, run, units),
         explained(v0, run, units),
@@ -1552,6 +1553,7 @@ proof fn lemma_part_end(
     boot: nat,
 ) -> (r: (Run, Led))
     requires
+        crate::told_token::all_told(run4, units4),
         // before
         run_at(sched, v0, an),
         woven(sched, run, units),

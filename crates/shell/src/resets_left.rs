@@ -484,4 +484,42 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     }
 }
 
+/// And of a datagram whose first bytes name another connection, which was not left to that one: the connection was told (`Unit::Told`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
+    requires
+        all_behind_heard(h, cfg, run, units, ls),
+        same_lives(ls, ms),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, ms[j]),
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < ms.len(),
+        !unlucky_turn(h, ms, at),
+        until_tick(ms[j], tick_of(h, at)) is Some && !gone_by(ms[j], at),
+        takes_from(h, until_tick(ms[j], tick_of(h, at))->0, ev_peer(h[at])),
+        ticks_ok(h, ls[j]),
+        !given_elsewhere(h, ls, at, j),
+        !told_left(run, units, at),
+    ensures
+        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at),
+{
+    hide(told_left);
+    assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    if unlucky_turn(h, ls, at) {
+        let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);
+        lemma_same_unlucky(h, ls, ms, r);
+    }
+    assert(own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)) by {
+        reveal(all_behind_heard);
+        assert(h[at] is Recv && ls[j] == ls[j]);
+    }
+    if own_heard(h, cfg, ls[j], at) {
+        lemma_own_met(h, cfg, ls, ms[j], at, j);
+    } else {
+        lemma_same_opened(ls, ms, at);
+    }
+}
+
 } // verus!

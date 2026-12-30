@@ -62,6 +62,8 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     // and of the client's Stateless Resets whose first bytes name no connection there: each ended the connection it is for
     && crate::reset_out::all_resets_heard(h, cfg, y.ls)
     && crate::own_reset::all_own_resets_heard(h, cfg, y.ls)
+    // and of those behind another connection's ID, of which the connection was told (`Unit::Told`), but where the named one kept it
+    && crate::own_reset::all_behind_heard(h, cfg, y.run, y.units, y.ls)
     // clause E2 of what was received: at every wait, HTTP/3 and TLS had all of it that came in order
     && crate::used::used_told(cfg, y.run, y.units)
     // and TLS's messages are all in the CRYPTO streams `settled` speaks of
@@ -293,6 +295,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
         ids_own(v),
         crate::flushed::flushed(run, units, run.len() - 1),
         crate::fair::one_opener_a_turn(units),
+        crate::told_token::all_told(run, units),
     ensures
         accounted_by(v.hist, v.cfg, Story { run, units, ls: r.0.ls }),
         accounted(v.hist, v.cfg),
@@ -325,6 +328,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::second_out::lemma_all_second_heard(v.hist, v.cfg, run, units, r.0.ls);
     crate::reset_out::lemma_all_resets_heard(v.hist, v.cfg, run, units, r.0.ls);
     crate::own_reset::lemma_all_own_resets_heard(v.hist, v.cfg, run, units, r.0.ls);
+    crate::own_reset::lemma_all_behind_heard(v.hist, v.cfg, run, units, r.0.ls);
     crate::used::lemma_used_told(v.hist, v.cfg, run, units);
     crate::used::lemma_queued_told(v.hist, v.cfg, run, units);
     crate::no_reply_lost::lemma_replies_told(v.hist, v.cfg, run, units);
