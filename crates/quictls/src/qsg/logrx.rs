@@ -2686,7 +2686,7 @@ proof fn lemma_walk_on(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, o: Option<SpecK
 
 /// One pass's places, and then those of the passes behind it.
 proof fn lemma_pass_places(off: nat, here: Seq<nat>, rest: Seq<bool>, xo: Seq<nat>, xt: Seq<bool>, n: nat, tk: Seq<bool>, yo: Seq<nat>, yt: Seq<bool>,
-    zo: Seq<nat>, zt: Seq<bool>)
+    zo: Seq<nat>, zt: Seq<bool>, offs: Seq<nat>, marks: Seq<bool>)
     requires
         xo.len() == xt.len(),
         n <= 1,
@@ -2695,9 +2695,11 @@ proof fn lemma_pass_places(off: nat, here: Seq<nat>, rest: Seq<bool>, xo: Seq<na
         yo == xo + if n > 0 { seq![off] } else { Seq::<nat>::empty() },
         yt == xt + tk,
         marked_off(zo, zt) == marked_off(yo, yt) + marked_off(here, rest),
+        offs == seq![off] + here,
+        marks == seq![n > 0 && tk[0]] + rest,
     ensures
-        marked_off(zo, zt) == marked_off(xo, xt) + marked_off(seq![off] + here, seq![n > 0 && tk[0]] + rest),
-        (seq![n > 0 && tk[0]] + rest).len() <= (seq![off] + here).len(),
+        marked_off(zo, zt) == marked_off(xo, xt) + marked_off(offs, marks),
+        marks.len() <= offs.len(),
 {
     let mk = n > 0 && tk[0];
     let poffs = if n > 0 { seq![off] } else { Seq::<nat>::empty() };
@@ -2830,6 +2832,7 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
         walked(w.d, ks, v.kp, w.largest, kp2),
     decreases w.d.len() - off,
 {
+    hide(opens_each);
     let d = w.d;
     if !pass_due(w, m, off, kp, f) {
         lemma_ext_refl(x.g);
@@ -2873,7 +2876,8 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
             assert(flat_marks(w, m, off, kp, f, n, kp2, f1) == seq![r.0.len() > 0 && tk[0]] + rest);
             assert(offs_from(w, off, kp, f) == seq![off] + offs_from(w, r.4, r.2, r.3));
             lemma_acc_len(v, w.d, kp2, t, m, x);
-            lemma_pass_places(off, offs_from(w, r.4, r.2, r.3), rest, x.offs, x.took, r.0.len(), tk, y.offs, y.took, z.offs, z.took);
+            lemma_pass_places(off, offs_from(w, r.4, r.2, r.3), rest, x.offs, x.took, r.0.len(), tk, y.offs, y.took, z.offs, z.took,
+                offs_from(w, off, kp, f), flat_marks(w, m, off, kp, f, n, kp2, f1));
             z
         }
     }
