@@ -26,8 +26,14 @@ TLS answered no flight (`uses_held::no_flight`, `lemma_flightless_close`), and `
   flight). `quic` and `quictls` have it for one moment only (`qs_ate::all_queued`, open connections).
 - **A closing connection that a Stateless Reset drains** is recorded now (`exact::reset_now`: `Act::Reset` for a connection that was open or
   closing), so it is `closed_by_them` and owes no `Close`. It is recorded where the logs show the token as one to take
-  (`rfc_resets::reset_told`). Neither obstacle of cl-asleep4's note was in the way: the condition is read off the drained connection, and
-  only `timely`'s two private lemmas had to allow the act. Not proved: that every such drain shows its token. `quictls` promises only
+  (`rfc_resets::reset_told`). The first obstacle of cl-asleep4's note was not in the way: the condition is read off the drained
+  connection. The second was: `gone_lift::why_state` now takes a connection to drain since it was open only if the unit that ended it left it
+  draining, so `gone_reset` (which said every reset did) is gone. That is a `gone_*` change, for whoever holds those to see at the merge.
+  `timely`'s two private lemmas and `closed_h3::lemma_slot_ended` allow the act. Not proved: that every such drain shows its token. `quictls` promises only
   `token_told` for it (`resets::drained_by`); `rfc_tokens::lemma_held_given` gives what is missing, except where the packet that closed
   the connection also carried, behind the error, a NEW_CONNECTION_ID that retires the ID. There `reset_told` is false and `reset_ok`
   would refuse the act too, so the premise still assumes it.
+
+## Checked
+Seeds 0-4 on the changed modules and their direct users (all of `shell` once on seed 0), `cargo test`, and the cheap gates. `carryovers.sh`
+fails on a merge in the history (e8b4df42b names phase-cl-asleep4-spent, which is no phase of docs/roadmap.md): left to the merge.
