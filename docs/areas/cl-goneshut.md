@@ -262,3 +262,6 @@ modules and users are of this same tree; here the cheap gates and `cargo test --
 `docs/areas/cl-goneshut-close.patch` is NOT applied: the unfinished HANDSHAKE_DONE close (side branch at afec9e761, against 2d4774166). It
 does not verify (`shell::tabled_chain::lemma_stuck_echo`), and it is meant to make one conjunct of `accounted_by` weaker, which waits for
 the owner's yes. Kept so that it is not lost and can be reviewed. `git apply` it on a branch at 2d4774166.
+
+Checked at 31264f418: `gone_tls::lemma_newborn` and `lemma_born_mad` are under the limit with margin on seeds 0-4 (42% and 4%; the module's
+dearest is `lemma_there_prefix`, about 55%). No `ensures` or rlimit changed. Cheap gates and `cargo test --workspace` pass.
