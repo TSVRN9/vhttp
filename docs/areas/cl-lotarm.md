@@ -101,3 +101,5 @@ asks less.
 - `cargo test -p quic -p quictls -p shell`: 596 passed. Gates pass but proof-callers: `tools/proof-uncalled.txt` has 85 lines, over
   `MAX_UNCALLED` = 84 (the merged branches' lines together; left to the merge).
 
+
+Handover: the checks are above; the rest of `mm-persist-all` is closed, and what a client that moved still owes is row `mm-rec-paths`.
