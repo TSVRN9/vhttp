@@ -1805,6 +1805,50 @@ proof fn lemma_there_reads(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_there_mad(h, cfg, run, units, ls, m, c, j, e, _step.0, _step.1, _step.2);
 }
 
+/// The call that failed: what the view before held, and that the unit heard.
+#[verifier::spinoff_prover]
+proof fn lemma_there_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        run_ok(h, cfg, run, units),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+    ensures
+        ({
+            let v = run[m].slots[c].q.h3s.conn.ld.now_state().v;
+            let f0 = whole_of(run, units, m)[j];
+            &&& v.rtt.contains_key(0) && v.cc.contains_key(0) && run[m].slots[c].addrs.contains_key(0)
+            &&& same_est(v.rtt[0], rtt(h, cfg, ls[j], f0, x))
+            &&& tls(h, cfg, ls[j], f0).2 is None
+        }),
+        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
+        unit_ok(run[m], units[m], run[m + 1]),
+        hears(run[m], units[m], run[m + 1], c),
+        units[m] is Datagram || units[m] is Pump,
+        !(units[m] is Observe) && !(units[m] is Timer),
+        run[m + 1].last_now == run[m].last_now,
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    lemma_before_call(h, cfg, run, units, ls, m, c, j, x);
+    assert(tls_fold(cfg.chains, l.tp, run[m + 1].slots[c].q.log).2 is Some) by {
+        reveal(viewed_tls);
+    }
+    lemma_unit_of(h, cfg, run, units, m);
+    lemma_failing_call(cfg.chains, l.tp, run[m], units[m], run[m + 1], c);
+    lemma_quiet_now(run[m], units[m], run[m + 1]);
+}
+
 /// A connection that was there, at view `m`, when TLS failed in unit `m`.
 #[verifier::spinoff_prover]
 proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int)
@@ -1836,13 +1880,7 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 {
     hide(server_ok_run);
     let l = ls[j];
-    lemma_before_call(h, cfg, run, units, ls, m, c, j, x);
-    assert(tls_fold(cfg.chains, l.tp, run[m + 1].slots[c].q.log).2 is Some) by {
-        reveal(viewed_tls);
-    }
-    lemma_unit_of(h, cfg, run, units, m);
-    lemma_failing_call(cfg.chains, l.tp, run[m], units[m], run[m + 1], c);
-    lemma_quiet_now(run[m], units[m], run[m + 1]);
+    lemma_there_call(h, cfg, run, units, ls, m, c, j, x);
     let a = l.acts.drop_last();
     let f1 = whole_of(run, units, m + 1)[j];
     lemma_viewed(h, cfg, run, units, ls, m, c, j, x);
