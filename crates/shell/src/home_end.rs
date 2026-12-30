@@ -1520,6 +1520,36 @@ proof fn lemma_cut_entry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     jc
 }
 
+/// The acts of a log's entries up to `jc` come first among the acts of all of them and what HTTP/3 then said (`ss`), and no packet is opened
+/// behind them (split off `lemma_cut_said` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_cut_laid(log: Seq<TlsCall>, n: int, jc: int, at: int, rd: int, m: nat, ss: Seq<Act>)
+    requires
+        0 <= n <= jc <= log.len(),
+        jc < log.len() ==> none_got(log, jc + 1),
+        forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
+    ensures
+        log_acts(log, n, jc, at, rd, m).is_prefix_of(log_acts(log, n, log.len() as int, at, rd, m) + ss),
+        none_opened(log_acts(log, n, log.len() as int, at, rd, m) + ss, log_acts(log, n, jc, at, rd, m).len() as int),
+{
+    let (zs, ys) = (log_acts(log, n, jc, at, rd, m), log_acts(log, n, log.len() as int, at, rd, m));
+    let xs = ys + ss;
+    lemma_acts_front(log, n, jc, log.len() as int, at, rd, m);
+    lemma_acts_behind(log, n, jc, log.len() as int, at, rd, m);
+    assert(none_opened(xs, zs.len() as int)) by {
+        reveal(none_opened);
+        assert forall|v: int| zs.len() < v < xs.len() implies !((#[trigger] xs[v]) is Opened) by {
+            if v < ys.len() {
+                assert(xs[v] == ys[v]);
+            } else {
+                assert(xs[v] == ss[v - ys.len()]);
+                assert(is_said(ss[v - ys.len()]));
+            }
+        }
+    }
+    assert(zs =~= xs.take(zs.len() as int));
+}
+
 /// The acts of those entries are the first the datagram did, and at home.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, jc: int)
@@ -1578,22 +1608,7 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     assert(xs == ys + ss);
     let n0 = p.log.len();
     let zs = log_acts(q.log, n0 as int, jc, at, rd, n as nat);
-    lemma_acts_front(q.log, n0 as int, jc, q.log.len() as int, at, rd, n as nat);
-    lemma_acts_behind(q.log, n0 as int, jc, q.log.len() as int, at, rd, n as nat);
-    assert(none_opened(xs, zs.len() as int)) by {
-        reveal(none_opened);
-        assert forall|v: int| zs.len() < v < xs.len() implies !((#[trigger] xs[v]) is Opened) by {
-            if v < ys.len() {
-                assert(xs[v] == ys[v]);
-            } else {
-                assert(xs[v] == ss[v - ys.len()]);
-                assert(is_said(ss[v - ys.len()]));
-            }
-        }
-    }
-    assert(zs.is_prefix_of(xs)) by {
-        assert(zs =~= xs.take(zs.len() as int));
-    }
+    lemma_cut_laid(q.log, n0 as int, jc, at, rd, n as nat, ss);
     assert(homebody(h, w2.ls[j].acts, x)) by {
         reveal(stayed);
     }
