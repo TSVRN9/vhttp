@@ -585,6 +585,44 @@ proof fn lemma_clean_said(old: SpecServer, u: Unit, new: SpecServer, p: (int, in
     }
 }
 
+/// The same of an act the datagram adds, before what was said.
+#[verifier::spinoff_prover]
+proof fn lemma_clean_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, b: ConnId, y: int, i: int)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        u is Datagram,
+        old.slots.contains_key(b) && new.slots.contains_key(b),
+        w.who.contains_key(b),
+        ({
+            let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
+            let (a, c) = (old.slots[b].q, new.slots[b].q);
+            &&& !got ==> a == c
+            &&& got ==> none_taken(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
+                && a.h3s.conn.v_phase_spec() is Open)
+        }),
+        shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
+        0 <= y < moved_next(old, u, new, w).ls.len(),
+        0 <= i < moved_next(old, u, new, w).ls[y].acts.len(),
+        !(y < w.ls.len() && i < w.ls[y].acts.len()),
+    ensures
+        !takes(moved_next(old, u, new, w).ls[y].acts[i], old.hist.len() as int),
+{
+    let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let n = old.hist.len() as int;
+    let (a, q) = (old.slots[b].q, new.slots[b].q);
+    let got = delivered(old, b, x, from, now, rnd, new);
+    lemma_moved(old, u, new, w);
+    let m = moved_next(old, u, new, w);
+    reveal(moved_next);
+    if got {
+        let l = w.ls[w.who[b]];
+        lemma_log_none(q.log, a.log.len() as int, q.log.len() as int, n, draw_ix(old.hist), l.acts.len());
+        assert(y == w.who[b]);
+        assert(m.ls[y].acts[i] == heard_more(l, a.log, q.log, n, draw_ix(old.hist))[i - l.acts.len()]);
+    }
+}
+
 /// An act that the unit leaves takes no datagram of one that names `b`, which logged no packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: ConnId, y: int, i: int)
@@ -609,15 +647,12 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         !takes(led_next(old, u, new, p, r).0.ls[y].acts[i], old.hist.len() as int),
 {
     let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
-    let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let n = old.hist.len() as int;
     let z = acts_next(old, u, new, w);
     assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
         == w2.ls[y].acts) by {
         reveal(led_next);
     }
-    let (a, q) = (old.slots[b].q, new.slots[b].q);
-    let got = delivered(old, b, x, from, now, rnd, new);
     lemma_moved(old, u, new, w);
     let m = moved_next(old, u, new, w);
     assert(said_on(m.ls[y], z.ls[y]));
@@ -629,13 +664,7 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         lemma_clean_said(old, u, new, p, r, b, y, i);
     } else {
         assert(z.ls[y].acts[i] == m.ls[y].acts[i]);
-        reveal(moved_next);
-        if got {
-            let l = w.ls[w.who[b]];
-            lemma_log_none(q.log, a.log.len() as int, q.log.len() as int, n, draw_ix(old.hist), l.acts.len());
-            assert(y == w.who[b]);
-            assert(m.ls[y].acts[i] == heard_more(l, a.log, q.log, n, draw_ix(old.hist))[i - l.acts.len()]);
-        }
+        lemma_clean_heard(old, u, new, r.0, b, y, i);
     }
 }
 
