@@ -9,7 +9,7 @@ use crate::h3_told::{is_said, lemma_said_kind};
 use crate::home_rtt::{lemma_next_pathed, lemma_same_who};
 use crate::home_unit::{acts_as, hears};
 use crate::judged_run::unit_at;
-use crate::paths_heard::lemma_dg_short;
+use crate::paths_heard::{lemma_dg_short, lemma_pg_short};
 use crate::heard_step::{kept_at, stash_told};
 use crate::home_unit::lemma_pumped_is;
 use quictls::api_spec::qs_held::log_ext;
@@ -793,40 +793,6 @@ proof fn lemma_hears_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             reveal(hears);
         }
     }
-}
-
-/// Of a pump as of a delivered datagram (`paths_heard::lemma_dg_short`): only the last packet it enters can be a 1-RTT one.
-#[verifier::spinoff_prover]
-proof fn lemma_pg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= k < units.len(),
-        units[k] is Pump,
-        hears(run[k], units[k], run[k + 1], c),
-        led_of(run, units, k).0.who.contains_key(c),
-        unit_ok(run[k], units[k], run[k + 1]),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
-    ensures
-        short_at_end(run[k + 1].slots[c].q.log, run[k].slots[c].q.log.len() as int),
-{
-    hide(server_ok_run);
-    let (old, u, new) = (run[k], units[k], run[k + 1]);
-    lemma_pumped_is(old, u, new);
-    assert(pumped(old, u, new).0 == c) by {
-        reveal(hears);
-    }
-    let (d, ev, prog) = pumped(old, u, new);
-    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
-    let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let v1 = quictls::qsg::rans::lemma_ran_pump(p, now, rnd, q, ev, prog);
-    assert(log_ext(p.log, q.log));
-    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
-    assert(pkts_told(p)) by {
-        reveal(crate::client_reset::life_like);
-    }
-    quictls::pkts_run::lemma_pump_short(p, now, rnd, q, ev, prog);
 }
 
 /// What a datagram unit makes of the acts `b`: its own `a` after them, and `g`, those with the `Path` act where they need one.

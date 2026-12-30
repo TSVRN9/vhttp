@@ -53,9 +53,7 @@ pub open spec fn entry_left(g: Dg, k: int) -> bool {
 /// - the deadline of a path's validation has passed by the datagram's time, the server's timers not having seen it: the path
 ///   the acts are on, which failed, stays theirs over the datagram's entries (`entry_left`'s first part);
 /// - a path the acts already hold failed before the datagram, the server's timers not having seen it (`road_view`'s second case),
-///   is the one the acts are on;
-/// - at the pump of a kept datagram, the acts before each of its entries have the connection where the acts before the pump had
-///   it: that only its last packet can be a 1-RTT one is proved of a delivered datagram (`paths_heard::lemma_dg_short`) only.
+///   is the one the acts are on.
 #[verifier::opaque]
 pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
@@ -64,8 +62,6 @@ pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let g = #[trigger] dg_of(cfg, ls, run, units, h, i, c);
             &&& answers_kept(h, run, units, i, c)
             &&& forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> entry_left(g, k)
-            &&& units[i] is Pump ==> forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> current_path(g.h, g.cfg, g.l, g.laid(k))
-                == current_path(g.h, g.cfg, g.l, g.b)
             &&& path_failed(h, cfg, g.l, g.b, road(run[i], c)) ==> road(run[i], c) == current_path(h, cfg, g.l, g.b)
         }
 }
@@ -126,11 +122,18 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         assert(hears(run[i], units[i], run[i + 1], c) && run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open);
         crate::paths_heard::lemma_dg_short(h, cfg, run, units, i, c);
         assert(g.log == run[i + 1].slots[c].q.log && g.n0 == run[i].slots[c].q.log.len());
+    } else {
+        assert(units[i] is Pump && hears(run[i], units[i], run[i + 1], c));
+        crate::paths_run::lemma_was_open(h, cfg, run, units, i, c);
+        assert(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open);
+        crate::paths_heard::lemma_pg_short(h, cfg, run, units, i, c);
+        assert(g == crate::paths_pumped::pg_of(cfg, ls, run, units, h, i, c));
+        assert(g.log == run[i + 1].slots[c].q.log && g.n0 == run[i].slots[c].q.log.len());
     }
     assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got implies current_path(g.h, g.cfg, g.l, g.laid(k))
         == current_path(g.h, g.cfg, g.l, g.b) by {
         assert(entry_left(g, k));
-        if units[i] is Datagram && calm_before(g) {
+        if calm_before(g) {
             assert forall|j: int| g.n0 <= j < k && (#[trigger] g.log[j]) is Got implies !(g.log[j]->Got_p.kind is OneRtt) by {
                 reveal(short_at_end);
             }
