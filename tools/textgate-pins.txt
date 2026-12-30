@@ -1456,6 +1456,7 @@ mod crates/shell/src/lib.rs pub sent_known ;
 mod crates/shell/src/lib.rs pub sent_shut ;
 mod crates/shell/src/lib.rs pub shut_why ;
 mod crates/shell/src/lib.rs pub sent_from ;
+mod crates/shell/src/lib.rs pub mtu_acts ;
 mod crates/shell/src/lib.rs pub news ;
 mod crates/shell/src/lib.rs pub born_on ;
 mod crates/shell/src/lib.rs pub kept_paths ;

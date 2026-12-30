@@ -347,6 +347,7 @@ pub proof fn lemma_pto_unfinished_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     ensures
         !recovery_proved(h, cfg, ls),
 {
+    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     reveal(pto_due);
     assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
     assert(!rulings_kept(h, cfg, ls[j])) by {

@@ -89,6 +89,7 @@ pub open spec fn k_bytes(d: nat) -> nat {
 /// fed bound (`v_fed_kept`).
 pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
     requires
+        o.now <= c.now,
         quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept(o),
         c.v_rx_measure() <= o.v_rx_measure(),
@@ -121,6 +122,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
 /// `lemma_fed_kept_of` from a CRYPTO write's frame (`v_crypto_kept_sent`).
 pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
     requires
+        o.now <= c.now,
         quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept_sent(o),
         c.v_rx_measure() <= o.v_rx_measure(),
@@ -153,6 +155,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
 /// `lemma_fed_kept_of` from `v_crypto_kept_base`.
 pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
     requires
+        o.now <= c.now,
         quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept_base(o),
         c.v_rx_measure() <= o.v_rx_measure(),

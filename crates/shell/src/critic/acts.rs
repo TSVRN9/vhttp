@@ -403,6 +403,10 @@ pub proof fn lemma_refused_birth_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     assert(current_path(h, cfg, l, a) == ev_peer(h[a[0]->Refused_at]));
     assert(!probing(ps[0].frames));
     lemma_no_stay_at_birth(h, cfg, l, a, ev_peer(h[at]), ps);
+    assert(!reverts_to_close(h, cfg, l, a, ev_peer(h[at]), ps)) by {
+        reveal(reverts_to_close);
+        assert(a[0] is Refused);
+    }
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, 0);
 }
 

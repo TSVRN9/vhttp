@@ -566,6 +566,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            old(self).paths.path(q).state is Validated ==> padded,
         ensures
             final(self).peer_cids == old(self).peer_cids,
             final(bud).asked() == old(bud).asked() + path_list(),
@@ -1202,6 +1203,11 @@ impl Connection {
             Connection::lemma_parts_facts(s0);
             s0.paths.lemma_wf();
             assert(path_ok(s0.paths.path(q)));
+        }
+        proof {
+            if s0.paths.path(q).state is Validated {
+                s0.paths.lemma_budget_valid(q);
+            }
         }
         let fs = self.take_path_frames(q, expand, now, Tracked(bud));
         let ghost sf = frames_view(fs@);

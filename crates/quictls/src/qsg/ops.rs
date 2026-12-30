@@ -305,7 +305,7 @@ proof fn lemma_polled_logged(
 }
 
 /// `conn_inv`'s packet numbers.
-proof fn lemma_inv_pn(c: quic::api_spec::conn_view::SpecConn)
+pub(super) proof fn lemma_inv_pn(c: quic::api_spec::conn_view::SpecConn)
     requires
         quic::api::conn::conn_inv(c),
     ensures
