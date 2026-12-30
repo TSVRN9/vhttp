@@ -124,6 +124,32 @@ pub open spec fn all_queued(v: SpecQuicServer) -> bool {
         !(k is OneRtt) && c.v_live(k) ==> #[trigger] c.v_crypto_written_spec(k) == tls_sent(answers(v.log), k)
 }
 
+/// The datagram has an Initial packet with CRYPTO bytes: it may carry the ServerHello.
+pub open spec fn carries_hello(d: quic::datagram::SpecOutDatagram) -> bool {
+    exists|j: int, m: int|
+        0 <= j < d.packets.len() && d.packets[j].kind is Initial && 0 <= m < d.packets[j].frames.len()
+            && #[trigger] d.packets[j].frames[m] is Crypto
+}
+
+/// A datagram that may carry the ServerHello, sent once TLS had answered with its flight, went from a connection that
+/// had written that flight: the Handshake keys had shown (docs/master-theorem.md, `hs_offered`).
+#[verifier::opaque]
+pub open spec fn flight_shown(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    let (a, b) = (old.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log());
+    a.len() < b.len() && carries_hello(b.last()) && tls_sent(answers(old.log), PacketKind::Handshake).len() > 0
+        ==> quic::conn::keys_shown(old.h3s.conn)
+}
+
+/// A step that sends no datagram.
+pub proof fn lemma_unsent_shown(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log(),
+    ensures
+        flight_shown(old, new),
+{
+    reveal(flight_shown);
+}
+
 pub proof fn lemma_all_queued(v: SpecQuicServer)
     requires
         told(v),
