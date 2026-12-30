@@ -1,6 +1,6 @@
 //! The road step of a datagram of a connection whose path the acts already hold failed (`road_upto::road_view`, row mm-rec-paths). The
-//! server has not yet run the connection's timers: a turn runs one due timer, and then reads a datagram, which may be another
-//! connection's whose deadline has passed. What is left is in `left_behind`.
+//! server has served the connection's due timers before the datagram (`wake::worked_run`); that it then is on no failed path is not yet
+//! proved (row mm-late-answer), so the step is proved but for `left_behind`.
 use vstd::prelude::*;
 
 use crate::exact::*;

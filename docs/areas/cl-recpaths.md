@@ -730,3 +730,20 @@ validates a path only (`chals_by::lemma_first_answer`, which asks `!validated_in
 then take an answer to one more than `MAX_PAST + 1` sends old. Whether a run reaches that where it matters (a path not yet
 confirmed for 1200 bytes, whose later challenges all go in 1200 and confirm it when answered) is not shown either way. It is the
 next thing to settle for `dg_left`'s failed arms, as a lemma of `quic`'s history or as a fix.
+
+## cl-recpaths12: `mm-late-answer` is a missing proof, not a server bug
+
+Joined: pathact (cec029bd6), recpaths8 (41429871f), recpaths10 (fcaaa248f, for `chal_run`, `chal_due`). No proof changed.
+
+The turn serves the work's connection's due timer before the datagram (`server::unit_ahead`, `wake::worked_run`), and every view's
+clock is below `u64::MAX` (`master_proof::lemma_clock_low`), so `timers_run` is never vacuous. What `road_left`'s datagram arm and
+`chal_run::sends_settled` both need is one fact of a view: a server whose due timers are served is on no path the acts hold failed.
+Under `road_view` it gives road = `current_path` and not failed. It is not proved: `timers_run` speaks of the deadlines the server
+holds, and the acts' failure speaks of every challenge they sent, so it needs the converse of `chal_told` (history and acts, one by
+one), answers in the history counted by the acts, and the timer's road step. Paths are never evicted (`evict_for_new` has no
+caller), so a forgotten path is no counterexample.
+
+For `sends_settled`, also a transmit arm of `wake::worked_run`. Read, not built: the served slot and a datagram's existing
+connection have it (`transmit_step` keeps `v_timers_later`, `wake::ready`); a connection the datagram made has no ensures of its
+timers (`accepted_ok`, `quic::accept_conn`), and `Server::part` on a draw without four new IDs sends without serving.
+

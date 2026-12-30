@@ -34,3 +34,12 @@
   - `rtts_step::dg_left` needs, beside this, the server's deadline no later than `master::waits_until` over a run.
 - **Catch**: the tests above. `dg_left`'s third part is the obligation for the whole class, and it is open.
 - **Statement**: `master::sent_allowed`, the clause on where a datagram goes.
+
+## Reported again, from the proof (2026-12-30, row `mm-late-answer`)
+
+- **Report**: a connection takes a PATH_RESPONSE past its challenge's deadline, since a turn runs one due timer and then reads a
+  datagram. Read from `road_late`'s premise, not run.
+- **Finding**: the server does not: this RCA's fix stands, and `theorem::run_ok` carries it (`wake::worked_run`). The premise is
+  there because a proof is missing, not because a run reaches it (none was found; that none exists is the open fact in the row).
+- **Escape**: the module that states the premise gave a cause of the server's (its head comment) that `run_ok` rules out. Class C9's
+  sibling in the docs: two places with two notions of what the turn does. The comment and the row now say what is proved and what is not.
