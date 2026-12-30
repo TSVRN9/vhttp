@@ -1147,6 +1147,30 @@ fn send_retry<I: Io>(
     (Ghost(pkt@), ok)
 }
 
+/// What `existing_told` notes, from who `owner_to_tell` found before the unit and whether `c` passed the datagram by.
+proof fn lemma_noted(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, end: SpecServer, c: ConnId, tell: Option<(usize, usize)>, passed: bool, x: Option<ConnId>)
+    requires
+        match tell {
+            Some((j, path)) => crate::told_token::told_pair(v, d, from) == Some((c, j as u64)) && j < MAX_CONNS && d.len() >= 21
+                && v.slots[j as u64].addrs.contains_key(path as u64) && v.slots[j as u64].addrs[path as u64] == from
+                && crate::theorem::conn_open(v.slots[j as u64].q)
+                && v.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64)
+                && v.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0 && crate::theorem::none_waiting(v.slots[j as u64].q),
+            None => crate::told_token::told_pair(v, d, from) matches Some((a, y)) ==> v.slots.contains_key(y)
+                && (v.slots[y].q.h3s.conn.v_events_spec().len() > 0 || !crate::theorem::none_waiting(v.slots[y].q)),
+        },
+        passed == passed_by(v, c, m),
+        x matches Some(y) ==> y == c,
+        passed ==> settled(m, c),
+        route_spec(v.route, d) == quic::route::SpecRoute::Existing(c),
+        tell matches Some((j, path)) ==> v.slots.contains_key(j as u64) && j != c && end.slots.contains_key(j as u64) && end.slots[j as u64]
+            == v.slots[j as u64],
+    ensures
+        told_note(v, d, from, m, if passed { tell } else { None }, end, x),
+{
+    reveal(passed_by);
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// `Units::on_datagram`.
     #[verifier::spinoff_prover]
@@ -1229,6 +1253,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r.0, final(self).v@),
             timer_left(old(self).v@, now, r.0, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
+                == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
+            route_spec(old(self).v@.route, d@) is VersionNegotiation ==> r.0.0 is None,
+            calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
+                + quic::api_spec::mem_ask::m_vn(),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
             r.1 is Some ==> dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
@@ -1277,6 +1306,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
             dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
+            r.0.0 matches Some(x) ==> x == c as u64,
             // RFC 9000 §10.3.1: who is to be told of a token behind another connection's ID (`Unit::Told`)
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) ==> told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@, r.0.0),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) || unit_ok(
@@ -1325,6 +1355,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             timer_left(old(self).v@, now, r, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() + x_rt() <= x_datagram(d@.len() as nat, old(self).v@.size),
+            rt is VersionNegotiation ==> r.0 is None,
             // a Version Negotiation's bytes are the lookup's
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + (if rt is VersionNegotiation { 0nat } else { m_datagram(d@.len()) }),
     {
@@ -1971,6 +2002,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             final(self).v@.hist == old(self).v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
+            r.0.0 matches Some(x) ==> x == c,
             dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
             told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@, r.0.0),
@@ -1998,12 +2030,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         } else {
             None
         };
-        proof {
+        assert(r.0 matches Some(x) ==> x == c);
+        assert(told_note(v0, d@, from, r.2@[0], note, self.v@, r.0)) by {
             if let Some((j, path)) = tell {
                 assert(v0.slots.contains_key(j as u64) && j != c);
-                assert(r.0 matches Some(x) ==> x == c);
                 assert(self.v@.slots.contains_key(j as u64) && self.v@.slots[j as u64] == v0.slots[j as u64]);
             }
+            lemma_noted(v0, d@, from, r.2@[0], self.v@, c as u64, tell, passed, r.0);
         }
         (r, note)
     }
