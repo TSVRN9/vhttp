@@ -184,12 +184,15 @@ pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     reveal(failed_by);
 }
 
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         failed_by(h, cfg, l, a, n, x),
     ensures
         path_failed(h, cfg, l, a, x),
 {
+    hide(challenged);  // a fact as it stands, on both sides
+    hide(came_from);
     reveal(failed_by);
     assert(challenged(h, a, n, x, false));
 }

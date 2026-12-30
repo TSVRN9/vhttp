@@ -875,6 +875,7 @@ proof fn lemma_blind_unsent(h: Seq<Ev>, a: Seq<Act>, to: Addr)
         unsent_to(h, strip(a), to) == strip(unsent_to(h, a, to)),
     decreases a.len(),
 {
+    reveal_with_fuel(unsent_to, 2);
     if a.len() > 0 {
         let b = strip(a.drop_last());
         lemma_blind_unsent(h, a.drop_last(), to);

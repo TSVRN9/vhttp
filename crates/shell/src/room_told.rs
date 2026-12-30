@@ -145,6 +145,7 @@ proof fn lemma_unsent_out(h: Seq<Ev>, a: Seq<Act>, to: Addr)
         forall|i: int| 0 <= i < frames_out(h, unsent_to(h, a, to)).len() ==> (#[trigger] frames_out(h, unsent_to(h, a, to))[i]).peer != to,
     decreases a.len(),
 {
+    reveal_with_fuel(unsent_to, 2);
     if a.len() > 0 {
         let b = a.drop_last();
         lemma_unsent_out(h, b, to);

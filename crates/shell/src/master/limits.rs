@@ -175,6 +175,7 @@ pub open spec fn validated(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
 }
 
 /// `a` without the datagrams it sent `to`.
+#[verifier::opaque]
 pub open spec fn unsent_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> Seq<Act>
     decreases a.len(),
 {

@@ -108,6 +108,7 @@ proof fn lemma_unsent_heard(h: Seq<Ev>, b: Seq<Act>, x: Addr, f: SpecFrame)
         times_in(frames_in(h, unsent_to(h, b, x)), f) == times_in(frames_in(h, b), f),
     decreases b.len(),
 {
+    reveal_with_fuel(unsent_to, 2);
     if b.len() > 0 {
         let (p, s) = (b.drop_last(), unsent_to(h, b.drop_last(), x));
         lemma_unsent_heard(h, p, x, f);
