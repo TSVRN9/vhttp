@@ -554,11 +554,15 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         lemma_close_kept(p, q);
     }
     if app_shut(q) {
-        assert(m =~= b) by {
+        // HTTP/3 reads nothing more; at most the client's Stateless Reset is recorded (`exact::reset_now`)
+        assert(m == b || at is Some && m =~= b.push(Act::Reset { at: at->Some_0.0 })) by {
             assert(!conn_open(q));
         }
         assert forall|x: u64| #[trigger] h3_read(m, x) == h3_read(a, x) by {
             lemma_unsaid_read(a, b, x);
+            if m != b {
+                assert(m.drop_last() =~= b);
+            }
         }
         if stop_ticked(h, a) {
             lemma_stop_kept(h, h2, a, m);
