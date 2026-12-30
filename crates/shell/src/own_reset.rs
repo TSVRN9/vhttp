@@ -1152,6 +1152,48 @@ proof fn lemma_behind_who(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(same_who);
 }
 
+/// What `lemma_behind_told` is asked of. Closed where it is only handed on.
+#[verifier::opaque]
+spec fn behind_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int) -> bool {
+    &&& (server_ok_run(h, cfg, run, units))
+    &&& (run_ok(h, cfg, run, units))
+    &&& (lives_are(run, units, ls))
+    &&& (crate::told_token::all_told(run, units))
+    &&& (!told_left(run, units, at))
+    &&& (0 <= k < units.len())
+    &&& (units[k] is Datagram)
+    &&& (units[k]->Datagram_d == ev_data(h[at]))
+    &&& (units[k]->Datagram_from == ev_peer(h[at]))
+    &&& (at == run[k].hist.len())
+    &&& (at < h.len())
+    &&& (h[at] is Recv)
+    &&& (at < run[k + 1].hist.len() && run[k + 1].hist[at] == h[at])
+    &&& (run[k + 1].hist.len() == at + 1)
+    &&& (run[k].slots.contains_key(c))
+    &&& (led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j)
+    &&& (0 <= j < led_of(run, units, k).0.ls.len())
+    &&& (behind_token(run[k], c, h[at]))
+}
+
+/// ... from the atom alone.
+#[verifier::spinoff_prover]
+proof fn lemma_behind_cased(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        behind_case(h, cfg, run, units, ls, k, c, j, at),
+    ensures
+        reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(told_left);
+    hide(led_of);
+    hide(reset_now);
+    hide(told_follows_at);
+    reveal(behind_case);
+    let i = lemma_behind_due(h, cfg, run, units, k, c, at);
+    lemma_behind_then(h, cfg, run, units, ls, k, i, c, j, at);
+}
+
 /// So `c`'s life was reset by it.
 #[verifier::spinoff_prover]
 proof fn lemma_behind_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
@@ -1177,14 +1219,10 @@ proof fn lemma_behind_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     ensures
         reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(told_left);
-    hide(led_of);
-    hide(reset_now);
-    hide(told_follows_at);
-    let i = lemma_behind_due(h, cfg, run, units, k, c, at);
-    lemma_behind_then(h, cfg, run, units, ls, k, i, c, j, at);
+    assert(behind_case(h, cfg, run, units, ls, k, c, j, at)) by {
+        reveal(behind_case);
+    }
+    lemma_behind_cased(h, cfg, run, units, ls, k, c, j, at);
 }
 
 proof fn lemma_last_is(s: Seq<Ev>, at: int, x: Ev)
