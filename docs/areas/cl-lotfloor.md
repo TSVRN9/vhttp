@@ -19,22 +19,27 @@ floors only of a history that does; that nothing is left owing in it comes of `q
 `lemma_judged_cut` is five lemmas; with its `hide`s it was over 150% of the cap, without any 28% (dev, seed 0).
 
 ## Left
-1. What the pairs seen owe at each datagram sent, not only at views. Had: `lemma_judged_weave_acts` ensures `judged_at` of
-   `weave(.., n)`, the acts in front of the unit's `n`th own act, and `paths_kept::lemma_persisted_sent` gives from it that at a
-   datagram that is no probe and takes none of the records kept for probes, the pairs seen before it are persisted (but those of
-   the 1-RTT space given up). Missing:
-   - the run-level lemma that calls it, carried over the life as `paths_kept::lemma_kept_upto` carries `kept_act`, with
-     `judged_at` from `home_judged_life`'s unit lemmas (`lemma_stopped`, then `lemma_judged_weave_acts`);
-   - datagrams that take of the records kept for probes (PATH_CHALLENGE, HANDSHAKE_DONE: `takes_reserve`). `lemma_fits` does not
-     give that no lost record waits there, and `window_left` of a life that stays excuses only probes. Not checked whether the
-     server can send one with a pair not yet persisted; if it can, the server is to be fixed, not the statement;
-   - that the 1-RTT space given up has no datagram after it.
-2. With cl-lotarm's second arm of `lost_together`: take `persists_counted` out of `act_ok::window_left`.
+1. (done) What the pairs seen owe at each datagram sent: `sent_persisted::lemma_persisted_end`. At every datagram with a packet in
+   flight of a whole life whose client stayed, the pairs seen before it are persisted, or it is the probe of a PTO. The induction
+   is `paths_kept`'s, made generic over the property of an act (`unsent_ok`, `lemma_each_sends`, `lemma_next_quiet`);
+   `home_judged_life::lemma_open_weaves_judged` and `lemma_ending_weaves_judged` give `judged_at` in front of each datagram, and
+   `paths_kept::lemma_persisted_sent` the datagram itself. PATH_CHALLENGE and HANDSHAKE_DONE datagrams are covered: they pass the
+   window that is nothing while a lost record waits (`cwnd_gate`). The server needed no change. No caller yet: it is stated over
+   `seen_in_run`.
+2. Take `persists_counted` out of `act_ok::window_left`, from `lemma_persisted_end`, `home_tidy::lemma_tidy_upto` and
+   `home_look::lemma_seen_looked` (branch phase-cl-lotarm2, not merged here), which turns `persistent_seen` into `seen_in_run` under
+   `sends_keep`. Needs phase-cl-lotarm2's item 1 (a transmit that evicts), open there; that session is archived.
 
 ## Checked at this head
 On the tree merged with b26382e05: seed 0 (quick.sh) of each module changed since b26382e05 (`paths_home` and `conn_api` have
-nothing to verify), seeds 1-4 (dev) of the modules changed since the merge. cargo test of quic, quictls and shell (596 passed),
-ct-check and the cheap gates pass; no exec code changed after the tests ran. `home_end`'s `lemma_stays_till`, `lemma_stayed_till`
-and `lemma_cut_own` stand at 87-94% of the cap. `tools/proof-uncalled.txt` gained two lines here over b26382e05, and cl-lotarm2 adds its own: the
+nothing to verify), seeds 1-4 (dev) of the modules changed since the merge. quick.sh on seeds 0-4 of the modules near the cap
+(`conn::rec_room`, `sent_store`, `conn::sizes`, `ld_run`, `ld_judged`) and on seeds 1-4 of `home_end` and `home_judged`: all ok,
+highest 7.43M (`home_end::lemma_stays_till`), then 7.22M (`lemma_stayed_till`) and 6.91M (`lemma_judged_counted`). cargo test of
+quic, quictls and shell (596 passed), ct-check and the cheap gates pass; no exec code changed after the tests ran.
+`tools/proof-uncalled.txt` gained two lines here over b26382e05, and cl-lotarm2 adds its own: the
 merge sets `MAX_UNCALLED`. `rfc-quantity`'s digest of `allowed_qs_tp_err` is renewed (only `rec_init` moved under it). No crate
 was run whole. rlimit-seeds, mutants and acceptance have not run.
+
+At 2b95fb1cb (item 1's run lemma): quick.sh on seeds 0-4 of `sent_persisted`, `paths_kept`, `home_judged_life`, `home_fits` and the
+direct users `home_excepted` and `act_ok`: all ok, highest 7.30M (`home_judged_life::lemma_cut_hist`). `lemma_cut_body` was over 8M
+on seeds 2 and 3 before its split. The cheap gates pass; `tools/textgate-pins.txt` gained the new module. No exec code changed.
