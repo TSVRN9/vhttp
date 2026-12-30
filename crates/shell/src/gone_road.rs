@@ -12,6 +12,8 @@ use crate::gone_first::took_far;
 use crate::gone_held::{held_close_at, lemma_held_time, lemma_held_unsaid, lemma_held_waited, lemma_quiet_after, lemma_unfit, lemma_why_closed};
 use crate::gone_idle::{clocked, lemma_mute_after, lemma_mute_past, lemma_timer_acts};
 use crate::gone_kept::*;
+use crate::gone_first::took_or_why;
+use crate::gone_paths_took::cuts_told;
 use crate::gone_paths::{ends_road, lemma_paths_else, lemma_paths_kept, lemma_timer_due, never_held, rtts_at, rtts_told};
 use crate::gone_stop::{closed_by_stop, lemma_part_after, lemma_stop_cases, lemma_took_blind, stop_close_at};
 use crate::gone_lift::kept_or_why;
@@ -337,9 +339,8 @@ proof fn lemma_road_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         clocked(h, l),
         l.acts.len() > 0 && l.acts.last() is Gone,
         stays(h, cfg, l, l.acts.drop_last(), s + 1),
-        gone_took(h, cfg, l),
+        took_or_why(h, cfg, l, l.acts.drop_last(), s) || kept_or_why(h, cfg, l, l.acts.drop_last()),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
-        !asks_retire(l.acts.drop_last()[s]),
         !spent(h, cfg, l, l.acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, l.acts.drop_last()), k) < spent_count(k),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, current_path(h, cfg, l, l.acts.drop_last())),
@@ -497,9 +498,8 @@ proof fn lemma_road_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         one_clock(h),
         clocked(h, ls[j]),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        gone_took(h, cfg, ls[j]),
+        took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
         held_close_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s),
-        !asks_retire(ls[j].acts.drop_last()[s]),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         !spent(h, cfg, ls[j], ls[j].acts.drop_last()),
         stays(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1),
@@ -524,6 +524,129 @@ proof fn lemma_road_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_road_held_ok(h, cfg, l, s);
 }
 
+/// What a close held back after a packet leaves, whatever addresses the client used and whatever the packet asked
+/// (`gone_paths_took::lemma_held_one`).
+#[verifier::spinoff_prover]
+proof fn lemma_road_held_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, i: int, c: ConnId, s: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ts.len() && j < ls.len(),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        ts[j].acts.len() > 0 && ts[j].acts.last() is Gone && ts[j].acts.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        ls[j].acts.len() > 0,
+        strip(ls[j].acts) == strip(ts[j].acts) && strip(ls[j].acts.drop_last()) == strip(ts[j].acts.drop_last()),
+        starts(ts[j].acts.drop_last()) && starts(ls[j].acts.drop_last()),
+        took_last(ls[j].acts.drop_last(), s),
+        forall|w: int| s < w < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[w]) is Sent),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        cuts_told(h, cfg, ls, run, units),
+        held_since(run, units, i, c),
+    ensures
+        took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
+{
+    let p = choose|p: int| 0 <= p < i && crate::gone::stays(run, c, p, i) && #[trigger] holds_back(run[p], units[p], c);
+    assert(run[p].slots.contains_key(c));
+    assert(run[p].slots[c].q.h3s.conn.v_phase_spec() is Closing) by {
+        reveal(holds_back);
+    }
+    crate::gone_paths_took::lemma_held_one(h, cfg, run, units, ts, ls, p, i, c, j, ts[j].acts, ls[j].acts, s);
+}
+
+/// The held arm where a timer closed it instead.
+#[verifier::spinoff_prover]
+proof fn lemma_road_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, i: int, c: ConnId, j: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        one_clock(h),
+        0 <= i < units.len(),
+        exists|m: int| #[trigger] timed_slot(run, units, m, i, c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len() && j < ls.len(),
+        ts[j].acts.len() > 0 && ts[j].acts.last() is Gone && ts[j].acts.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+        clocked(h, ls[j]),
+        strip(ls[j].acts) == strip(ts[j].acts) && strip(ls[j].acts.drop_last()) == strip(ts[j].acts.drop_last()),
+        starts(ts[j].acts.drop_last()) && starts(ls[j].acts.drop_last()),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        forall|m: int, c: ConnId| 0 <= m < units.len() && led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j
+            ==> stays(h, cfg, ls[j], ls[j].acts.drop_last(), #[trigger] whole_of(run, units, m)[led_of(run, units, m).0.who[c]].len() as int),
+    ensures
+        gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
+{
+    let m = choose|m: int| #[trigger] timed_slot(run, units, m, i, c);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let (b, l) = (ts[j], ls[j]);
+    let a = l.acts.drop_last();
+    lemma_timer_now(h, cfg, run, units, ts, m, i, c);
+    crate::gone_waited::lemma_timer_acts(h, cfg, run, units, m, i, c, b.acts, l.acts);
+    assert(stays(h, cfg, l, a, whole_of(run, units, m)[j].len() as int));
+    lemma_road_timer(h, cfg, run, units, ts, ls, m, i, c, j);
+}
+
+/// The unit, view and slot of a life whose close was held back after act `s`, and why the view's slot is Closed.
+#[verifier::spinoff_prover]
+proof fn lemma_road_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, j: int, s: int) -> (r: (int, ConnId))
+    requires
+        run_told(h, cfg, run, units, ts),
+        one_clock(h),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        same_life(ts[j], l),
+        life_timed(h, ts[j]),
+        life_timed(h, l),
+        l.acts.len() > 0 && l.acts.last() is Gone,
+        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+    ensures
+        0 <= r.0 < units.len(),
+        led_of(run, units, r.0).0.who.contains_key(r.1) && led_of(run, units, r.0).0.who[r.1] == j,
+        run[r.0].slots.contains_key(r.1),
+        run[r.0].slots[r.1].q.h3s.conn.v_phase_spec() is Closed,
+        ts[j].acts.len() > 0 && ts[j].acts.last() is Gone && ts[j].acts.drop_last() == led_of(run, units, r.0).0.ls[j].acts,
+        strip(l.acts) == strip(ts[j].acts) && strip(l.acts.drop_last()) == strip(ts[j].acts.drop_last()),
+        starts(ts[j].acts.drop_last()) && starts(l.acts.drop_last()),
+        took_last(l.acts.drop_last(), s),
+        forall|w: int| s < w < l.acts.drop_last().len() ==> !((#[trigger] l.acts.drop_last()[w]) is Sent),
+        held_since(run, units, r.0, r.1) || exists|m: int| #[trigger] timed_slot(run, units, m, r.0, r.1),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ts)) by {
+        reveal(run_told);
+    }
+    let n = units.len() as int;
+    let b = ts[j];
+    let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
+    lemma_rest_last(b, l);
+    let (i, c) = lemma_gone_unit(h, cfg, run, units, n, j);
+    assert(b.acts.drop_last() =~= led_of(run, units, i).0.ls[j].acts);
+    assert(strip(l.acts) == strip(b.acts)) by {
+        reveal(same_life);
+    }
+    let a0 = led_of(run, units, i).0.ls[j].acts;
+    assert(at == run[i].hist.len() as int);
+    assert(strip(a) == strip(a0) && starts(a) && starts(a0));
+    assert(took_last(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(j < led_of(run, units, i).0.ls.len()) by {
+        lemma_led_heard(h, cfg, run, units, i);
+        reveal(world_ok);
+    }
+    lemma_why_closed(h, cfg, run, units, ts, i, c, j, a);
+    (i, c)
+}
+
 /// `gone_held::lemma_gone_held`, whatever addresses the client used, of a close held back on the connection's first path, after a packet
 /// that does not have us retire IDs.
 #[verifier::spinoff_prover]
@@ -545,14 +668,13 @@ pub proof fn lemma_road_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         !spent(h, cfg, ls[j], ls[j].acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         crate::gone_held::closed_held(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
-        gone_took(h, cfg, ls[j]),
+        cuts_told(h, cfg, ls, run, units),
         rtts_told(h, cfg, ls, run, units),
         ends_road(h, cfg, ls, run, units),
         // the road: from the packet, or the timer's unit, on; and the close was held back on the first path
         forall|s: int| #[trigger] held_close_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s) ==> {
             &&& stays(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1)
             &&& current_path(h, cfg, ls[j], ls[j].acts.drop_last()) == ev_peer(h[born(ls[j])])
-            &&& !asks_retire(ls[j].acts.drop_last()[s])
         },
         forall|m: int, c: ConnId| 0 <= m < units.len() && led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j
             ==> stays(h, cfg, ls[j], ls[j].acts.drop_last(), #[trigger] whole_of(run, units, m)[led_of(run, units, m).0.who[c]].len() as int),
@@ -563,36 +685,17 @@ pub proof fn lemma_road_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     hide(server_ok_run);
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ts)) by {
-        reveal(run_told);
-    }
-    let n = units.len() as int;
-    let (b, l) = (ts[j], ls[j]);
-    let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
-    let s = choose|s: int| #[trigger] held_close_at(h, cfg, l, a, at, s);
-    lemma_rest_last(b, l);
-    let (i, c) = lemma_gone_unit(h, cfg, run, units, n, j);
-    assert(b.acts.drop_last() =~= led_of(run, units, i).0.ls[j].acts);
-    assert(strip(l.acts) == strip(b.acts)) by {
-        reveal(same_life);
-    }
-    let a0 = led_of(run, units, i).0.ls[j].acts;
-    assert(at == run[i].hist.len() as int);
-    assert(strip(a) == strip(a0) && starts(a) && starts(a0));
-    assert(took_last(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
-    assert(j < led_of(run, units, i).0.ls.len()) by {
-        lemma_led_heard(h, cfg, run, units, i);
-        reveal(world_ok);
-    }
-    lemma_why_closed(h, cfg, run, units, ts, i, c, j, a);
+    let l = ls[j];
+    let s = choose|s: int| #[trigger] held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s);
+    let (i, c) = lemma_road_held_at(h, cfg, run, units, ts, l, j, s);
     if held_since(run, units, i, c) {
+        lemma_road_held_why(h, cfg, run, units, ts, ls, j, i, c, s);
+        assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ts)) by {
+            reveal(run_told);
+        }
         lemma_road_held_back(h, cfg, run, units, ts, ls, j, i, c, s);
     } else {
-        let m = choose|m: int| #[trigger] timed_slot(run, units, m, i, c);
-        lemma_timer_now(h, cfg, run, units, ts, m, i, c);
-        crate::gone_waited::lemma_timer_acts(h, cfg, run, units, m, i, c, b.acts, l.acts);
-        assert(stays(h, cfg, l, a, whole_of(run, units, m)[j].len() as int));
-        lemma_road_timer(h, cfg, run, units, ts, ls, m, i, c, j);
+        lemma_road_held_timed(h, cfg, run, units, ts, ls, i, c, j);
     }
 }
 

@@ -755,6 +755,45 @@ proof fn lemma_paths_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_lasted(h, cfg, ls[j], e, f, run[i].last_now);
 }
 
+/// `lemma_paths_lasts` where nothing went out after what the unit took in: whatever the addresses, and a close held back or not.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_paths_lasts_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+    b: Seq<Act>, g: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        b.len() > 0 && b.last() is Gone && b.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        last_word(b.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
+        starts(b.drop_last()) && starts(g.drop_last()),
+        tps_as(led_of(run, units, m).0, ts),
+        tps_as(led_of(run, units, m).0, ls),
+        0 <= j < ls.len(),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        forall|w: int| whole_of(run, units, m + 1)[j].len() <= w < g.drop_last().len() ==> !((#[trigger] g.drop_last()[w]) is Sent),
+        end_of(run, m, c) <= run[i].last_now,
+        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() != u64::MAX,
+    ensures
+        exists|n: int| #[trigger] lasted_at(h, cfg, ls[j], g.drop_last(), n),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let e = g.drop_last();
+    let f = whole_of(run, units, m + 1)[j];
+    lemma_ender_who(h, cfg, run, units, m, i, c, v, j);
+    lemma_paths_late(h, cfg, run, units, ts, ls, m, i, c, v, j);
+    crate::gone_lift::lemma_drop_side_quiet(h, cfg, run, units, ts, m, i, c, j, b, g);
+    lemma_ender_now(h, cfg, run, units, m, i, c, v);
+    lemma_lasted(h, cfg, ls[j], e, f, run[i].last_now);
+}
+
 // =====================================================================================================================
 // A timer that ran out
 // =====================================================================================================================

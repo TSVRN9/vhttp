@@ -356,6 +356,49 @@ pub proof fn lemma_drop_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_whole_tied(h, cfg, run, units, ts, m + 1, i, c, j, a, e, f.len() as int);
 }
 
+/// `lemma_drop_side` where nothing went out after the unit's acts: whatever the client's addresses, and a close held back or not.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_drop_side_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, j: int, b: Seq<Act>, g: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        led_of(run, units, m + 1).0.who[c] == j,
+        led_of(run, units, i).0.who[c] == j,
+        b.len() > 0 && b.last() is Gone && b.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
+        starts(b.drop_last()) && starts(g.drop_last()),
+    ensures
+        ({
+            let (e, f) = (g.drop_last(), whole_of(run, units, m + 1)[j]);
+            &&& f.len() < g.len() && e.take(f.len() as int) == f
+            &&& !works_on(e, f.len() as int)
+            &&& time_of(h, e) == run[i].last_now
+            &&& (forall|v: int| f.len() <= v < e.len() ==> !((#[trigger] e[v]) is Sent)) ==> tied(h, e, f.len() as int, run[m + 1].last_now)
+        }),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let (a, e) = (b.drop_last(), g.drop_last());
+    let f = whole_of(run, units, m + 1)[j];
+    lemma_shut_acts(h, cfg, run, units, m + 1, i, c, j, b, g, f);
+    lemma_why_blind(h, a, e, 0);
+    assert(time_of(h, a) == run[i].last_now) by {
+        assert(run[i].slots.contains_key(c));
+        lemma_who_back(h, cfg, run, units, i, i, c);
+        lemma_idled(h, cfg, run, units, i);
+        reveal(idled_at);
+    }
+    if forall|v: int| f.len() <= v < e.len() ==> !((#[trigger] e[v]) is Sent) {
+        assert(crate::gone_tied::tied(h, e, f.len() as int, run[m + 1].last_now)) by {
+            reveal(crate::gone_tied::tied);
+        }
+    }
+}
+
 /// `lemma_end_late` of a client that stayed at `x`.
 #[verifier::spinoff_prover]
 proof fn lemma_lasts_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, f: Seq<Act>)
