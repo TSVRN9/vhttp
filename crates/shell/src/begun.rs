@@ -503,6 +503,21 @@ pub proof fn lemma_begun_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
+/// `token_table::lemma_reset_held` of the datagram's last 16 bytes (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_reset_tail(s: SpecServer, d: Seq<u8>, c: ConnId)
+    requires
+        tokens_tied(s),
+        route_spec(s.route, d) == SpecRoute::Reset(c),
+    ensures
+        d.len() >= 21,
+        s.slots.contains_key(c),
+        held_token(s.slots[c].q, d.skip(d.len() - 16)),
+{
+    lemma_reset_held(s, d, c);
+    assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_begun_moved_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, at: int, c: ConnId)
     requires
@@ -528,8 +543,7 @@ proof fn lemma_begun_moved_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     hide(server_ok_run);
     let d = ev_data(h[at]);
     lemma_tokens_tied(h, cfg, run, units, k);
-    lemma_reset_held(run[k], d, c);
-    assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
+    lemma_reset_tail(run[k], d, c);
     let (j, e) = lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
     crate::blind_recv::lemma_moved_token(h, cfg, ls, ms, at, j, e);
 }
