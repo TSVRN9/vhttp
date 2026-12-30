@@ -394,3 +394,9 @@ put over 8,000,000 are split, their statements as they were.
 Checked: seeds 0 to 4 of the changed modules of quic, quictls and shell (0 failed); seed 0 of the shell modules that use
 them; cargo test of quic, quictls and shell; textgate. Five functions read over 8,000,000 in `dev.sh`'s cut copy of one
 seed; with the whole crate loaded (`quick.sh`) each is under it.
+
+## `dg_left`: the pumped datagram is asked no more
+
+A pump enters no packet behind a 1-RTT one (`quictls::pkts_run::lemma_pump_short`, recpaths5's, from phase-cl-recpaths5 dcc2f70fc;
+`shell` `paths_heard::lemma_pg_short`), so `calm_road` says of a kept datagram what it says of a delivered one. Left in `dg_left`: no answer
+lost (`answers_kept`, `pkt_kept`), and the two arms of a path already failed (`path_failed`).

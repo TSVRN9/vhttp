@@ -12,7 +12,7 @@ use crate::lifecycle::{spec_sat3, spec_sat_add};
 use crate::path::MAX_RESPONSES;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
-use crate::path::{past_has, past_push, past_wide, MAX_PAST};
+use crate::path::{past_has, past_push, past_trim, past_wide, PAST_CAP};
 
 verus! {
 
@@ -104,7 +104,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
-        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, ..v },
+        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, past: past_trim(v.past), ..v },
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
@@ -375,12 +375,18 @@ pub proof fn lemma_past_asked(t: Seq<AmpEv>, x: [u8; 8]) -> (i: int)
             let w = val_run(t).past;
             let b = choose|b: bool| #[trigger] w.contains((x, b));
             let k = choose|k: int| 0 <= k < w.len() && w[k] == (x, b);
-            if w != v.past {
+            if t.last() is Asked {
+                assert(w == past_trim(v.past));
+                if w != v.past {
+                    assert(v.past[k + 1] == (x, b));
+                }
+                assert(v.past.contains((x, b)));
+            } else if w != v.past {
                 let c = v.challenge->0;
                 let e = (c.0, if t.last() is Answered { false } else { c.2 });
                 assert(w == past_push(v.past, e));
                 if k < w.len() - 1 {
-                    let m = if v.past.len() < MAX_PAST { k } else { k + 1 };
+                    let m = if v.past.len() < PAST_CAP { k } else { k + 1 };
                     assert(v.past[m] == (x, b));
                     assert(v.past.contains((x, b)));
                 }
