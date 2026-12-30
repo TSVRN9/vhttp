@@ -249,3 +249,7 @@ Still asked of `NewId`, each a gap (open):
 
 Checked for the first case (`e5663c30e`): quick.sh on `moved_ids`, `id_quiet`, `home_owed`, `home_held`, `home_unit`, `home_new`,
 `uses_rest`, `rest_held`, `rest_echo`, `assembly`, `home_retires`, seeds 0-4.
+
+Split for the rlimit (`server`): `datagram_unit` (99.3% of the limit) hands its reasoning after the datagram to `lemma_datagram_done`,
+`tell_sweep` (98.1%) to `lemma_sweep_done` with a narrower tally lemma (`wire::lemma_tally_quiet`), and `part_work` (8.79M on the base) wraps its
+two calls (`unit_atom`, `sent_atom`, each returning one opaque predicate) with the rest in `lemma_part_whole`.

@@ -812,3 +812,8 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - **An exec fn with many postconditions over a big callee contract**: one proof fn that requires the callee's ensures and ensures the
   fn's (`lemma_datagram_done`: 89% to 48% and 46%; `lemma_sweep_done`: 56% and 32%). `hide`s in the exec body made it worse (over 150%).
 - **A wrapper predicate over many conjuncts** can run out where each conjunct proves (`moved_ids`): state the requires directly.
+
+When the fn is dear after the calls' facts are all in hand, move the reasoning to a proof fn first. If proving that lemma's `requires`
+is then the dear part, wrap each call in an exec fn whose `ensures` is one opaque predicate of what the lemma needs, and have the lemma
+take and reveal the predicates (`server::part_work`, cl-newid5: over 8M to 2.4M). One wrapper around both calls does not do it: their facts
+meet again in its own context (15M).
