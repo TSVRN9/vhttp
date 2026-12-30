@@ -424,8 +424,6 @@ pub(crate) proof fn lemma_token_addr(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     ensures
         holds_addr(run[k].slots[c], to),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let (s, w) = (run[k], led_of(run, units, k).0);
     crate::amps::lemma_amps_upto(h, cfg, run, units, k);
     let n = lemma_token_went(h, w.ls[j].acts, d, to);

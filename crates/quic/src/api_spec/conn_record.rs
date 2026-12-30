@@ -133,6 +133,8 @@ pub open spec fn conn_step_counted(old: SpecConn, new: SpecConn) -> bool {
     &&& (new.rs is Some) == (old.rs is Some)
     &&& crate::api_spec::ld_run::ld_quiet(old.ld, new.ld)
     &&& conn_ld_pumped(old, new)
+    // RFC 9000 §5.1.1: no ID is issued and no redraw dropped.
+    &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
     &&& conn_rx_ended(old, new)
     &&& crypto_step(old, new)
 }

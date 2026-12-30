@@ -234,4 +234,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-28-quick-ignored-the-seed.md`: `scripts/quick.sh` ran seed 0 whatever `SEED` was, so some reported five-seed runs were one; it takes `SEED` as `dev.sh` does (C11).
 - `2026-12-28-reset-behind-an-opened-packet.md`: a Stateless Reset behind a packet that opened and was not processed was never looked for; the last 16 bytes are compared whatever the first packet did (C6).
 - `2026-12-28-a-deadline-that-moved.md`: a path validation was timed by the PTO as it was when the timer looked, so a late acknowledgement moved its end past the time at which `master::current_path` has the server back (C9).
+- `2026-12-29-merge-checked-by-cargo-check.md`: a merge resolved `act_ok.rs` to call a definition the other side had removed; `cargo check` passed, as it reads no spec code (C11).
 - `2026-12-30-expiry-replaced-before-the-timer.md`: a challenge whose time had passed, replaced by a move before any timer ran, gave its path up never, so the server went back to a path that carries no 1200 bytes (C9). Open.

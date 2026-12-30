@@ -169,7 +169,7 @@ proof fn lemma_detects_at(r: LdRun, u: int, y: int) -> (o: (PacketKind, int))
     match r.steps[u].act {
         LdAct::Acked { k, i, j, .. } => (k, i + y),
         LdAct::Lost { k, .. } => (k, y),
-        LdAct::Evicted { k } => (k, y),
+        LdAct::Evicted { k } => (k, 1 + y),
         _ => (PacketKind::Initial, 0),
     }
 }

@@ -1018,8 +1018,16 @@ impl Connection {
             w.frames == path_frames_of(s0.paths.path(d.path)),
         ensures
             crate::api_spec::path_heard::paths_sent(s0.paths, self.paths, Some(d), now),
+            Connection::asks_timed(s0, *self, Some(d)),
     {
         crate::api_spec::path_heard::lemma_sent_owed(s0.paths, s1.paths, self.paths, d, padded, now, s0.chal_pto_spec(d.path));
+        assert(self.paths.amp_trace(d.path) == s0.paths.amp_trace(d.path) + crate::api_spec::path_heard::owed_evs(s0.paths.path(d.path), padded, now, s0.chal_pto_spec(d.path))
+            + seq![crate::amp::AmpEv::Sent(out_datagram_len(d))]);
+        assert(crate::api_spec::path_heard::tr(s0.paths, d.path) == s0.paths.amp_trace(d.path)
+            && crate::api_spec::path_heard::tr(self.paths, d.path) == self.paths.amp_trace(d.path)) by {
+            reveal(crate::api_spec::path_heard::paths_sent);
+        }
+        crate::api_spec::path_heard::lemma_asked_owed(s0.paths, self.paths, d.path, s0.paths.path(d.path), padded, now, s0.chal_pto_spec(d.path), out_datagram_len(d));
     }
 
     /// The path datagram `d`, one final 1-RTT packet of PATH frames, sent: its number taken, its record made (RFC 9002
@@ -1174,6 +1182,7 @@ impl Connection {
             final(self).path_rules(o, d@),
             only_path_frames(d@),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(d@), now),
+            Connection::asks_timed(*old(self), *final(self), Some(d@)),
             Connection::path_counted(*old(self), *final(self), d@, now),
             final(self).poll_left() < old(self).poll_left(),
             final(self).lc == old(self).lc,
@@ -1330,6 +1339,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, now),
+            Connection::asks_timed(*old(self), *final(self), match r { Some(d) => Some(d@), None => None }),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::tx_ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
@@ -1685,6 +1695,9 @@ impl Connection {
             Connection::lemma_poll_ld(*old(self), m, n, *self, r);
             Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
             Connection::lemma_poll_counted(*old(self), m, n, *self);
+            // The wait of each challenge sent is by what `old(self)` had: the steps around the run leave the paths and the round trips.
+            assert(match &r { Some(d) => old(self).paths.has(d@.path), None => true });
+            Connection::lemma_timed_kept(*old(self), m, n, *self, match &r { Some(d) => Some(d@), None => None });
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
@@ -1727,6 +1740,56 @@ impl Connection {
         ensures
             !super::rec_view::v_has_records(o.view_spec()) ==> !super::rec_view::v_has_records(b.view_spec()),
     {
+    }
+
+    /// `asks_timed` of the run is that of the poll around it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_timed_kept(o: Connection, m: Connection, n: Connection, c: Connection, r: Option<SpecOutDatagram>)
+        requires
+            Connection::freed_frame(o, m),
+            super::rec_room::rs_freed(o.rs, m.rs),
+            r is Some ==> c == n,
+            Connection::asks_timed(m, n, r),
+            o.wf(),
+            r matches Some(d) ==> o.paths.has(d.path),
+        ensures
+            Connection::asks_timed(o, c, r),
+            r matches Some(d) ==> crate::api_spec::path_heard::asked_pto(o.paths, c.paths, d.path, crate::api_spec::conn_paths::conn_chal_pto(o.view_spec(), d.path)),
+    {
+        if let Some(d) = r {
+            super::bridge::lemma_bridge_peer_mad_spec();
+            assert(o.paths == m.paths);
+            assert(o.wf_pn() && o.wf_parts()) by {
+                reveal(parts::wf_pn);
+                reveal(parts::wf_parts);
+            }
+            assert(o.rs.wf()) by {
+                reveal(parts::wf_pn);
+            }
+            assert(o.paths.wf()) by {
+                reveal(parts::wf_parts);
+            }
+            o.rs.lemma_wf();
+            o.paths.lemma_wf();
+            // The round trips of the current path's slot and `d.path`'s are kept.
+            assert forall|q: PathId| o.paths.has(q) implies #[trigger] o.rs.view().rtt.contains_key(path_slot(q)) && m.rs.view().rtt.contains_key(path_slot(q))
+                && m.rs.view().rtt[path_slot(q)].smoothed == o.rs.view().rtt[path_slot(q)].smoothed
+                && m.rs.view().rtt[path_slot(q)].var == o.rs.view().rtt[path_slot(q)].var by {
+                let i = o.paths.ids().index_of(q);
+                assert(crate::api_spec::evict::slots(o.paths.ids())[i] == path_slot(q));
+                reveal(parts::wf_pn);
+                assert(o.wf_pn());
+                assert(o.paths.ids().contains(q));
+                assert(crate::api_spec::evict::slots(o.paths.ids()).contains(path_slot(q)));
+                assert(o.rs.view().cc.contains_key(path_slot(q)));
+            }
+            assert(o.peer_mad_spec() == m.peer_mad_spec());
+            assert(o.paths.has(o.paths.active_spec()));
+            assert(o.rs.view().rtt.contains_key(path_slot(d.path)));
+            assert(o.rs.view().rtt.contains_key(path_slot(o.paths.active_spec())));
+            assert(o.chal_pto_spec(d.path) == m.chal_pto_spec(d.path));
+            assert(o.chal_pto_spec(d.path) == crate::api_spec::conn_paths::conn_chal_pto(o.view_spec(), d.path));
+        }
     }
 
     /// `poll_transmit_b` up to its datagram: the send-only level opened once our flight is out, and record slots freed.
@@ -1809,6 +1872,7 @@ impl Connection {
             old(self).tx_open() ==> final(self).tx_open(),
             final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
+            Connection::asks_timed(*old(self), *final(self), match r { Some(d) => Some(d@), None => None }),
             Connection::sent_counted(*old(self), *final(self), r),
             // RFC 9000 §19.16: the NEW_CONNECTION_IDs sent grow by the datagram's.
             final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
@@ -3036,6 +3100,8 @@ impl Connection {
             Connection::flight_counted(s00, *final(self), r@.packets, now),
             r@.path == q,
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, Some(r@), now),
+            // It has no PATH frame, so it asks nothing, whatever the PTO.
+            forall|pto: u64| #[trigger] crate::api_spec::path_heard::asked_pto(old(self).paths, final(self).paths, r@.path, pto),
             final(self).poll_left() < s00.poll_left(),
             final(self).tx_timers(s00, now),
             old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
@@ -3091,6 +3157,9 @@ impl Connection {
             self.lemma_built_sent(c, o, d@);
             c.lemma_built_plain(o, d@.packets);
             crate::api_spec::path_heard::lemma_sent_plain(c.paths, self.paths, d@, now);
+            assert forall|pto: u64| #[trigger] crate::api_spec::path_heard::asked_pto(c.paths, self.paths, d@.path, pto) by {
+                crate::api_spec::path_heard::lemma_asked_plain(c.paths, self.paths, d@, now, pto);
+            }
             Connection::lemma_left_kept(s00, b0);
             Connection::lemma_left_kept(b0, c);
             Connection::lemma_left_kept(c, *self);
@@ -3153,6 +3222,7 @@ impl Connection {
             // Every CRYPTO byte due that fits went out.
             r is None ==> final(self).crypto_out(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, now),
+            Connection::asks_timed(*old(self), *final(self), match r { Some(d) => Some(d@), None => None }),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -3302,6 +3372,7 @@ impl Connection {
             r is None ==> final(self).paths_out(),
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, old(self).now),
+            Connection::asks_timed(*old(self), *final(self), match r { Some(d) => Some(d@), None => None }),
             Connection::sent_counted(*old(self), *final(self), r),
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < pn_end(d@.packets[i].kind),
@@ -3450,6 +3521,7 @@ impl Connection {
         &&& m.now == clamped(now, o.now)
         &&& Connection::poll_transmit_ensures(o, m, now, r)
         &&& crate::api_spec::path_heard::paths_sent(o.paths, m.paths, match r { Some(d) => Some(d@), None => None }, m.now)
+        &&& Connection::asks_timed(o, m, match r { Some(d) => Some(d@), None => None })
         &&& Connection::sent_counted(o, m, r)
         &&& Connection::close_tx(o, r)
         &&& Connection::streams_tx(Connection::unpolled(o), m)
@@ -3579,6 +3651,7 @@ impl Connection {
             final(self).now == clamped(now, old(self).now),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
+            Connection::asks_timed(*old(self), *final(self), match r { Some(d) => Some(d@), None => None }),
             Connection::sent_counted(*old(self), *final(self), r),
             Connection::close_tx(*old(self), r),
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
@@ -3853,6 +3926,7 @@ impl Connection {
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             crate::api_spec::path_heard::paths_sent(old(self).paths, final(self).paths, match r { Some(d) => Some(d@), None => None }, final(self).now),
+            Connection::asks_timed(*old(self), *final(self), match r { Some(d) => Some(d@), None => None }),
             Connection::sent_counted(*old(self), *final(self), r),
             // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
             r matches Some(d) ==> forall|i: int|

@@ -608,6 +608,7 @@ pub proof fn lemma_born_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecS
             &&& q.h3s.conn.v_phase_spec() is Open ==> forall|i: int| 0 <= i < q.h3s.conn.rx_log.len() ==> (#[trigger] q.h3s.conn.rx_log[i]).now == r.0
         }),
 {
+    hide(log_acts);
     let n = old.hist.len() as int;
     let q = new.slots[c].q;
     let l = w2.ls[w2.who[c]];

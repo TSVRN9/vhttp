@@ -18,6 +18,8 @@ use crate::idled::lemma_log_unmoved;
 #[cfg(verus_keep_ghost)]
 use crate::home_full::{goes_on, lemma_on_woven, puts_all, steps_all};
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_put_shape};
 use crate::judged_run::{lemma_unit_at, unit_at};
 use crate::lives::*;
@@ -189,7 +191,8 @@ proof fn lemma_whole_put(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             let (w, w2, j) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c]);
             &&& 0 <= j < w.ls.len() && j < w2.ls.len()
             &&& w.ls[j].acts.is_prefix_of(w2.ls[j].acts)
-            &&& !(units[i] is Transmit && ending_unit(run[i], run[i + 1], c)) ==> whole_of(run, units, i + 1)[j] == put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+            &&& !(units[i] is Transmit && ending_unit(run[i], run[i + 1], c)) && !(units[i] is Datagram && ending_unit(run[i], run[i + 1], c))
+                ==> whole_of(run, units, i + 1)[j] == put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
         }),
 {
     hide(server_ok_run);
@@ -402,31 +405,24 @@ proof fn lemma_timer_unheard(old: SpecServer, u: Unit, new: SpecServer, w: World
     lemma_skip_unheard(w.ls[j].acts, w2.ls[j].acts);
 }
 
-/// ... what the step's lemmas say of it, in a query of its own (rlimit).
+/// What `lemma_timer_idle` reads of the step's lemmas (rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_timer_stepped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_timer_step_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
-        times_out(run[i], units[i], run[i + 1], c),
     ensures
         world_ok(run[i], led_of(run, units, i).0),
         unit_ok(run[i], units[i], run[i + 1]),
-        !crate::home_unit::hears(run[i], units[i], run[i + 1], c),
         acts_as(led_of(run, units, i + 1).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0)),
 {
     hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    // (rlimit) only these of what the step's lemmas say.
-    assert(world_ok(old, w) && unit_ok(old, u, new)) by {
+    hide(unit_ok);
+    assert(world_ok(run[i], led_of(run, units, i).0) && unit_ok(run[i], units[i], run[i + 1])) by {
         lemma_led_heard(h, cfg, run, units, i);
         lemma_led_step(h, cfg, run, units, i);
     }
-    assert(!crate::home_unit::hears(old, u, new, c)) by {
-        reveal(crate::home_unit::hears);
-    }
-    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+    assert(acts_as(led_of(run, units, i + 1).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0))) by {
         reveal(led_next);
     }
 }
@@ -448,7 +444,10 @@ proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    lemma_timer_stepped(h, cfg, run, units, i, c);
+    lemma_timer_step_of(h, cfg, run, units, i);
+    assert(!crate::home_unit::hears(old, u, new, c)) by {
+        reveal(crate::home_unit::hears);
+    }
     lemma_timer_unheard(old, u, new, w, w2, c);
     let (a, b) = (w.ls[w.who[c]].acts, w2.ls[w.who[c]].acts);
     assert forall|v: int| a.len() <= v < b.len() implies !is_rx(#[trigger] b[v]) by {}
@@ -1252,7 +1251,7 @@ proof fn lemma_unit_ticks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let xs = w2.ls[j].acts.skip(if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 });
             if y {
-                j < w.ls.len() && led(w, j) && xs == seq![Act::Tick { at: run[i].hist.len() as int }]
+                units[i] is Observe && j < w.ls.len() && led(w, j) && xs == seq![Act::Tick { at: run[i].hist.len() as int }]
             } else {
                 tickless(xs)
             }
@@ -1351,6 +1350,7 @@ proof fn lemma_next_put(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         0 <= i < units.len(),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         !ends_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        !cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
         ({
             let w2 = led_of(run, units, i + 1).0;
             !(led(w2, j) && run[i + 1].slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open)
@@ -1370,13 +1370,13 @@ proof fn lemma_next_put(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// Recovery's acts read no clock.
-proof fn lemma_ticks_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>)
+proof fn lemma_ticks_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         ticks_fine(h, cfg, l, b),
         tickless(xs),
         0 <= o <= r.steps.len(),
     ensures
-        ticks_fine(h, cfg, l, woven(r, addrs, true, o, b, xs)),
+        ticks_fine(h, cfg, l, woven(r, addrs, tx, o, b, xs)),
 {
     let q = |y: Act| !(y is Tick);
     assert(steps_all(r, addrs, o, q)) by {
@@ -1395,8 +1395,8 @@ proof fn lemma_ticks_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
             assert(!(xs[i] is Tick));
         }
     }
-    lemma_on_woven(r, addrs, true, o, b, xs, q);
-    let g = woven(r, addrs, true, o, b, xs);
+    lemma_on_woven(r, addrs, tx, o, b, xs, q);
+    let g = woven(r, addrs, tx, o, b, xs);
     assert(b.is_prefix_of(g) && forall|i: int| b.len() <= i < g.len() ==> !((#[trigger] g[i]) is Tick)) by {
         reveal(goes_on);
         assert forall|i: int| b.len() <= i < g.len() implies !((#[trigger] g[i]) is Tick) by {
@@ -1452,7 +1452,17 @@ proof fn lemma_ticks_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             }
         }
         let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
-        lemma_ticks_woven(h, cfg, ms[j], end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, o, b, xs);
+        lemma_ticks_woven(h, cfg, ms[j], end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs);
+        return ;
+    }
+    if cuts_here(old, u, new, w2, j) {
+        // a datagram reads no clock
+        let c = leader(w2, j);
+        lemma_unit_at(h, cfg, run, units, i);
+        lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
+        let y = lemma_unit_ticks(h, cfg, run, units, i, j);
+        let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+        lemma_ticks_woven(h, cfg, ms[j], cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs);
         return ;
     }
     lemma_next_put(h, cfg, run, units, i, j);

@@ -1984,7 +1984,7 @@ fn bal_n<V>(l: Tree<V>, n: Box<Node<V>>, r: Tree<V>, Tracked(bud): Tracked<&mut 
 }
 
 /// `join` on the budget, over the node `n`: no node is made.
-fn join_n<V>(a: Tree<V>, n: Box<Node<V>>, b: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<V>)
+pub fn join_n<V>(a: Tree<V>, n: Box<Node<V>>, b: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<V>)
     requires
         wf(a),
         wf(b),
@@ -2241,7 +2241,7 @@ proof fn lemma_split_cost_pre(hs: nat, ho: nat, h: nat, hk: nat, hj: nat, cs: na
 }
 
 /// `pop_min` on the budget, the first node in its own box: none is made.
-fn pop_min_n<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<V>, Box<Node<V>>))
+pub fn pop_min_n<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<V>, Box<Node<V>>))
     requires
         wf(t),
         t is Some,
