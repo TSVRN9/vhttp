@@ -124,6 +124,29 @@ impl Connection {
         reset_match_on(self.peer_cids.entries(), tail, path)
     }
 
+    /// The tokens `takes_reset` compares, with the paths they count on.
+    pub fn token_marks(&self) -> (r: crate::cid::TokenMarks)
+        requires
+            self.wf(),
+        ensures
+            forall|t: Seq<u8>, p: PathId| #[trigger] self.reset_matches_on(t, p) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, p),
+    {
+        proof { reveal(parts::wf_parts); }
+        self.peer_cids.token_marks()
+    }
+
+    /// `reset_matches_on`, asked: whether `tail` is the reset token of a CID sent with on path `path`.
+    pub fn takes_reset(&self, tail: &[u8; 16], path: PathId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.reset_matches_on(tail@, path),
+    {
+        proof { reveal(parts::wf_parts); }
+        self.peer_cids.takes_reset(tail, path)
+    }
+
     /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
     /// a reset: a match with the token of a CID sent with on the datagram's path ends the connection (§10.3.1).
     pub fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64)
@@ -198,6 +221,7 @@ impl Connection {
             final(self).streams is None && old(self).reset_matches_on(tail@, path) || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
             Connection::shut_after(*old(self), *final(self)),
+            old(self).phase_spec() is Open && now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -211,7 +235,24 @@ impl Connection {
             if now > self.now {
                 self.now = now;
             }
-            proof { Connection::lemma_retired_same(*old(self), *self); }
+            proof {
+                Connection::lemma_retired_same(*old(self), *self);
+                // a match of nothing moves the clock alone, which no timer's term reads
+                let o = *old(self);
+                if o.phase_spec() is Open && o.timers_later(now) {
+                    assert(self.pto_spec() == o.pto_spec());
+                    assert(later(self.idle_term(), now));
+                    assert(later(self.hs_term(), now));
+                    assert(later(self.redraw_term(), now));
+                    assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
+                        assert(later(o.rs_term(k), now));
+                    }
+                    assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q)) by {
+                        assert(o.paths.has(q) && timed(o.paths.path(q)));
+                    }
+                    assert(self.timers_later(now));
+                }
+            }
         }
     }
 
@@ -241,6 +282,7 @@ impl Connection {
             final(self).streams is None || final(self).streams == old(self).streams,
             Connection::ended_less(*old(self), *final(self)),
             Connection::shut_after(*old(self), *final(self)),
+            old(self).phase_spec() is Open && now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {

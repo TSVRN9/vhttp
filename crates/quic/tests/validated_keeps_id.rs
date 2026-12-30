@@ -98,7 +98,8 @@ fn the_validated_path_keeps_the_id() {
     assert_eq!((t.c.active_path(), t.c.path_state(0)), (0, Some(PathState::Validated)));
 }
 
-/// The same with the client's rotated packet copied too, and the copy first: the packet that parts the two came from path 1.
+/// The same with the client's rotated packet copied too, and the copy first: the packet that parts the two came from path 1. Path 0 keeps
+/// the ID; path 1 may send with it still, which the client's reuse of `L0` has linked to path 0 (§9.5; mm-path-act (1)).
 #[test]
 fn a_copy_that_comes_first_takes_nothing() {
     let mut t = open();
@@ -108,7 +109,7 @@ fn a_copy_that_comes_first_takes_nothing() {
     let after = (t.c.path_dcid(0), t.c.path_dcid(1));
     t.wait(100 * MS + 2 * THREE);
     assert_eq!(t.c.phase(), Phase::Open, "closed with path 0 validated: the IDs were {after:?}");
-    assert_eq!((after, t.c.active_path()), ((Some(C1.to_vec()), None), 0));
+    assert_eq!((after, t.c.active_path()), ((Some(C1.to_vec()), Some(C1.to_vec())), 0));
 }
 
 /// With an unused ID the path that loses, being the one in use, takes it (§9.5), and the server goes on there (§9.3).

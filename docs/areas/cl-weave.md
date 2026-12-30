@@ -31,9 +31,22 @@ the connection gives one packet opened at most behind the woven front (`lemma_ac
 
 ## Left
 
-- `order_left`'s `Tick` arm (`went_silent`).
+- `order_left`'s `Tick` arm (`went_silent`), one ground now: the datagram that closed and also reset (docs/areas/cl-resent2.md).
 - Copies to merge: `home_end::lemma_heard_shut` is `ending_home::lemma_woven_shut` with `tx` false; `home_end`'s front lemmas are
   `ending_heard`'s private ones with more in their ensures.
+
+## Retiring IDs is no excuse of a silent end
+
+`went_silent` lost `told_retire`: of the `Tick` arm it excused every clock read after a packet that retires IDs, whether or not the
+connection ended. Such a packet ends a connection only when it has a second path (`conn_stranded`), and a client that stays gives it one
+(`gone_home::lemma_one_path`). So `shut_why::gone_for` says at which view the retiring ended it (`went_at`), and `shut_ticks::lemma_view_gone`
+refutes that view. No statement got weaker: an excuse narrowed. The ruling asked for in docs/areas/cl-quits.md is not needed.
+
+## Packet numbers used up are no excuse either
+
+`went_silent` lost its count of 2^31 packets (or `pn_end`). A connection that its numbers closed has acts that `master::spent` says so of
+(`gone_pn::lemma_dry_open`, proved for `Gone`), so its life is ending; `gone_pn::lemma_spent_later` carries that to each later view and
+`lemma_rest_is_spent` to the whole life. `shut_why::gone_for` no longer has `spent_all`: `went_at` names the view that the numbers closed.
 
 ## phase-srv-int
 
@@ -42,4 +55,9 @@ Batches 11 (b73046202) and 12 (b460a5db0) are merged into this branch. crates/qu
 
 ## Checked
 
-See the commit that says `Ready:`.
+On the tree with batch 12: `scripts/quick.sh shell` whole on seed 0; the changed `quictls` modules and their users (29) on
+seeds 0 to 4; thirteen `shell` modules (the changed ones and their users) on seeds 1 to 4; the cheap gates and
+`cargo test -p shell -p quic -p quictls -p h3`.
+For `went_silent` after that: `shell/shut_ticks`, `shut_why` and `act_ok` on seeds 0 to 4, and the cheap gates.
+After the numbers ground too: `shell/gone_pn`, `shut_why`, `shut_ticks`, `act_ok`, `gone_home` and `gone_idle` on seeds 0 to 4, and the
+cheap gates.

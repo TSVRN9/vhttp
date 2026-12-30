@@ -49,6 +49,22 @@ impl DeadStreams {
         self.entries@.len() + sum(self.entries@, 11) as nat + 1
     }
 
+    /// The steps `reap_b` has left at most: one per entry, one per node of its sending part, one for the vectors.
+    pub closed spec fn units(&self) -> nat {
+        self.entries@.len() + sum(self.entries@, 20) as nat + 1
+    }
+
+    pub proof fn lemma_units(&self)
+        requires
+            self.wf(),
+        ensures
+            1 <= self.units() <= dead_units_max(),
+    {
+        lemma_sum_units(self.entries@);
+        self.entries.lemma_wf();
+        assert(self.entries@.len() * 2058 <= 111 * 2058);
+    }
+
     /// The measure's bound: the entries' and their parts' (`dead_ok`).
     pub proof fn lemma_measure(&self)
         requires
@@ -201,7 +217,24 @@ proof fn lemma_reap_kept(o: DeadStreams, s: DeadStreams, n: int, ne: Entry)
         s.wf(),
         s.heap_bytes() <= o.heap_bytes(),
         s.measure() < o.measure(),
+        s.units() < o.units(),
 {
+    lemma_sum_update(o.entries@, n, ne, 20);
+    lemma_sum_units(o.entries@);
+    lemma_sum_units(s.entries@);
+    let (q, p) = (o.entries@[n].send, ne.send);
+    let (r1, t1) = match p {
+        Some(x) => (x.ranges_held(), x.td_nodes()),
+        None => (0, 0),
+    };
+    let (r2, t2) = match q {
+        Some(x) => (x.ranges_held(), x.td_nodes()),
+        None => (0, 0),
+    };
+    lemma_wt(r1, t1, r2, t2);
+    lemma_wt(r2, t2, r1, t1);
+    lemma_wt(0, 0, r2, t2);
+    assert(val(ne, 20) < val(o.entries@[n], 20));
     lemma_sum_update(o.entries@, n, ne, 11);
     lemma_ents_bytes_update(o.entries@, n, ne);
     lemma_dead_ok_update(o.entries@, n, ne);
@@ -220,7 +253,12 @@ proof fn lemma_reap_dropped(o: DeadStreams, s: DeadStreams, n: int)
         s.wf(),
         s.heap_bytes() <= o.heap_bytes(),
         s.measure() < o.measure(),
+        s.units() < o.units(),
 {
+    lemma_sum_remove(o.entries@, n, 20);
+    lemma_dead_ok_remove(o.entries@, n);
+    lemma_sum_units(o.entries@);
+    lemma_sum_units(s.entries@);
     lemma_sum_remove(o.entries@, n, 11);
     lemma_ents_bytes_remove(o.entries@, n);
     lemma_dead_ok_remove(o.entries@, n);
@@ -279,6 +317,7 @@ impl DeadStreams {
             final(bud).asked() <= old(bud).asked(),
             final(self).wf(),
             final(self).measure() < old(self).measure(),
+            final(self).units() < old(self).units(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= budget + c_dstep(),
     {

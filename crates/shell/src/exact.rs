@@ -394,10 +394,17 @@ pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer, d: Seq<
     )
 }
 
-/// The datagram that the unit took up.
-pub open spec fn taken_up(old: SpecServer, new: SpecServer) -> Option<(int, Seq<u8>)> {
+/// The datagram that the unit took up: the one it received, or, for a connection that is told of another's (`Unit::Told`),
+/// the one the history ends in.
+pub open spec fn taken_up(old: SpecServer, u: Unit, new: SpecServer) -> Option<(int, Seq<u8>)> {
     let n = old.hist.len() as int;
-    if n < new.hist.len() && new.hist[n] is Recv { Some((n, ev_data(new.hist[n]))) } else { None }
+    if u is Told {
+        if n > 0 && old.hist[n - 1] is Recv { Some((n - 1, ev_data(old.hist[n - 1]))) } else { None }
+    } else if n < new.hist.len() && new.hist[n] is Recv {
+        Some((n, ev_data(new.hist[n])))
+    } else {
+        None
+    }
 }
 
 /// The connection of slot `c` in `s`, if there is one.
@@ -406,11 +413,11 @@ pub open spec fn conn_in(s: SpecServer, c: ConnId) -> Option<SpecQuicServer> {
 }
 
 /// Every life that a slot leads, with what its connection read and answered in the unit.
-pub open spec fn said_next(old: SpecServer, new: SpecServer, w: World) -> World {
+pub open spec fn said_next(old: SpecServer, u: Unit, new: SpecServer, w: World) -> World {
     World {
         ls: Seq::new(
             w.ls.len(),
-            |j: int| if led(w, j) { more(w.ls[j], said_acts(conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, new))) } else { w.ls[j] },
+            |j: int| if led(w, j) { more(w.ls[j], said_acts(conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, u, new))) } else { w.ls[j] },
         ),
         ..w
     }
@@ -423,7 +430,7 @@ pub open spec fn acts_next(old: SpecServer, u: Unit, new: SpecServer, w: World) 
     if u is Transmit || u is Observe {
         moved_next(old, u, new, w)
     } else {
-        said_next(old, new, moved_next(old, u, new, w))
+        said_next(old, u, new, moved_next(old, u, new, w))
     }
 }
 
@@ -444,12 +451,12 @@ pub open spec fn moved_next(old: SpecServer, u: Unit, new: SpecServer, w: World)
 }
 
 /// The slot that started path challenges in the unit, and how many of each path's came of the first of the draw's two slices.
-pub open spec fn mid_ok(old: SpecServer, u: Unit, new: SpecServer, q: int, x: (Option<ConnId>, spec_fn(PathId) -> int)) -> bool {
-    unit_started(old, new, x.0, x.1, q) && (x.0 is Some ==> u is Datagram || u is Pump)
+pub open spec fn mid_ok(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), x: (Option<ConnId>, spec_fn(PathId) -> int)) -> bool {
+    unit_started(old, new, x.0, x.1, at) && (x.0 is Some ==> u is Datagram || u is Pump || u is Timer)
 }
 
-pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, q: int) -> (Option<ConnId>, spec_fn(PathId) -> int) {
-    choose|x: (Option<ConnId>, spec_fn(PathId) -> int)| #[trigger] mid_ok(old, u, new, q, x)
+pub open spec fn chal_mid(old: SpecServer, u: Unit, new: SpecServer, at: (int, int)) -> (Option<ConnId>, spec_fn(PathId) -> int) {
+    choose|x: (Option<ConnId>, spec_fn(PathId) -> int)| #[trigger] mid_ok(old, u, new, at, x)
 }
 
 /// The slot that issued connection IDs in the unit, and where in part `at` of the draw each was made.
@@ -466,7 +473,7 @@ pub open spec fn id_offs(old: SpecServer, u: Unit, new: SpecServer, at: (int, in
 #[verifier::opaque]
 pub open spec fn led_next(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led) -> Led {
     let w2 = acts_next(old, u, new, r.0);
-    let ch2 = placed_on(old, new, r.0, w2, r.1, (chal_mid(old, u, new, at.0).1, at.0));
+    let ch2 = placed_on(old, new, r.0, w2, r.1, (chal_mid(old, u, new, at).1, at));
     let tk2 = issued_on(old, new, r.0, w2, r.2, id_offs(old, u, new, at).1);
     (filled(new, w2, ch2, tk2), ch2, tk2)
 }

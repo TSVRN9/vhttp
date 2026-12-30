@@ -102,6 +102,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::poll_cid_updates(self, Tracked(b))
     }
 
+    fn on_reset_quiet(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        QuicServerG::<'a, C, T, H, S>::on_reset_quiet(self, tail, path, now, Tracked(b))
+    }
+
     fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >) {
@@ -144,6 +148,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::is_open(self, Tracked(b))
     }
 
+    fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::taken_mark::TakenMark) {
+        QuicServerG::<'a, C, T, H, S>::taken_mark(self, Tracked(b))
+    }
+
+    fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::events_waiting(self, Tracked(b))
+    }
+
+    fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::reset_matches_on(self, tail, path, Tracked(b))
+    }
+
+    fn keeps_datagram(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::keeps_datagram(self, Tracked(b))
+    }
+
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         QuicServerG::<'a, C, T, H, S>::is_closed(self, Tracked(b))
     }
@@ -154,6 +174,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
 
     fn has_path(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         QuicServerG::<'a, C, T, H, S>::has_path(self, q, Tracked(b))
+    }
+
+    fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::cid::TokenMarks) {
+        QuicServerG::<'a, C, T, H, S>::token_marks(self, Tracked(b))
+    }
+
+    fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::takes_reset(self, tail, q, Tracked(b))
     }
 
     fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8]) {

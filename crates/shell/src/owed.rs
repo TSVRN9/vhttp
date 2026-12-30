@@ -683,7 +683,7 @@ proof fn lemma_new_reply(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
             reveal(quictls::talked::silent);
         }
     }
-    lemma_reply_owed(new.hist, new.cfg, g.ls[j], b, conn_in(old, c), q, n, taken_up(old, new), em0);
+    lemma_reply_owed(new.hist, new.cfg, g.ls[j], b, conn_in(old, c), q, n, taken_up(old, u, new), em0);
 }
 
 /// A transmit unit's acts are its datagrams.

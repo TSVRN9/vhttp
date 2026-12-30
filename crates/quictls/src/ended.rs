@@ -134,6 +134,10 @@ pub proof fn lemma_left_backlog(v0: SpecQuicServer, va: SpecQuicServer, v1: Spec
     ensures
         quic::conn::conn_cids_by(v0.h3s.conn, v4.h3s.conn, qs_rand_cids(r)),
         qs_left_kept(v0, v4),
+        // Closed teardown: `backlog_step` left no 1-RTT record of a Closed one outside its teardown, and none comes back.
+        v0.h3s.conn.v_phase_spec() is Closed ==> !quic::conn::v_rec_left(v4.h3s.conn),
+        // and h3 of a retired one tracks no stream when it ends.
+        v0.h3s.conn.v_phase_spec() is Closed && v0.h3s.conn.v_closed_retired() ==> h3_droppable(v4.h3s.h3),
 {
     reveal(qs_left_kept);
     reveal(drain_post);
@@ -144,6 +148,15 @@ pub proof fn lemma_left_backlog(v0: SpecQuicServer, va: SpecQuicServer, v1: Spec
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     quic::conn::lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
     lemma_left_settle(v3, v4, Seq::empty(), ev);
+    if v0.h3s.conn.v_phase_spec() is Closed && v0.h3s.conn.v_closed_retired() {
+        assert(h3s_h3_idle(va.h3s.h3)) by {
+            assert(h3_droppable(va.h3s.h3));
+            assert(va.h3s.h3.rstate.dom() =~= Set::<u64>::empty());
+        }
+        assert(h3s_h3_idle(v3.h3s.h3));
+        assert(v3.h3s.conn.v_closed_retired());
+        assert(h3s_h3_idle(v4.h3s.h3));
+    }
 }
 
 /// `transmit`: the key phase's step, the AEAD limit's close (of an Open connection only) and `poll_transmit`. A
@@ -339,6 +352,42 @@ pub proof fn lemma_left_idle(a: SpecQuicServer, b: SpecQuicServer)
     reveal(qs_left_kept);
     lemma_left_none(a);
     lemma_left_none(b);
+}
+
+/// Closed teardown: a retired connection with no record, and no 1-RTT space left to discard, has no backlog after a pump
+/// and calls that leave no teardown.
+pub proof fn lemma_pumped_out(q0: SpecQuicServer, q1: SpecQuicServer, q2: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>,
+    p: (nat, nat, nat))
+    requires
+        pump_step(q0, now, r, q1, ev, p),
+        qs_left_kept(q1, q2),
+        conn_inv(q0.h3s.conn) && qs_inv(q0),
+        conn_inv(q2.h3s.conn) && qs_inv(q2),
+        q0.h3s.conn.v_phase_spec() is Closed,
+        q0.h3s.conn.v_closed_retired(),
+        // nothing of loss recovery's is left to free
+        quic::conn::v_rec_measure(q0.h3s.conn) == 0,
+        !q2.h3s.conn.v_td_pending(),
+    ensures
+        !q2.v_has_backlog_spec(),
+{
+    lemma_left(q0, q1);
+    lemma_left_trans(q0, q1, q2);
+    assert(h3_droppable(q1.h3s.h3)) by {
+        reveal(pump_step);
+    }
+    reveal(qs_left_kept);
+    reveal(conn_left_ok);
+    assert(!quic::conn::v_rec_left(q0.h3s.conn));
+    assert(quic::conn::v_rec_measure(q2.h3s.conn) == 0);
+    assert(q2.h3s.conn.v_phase_spec() is Closed && q2.h3s.conn.v_closed_retired());
+    assert(!quic::conn::v_rec_backlog(q2.h3s.conn));
+    assert(h3s_h3_idle(q1.h3s.h3)) by {
+        assert(q1.h3s.h3.rstate.dom() =~= Set::<u64>::empty());
+    }
+    assert(q1.h3s.conn.v_closed_retired());
+    assert(h3s_h3_idle(q2.h3s.h3));
+    assert(h3_droppable(q2.h3s.h3));
 }
 
 } // verus!

@@ -36,8 +36,74 @@ pub const MAX_PATHS: usize = 16;
 /// `response_room`, so a challenge is never lost inside a packet that is acknowledged.
 pub const MAX_RESPONSES: usize = 4;
 
+/// The IDs of ours that the table records as heard: the 16 a connection ever issues (`cid::ISSUE_CAP_LIFETIME`) and the one the client chose
+/// for its first packets, if it has our length. No other passes `Connection`'s gate. Past that many, a further one is not recorded
+/// (`Paths::unrecorded`).
+pub const MAX_HEARD: usize = 17;
+
+/// Bit `k` of the path's record: the peer used the `k`th ID recorded on it.
+pub open spec fn bit(m: u32, k: u32) -> bool {
+    m & (1u32 << k) != 0
+}
+
+/// Path `p`'s record against the table's IDs `names`, the first `nn` of them: its bits are those of its history, each recorded ID
+/// that it heard has its bit, and an ID of our length that it heard is recorded unless the table is full.
+pub open spec fn path_heard(names: Seq<[u8; 8]>, nn: int, p: SpecPath) -> bool {
+    &&& forall|k: u32| k < 32 && #[trigger] bit(p.heard, k) ==> k < nn && p.peer_dcids.contains(names[k as int]@)
+    &&& forall|k: u32| k < nn && p.peer_dcids.contains(#[trigger] names[k as int]@) ==> bit(p.heard, k)
+    &&& forall|x: Seq<u8>| #[trigger] p.peer_dcids.contains(x) && x.len() == 8 ==> nn == MAX_HEARD || exists|k: int|
+        0 <= k < nn && #[trigger] names[k]@ == x
+}
+
+proof fn lemma_bit_set(m: u32, k: u32, j: u32)
+    requires
+        k < 32,
+        j < 32,
+    ensures
+        bit(m | (1u32 << k), j) == (bit(m, j) || j == k),
+{
+    assert(((m | (1u32 << k)) & (1u32 << j) != 0) == (m & (1u32 << j) != 0 || j == k)) by (bit_vector)
+        requires
+            k < 32,
+            j < 32,
+    ;
+}
+
+proof fn lemma_bit_zero(j: u32)
+    ensures
+        !bit(0, j),
+{
+    assert(0u32 & (1u32 << j) == 0) by (bit_vector);
+}
+
+proof fn lemma_bits_meet(a: u32, b: u32) -> (k: u32)
+    requires
+        a & b != 0,
+    ensures
+        k < 32,
+        bit(a, k),
+        bit(b, k),
+{
+    assert((forall|j: u32| j < 32 ==> !(#[trigger] (a & (1u32 << j)) != 0 && b & (1u32 << j) != 0)) ==> a & b == 0) by (bit_vector);
+    choose|k: u32| k < 32 && a & (#[trigger] (1u32 << k)) != 0 && b & (1u32 << k) != 0
+}
+
+proof fn lemma_bits_apart(a: u32, b: u32, k: u32)
+    requires
+        a & b == 0,
+        k < 32,
+    ensures
+        !(bit(a, k) && bit(b, k)),
+{
+    assert(!(a & (1u32 << k) != 0 && b & (1u32 << k) != 0)) by (bit_vector)
+        requires
+            a & b == 0,
+            k < 32,
+    ;
+}
+
 /// The challenges no longer waited for whose data a path keeps: the newest so many. Each was given up or replaced after its
-/// time (3 PTOs), so an answer is passed over only once this many later ones ended too (row mm-past-full).
+/// time (3 PTOs), so an answer is passed over only once this many later ones ended too (RFC 9000 §8.2.3; docs/rca/2026-12-28-abandoned-challenge-answer.md).
 pub const MAX_PAST: usize = 8;
 
 /// `s` with the challenge `e` (data, sent in 1200 bytes) kept: the oldest is forgotten when `MAX_PAST` are.
@@ -218,9 +284,47 @@ pub struct Path {
     chals: Ghost<Seq<(int, Seq<u8>)>>,
     /// Challenges sent and no longer waited for (RFC 9000 §8.2.3: an answer to any validates).
     past: Past,
+    /// The IDs of ours the peer used on the path, as bits over `Paths::names`.
+    heard: u32,
 }
 
 impl Path {
+    /// The record's part of `Paths::answer_at` (split for the rlimit): `data`, which the path takes, came back.
+    #[verifier::spinoff_prover]
+    fn settle_answer(&mut self, data: [u8; 8], wide: bool, cur: bool, failed: bool)
+        requires
+            path_wf(*old(self)),
+            takes(old(self)@, data),
+            cur == answers(old(self)@, data),
+            wide == (old(self)@.mtu_ok || if cur { old(self)@.challenge.unwrap().2 } else { past_wide(old(self)@.past, data) }),
+            failed == (!cur && old(self)@.mtu_failed && !wide),
+        ensures
+            path_wf(*final(self)),
+            final(self)@ == (SpecPath { budget: final(self)@.budget, ..answered_path(old(self)@, data) }),
+            final(self).id == old(self).id,
+    {
+        let ghost p = self@;
+        if cur {
+            self.challenge = None;
+        } else if !wide && !self.challenge_owed {
+            if let Some((d, _, padded)) = self.challenge {
+                if !padded {
+                    self.past.push((d, false));
+                    self.challenge = None;
+                }
+            }
+        }
+        self.amp.answered(Ghost(data));
+        self.state = PathState::Validated;
+        self.mtu_ok = wide;
+        self.mtu_failed = failed;
+        proof {
+            let t = p.amp_trace;
+            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
+            lemma_ran_step(p, self@, AmpEv::Answered(data));
+        }
+    }
+
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     closed spec fn drop_work(&self) -> nat {
         let Path {
@@ -240,6 +344,7 @@ impl Path {
             peer_dcids: _,
             chals: _,
             past: _,
+            heard: _,
         } = *self;
         amp.drop_work()
         // `responses`: `Copy` elements.
@@ -285,6 +390,8 @@ pub struct SpecPath {
     /// The sent challenges given up or replaced that are still answered for, oldest first, each with whether its datagram
     /// reached 1200 bytes.
     pub past: Seq<([u8; 8], bool)>,
+    /// `peer_dcids` as bits over the table's recorded IDs (`path_heard`).
+    pub heard: u32,
 }
 
 pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
@@ -323,6 +430,7 @@ impl View for Path {
             peer_dcids: self.peer_dcids@,
             chals: self.chals@,
             past: self.past.view(),
+            heard: self.heard,
         }
     }
 }
@@ -399,6 +507,7 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
         peer_dcids: Seq::empty(),
         chals: Seq::empty(),
         past: Seq::empty(),
+        heard: 0,
     }
 }
 
@@ -646,6 +755,9 @@ pub struct Paths {
     next: [PathId; MAX_PATHS],
     /// The evicted paths, each as it was when it left.
     retired: Ghost<Map<PathId, SpecPath>>,
+    /// The first `nn`: the IDs of ours, of our length, that the peer used on any path, each once (`path_heard`).
+    names: [[u8; 8]; MAX_HEARD],
+    nn: usize,
 }
 
 /// The validation history `h` without `id` (each path is in it at most once).
@@ -751,7 +863,7 @@ impl Paths {
     /// What dropping the paths visits and frees (no `..`, as `Path::drop_work`): the vector's slots and its buffer, and
     /// each path's own.
     pub closed spec fn drop_work(&self) -> nat {
-        let Paths { paths, active: _, hist: _, nh: _, retired: _, next: _ } = *self;
+        let Paths { paths, active: _, hist: _, nh: _, retired: _, next: _, names: _, nn: _ } = *self;
         paths@.len() + 1 + crate::mem::sum_of(paths@, |p: Path| p.drop_work())
     }
 
@@ -986,6 +1098,44 @@ impl Paths {
         &&& self.nh <= MAX_PATHS
         &&& self.hist_spec().no_duplicates()
         &&& forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p))
+        &&& self.heard_ok()
+    }
+
+    /// Each path's record matches its history of our IDs.
+    #[verifier::opaque]
+    closed spec fn heard_ok(&self) -> bool {
+        &&& self.nn <= MAX_HEARD
+        &&& forall|i: int, j: int| 0 <= i < j < self.nn ==> (#[trigger] self.names@[i])@ != (#[trigger] self.names@[j])@
+        &&& forall|q: PathId| #[trigger] self.ever(q) ==> path_heard(self.names@, self.nn as int, self.path(q))
+    }
+
+    /// The ID `x` is one the table could not record: more than `MAX_HEARD` IDs of our length were heard.
+    pub closed spec fn unrecorded(&self, x: Seq<u8>) -> bool {
+        self.nn == MAX_HEARD && forall|k: int| 0 <= k < self.nn ==> #[trigger] self.names@[k]@ != x
+    }
+
+    /// `b` keeps `a`'s recorded IDs and every history; a path it adds has none.
+    proof fn lemma_heard_same(a: Paths, b: Paths)
+        requires
+            a.heard_ok(),
+            b.names == a.names,
+            b.nn == a.nn,
+            forall|q: PathId| #[trigger] b.ever(q) ==> a.ever(q) && b.path(q).heard == a.path(q).heard && b.path(q).peer_dcids
+                == a.path(q).peer_dcids || b.path(q).heard == 0 && b.path(q).peer_dcids == Seq::<Seq<u8>>::empty(),
+        ensures
+            b.heard_ok(),
+    {
+        reveal(Paths::heard_ok);
+        assert forall|q: PathId| #[trigger] b.ever(q) implies path_heard(b.names@, b.nn as int, b.path(q)) by {
+            let p = b.path(q);
+            if p.heard == 0 && p.peer_dcids == Seq::<Seq<u8>>::empty() {
+                assert forall|k: u32| k < 32 && #[trigger] bit(p.heard, k) implies false by {
+                    lemma_bit_zero(k);
+                }
+            } else {
+                assert(a.ever(q) && path_heard(a.names@, a.nn as int, a.path(q)));
+            }
+        }
     }
 
     /// The evicted paths' IDs name no live path; no ID ever used is fresh, and live paths have distinct slots.
@@ -1224,6 +1374,82 @@ impl Paths {
     /// path.
     proof fn lemma_set(a: Paths, b: Paths, i: int)
         requires
+            b.names == a.names,
+            b.nn == a.nn,
+            b.paths@[i].heard == a.paths@[i].heard,
+            b.paths@[i].peer_dcids == a.paths@[i].peer_dcids,
+            a.wf(),
+            0 <= i < a.paths@.len(),
+            b.paths.wf() && b.paths.cap() == a.paths.cap(),
+            b.paths@.len() == a.paths@.len(),
+            forall|k: int| 0 <= k < a.paths@.len() && k != i ==> b.paths@[k] == a.paths@[k],
+            b.paths@[i].id == a.paths@[i].id,
+            path_wf(b.paths@[i]),
+            b.active == a.active,
+            b.retired == a.retired,
+            b.next == a.next,
+            b.nh <= MAX_PATHS,
+            // One event at most, which starts a challenge only where one may be (`lone_quiet`).
+            a.two_paths() || b.paths@[i]@.amp_trace == a.paths@[i]@.amp_trace || b.paths@[i]@.amp_trace == a.paths@[i]@.amp_trace.push(
+                b.paths@[i]@.amp_trace.last(),
+            ) && (b.paths@[i]@.amp_trace.last() is Started ==> trace_answered(a.paths@[i]@.amp_trace)),
+            ({
+                let id = a.paths@[i].id;
+                ||| b.hist_spec() == a.hist_spec() && usable(a.paths@[i]@) == usable(b.paths@[i]@)
+                ||| b.hist_spec() == hist_note(a.hist_spec(), id) && usable(b.paths@[i]@)
+                ||| b.hist_spec() == hist_drop(a.hist_spec(), id) && !usable(b.paths@[i]@)
+            }),
+        ensures
+            b.wf(),
+            kept(a, b, a.paths@[i].id),
+            a.path(a.paths@[i].id) == a.paths@[i]@,
+            b.path(a.paths@[i].id) == b.paths@[i]@,
+    {
+        Paths::lemma_set_kept(a, b, i);
+        assert forall|q: PathId| #[trigger] b.ever(q) implies a.ever(q) && b.path(q).heard == a.path(q).heard && b.path(q).peer_dcids
+            == a.path(q).peer_dcids by {
+            assert(b.has(q) == a.has(q));
+            assert(b.retired_spec() == a.retired_spec());
+        }
+        assert(a.heard_ok());
+        Paths::lemma_heard_same(a, b);
+        Paths::lemma_set_wf(a, b, i);
+    }
+
+    /// The part of `lemma_set` that reads no record.
+    proof fn lemma_set_kept(a: Paths, b: Paths, i: int)
+        requires
+            a.wf(),
+            0 <= i < a.paths@.len(),
+            b.paths.wf() && b.paths.cap() == a.paths.cap(),
+            b.paths@.len() == a.paths@.len(),
+            forall|k: int| 0 <= k < a.paths@.len() && k != i ==> b.paths@[k] == a.paths@[k],
+            b.paths@[i].id == a.paths@[i].id,
+            b.active == a.active,
+            b.retired == a.retired,
+        ensures
+            b.ids() == a.ids(),
+            kept(a, b, a.paths@[i].id),
+            a.path(a.paths@[i].id) == a.paths@[i]@,
+            b.path(a.paths@[i].id) == b.paths@[i]@,
+    {
+        let id = a.paths@[i].id;
+        assert(b.paths@ =~= a.paths@.update(i, b.paths@[i]));
+        assert(b.ids() =~= a.ids());
+        a.lemma_index(i);
+        b.lemma_index(i);
+        assert forall|q: PathId| q != id implies #[trigger] b.path(q) == a.path(q) by {
+            if a.has(q) {
+                let j = a.lemma_has(q);
+                b.lemma_index(j);
+            }
+        }
+    }
+
+    /// `lemma_set` where the record was edited too.
+    proof fn lemma_set_wf(a: Paths, b: Paths, i: int)
+        requires
+            b.heard_ok(),
             a.wf(),
             0 <= i < a.paths@.len(),
             b.paths.wf() && b.paths.cap() == a.paths.cap(),
@@ -1316,6 +1542,8 @@ impl Paths {
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
+            final(self).names == old(self).names,
+            final(self).nn == old(self).nn,
             final(self).next == old(self).next,
             final(self).nh <= MAX_PATHS,
             final(self).hist_spec() == hist_note(old(self).hist_spec(), id),
@@ -1361,6 +1589,8 @@ impl Paths {
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
+            final(self).names == old(self).names,
+            final(self).nn == old(self).nn,
             final(self).next == old(self).next,
             final(self).nh <= MAX_PATHS,
             final(self).hist_spec() == hist_drop(old(self).hist_spec(), id),
@@ -1390,6 +1620,8 @@ impl Paths {
         while i + 1 < n
             invariant
                 self.paths == old(self).paths,
+                self.names == old(self).names,
+                self.nn == old(self).nn,
                 self.active == old(self).active,
                 self.retired == old(self).retired,
                 self.next == old(self).next,
@@ -1472,6 +1704,7 @@ impl Paths {
             peer_dcids: Ghost(Seq::empty()),
             chals: Ghost(Seq::empty()),
             past: Past::new(),
+            heard: 0,
         };
         proof {
             let f = Seq::<int>::empty();
@@ -1499,11 +1732,28 @@ impl Paths {
         paths.push(Paths::fresh(first));
         let mut next = [0u64; MAX_PATHS];
         next[(first % MAX_PATHS as u64) as usize] = if first < u64::MAX { first + 1 } else { first };
-        let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, next, retired: Ghost(Map::empty()) };
+        let r = Paths {
+            paths,
+            active: first,
+            hist: [0; MAX_PATHS],
+            nh: 0,
+            next,
+            retired: Ghost(Map::empty()),
+            names: [[0u8;8]; MAX_HEARD],
+            nn: 0,
+        };
         proof {
+            reveal(Paths::heard_ok);
             assert(r.hist_spec().len() == 0);
             assert(r.ids() =~= seq![first]);
             r.lemma_index(0);
+            assert forall|q: PathId| #[trigger] r.ever(q) implies path_heard(r.names@, r.nn as int, r.path(q)) by {
+                assert(r.ids() =~= seq![first]);
+                assert(q == first);
+                assert forall|k: u32| k < 32 && #[trigger] bit(r.path(q).heard, k) implies false by {
+                    lemma_bit_zero(k);
+                }
+            }
             assert(r.lone_quiet()) by {
                 assert(r.paths@[0]@.amp_trace.len() == 0);
             }
@@ -1657,6 +1907,18 @@ impl Paths {
                 }
             }
             assert(!a.ever(id));
+            assert(self.heard_ok()) by {
+                assert forall|q: PathId| #[trigger] self.ever(q) implies a.ever(q) && self.path(q).heard == a.path(q).heard && self.path(q).peer_dcids
+                    == a.path(q).peer_dcids || self.path(q).heard == 0 && self.path(q).peer_dcids == Seq::<Seq<u8>>::empty() by {
+                    if q != id {
+                        assert(a.ever(q));
+                        assert(self.path(q) == a.path(q));
+                    } else {
+                        assert(self.path(q) == fresh_path(id));
+                    }
+                }
+                Paths::lemma_heard_same(a, *self);
+            }
             assert(self.retired_ok()) by {
                 assert forall|q: PathId| #[trigger] self.ever(q) implies q < self.next@[path_slot(q) as int] || q == u64::MAX by {
                     if q != id {
@@ -1800,6 +2062,10 @@ impl Paths {
                 assert forall|q: PathId| #[trigger] self.ever(q) == a.ever(q) by {}
             }
             assert(self.hist_spec() == hist_drop(a.hist_spec(), v));
+            assert(self.heard_ok()) by {
+                assert forall|q: PathId| #[trigger] self.ever(q) implies a.ever(q) && self.path(q) == a.path(q) by {}
+                Paths::lemma_heard_same(a, *self);
+            }
             assert forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p)) by {
                 assert(a.hist_spec().contains(p) <==> a.has(p) && usable(a.path(p)));
                 assert(self.hist_spec().contains(p) <==> a.hist_spec().contains(p) && p != v);
@@ -2512,24 +2778,8 @@ impl Paths {
         if !failed {
             self.note_validated(id);
         }
-        if cur {
-            self.paths.at_mut(i).challenge = None;
-        } else if !wide && !self.paths.index(i).challenge_owed {
-            if let Some((d, _, padded)) = self.paths.index(i).challenge {
-                if !padded {
-                    self.paths.at_mut(i).past.push((d, false));
-                    self.paths.at_mut(i).challenge = None;
-                }
-            }
-        }
-        self.paths.at_mut(i).amp.answered(Ghost(data));
-        self.paths.at_mut(i).state = PathState::Validated;
-        self.paths.at_mut(i).mtu_ok = wide;
-        self.paths.at_mut(i).mtu_failed = failed;
+        self.paths.at_mut(i).settle_answer(data, wide, cur, failed);
         proof {
-            let t = a.paths@[i as int].amp.trace();
-            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
-            lemma_ran_step(p, self.paths@[i as int]@, AmpEv::Answered(data));
             Paths::lemma_set(a, *self, i as int);
         }
         id
@@ -2585,6 +2835,8 @@ impl Paths {
             }),
             path_wf(b.paths@[i]),
             b.active == a.active,
+            b.names == a.names,
+            b.nn == a.nn,
             b.retired == a.retired,
             b.next == a.next,
             b.nh <= MAX_PATHS,
@@ -2892,6 +3144,7 @@ impl Paths {
         self.active = id;
         proof {
             Paths::lemma_retired_same(*old(self), *self);
+            Paths::lemma_heard_same(*old(self), *self);
         }
     }
 
@@ -3010,6 +3263,127 @@ impl Paths {
         }
     }
 
+    /// The ID's place in the record, taken now if it has none and one is left; `MAX_HEARD` for an ID that is not recorded.
+    fn name_of(&mut self, d: &[u8]) -> (k: usize)
+        requires
+            old(self).nn <= MAX_HEARD,
+            forall|i: int, j: int| 0 <= i < j < old(self).nn ==> (#[trigger] old(self).names@[i])@ != (#[trigger] old(self).names@[j])@,
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).active == old(self).active,
+            final(self).hist == old(self).hist,
+            final(self).nh == old(self).nh,
+            final(self).next == old(self).next,
+            final(self).retired == old(self).retired,
+            old(self).nn <= final(self).nn <= MAX_HEARD,
+            forall|i: int| 0 <= i < old(self).nn ==> #[trigger] final(self).names@[i] == old(self).names@[i],
+            forall|i: int, j: int| 0 <= i < j < final(self).nn ==> (#[trigger] final(self).names@[i])@ != (#[trigger] final(self).names@[j])@,
+            final(self).nn == old(self).nn || final(self).nn == old(self).nn + 1 && k == old(self).nn && final(self).names@[k as int]@ == d@,
+            k <= MAX_HEARD,
+            k < MAX_HEARD ==> d@.len() == 8 && k < final(self).nn && final(self).names@[k as int]@ == d@,
+            k == MAX_HEARD ==> *final(self) == *old(self) && (d@.len() == 8 ==> old(self).nn == MAX_HEARD && forall|i: int|
+                0 <= i < old(self).nn ==> #[trigger] old(self).names@[i]@ != d@),
+    {
+        if d.len() != 8 {
+            return MAX_HEARD;
+        }
+        let x = [d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]];
+        assert(x@ =~= d@);
+        let mut k: usize = 0;
+        while k < self.nn
+            invariant
+                *self == *old(self),
+                self.nn <= MAX_HEARD,
+                forall|i: int, j: int| 0 <= i < j < self.nn ==> (#[trigger] self.names@[i])@ != (#[trigger] self.names@[j])@,
+                k <= self.nn,
+                x@ == d@,
+                d@.len() == 8,
+                forall|i: int| 0 <= i < k ==> #[trigger] self.names@[i]@ != d@,
+            decreases self.nn - k,
+        {
+            if self.names[k] == x {
+                proof { assert(self.names@[k as int] =~= x); }
+                return k;
+            }
+            proof {
+                if self.names@[k as int]@ == d@ {
+                    assert(self.names@[k as int] =~= x);
+                }
+            }
+            k += 1;
+        }
+        if k < MAX_HEARD {
+            self.names[k] = x;
+            self.nn = k + 1;
+            proof {
+                assert forall|i: int, j: int| 0 <= i < j < self.nn implies (#[trigger] self.names@[i])@ != (#[trigger] self.names@[j])@ by {
+                    assert(self.names@[i] == old(self).names@[i]);
+                    if j < k {
+                        assert(self.names@[j] == old(self).names@[j]);
+                    }
+                }
+            }
+        }
+        k
+    }
+
+    /// Two records with a common bit are two paths the peer used one of our IDs on (`Connection`'s reuse, `conn_paths::none_heard_with`).
+    pub proof fn lemma_heard_rebound(&self, p: PathId, q: PathId)
+        requires
+            self.wf(),
+            self.has(p),
+            self.has(q),
+            self.path(p).heard & self.path(q).heard != 0,
+        ensures
+            crate::api_spec::cid_hist::cid_rebound(*self, p, q),
+    {
+        reveal(Paths::heard_ok);
+        assert(self.ever(p) && self.ever(q));
+        assert(path_heard(self.names@, self.nn as int, self.path(p)));
+        assert(path_heard(self.names@, self.nn as int, self.path(q)));
+        let k = lemma_bits_meet(self.path(p).heard, self.path(q).heard);
+        let x = self.names@[k as int]@;
+        assert(self.path(p).peer_dcids.contains(x) && self.path(q).peer_dcids.contains(x));
+    }
+
+    /// And the other way, for each ID of our length that the table recorded: two paths that heard it have a common bit.
+    pub proof fn lemma_rebound_heard(&self, p: PathId, q: PathId, x: Seq<u8>)
+        requires
+            self.wf(),
+            self.has(p),
+            self.has(q),
+            self.path(p).peer_dcids.contains(x),
+            self.path(q).peer_dcids.contains(x),
+            x.len() == 8,
+            !self.unrecorded(x),
+        ensures
+            self.path(p).heard & self.path(q).heard != 0,
+    {
+        reveal(Paths::heard_ok);
+        assert(self.ever(p) && self.ever(q));
+        assert(path_heard(self.names@, self.nn as int, self.path(p)));
+        assert(path_heard(self.names@, self.nn as int, self.path(q)));
+        let k = choose|k: int| 0 <= k < self.nn && #[trigger] self.names@[k]@ == x;
+        let (a, b) = (self.path(p).heard, self.path(q).heard);
+        assert(bit(a, k as u32) && bit(b, k as u32));
+        if a & b == 0 {
+            lemma_bits_apart(a, b, k as u32);
+        }
+    }
+
+    /// The peer used one of the IDs recorded on `p` on `q` too.
+    pub fn heard_both(&self, p: PathId, q: PathId) -> (r: bool)
+        requires
+            self.wf(),
+            self.has(p),
+            self.has(q),
+        ensures
+            r == (self.path(p).heard & self.path(q).heard != 0),
+    {
+        let (i, j) = (self.find(p), self.find(q));
+        self.paths.index(i).heard & self.paths.index(j).heard != 0
+    }
+
     /// The peer used our CID `d` on path `id`.
     pub fn set_peer_used(&mut self, id: PathId, d: &[u8])
         requires
@@ -3025,6 +3399,7 @@ impl Paths {
                 peer_used: Some(d@),
                 peer_dcids: old(self).path(id).peer_dcids.push(d@),
                 amp_trace: old(self).path(id).amp_trace.push(AmpEv::Used(d@)),
+                heard: final(self).path(id).heard,
                 ..old(self).path(id)
             }),
     {
@@ -3032,14 +3407,120 @@ impl Paths {
         let ghost a = *self;
         proof {
             assert(path_wf(self.paths@[i as int]));
+            reveal(Paths::heard_ok);
         }
+        let k = self.name_of(d);
+        let ghost m = *self;
         self.paths.at_mut(i).peer_used = Some(exact_copy(d));
         self.paths.at_mut(i).peer_dcids = Ghost(a.path(id).peer_dcids.push(d@));
         self.paths.at_mut(i).amp.note(Ghost(AmpEv::Used(d@)));
+        if k < MAX_HEARD {
+            let h = self.paths.index(i).heard;
+            self.paths.at_mut(i).heard = h | (1u32 << (k as u32));
+        }
         proof {
             assert(a.path(id).peer_dcids.push(d@).last() == d@);
             lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Used(d@));
-            Paths::lemma_set(a, *self, i as int);
+            Paths::lemma_set_kept(a, *self, i as int);
+            assert(self.names == m.names && self.nn == m.nn);
+            Paths::lemma_named(a, *self, id, d@, k as int);
+            Paths::lemma_set_wf(a, *self, i as int);
+        }
+    }
+
+    /// The record after `set_peer_used`: `d` at `k`, its bit set on `id`.
+    proof fn lemma_named(a: Paths, b: Paths, id: PathId, d: Seq<u8>, k: int)
+        requires
+            a.wf(),
+            a.has(id),
+            kept(a, b, id),
+            a.nn <= b.nn <= MAX_HEARD,
+            forall|i: int| 0 <= i < a.nn ==> #[trigger] b.names@[i] == a.names@[i],
+            forall|i: int, j: int| 0 <= i < j < b.nn ==> (#[trigger] b.names@[i])@ != (#[trigger] b.names@[j])@,
+            b.nn == a.nn || b.nn == a.nn + 1 && k == a.nn && b.names@[k]@ == d,
+            0 <= k <= MAX_HEARD,
+            k < MAX_HEARD ==> d.len() == 8 && k < b.nn && b.names@[k]@ == d && b.path(id).heard == a.path(id).heard | (1u32 << (k as u32)),
+            k == MAX_HEARD ==> b.path(id).heard == a.path(id).heard && b.nn == a.nn && (d.len() == 8 ==> a.nn == MAX_HEARD && forall|i: int|
+                0 <= i < a.nn ==> #[trigger] a.names@[i]@ != d),
+            b.path(id).peer_dcids == a.path(id).peer_dcids.push(d),
+        ensures
+            b.heard_ok(),
+    {
+        reveal(Paths::heard_ok);
+        a.lemma_wf();
+        assert forall|q: PathId| #[trigger] b.ever(q) implies path_heard(b.names@, b.nn as int, b.path(q)) by {
+            assert(b.has(q) == a.has(q));
+            assert(a.ever(q));
+            let p = a.path(q);
+            let z = b.path(q);
+            assert(path_heard(a.names@, a.nn as int, p));
+            if q != id {
+                assert(z == p);
+                assert forall|j: u32| j < b.nn && z.peer_dcids.contains(#[trigger] b.names@[j as int]@) implies bit(z.heard, j) by {
+                    if j >= a.nn {
+                        assert(j == k);
+                        // `d` is new to the table, so no other path heard it.
+                        assert(b.names@[j as int]@ == d && d.len() == 8);
+                        assert(p.peer_dcids.contains(d));
+                        let w = choose|w: int| 0 <= w < a.nn && #[trigger] a.names@[w]@ == d;
+                        assert(b.names@[w]@ == d);
+                    } else {
+                        assert(a.names@[j as int] == b.names@[j as int]);
+                    }
+                }
+                assert forall|x: Seq<u8>| #[trigger] z.peer_dcids.contains(x) && x.len() == 8 implies b.nn == MAX_HEARD || exists|m: int|
+                    0 <= m < b.nn && #[trigger] b.names@[m]@ == x by {
+                    if a.nn != MAX_HEARD {
+                        let m = choose|m: int| 0 <= m < a.nn && #[trigger] a.names@[m]@ == x;
+                        assert(b.names@[m]@ == x);
+                    }
+                }
+            } else {
+                let h = p.peer_dcids;
+                assert forall|x: Seq<u8>| #[trigger] z.peer_dcids.contains(x) == (h.contains(x) || x == d) by {
+                    let g = h.push(d);
+                    if h.contains(x) {
+                        let m = choose|m: int| 0 <= m < h.len() && h[m] == x;
+                        assert(g[m] == x);
+                    }
+                    if x == d {
+                        assert(g[h.len() as int] == x);
+                    }
+                }
+                if k < MAX_HEARD {
+                    assert forall|j: u32| j < 32 implies #[trigger] bit(z.heard, j) == (bit(p.heard, j) || j == k) by {
+                        lemma_bit_set(p.heard, k as u32, j);
+                    }
+                }
+                assert forall|j: u32| j < 32 && #[trigger] bit(z.heard, j) implies j < b.nn && z.peer_dcids.contains(b.names@[j as int]@) by {
+                    if bit(p.heard, j) {
+                        assert(a.names@[j as int] == b.names@[j as int]);
+                    }
+                }
+                assert forall|j: u32| j < b.nn && z.peer_dcids.contains(#[trigger] b.names@[j as int]@) implies bit(z.heard, j) by {
+                    if j < a.nn {
+                        assert(a.names@[j as int] == b.names@[j as int]);
+                        if j != k {
+                            if b.names@[j as int]@ == d {
+                                if k < MAX_HEARD {
+                                    assert(b.names@[k]@ == d);
+                                }
+                            }
+                        }
+                    }
+                }
+                assert forall|x: Seq<u8>| #[trigger] z.peer_dcids.contains(x) && x.len() == 8 implies b.nn == MAX_HEARD || exists|m: int|
+                    0 <= m < b.nn && #[trigger] b.names@[m]@ == x by {
+                    if x == d {
+                        if k < MAX_HEARD {
+                            assert(b.names@[k]@ == x);
+                        }
+                    } else if a.nn != MAX_HEARD {
+                        let m = choose|m: int| 0 <= m < a.nn && #[trigger] a.names@[m]@ == x;
+                        assert(b.names@[m]@ == x);
+                    }
+                }
+            }
         }
     }
 

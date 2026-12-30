@@ -331,6 +331,9 @@ pub proof fn lemma_unit_adds(old: SpecServer, u: Unit, new: SpecServer)
     let n = old.hist.len() as int;
     assert(old.hist.take(n) =~= old.hist);
     match u {
+        Unit::Told { d, .. } => {
+            assert(new.hist == old.hist);
+        },
         Unit::Datagram { d, from, now, rnd } => lemma_dispatch_adds(old, d, from, now, rnd, new),
         Unit::Observe { .. } | Unit::Dropped { .. } => lemma_one_adds(old, u, new),
         Unit::Transmit { slot, now } => lemma_transmit_adds(old, slot, now, new),

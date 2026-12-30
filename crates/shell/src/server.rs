@@ -45,7 +45,6 @@ use crate::master_proof::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::draws::*;
-#[cfg(verus_keep_ghost)]  // a ghost type: erased in a plain build
 use quictls::api_spec::qs_view::SpecRand;
 use crate::units::*;
 use crate::units_g::draw::{again, clash};
@@ -2394,6 +2393,12 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         told_kept(v, vs.last()),
         unit_hist(v.hist, vs.last().hist, d.len()),
         dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, vs.last().hist),
+        // where the datagram's unit is, its tail behind it
+        r.1.len() > units.len() && r.0[units.len() as int] == v && r.0[units.len() as int + 1] == vs[0],
+        dispatch_ok(v, d, from, now, rand_of(m2), vs[0]) ==> r.1[units.len() as int] == (Unit::Datagram { d, from, now, rnd: rand_of(m2) }),
+        forall|k: int| units.len() < k < r.1.len() ==> #[trigger] r.1[k] == (Unit::Slot { c }),
+        clock_read(vs.last().hist),
+        vs.last().hist == vs[0].hist,
 {
     let rnd = rand_of(m2);
     let u = if dispatch_ok(v, d, from, now, rnd, vs[0]) {
@@ -2416,6 +2421,13 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_work_drew(v, run, units, p, p0, m2, u, c, vs, r);
     lemma_told_trans(v, vs[0], vs.last());
     lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, Some(t));
+    reveal(explained);
+    reveal(ran);
+    reveal(crate::compose::ran_part);
+    assert(r.0.take(run.len() as int + 1) == run.push(vs[0]) && r.1.take(units.len() as int + 1) == units.push(u));
+    assert(r.0[units.len() as int] == r.0.take(run.len() as int + 1)[units.len() as int]);
+    assert(r.0[units.len() as int + 1] == r.0.take(run.len() as int + 1)[units.len() as int + 1]);
+    assert(r.1[units.len() as int] == r.1.take(units.len() as int + 1)[units.len() as int]);
     r
 }
 
@@ -2514,6 +2526,7 @@ fn backlog_step<'a, U: Units<'a>>(
         work_fair(dgrams_next@, r.3@, if r.4 { true } else { dgrams_next@ }),
         r.3@.fore == old(u).view().backlog,
         r.3@.mid == final(u).view().backlog,
+        flushed(run@, units@, run@.len() - 1) ==> flushed_but(r.1@, r.2@, r.1@.len() - 1, r.0),
         timer_kept(old(u).view(), now, r.0, final(u).view()),
         r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
@@ -2541,6 +2554,12 @@ fn backlog_step<'a, U: Units<'a>>(
         let (a, z) = lemma_pump_run(v2, run@, units@, now, p, p0, pool@, tc, vs, tn);
         rt = a;
         ut = z;
+        lemma_explained_len(v2, run@, units@);
+        lemma_explained_len(v3, rt, ut);
+        if flushed(run@, units@, run@.len() - 1) {
+            lemma_flushed_but(run@, units@, run@.len() - 1, c);
+            lemma_flushed_but_on(v2, run@, units@, v3, rt, ut, c, c, Some(tn));
+        }
     }
     proof {
         lemma_unit_fair(v2.backlog, dgrams_next@, held, ask@, Src::Backlog, pumped, tc, v3.backlog);
@@ -2549,7 +2568,691 @@ fn backlog_step<'a, U: Units<'a>>(
     (c, Ghost(rt), Ghost(ut), Ghost(tn), pumped)
 }
 
-/// The held datagram.
+proof fn lemma_told_ok(v: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer)
+    requires
+        now == v.last_now,
+        d.len() <= MAX_RECV,
+        crate::told_token::told_step(v, j, d, from, now, new),
+        clock_read(v.hist),
+        v.hist.len() > 0 && v.hist.last() == (Ev::Recv { now, from, bytes: d }),
+        slots_sound(v),
+        admitted_ok(v, new),
+    ensures
+        step_ok(v, Unit::Told { c: j, d, from, now }, new),
+        new.hist == v.hist,
+        new.cfg == v.cfg,
+{
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    assert forall|c: ConnId| v.slots.contains_key(c) && new.slots.contains_key(c) implies #[trigger] conn_moved(cert_names(v.cfg), v.slots[c].q, new.slots[c].q) by {
+        if c != j {
+            assert(new.slots[c] == v.slots[c]);
+        }
+    }
+}
+
+/// The `Told` pushed on the run follows its datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_told_follows(run: Seq<SpecServer>, units: Seq<Unit>, j: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, i: int, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        0 <= i < units.len(),
+        units[i] == (Unit::Datagram { d, from, now, rnd }),
+        crate::told_token::tell_due(run[i], d, from, run[i + 1]) == Some(j),
+        forall|k: int| i < k < units.len() ==> #[trigger] units[k] is Slot,
+    ensures
+        crate::told_token::told_follows(run.push(new), units.push(Unit::Told { c: j, d, from, now }), units.len() as int),
+{
+    hide(crate::told_token::tell_due);
+    let (run1, units1, k) = (run.push(new), units.push(Unit::Told { c: j, d, from, now }), units.len() as int);
+    reveal(crate::told_token::told_follows);
+    assert(run1[i] == run[i] && run1[i + 1] == run[i + 1] && units1[i] == units[i]);
+    assert forall|m: int| i < m < k implies #[trigger] units1[m] is Slot by {
+        assert(units1[m] == units[m]);
+    }
+    assert(crate::told_token::told_follows_at(run1, units1, k, i));
+}
+
+/// The `Told` unit of connection `j`, which the datagram unit at `i` left due, pushed on the run.
+#[verifier::spinoff_prover]
+proof fn lemma_told_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, j: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, i: int, new: SpecServer)
+    requires
+        explained(v, run, units),
+        0 <= i < units.len(),
+        units[i] == (Unit::Datagram { d, from, now, rnd }),
+        crate::told_token::tell_due(run[i], d, from, run[i + 1]) == Some(j),
+        forall|k: int| i < k < units.len() ==> #[trigger] units[k] is Slot,
+        step_ok(v, Unit::Told { c: j, d, from, now }, new),
+        new.cfg == v.cfg,
+    ensures
+        told_kept(v, new),
+        explained(new, run.push(new), units.push(Unit::Told { c: j, d, from, now })),
+        none_drew(run, units, run.push(new), units.push(Unit::Told { c: j, d, from, now })),
+{
+    let u = Unit::Told { c: j, d, from, now };
+    lemma_explained_len(v, run, units);
+    let (run1, units1) = (run.push(new), units.push(u));
+    lemma_told_follows(run, units, j, d, from, now, rnd, i, new);
+    lemma_explained_push(v, run, units, u, new);
+    lemma_told_drew(run, units, run1, units1, v, u, new);
+}
+
+/// The `Told` unit and its tail's steps.
+#[verifier::spinoff_prover]
+proof fn lemma_told_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, j: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, i: int, vs: Seq<SpecServer>) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        now == v.last_now,
+        explained(v, run, units),
+        0 <= i < units.len(),
+        units[i] == (Unit::Datagram { d, from, now, rnd }),
+        crate::told_token::tell_due(run[i], d, from, run[i + 1]) == Some(j),
+        forall|k: int| i < k < units.len() ==> #[trigger] units[k] is Slot,
+        d.len() <= MAX_RECV,
+        vs.len() > 0,
+        crate::told_token::told_step(v, j, d, from, now, vs[0]),
+        unit_served(v, j, vs),
+        slot_tail(j, vs),
+        admitted_ok(v, vs[0]),
+        clock_read(v.hist),
+        v.hist.len() > 0 && v.hist.last() == (Ev::Recv { now, from, bytes: d }),
+        slots_sound(v),
+    ensures
+        explained(vs.last(), r.0, r.1),
+        ran(run, units, r.0, r.1, None),
+        none_drew(run, units, r.0, r.1),
+        told_kept(v, vs.last()),
+        vs.last().hist == v.hist,
+{
+    hide(crate::told_token::tell_due);
+    let u = Unit::Told { c: j, d, from, now };
+    lemma_told_ok(v, j, d, from, now, vs[0]);
+    lemma_told_push(v, run, units, j, d, from, now, rnd, i, vs[0]);
+    lemma_explained_len(v, run, units);
+    let (run1, units1) = (run.push(vs[0]), units.push(u));
+    let r = lemma_unit_preserves_tail(run1, units1, j, vs);
+    reveal(ran);
+    reveal(crate::compose::ran_part);
+    assert(r.0.take(run1.len() as int) == run1 && r.1.take(units1.len() as int) == units1);
+    assert forall|k: int| units.len() < k < r.1.len() implies #[trigger] r.1[k] == (Unit::Slot { c: j }) by {}
+    lemma_ran_unit(v, run, units, u, vs, r.0, r.1, j, None);
+    lemma_told_trans(v, vs[0], vs.last());
+    lemma_none_drew_trans(run, units, run1, units1, r.0, r.1);
+    r
+}
+
+proof fn lemma_told_drew(run: Seq<SpecServer>, units: Seq<Unit>, run1: Seq<SpecServer>, units1: Seq<Unit>, v: SpecServer, u: Unit, new: SpecServer)
+    requires
+        explained(v, run, units),
+        !draws(u),
+        run1 == run.push(new) && units1 == units.push(u),
+    ensures
+        none_drew(run, units, run1, units1),
+{
+    reveal(explained);
+    lemma_taken_rest(run, units, u, new);
+}
+
+/// The first half of `tell_after`: the connection is told and drains.
+#[verifier::spinoff_prover]
+fn tell_drain<'a, U: Units<'a>>(
+    u: &mut U,
+    j: usize,
+    path: usize,
+    d: &[u8],
+    from: Addr,
+    now: u64,
+    Ghost(rnd): Ghost<SpecRand>,
+    Ghost(i): Ghost<int>,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
+    requires
+        old(u).wf(),
+        old(u).view().last_now == now,
+        explained(old(u).view(), run@, units@),
+        0 <= i < units@.len(),
+        units@[i] == (Unit::Datagram { d: d@, from, now, rnd }),
+        crate::told_token::tell_due(run@[i], d@, from, run@[i + 1]) == Some(j as u64),
+        forall|k: int| i < k < units@.len() ==> #[trigger] units@[k] is Slot,
+        clock_read(old(u).view().hist),
+        old(u).view().hist.len() > 0 && old(u).view().hist.last() == (Ev::Recv { now, from, bytes: d@ }),
+        j < MAX_CONNS,
+        21 <= d@.len() <= MAX_RECV,
+        old(u).view().slots.contains_key(j as u64),
+        old(u).view().slots[j as u64].addrs.contains_key(path as u64) && old(u).view().slots[j as u64].addrs[path as u64] == from,
+        conn_open(old(u).view().slots[j as u64].q),
+        old(u).view().slots[j as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
+        old(u).view().slots[j as u64].q.h3s.conn.v_events_spec().len() == 0,
+        none_waiting(old(u).view().slots[j as u64].q),
+        old(b).n() >= crate::units_g::costs::x_told(),
+    ensures
+        final(u).wf(),
+        explained(final(u).view(), r.0@, r.1@),
+        ran(run@, units@, r.0@, r.1@, None),
+        none_drew(run@, units@, r.0@, r.1@),
+        told_kept(old(u).view(), final(u).view()),
+        final(u).view().hist == old(u).view().hist,
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().size == old(u).view().size,
+        final(u).view().slots.contains_key(j as u64) && crate::told_token::silent(final(u).view().slots[j as u64].q),
+        none_waiting(final(u).view().slots[j as u64].q),
+        units_frame(old(u).view(), final(u).view(), Some(j as u64)),
+        cids_fewer(old(u).view().route, final(u).view().route),
+        ring_grew(old(u).view().backlog, final(u).view().backlog),
+        now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> ready(final(u).view().slots[j as u64].q, now),
+        old(b).n() - final(b).n() <= crate::units_g::costs::x_told(),
+        U::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset_quiet(),
+
+{
+    let ghost v3 = u.view();
+    let ghost jj = j as u64;
+    proof {
+        u.lemma_wf();
+    }
+    let (_, Ghost(_tc), Ghost(vs)) = u.on_told(j, path, d, from, now, Tracked(b));
+    let ghost v4 = u.view();
+    proof {
+        u.lemma_wf();
+    }
+    let ghost mut run1 = Seq::<SpecServer>::empty();
+    let ghost mut units1 = Seq::<Unit>::empty();
+    proof {
+        assert(slots_sound(v3)) by {
+            u.lemma_wf();
+        }
+        let (a, z) = lemma_told_run(v3, run@, units@, jj, d@, from, now, rnd, i, vs);
+        run1 = a;
+        units1 = z;
+    }
+    (Ghost(run1), Ghost(units1))
+}
+
+/// The second half of `tell_after`: the transmit of the connection that drains, which sends nothing.
+#[verifier::spinoff_prover]
+fn tell_sweep<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    j: usize,
+    now: u64,
+    io: &mut I,
+    Ghost(v3): Ghost<SpecServer>,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    run1: Ghost<Seq<SpecServer>>,
+    units1: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
+    requires
+        old(u).wf(),
+        now == old(u).view().last_now,
+        explained(old(u).view(), run1@, units1@),
+        ran(run@, units@, run1@, units1@, None),
+        none_drew(run@, units@, run1@, units1@),
+        told_kept(v3, old(u).view()),
+        old(u).view().hist == v3.hist,
+        old(u).view().slots.contains_key(j as u64) && crate::told_token::silent(old(u).view().slots[j as u64].q),
+        none_waiting(old(u).view().slots[j as u64].q),
+        units_frame(v3, old(u).view(), Some(j as u64)),
+        ring_grew(v3.backlog, old(u).view().backlog),
+        clock_read(v3.hist),
+        old(b).n() >= crate::units_g::costs::x_silent(),
+    ensures
+        final(u).wf(),
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), v3.hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        explained(final(u).view(), r.0@, r.1@),
+        ran(run@, units@, r.0@, r.1@, None),
+        none_drew(run@, units@, r.0@, r.1@),
+        r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, j as u64),
+        told_kept(v3, final(u).view()),
+        final(u).view().hist == v3.hist,
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().size == old(u).view().size,
+        final(u).view().slots.contains_key(j as u64),
+        others_kept(v3, Some(j as u64), final(u).view()),
+        units_frame(v3, final(u).view(), Some(j as u64)),
+        ring_kept(v3.backlog, final(u).view().backlog),
+        cids_fewer(old(u).view().route, final(u).view().route),
+        now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> !slot_due(final(u).view(), j as u64, now),
+        old(b).n() - final(b).n() <= crate::units_g::costs::x_silent(),
+        U::capped() ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_silent_sweep(),
+{
+    let ghost v4 = u.view();
+    let ghost jj = j as u64;
+    proof {
+        u.lemma_wf();
+    }
+    let Ghost(m) = u.transmit(j as u64, now, io, Tracked(b));
+    let ghost v5 = u.view();
+    let ghost mut run2 = Seq::<SpecServer>::empty();
+    let ghost mut units2 = Seq::<Unit>::empty();
+    proof {
+        u.lemma_wf();
+        lemma_explained_len(v4, run1@, units1@);
+        let (a, z) = lemma_swept_run(v3, v4, m, v5, run@, units@, run1@, units1@, jj, now);
+        run2 = a;
+        units2 = z;
+        lemma_tally_sent(old(io).seen(), io.seen(), v3.hist, v5.hist);
+    }
+    (Ghost(run2), Ghost(units2))
+}
+
+/// `Unit::Told` (RFC 9000 §10.3.1): connection `j`, which the datagram unit at `i` of the run left due, is told of the
+/// datagram and so drains, and its transmit sends nothing.
+#[verifier::spinoff_prover]
+fn tell_after<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    j: usize,
+    path: usize,
+    d: &[u8],
+    from: Addr,
+    now: u64,
+    io: &mut I,
+    Ghost(rnd): Ghost<SpecRand>,
+    Ghost(i): Ghost<int>,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
+    requires
+        old(u).wf(),
+        old(u).view().last_now == now,
+        explained(old(u).view(), run@, units@),
+        0 <= i < units@.len(),
+        units@[i] == (Unit::Datagram { d: d@, from, now, rnd }),
+        crate::told_token::tell_due(run@[i], d@, from, run@[i + 1]) == Some(j as u64),
+        forall|k: int| i < k < units@.len() ==> #[trigger] units@[k] is Slot,
+        clock_read(old(u).view().hist),
+        old(u).view().hist.len() > 0 && old(u).view().hist.last() == (Ev::Recv { now, from, bytes: d@ }),
+        j < MAX_CONNS,
+        21 <= d@.len() <= MAX_RECV,
+        old(u).view().slots.contains_key(j as u64),
+        old(u).view().slots[j as u64].addrs.contains_key(path as u64) && old(u).view().slots[j as u64].addrs[path as u64] == from,
+        conn_open(old(u).view().slots[j as u64].q),
+        old(u).view().slots[j as u64].q.v_conn_spec().v_reset_matches_on(d@.subrange(d@.len() - 16, d@.len() as int), path as u64),
+        old(u).view().slots[j as u64].q.h3s.conn.v_events_spec().len() == 0,
+        none_waiting(old(u).view().slots[j as u64].q),
+        old(b).n() >= crate::units_g::costs::x_told() + crate::units_g::costs::x_silent(),
+    ensures
+        final(u).wf(),
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        explained(final(u).view(), r.0@, r.1@),
+        ran(run@, units@, r.0@, r.1@, None),
+        none_drew(run@, units@, r.0@, r.1@),
+        final(u).view().hist == old(u).view().hist,
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().size == old(u).view().size,
+        final(u).view().slots.contains_key(j as u64),
+        told_kept(old(u).view(), final(u).view()),
+        units_frame(old(u).view(), final(u).view(), Some(j as u64)),
+        others_kept(old(u).view(), Some(j as u64), final(u).view()),
+        r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, j as u64),
+        cids_fewer(old(u).view().route, final(u).view().route),
+        ring_kept(old(u).view().backlog, final(u).view().backlog),
+        now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> !slot_due(final(u).view(), j as u64, now),
+        old(b).n() - final(b).n() <= crate::units_g::costs::x_told() + crate::units_g::costs::x_silent(),
+        U::capped() ==> final(b).asked() <= old(b).asked() + m_told_all(),
+{
+    let ghost v3 = u.view();
+    let ghost jj = j as u64;
+    let (Ghost(run1), Ghost(units1)) = tell_drain(u, j, path, d, from, now, Ghost(rnd), Ghost(i), run, units, Tracked(b));
+    let ghost v4 = u.view();
+    let (Ghost(run2), Ghost(units2)) = tell_sweep(u, j, now, io, Ghost(v3), run, units, Ghost(run1), Ghost(units1), Tracked(b));
+    proof {
+        reveal(m_told_all);
+        assert forall|key: Seq<u8>| #[trigger] find_key(u.view().route.cids, key) is Some implies find_key(v3.route.cids, key) is Some by {
+            assert(find_key(v4.route.cids, key) is Some);
+        }
+    }
+    (Ghost(run2), Ghost(units2))
+}
+
+/// The transmit that sends nothing, after the `Told` unit: from `v4`, its poll's view `m` to `v5`.
+#[verifier::spinoff_prover]
+proof fn lemma_swept_run(v3: SpecServer, v4: SpecServer, m: SpecServer, v5: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, run1: Seq<SpecServer>, units1: Seq<Unit>, j: ConnId, now: u64) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        now == v4.last_now,
+        explained(v4, run1, units1),
+        ran(run, units, run1, units1, None),
+        none_drew(run, units, run1, units1),
+        told_kept(v3, v4),
+        v4.hist == v3.hist,
+        v5.hist.len() == v4.hist.len(),
+        v4.slots.contains_key(j) && crate::told_token::silent(v4.slots[j].q),
+        units_frame(v3, v4, Some(j)),
+        ring_grew(v3.backlog, v4.backlog),
+        ring_grew(v4.backlog, v5.backlog),
+        sent_ok(v4, j, now, m),
+        polled_out(v4, j, now, m),
+        admitted_ok(v4, m),
+        crate::units::polled_on(m, j, v5),
+        v4.slots.dom().len() <= MAX_CONNS,
+        clock_read(v4.hist),
+    ensures
+        explained(v5, r.0, r.1),
+        ran(run, units, r.0, r.1, None),
+        none_drew(run, units, r.0, r.1),
+        r.1.len() > 1 && swept_at(r.0, r.1, r.1.len() - 2, j),
+        told_kept(v3, v5),
+        v5.hist == v3.hist,
+        others_kept(v3, Some(j), v5),
+        units_frame(v3, v5, Some(j)),
+        ring_kept(v3.backlog, v5.backlog),
+{
+    lemma_explained_len(v4, run1, units1);
+    let (a, z) = lemma_unit_preserves_transmit(v4, run1, units1, j, now, m, v5);
+    lemma_ran_trans(run, units, run1, units1, a, z, None, None);
+    lemma_none_drew_trans(run, units, run1, units1, a, z);
+    lemma_told_trans(v3, v4, v5);
+    assert(v5.hist =~= v5.hist.take(v4.hist.len() as int));
+    assert(sent_polled(v4, j, now, v5)) by {
+        reveal(sent_polled);
+    }
+    let m2 = lemma_sent_polled(v4, j, now, v5);
+    lemma_others_frame(v3, Some(j), v4);
+    lemma_others_sent(v3, v4, v4, v5, Some(j), now);
+    lemma_grew_kept(v3.backlog, v4.backlog, v5.backlog);
+    assert(units_frame(v4, v5, Some(j))) by {
+        reveal(backlog_kept);
+    }
+    assert forall|c: ConnId| Some(j) != Some(c) implies (#[trigger] v5.slots.contains_key(c) <==> v3.slots.contains_key(c)) by {
+        assert(v4.slots.contains_key(c) <==> v3.slots.contains_key(c));
+    }
+    assert forall|c: ConnId| Some(j) != Some(c) && #[trigger] v3.slots.contains_key(c) implies v5.slots[c] == v3.slots[c] by {
+        assert(v4.slots.contains_key(c));
+    }
+    assert forall|c: ConnId| Some(j) != Some(c) implies (#[trigger] v5.timers.contains_key(c) <==> v3.timers.contains_key(c)) by {
+        assert(v4.timers.contains_key(c) <==> v3.timers.contains_key(c));
+    }
+    assert forall|c: ConnId| Some(j) != Some(c) && #[trigger] v3.timers.contains_key(c) implies v5.timers[c] == v3.timers[c] by {
+        assert(v4.timers.contains_key(c));
+    }
+    assert(v5.backlog == v3.backlog || backlog_kept(v3.backlog, v5.backlog, Some(j))) by {
+        reveal(backlog_kept);
+        if v5.backlog != v3.backlog && v5.backlog != v4.backlog && v4.backlog != v3.backlog {
+            assert forall|c: ConnId| Some(j) != Some(c) implies (#[trigger] v5.backlog.contains(c) <==> v3.backlog.contains(c)) by {
+                assert(v4.backlog.contains(c) <==> v3.backlog.contains(c));
+            }
+        }
+    }
+    assert(v5.stop == v3.stop && v5.cfg == v3.cfg && v5.last_now == v3.last_now);
+    (a, z)
+}
+
+/// Two units, each of which may queue one connection, keep the ring.
+proof fn lemma_grew_kept(a: Seq<ConnId>, b: Seq<ConnId>, c: Seq<ConnId>)
+    requires
+        ring_grew(a, b),
+        ring_grew(b, c),
+    ensures
+        ring_kept(a, c),
+{
+    lemma_kept_grew(a, b);
+    lemma_kept_grew(b, c);
+    lemma_kept_trans(a, b, c);
+}
+
+/// The last event of the history is this receipt (opaque: an index at the history's end loops in a proof over `unit_left`).
+#[verifier::opaque]
+pub open spec fn recv_last(h: Seq<Ev>, now: u64, from: Addr, d: Seq<u8>) -> bool {
+    h.len() > 0 && h.last() == (Ev::Recv { now, from, bytes: d })
+}
+
+/// The connection the note names, as `Units::on_told` asks it.
+#[verifier::opaque]
+pub open spec fn told_slot(v3: SpecServer, d: Seq<u8>, from: Addr, x: (usize, usize)) -> bool {
+    let (j, path) = x;
+    &&& j < MAX_CONNS && 21 <= d.len() <= MAX_RECV
+    &&& v3.slots.contains_key(j as u64)
+    &&& v3.slots[j as u64].addrs.contains_key(path as u64) && v3.slots[j as u64].addrs[path as u64] == from
+    &&& conn_open(v3.slots[j as u64].q)
+    &&& v3.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64)
+    &&& v3.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0
+    &&& none_waiting(v3.slots[j as u64].q)
+}
+
+/// What the datagram's unit leaves of connection `j`, which it says is to be told: the server from `v.0` to `v.1`, its datagram
+/// `x`, its connection `tc` and draw `y`, its run `r`, the unit at `n`.
+#[verifier::opaque]
+pub open spec fn unit_left(
+    v: (SpecServer, SpecServer),
+    x: (Seq<u8>, Addr, u64),
+    y: (ConnId, SpecRand),
+    t: Option<ConnId>,
+    r: (Seq<SpecServer>, Seq<Unit>),
+    n: int,
+    tn: Turn,
+    j: (usize, usize),
+) -> bool {
+    let (v2, v3) = v;
+    let (d, from, now) = x;
+    let (tc, rnd) = y;
+    let (j, path) = j;
+    &&& r.1.len() > n && r.0[n] == v2
+    &&& r.1[n] == (Unit::Datagram { d, from, now, rnd })
+    &&& crate::told_token::tell_due(v2, d, from, r.0[n + 1]) == Some(j as u64)
+    &&& forall|k: int| n < k < r.1.len() ==> #[trigger] r.1[k] is Slot
+    &&& clock_read(v3.hist)
+    &&& recv_last(v3.hist, now, from, d)
+    &&& (t == Some(tc) || t is None)
+    &&& t != Some(j as u64)
+    &&& others_kept(v2, t, v3)
+    &&& tn.src is Datagram && tn.pumped is None
+    &&& dispatch_hist(v2.hist, Ev::Recv { now, from, bytes: d }, v3.hist)
+    &&& told_slot(v3, d, from, (j, path))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unit_left(
+    v: (SpecServer, SpecServer),
+    x: (Seq<u8>, Addr, u64),
+    y: (ConnId, SpecRand),
+    t: Option<ConnId>,
+    r: (Seq<SpecServer>, Seq<Unit>),
+    n: int,
+    tn: Turn,
+    j: (usize, usize),
+    m: SpecServer,
+)
+    requires
+        dispatch_ok(v.0, x.0, x.1, x.2, y.1, m),
+        crate::units_g::dgram::told_note(v.0, x.0, x.1, m, Some(j), v.1, t),
+        x.0.len() <= MAX_RECV,
+        r.1.len() > n && r.0[n] == v.0 && r.0[n + 1] == m,
+        dispatch_ok(v.0, x.0, x.1, x.2, y.1, m) ==> r.1[n] == (Unit::Datagram { d: x.0, from: x.1, now: x.2, rnd: y.1 }),
+        forall|k: int| n < k < r.1.len() ==> #[trigger] r.1[k] == (Unit::Slot { c: y.0 }),
+        clock_read(v.1.hist),
+        v.1.hist == m.hist,
+        t == Some(y.0) || t is None,
+        others_kept(v.0, t, v.1),
+        tn.src is Datagram && tn.pumped is None,
+        dispatch_hist(v.0.hist, Ev::Recv { now: x.2, from: x.1, bytes: x.0 }, v.1.hist),
+    ensures
+        unit_left(v, x, y, t, r, n, tn, j),
+{
+    hide(dispatch_ok);
+    hide(crate::units_g::dgram::told_note);
+    hide(crate::told_token::tell_due);
+    hide(dispatch_hist);
+    hide(clock_read);
+    reveal(unit_left);
+    lemma_note_due(v.0, x.0, x.1, x.2, y.1, m, j.0, j.1, v.1, t);
+}
+
+/// What the datagram's unit added to the table are candidates of the turn's pool `p0`.
+proof fn lemma_dgram_drawn(v: SpecServer, d: Seq<u8>, p0: Seq<u8>, m: Seq<u8>, c: ConnId, new: SpecServer)
+    requires
+        crate::units::dgram_pool(v, d, p0, m, c, new),
+        v.slots.contains_key(c),
+        p0.len() == crate::io::RAND_POOL,
+    ensures
+        cids_after(v.route, new.route, p0),
+{
+    if lent_to(v, d, p0, m) && cids_drawn(v.route, new.route, p0, N_RANGES as int) {
+        crate::units_g::draw::lemma_drawn_refl(p0);
+        lemma_drawn_after(v.route, new.route, p0, p0, N_RANGES as int);
+    } else {
+        lemma_drawn_after(v.route, new.route, m, p0, N_RANGES as int);
+    }
+}
+
+/// The unit's own bookkeeping: what is swept, the ring's turn and what ties the turn to it.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_after(
+    v: (SpecServer, SpecServer),
+    r: (Seq<SpecServer>, Seq<Unit>),
+    rt: (Seq<SpecServer>, Seq<Unit>),
+    c: (Option<ConnId>, ConnId),
+    tn: Turn,
+    x: (Seq<u8>, Addr, u64),
+    p0: Seq<u8>,
+    next: bool,
+    ask: Option<Ask>,
+)
+    requires
+        next || v.0.backlog.len() == 0,
+        explained(v.0, r.0, r.1),
+        explained(v.1, rt.0, rt.1),
+        ran(r.0, r.1, rt.0, rt.1, Some(tn)),
+        c.0 == Some(c.1) || c.0 is None,
+        tn == turn_of_unit(Src::Datagram, true, c.1, v.0.backlog, v.1.backlog, ask),
+        ring_grew(v.0.backlog, v.1.backlog),
+        others_kept(v.0, c.0, v.1),
+        dispatch_hist(v.0.hist, Ev::Recv { now: x.2, from: x.1, bytes: x.0 }, v.1.hist),
+    ensures
+        flushed(r.0, r.1, r.0.len() - 1) ==> flushed_but(rt.0, rt.1, rt.0.len() - 1, c.0),
+        work_fair(next, tn, false),
+        unit_tied(v.0, x.2, p0, tn, c.0, v.1),
+{
+    let (v2, v3) = v;
+    let (t, tc) = c;
+    lemma_explained_len(v2, r.0, r.1);
+    lemma_explained_len(v3, rt.0, rt.1);
+    if flushed(r.0, r.1, r.0.len() - 1) {
+        lemma_flushed_but(r.0, r.1, r.0.len() - 1, t);
+        lemma_flushed_but_on(v2, r.0, r.1, v3, rt.0, rt.1, t, t, Some(tn));
+    }
+    lemma_unit_fair(v2.backlog, next, true, ask, Src::Datagram, true, tc, v3.backlog);
+    assert(unit_tied(v2, x.2, p0, tn, t, v3)) by {
+        reveal(unit_tied);
+    }
+}
+
+/// The held datagram's own unit, and whom it leaves to be told (RFC 9000 §10.3.1).
+#[verifier::spinoff_prover]
+fn datagram_unit<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    now: u64,
+    pool: &mut Pool,
+    Ghost(p): Ghost<Seq<u8>>,
+    rx: &[u8; MAX_RECV],
+    len: usize,
+    from: Addr,
+    io: &mut I,
+    dgrams_next: Ghost<bool>,
+    ask: Ghost<Option<Ask>>,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Option<ConnId>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Turn>, Option<(usize, usize)>, Ghost<(ConnId, SpecRand)>))
+    requires
+        old(u).wf(),
+        old(u).view().last_now == now,
+        explained(old(u).view(), run@, units@),
+        at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
+        tokens_synced(old(u).view()),
+        old(b).n() >= x_half_max(),
+        len <= MAX_RECV,
+        dgrams_next@ || old(u).view().backlog.len() == 0,
+    ensures
+        final(u).wf(),
+        explained(final(u).view(), r.1@, r.2@),
+        ran(run@, units@, r.1@, r.2@, Some(r.3@)),
+        at_draw(final(u).view().hist, r.1@, r.2@, 2, p, old(pool)@),
+        told_kept(old(u).view(), final(u).view()),
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        tallies(old(io).seen(), old(u).view().hist, waiting(Some((len, from)), rx@)) ==> tallies(
+            final(io).seen(),
+            final(u).view().hist,
+            Seq::empty(),
+        ),
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().size <= old(u).view().size + size_step(),
+        r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
+        work_fair(dgrams_next@, r.3@, false),
+        r.3@.fore == old(u).view().backlog,
+        r.3@.mid == final(u).view().backlog,
+        // RFC 9000 §10.3.1: what it left is swept, but for the slot left to transmit
+        flushed(run@, units@, run@.len() - 1) ==> flushed_but(r.1@, r.2@, r.1@.len() - 1, r.0),
+        timer_kept(old(u).view(), now, r.0, final(u).view()),
+        r.3@.ask == ask@,
+        unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
+        unit_hist(old(u).view().hist, final(u).view().hist, len as nat),
+        r.0 matches Some(c) && old(u).view().slots.contains_key(c) ==> cids_after(old(u).view().route, final(u).view().route, old(pool)@),
+        old(b).n() - final(b).n() <= x_datagram(len as nat, old(u).view().size),
+        U::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(len as nat),
+        // what `told_half` asks, if a connection is to be told
+        r.4 matches Some((j, path)) ==> {
+            &&& unit_left((old(u).view(), final(u).view()), (rx@.take(len as int), from, now), r.5@, r.0, (r.1@, r.2@), units@.len() as int, r.3@, (j, path))
+            &&& old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(len as nat, old(u).view().size)
+            &&& U::capped() ==> final(b).asked() + m_told_all() <= old(b).asked() + m_datagram(len as nat)
+        },
+{
+    let ghost v2 = u.view();
+    let d = slice_subrange(array_as_slice(rx), 0, len);
+    proof {
+        lemma_step_room(u, len as nat);
+        assert(slots_sound(v2) && routes_held(v2)) by {
+            u.lemma_wf();
+        }
+    }
+    let ghost p0 = pool@;
+    let ((t, Ghost(tc), Ghost(vs)), note) = u.on_datagram(d, from, now, pool, io, Tracked(b));
+    let ghost m2 = pool@;
+    let ghost v3 = u.view();
+    proof {
+        u.lemma_wf();
+        lemma_timer_kept(v2, now, (t, Ghost(tc), Ghost(vs)), v3);
+        if v2.slots.contains_key(tc) {
+            lemma_dgram_drawn(v2, d@, p0, pool@, tc, v3);
+        }
+    }
+    let ghost tn = turn_of_unit(Src::Datagram, true, tc, v2.backlog, v3.backlog, ask@);
+    let ghost mut rt = Seq::<SpecServer>::empty();
+    let ghost mut ut = Seq::<Unit>::empty();
+    proof {
+        let (a, z) = lemma_dgram_run(v2, run@, units@, d@, from, now, p, p0, pool@, tc, vs, tn);
+        rt = a;
+        ut = z;
+        if tallies(old(io).seen(), v2.hist, waiting(Some((len, from)), rx@)) {
+            assert(d@ == rx@.take(len as int));
+            lemma_tally_taken(old(io).seen(), io.seen(), v2.hist, v3.hist, now, from, d@);
+        }
+    }
+    proof {
+        lemma_dgram_after((v2, v3), (run@, units@), (rt, ut), (t, tc), tn, (d@, from, now), p0, dgrams_next@, ask@);
+    }
+    proof {
+        lemma_grew_same(v3.backlog);
+        lemma_kept_grew(v3.backlog, v3.backlog);
+        if let Some((j, path)) = note {
+            assert(d@ == rx@.take(len as int));
+            lemma_unit_left((v2, v3), (d@, from, now), (tc, rand_of(m2)), t, (rt, ut), units@.len() as int, tn, (j, path), vs[0]);
+        }
+    }
+    (t, Ghost(rt), Ghost(ut), Ghost(tn), note, Ghost((tc, rand_of(m2))))
+}
+
+/// The held datagram: its unit, then the connection that it leaves to be told, if one.
 #[verifier::spinoff_prover]
 fn datagram_step<'a, U: Units<'a>, I: Io>(
     u: &mut U,
@@ -2594,7 +3297,9 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         work_fair(dgrams_next@, r.3@, false),
         r.3@.fore == old(u).view().backlog,
-        r.3@.mid == final(u).view().backlog,
+        ring_kept(r.3@.mid, final(u).view().backlog),
+        // RFC 9000 §10.3.1: what it left is swept, but for the slot left to transmit
+        flushed(run@, units@, run@.len() - 1) ==> flushed_but(r.1@, r.2@, r.1@.len() - 1, r.0),
         timer_kept(old(u).view(), now, r.0, final(u).view()),
         r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
@@ -2603,49 +3308,232 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         old(b).n() - final(b).n() <= x_datagram(len as nat, old(u).view().size),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(len as nat),
 {
+    hide(crate::told_token::tell_due);
     let ghost v2 = u.view();
-    let d = slice_subrange(array_as_slice(rx), 0, len);
-    proof {
-        lemma_step_room(u, len as nat);
-        assert(slots_sound(v2) && routes_held(v2)) by {
-            u.lemma_wf();
-        }
-    }
-    let ghost p0 = pool@;
-    let (t, Ghost(tc), Ghost(vs)) = u.on_datagram(d, from, now, pool, io, Tracked(b));
-    let ghost v3 = u.view();
     proof {
         u.lemma_wf();
-        lemma_timer_kept(v2, now, (t, Ghost(tc), Ghost(vs)), v3);
-        if v2.slots.contains_key(tc) {
-            if lent_to(v2, d@, p0, pool@) && cids_drawn(v2.route, v3.route, p0, N_RANGES as int) {
-                crate::units_g::draw::lemma_drawn_refl(p0);
-                lemma_drawn_after(v2.route, v3.route, p0, p0, N_RANGES as int);
+        lemma_step_room(u, len as nat);
+    }
+    let ghost p0 = old(pool)@;
+    let (t, Ghost(rt), Ghost(ut), Ghost(tn), note, Ghost(x)) = datagram_unit(u, now, pool, Ghost(p), rx, len, from, io, dgrams_next, ask, run, units, Tracked(b));
+    let Some((j, path)) = note else {
+        proof {
+            lemma_grew_same(u.view().backlog);
+            lemma_kept_grew(u.view().backlog, u.view().backlog);
+        }
+        return (t, Ghost(rt), Ghost(ut), Ghost(tn));
+    };
+    let d = slice_subrange(array_as_slice(rx), 0, len);
+    let ghost (tc, rnd) = x;
+    proof {
+        assert(d@ == rx@.take(len as int));
+        reveal(unit_left);
+    }
+    let (Ghost(run2), Ghost(units2)) = told_half(u, j, path, d, from, now, io, Ghost((v2, t, tc, tn, (p, p0), rnd, len as nat)), run, units, Ghost(rt), Ghost(ut), Tracked(b));
+    (t, Ghost(run2), Ghost(units2), Ghost(tn))
+}
+
+/// `datagram_step`'s end when a connection is to be told (`Unit::Told`): from the server the datagram's unit left.
+#[verifier::spinoff_prover]
+fn told_half<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    j: usize,
+    path: usize,
+    d: &[u8],
+    from: Addr,
+    now: u64,
+    io: &mut I,
+    Ghost(x): Ghost<(SpecServer, Option<ConnId>, ConnId, Turn, (Seq<u8>, Seq<u8>), SpecRand, nat)>,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    rt: Ghost<Seq<SpecServer>>,
+    ut: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>))
+    requires
+        old(u).wf(),
+        old(u).view().last_now == now,
+        ({
+            let (v2, t, tc, tn, p, rnd, len) = x;
+            let v3 = old(u).view();
+            &&& explained(v2, run@, units@)
+            &&& explained(v3, rt@, ut@)
+            &&& ran(run@, units@, rt@, ut@, Some(tn))
+            &&& (flushed(run@, units@, run@.len() - 1) ==> flushed_but(rt@, ut@, rt@.len() - 1, t))
+            &&& at_draw(v3.hist, rt@, ut@, 2, p.0, p.1)
+            // the datagram's unit, its tail behind it
+            &&& ut@.len() > units@.len() && rt@[units@.len() as int] == v2
+            &&& ut@[units@.len() as int] == (Unit::Datagram { d: d@, from, now, rnd })
+            &&& crate::told_token::tell_due(v2, d@, from, rt@[units@.len() as int + 1]) == Some(j as u64)
+            &&& forall|k: int| units@.len() < k < ut@.len() ==> #[trigger] ut@[k] is Slot
+            &&& clock_read(v3.hist)
+            &&& recv_last(v3.hist, now, from, d@)
+            &&& (t == Some(tc) || t is None)
+            &&& t != Some(j as u64)
+            &&& (t matches Some(c) ==> v3.slots.contains_key(c))
+            &&& timer_kept(v2, now, t, v3)
+            &&& others_kept(v2, t, v3)
+            &&& unit_tied(v2, now, p.1, tn, t, v3)
+            &&& tn.src is Datagram && tn.pumped is None
+            &&& (t matches Some(c) && v2.slots.contains_key(c) ==> cids_after(v2.route, v3.route, p.1))
+            &&& dispatch_hist(v2.hist, Ev::Recv { now, from, bytes: d@ }, v3.hist)
+            &&& unit_hist(v2.hist, v3.hist, len)
+            &&& told_kept(v2, v3)
+        }),
+        told_slot(old(u).view(), d@, from, (j, path)),
+        old(b).n() >= crate::units_g::costs::x_told() + crate::units_g::costs::x_silent(),
+    ensures
+        final(u).wf(),
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        ({
+            let (v2, t, tc, tn, p, rnd, len) = x;
+            let v5 = final(u).view();
+            &&& explained(v5, r.0@, r.1@)
+            &&& ran(run@, units@, r.0@, r.1@, Some(tn))
+            &&& at_draw(v5.hist, r.0@, r.1@, 2, p.0, p.1)
+            &&& (flushed(run@, units@, run@.len() - 1) ==> flushed_but(r.0@, r.1@, r.0@.len() - 1, t))
+            &&& told_kept(v2, v5)
+            &&& timer_kept(v2, now, t, v5)
+            &&& unit_tied(v2, now, p.1, tn, t, v5)
+            &&& (t matches Some(c) ==> v5.slots.contains_key(c))
+            &&& (t matches Some(c) && v2.slots.contains_key(c) ==> cids_after(v2.route, v5.route, p.1))
+            &&& unit_hist(v2.hist, v5.hist, len)
+        }),
+        final(u).view().hist == old(u).view().hist,
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().size == old(u).view().size,
+        ring_kept(old(u).view().backlog, final(u).view().backlog),
+        old(b).n() - final(b).n() <= crate::units_g::costs::x_told() + crate::units_g::costs::x_silent(),
+        U::capped() ==> final(b).asked() <= old(b).asked() + m_told_all(),
+{
+    let ghost v3 = u.view();
+    let ghost (v2, t, tc, tn, p, rnd, len) = x;
+    proof {
+        reveal(recv_last);
+        reveal(told_slot);
+    }
+    let (Ghost(run2), Ghost(units2)) = tell_after(u, j, path, d, from, now, io, Ghost(rnd), Ghost(units@.len() as int), rt, ut, Tracked(b));
+    let ghost v5 = u.view();
+    proof {
+        lemma_dgram_told((v2, v3, v5), (run@, units@), (rt@, ut@), (run2, units2), t, tc, j as u64, now, tn, p, d@, from, len);
+    }
+    (Ghost(run2), Ghost(units2))
+}
+
+/// What a note of `on_datagram`'s says of the connection it names, as `tell_after` asks it.
+proof fn lemma_note_due(v: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, m: SpecServer, j: usize, path: usize, end: SpecServer, c: Option<ConnId>)
+    requires
+        dispatch_ok(v, d, from, now, rnd, m),
+        crate::units_g::dgram::told_note(v, d, from, m, Some((j, path)), end, c),
+    ensures
+        crate::told_token::tell_due(v, d, from, m) == Some(j as u64),
+        d.len() <= MAX_RECV ==> told_slot(end, d, from, (j, path)),
+        c != Some(j as u64),
+        recv_last(m.hist, now, from, d),
+        m.hist == v.hist.push(Ev::Recv { now, from, bytes: d }),
+{
+    reveal(recv_last);
+    reveal(told_slot);
+    assert(m.hist =~= v.hist.push(Ev::Recv { now, from, bytes: d })) by {
+        reveal(crate::told_token::told_pair);
+    }
+}
+
+/// What `datagram_step` says of a unit that a `Told` followed: from the server before (`v.0`), after the datagram's unit
+/// (`v.1`) and after the told connection was swept (`v.2`).
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_told(
+    v: (SpecServer, SpecServer, SpecServer),
+    r0: (Seq<SpecServer>, Seq<Unit>),
+    rt: (Seq<SpecServer>, Seq<Unit>),
+    r2: (Seq<SpecServer>, Seq<Unit>),
+    t: Option<ConnId>,
+    tc: ConnId,
+    j: ConnId,
+    now: u64,
+    tn: Turn,
+    p: (Seq<u8>, Seq<u8>),
+    d: Seq<u8>,
+    from: Addr,
+    len: nat,
+)
+    requires
+        explained(v.0, r0.0, r0.1),
+        explained(v.1, rt.0, rt.1),
+        explained(v.2, r2.0, r2.1),
+        ran(r0.0, r0.1, rt.0, rt.1, Some(tn)),
+        ran(rt.0, rt.1, r2.0, r2.1, None),
+        none_drew(rt.0, rt.1, r2.0, r2.1),
+        flushed(r0.0, r0.1, r0.0.len() - 1) ==> flushed_but(rt.0, rt.1, rt.0.len() - 1, t),
+        r2.1.len() > 1 && swept_at(r2.0, r2.1, r2.1.len() - 2, j),
+        at_draw(v.1.hist, rt.0, rt.1, 2, p.0, p.1),
+        t == Some(tc) || t is None,
+        t != Some(j),
+        t matches Some(c) ==> v.1.slots.contains_key(c),
+        timer_kept(v.0, now, t, v.1),
+        others_kept(v.0, t, v.1),
+        unit_tied(v.0, now, p.1, tn, t, v.1),
+        tn.src is Datagram,
+        tn.pumped is None,
+        t matches Some(c) && v.0.slots.contains_key(c) ==> cids_after(v.0.route, v.1.route, p.1),
+        dispatch_hist(v.0.hist, Ev::Recv { now, from, bytes: d }, v.1.hist),
+        unit_hist(v.0.hist, v.1.hist, len),
+        told_kept(v.0, v.1),
+        told_kept(v.1, v.2),
+        v.2.hist == v.1.hist,
+        v.2.cfg == v.1.cfg && v.2.last_now == v.1.last_now && v.2.size == v.1.size,
+        v.1.slots.contains_key(j),
+        units_frame(v.1, v.2, Some(j)),
+        others_kept(v.1, Some(j), v.2),
+        cids_fewer(v.1.route, v.2.route),
+        ring_kept(v.1.backlog, v.2.backlog),
+        now < u64::MAX && ready(v.1.slots[j].q, now) ==> !slot_due(v.2, j, now),
+    ensures
+        ran(r0.0, r0.1, r2.0, r2.1, Some(tn)),
+        at_draw(v.2.hist, r2.0, r2.1, 2, p.0, p.1),
+        flushed(r0.0, r0.1, r0.0.len() - 1) ==> flushed_but(r2.0, r2.1, r2.0.len() - 1, t),
+        told_kept(v.0, v.2),
+        timer_kept(v.0, now, t, v.2),
+        unit_tied(v.0, now, p.1, tn, t, v.2),
+        t matches Some(c) ==> v.2.slots.contains_key(c),
+        t matches Some(c) && v.0.slots.contains_key(c) ==> cids_after(v.0.route, v.2.route, p.1),
+        unit_hist(v.0.hist, v.2.hist, len),
+{
+    let (v2, v3, v5) = v;
+    lemma_ran_trans(r0.0, r0.1, rt.0, rt.1, r2.0, r2.1, Some(tn), None);
+    lemma_told_trans(v2, v3, v5);
+    if flushed(r0.0, r0.1, r0.0.len() - 1) {
+        lemma_flushed_but_on(v3, rt.0, rt.1, v5, r2.0, r2.1, t, Some(j), None);
+    }
+    lemma_quiet_same(v3.hist);
+    lemma_kept_draw(v3.hist, rt.0, rt.1, v3.hist, r2.0, r2.1);
+    lemma_draw_on(v3.hist, rt.0, rt.1, v3.hist, r2.0, r2.1, 2, 2, p.0, p.0, p.1);
+    assert(timer_kept(v2, now, t, v5)) by {
+        reveal(timer_kept);
+        reveal(others_kept);
+        assert forall|c: ConnId| now < u64::MAX && #[trigger] timer_quiet(v2, c, now) implies if t == Some(c) {
+            slot_due(v5, c, now) || timer_quiet(v5, c, now)
+        } else {
+            !slot_due(v5, c, now)
+        } by {
+            if c == j {
+                assert(v3.slots[j] == v2.slots[j]);
             } else {
-                lemma_drawn_after(v2.route, v3.route, pool@, p0, N_RANGES as int);
+                assert(v5.timers.contains_key(c) <==> v3.timers.contains_key(c));
+                if t == Some(c) {
+                    assert(v5.slots[c] == v3.slots[c]);
+                }
             }
         }
     }
-    let ghost tn = turn_of_unit(Src::Datagram, true, tc, v2.backlog, v3.backlog, ask@);
-    let ghost mut rt = Seq::<SpecServer>::empty();
-    let ghost mut ut = Seq::<Unit>::empty();
-    proof {
-        let (a, z) = lemma_dgram_run(v2, run@, units@, d@, from, now, p, p0, pool@, tc, vs, tn);
-        rt = a;
-        ut = z;
-        if tallies(old(io).seen(), v2.hist, waiting(Some((len, from)), rx@)) {
-            assert(d@ == rx@.take(len as int));
-            lemma_tally_taken(old(io).seen(), io.seen(), v2.hist, v3.hist, now, from, d@);
-        }
+    assert(unit_tied(v2, now, p.1, tn, t, v5)) by {
+        reveal(unit_tied);
+        assert(dispatch_hist(v2.hist, Ev::Recv { now, from, bytes: d }, v5.hist));
     }
-    proof {
-        lemma_unit_fair(v2.backlog, dgrams_next@, true, ask@, Src::Datagram, true, tc, v3.backlog);
-        assert(unit_tied(v2, now, p0, tn, t, v3)) by {
-            reveal(unit_tied);
-            assert(dispatch_hist(v2.hist, Ev::Recv { now, from, bytes: d@ }, v3.hist));
-        }
-    }
-    (t, Ghost(rt), Ghost(ut), Ghost(tn))
 }
 
 /// `one_unit` with nothing to do: the server and its run stay as they are.
@@ -2740,8 +3628,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         r.0 matches Some(c) && old(u).view().slots.contains_key(c) ==> cids_after(old(u).view().route, final(u).view().route, old(pool)@),
         work_fair(dgrams_next, r.6@, r.5),
         r.6@.fore == old(u).view().backlog,
-        r.6@.mid == final(u).view().backlog,
+        ring_kept(r.6@.mid, final(u).view().backlog),
         r.6@.ask == ask,
+        flushed(run@, units@, run@.len() - 1) ==> flushed_but(r.2@, r.3@, r.2@.len() - 1, r.0),
         unit_tied(old(u).view(), now, old(pool)@, r.6@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
@@ -2770,6 +3659,10 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             units,
             Tracked(b),
         );
+        proof {
+            lemma_grew_same(u.view().backlog);
+            lemma_kept_grew(u.view().backlog, u.view().backlog);
+        }
         // one put off hands nothing over: the next turn is the backlog's still, if this one was
         return (c, held, rt, ut, Ghost(0), ran || dgrams_next, tn);
     }
@@ -2796,6 +3689,11 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, v2.backlog, ask);
             proof {
                 lemma_idle_unit(v2, now, dgrams_next, ask, run@, units@, p, pool@);
+                lemma_grew_same(v2.backlog);
+                lemma_kept_grew(v2.backlog, v2.backlog);
+                if flushed(run@, units@, run@.len() - 1) {
+                    lemma_flushed_but(run@, units@, run@.len() - 1, None);
+                }
             }
             (None, None, run, units, Ghost(0), dgrams_next, Ghost(tn))
         },
@@ -2843,6 +3741,13 @@ pub open spec fn drained_of(v3: SpecServer, touched: Option<ConnId>, vm: SpecSer
         Some(c) => drain_ok(v3, c, vm),
         None => vm == v3,
     }
+}
+
+/// What the drain before the transmit leaves of `touched`'s slot (opaque: `work_rest`'s rlimit).
+#[verifier::opaque]
+pub open spec fn drained_clean(touched: Option<ConnId>, v: SpecServer) -> bool {
+    &&& slots_sound(v)
+    &&& touched matches Some(c) ==> v.slots.contains_key(c) ==> !quic::conn::v_has_records(v.slots[c].q.v_conn_spec())
 }
 
 /// The queue's drain after the timer's second turn (`again`), of `work_rest`'s views: what the end of the work reads of `vm` it
@@ -3087,6 +3992,7 @@ fn drain_before<'a, U: Units<'a>>(
         r.2@.last_now == old(u).view().last_now,
         r.2@.size == old(u).view().size,
         !quic::conn::v_has_records(r.2@.slots[slot].q.v_conn_spec()),
+        slots_sound(r.2@),
         old(b).n() - final(b).n() <= x_drain(),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_drain(),
 {
@@ -3155,6 +4061,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> drain_ok(old(u).view(), c, r.3@) && told_kept(old(u).view(), r.3@),
         // no record waits at the transmit's first poll: every acknowledgment read has been taken in (RFC 9000 §13.3)
         touched matches Some(c) ==> !quic::conn::v_has_records(r.3@.slots[c].q.v_conn_spec()),
+        drained_clean(touched, r.3@),
         none_new(old(u).view(), r.3@),
         told_kept(r.3@, final(u).view()),
         none_new(r.3@, final(u).view()),
@@ -3195,10 +4102,15 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
                 lemma_told_trans(v3, vd, v4);
                 lemma_ring_once(v3.backlog, vd.backlog, v4.backlog, slot);
                 lemma_drain_quiet(v3, slot, vd, v4, now);
+                reveal(drained_clean);
             }
             (Ghost(r4), Ghost(u4), Ghost(out), Ghost(vd))
         },
         None => {
+            proof {
+                u.lemma_wf();
+                reveal(drained_clean);
+            }
             let (Ghost(r4), Ghost(u4), Ghost(out)) = transmit_polled(u, touched, now, io, run, units, Tracked(b));
             (Ghost(r4), Ghost(u4), Ghost(out), Ghost(v3))
         },
@@ -3240,8 +4152,7 @@ pub open spec fn timer_quiet(v: SpecServer, c: ConnId, now: u64) -> bool {
 /// `t`'s may be due again.
 #[verifier::opaque]
 pub open spec fn timer_kept(old: SpecServer, now: u64, t: Option<ConnId>, new: SpecServer) -> bool {
-    &&& others_kept(old, t, new)
-    &&& now < u64::MAX ==> forall|c: ConnId| #[trigger] timer_quiet(old, c, now) ==> if t == Some(c) {
+    now < u64::MAX ==> forall|c: ConnId| #[trigger] timer_quiet(old, c, now) ==> if t == Some(c) {
         slot_due(new, c, now) || timer_quiet(new, c, now)
     } else {
         !slot_due(new, c, now)
@@ -3256,6 +4167,7 @@ proof fn lemma_timer_kept(old: SpecServer, now: u64, r: UnitOut, new: SpecServer
         units_inv(new),
     ensures
         timer_kept(old, now, r.0, new),
+        others_kept(old, r.0, new),
 {
     reveal(timer_kept);
     reveal(others_kept);
@@ -4027,7 +4939,7 @@ proof fn lemma_rest_quiet(
         sent_quiet(vm, touched, now, v4),
     ensures
         now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(v4, c, now))),
-        others_kept(vt, touched, v4),
+        others_kept(v3, touched, v4),
         grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS,
 {
     lemma_work_quiet(vt, v3, vm, v4, now, touched, served, again);
@@ -4045,7 +4957,8 @@ proof fn lemma_rest_quiet(
     if let Some(c) = touched {
         lemma_sent_polled(vm, c, now, v4);
     }
-    lemma_others_sent(vt, v3, vm, v4, touched, now);
+    lemma_others_frame(v3, touched, v3);
+    lemma_others_sent(v3, v3, vm, v4, touched, now);
 }
 
 /// What `half_two` says of the second half's rest: from the half's view `a` to its end `b`, `n` the bytes its unit took in and the
@@ -4106,6 +5019,8 @@ proof fn lemma_rest_end(
     units4: Seq<Unit>,
 )
     requires
+        slots_sound(vm),
+        touched matches Some(c) ==> vm.slots.contains_key(c) ==> !quic::conn::v_has_records(vm.slots[c].q.v_conn_spec()),
         touched matches Some(c) ==> v3.slots.contains_key(c),
         unit_tied(vt, now, q0, tn, touched, v3),
         unit_hist(vt.hist, v3.hist, din),
@@ -4138,7 +5053,7 @@ proof fn lemma_rest_end(
             v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int),
         ),
         now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(v4, c, now))),
-        others_kept(vt, touched, v4),
+        others_kept(v3, touched, v4),
         grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS,
         grown(v3.hist, v4.hist) <= turn_sends(vt.hist, v4.hist),
 {
@@ -4160,6 +5075,9 @@ proof fn lemma_rest_end(
     }
     if !again {
         reveal(drained_of);
+    }
+    assert(left_kept(v3, vm) && left_kept(vm, v4)) by {
+        reveal(told_kept);
     }
     lemma_work_tied(vt, v3, vm, v4, now, q0, tn, touched, due, again);
     lemma_half_hist(vt.hist, v3.hist, v4.hist, din);
@@ -4197,6 +5115,7 @@ proof fn lemma_work_end(
     capped: bool,
 )
     requires
+        drained_clean(touched, vd),
         sizes.0 <= vt.size + size_step(),
         sizes.1 <= sizes.0 + if again { size_step() } else { 0 },
         out == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
@@ -4240,12 +5159,13 @@ proof fn lemma_work_end(
             v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int),
         ),
         now < u64::MAX ==> (served matches Some(c) ==> (timer_quiet(vt, c, now) ==> !slot_due(v4, c, now))),
-        others_kept(vt, touched, v4),
+        others_kept(v3, touched, v4),
         grown(v3.hist, v4.hist) <= MAX_POLL_DGRAMS,
         grown(v3.hist, v4.hist) <= turn_sends(vt.hist, v4.hist),
         rest_two(vt, v4, now, served, due, (din, grown(v3.hist, v4.hist)), left, asked, capped),
 {
     lemma_drained_rest(v3, vm, vd, now, touched, again);
+    reveal(drained_clean);
     lemma_rest_end(vt, v3, vd, v4, now, q0, tn, touched, served, due, again, din, run, units, runm, unitsm, run4, units4);
     lemma_rest_two(vt, v4, now, served, due, again, sizes, (din, out, grown(v3.hist, v4.hist)), left, asked, capped);
 }
@@ -4296,7 +5216,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         rest_two(vt, final(u).view(), now, served, timer_due(v2, now), (din, r.2@), (old(b).n(), final(b).n()), (old(b).asked(), final(b).asked()), U::capped()),
         work_tied(vt, final(u).view(), now, q0, tn, timer_due(v2, now)),
-        others_kept(vt, touched, final(u).view()),
+        others_kept(old(u).view(), touched, final(u).view()),
         none_new(old(u).view(), final(u).view()),
         touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
 {
@@ -4392,6 +5312,7 @@ proof fn lemma_half_two(a: SpecServer, m: SpecServer, b: SpecServer, now: u64, s
 /// The run over `second_half`, its unit and then the rest (split from it for the rlimit).
 proof fn lemma_half_runs(
     vt: SpecServer,
+    v3: SpecServer,
     v4: SpecServer,
     touched: Option<ConnId>,
     tn: Turn,
@@ -4401,10 +5322,12 @@ proof fn lemma_half_runs(
 )
     requires
         explained(vt, r.0, r.1),
+        explained(v3, r3.0, r3.1),
         explained(v4, r4.0, r4.1),
         ran(r.0, r.1, r3.0, r3.1, Some(tn)),
         ran(r3.0, r3.1, r4.0, r4.1, None),
-        others_kept(vt, touched, v4),
+        flushed(r.0, r.1, r.0.len() - 1) ==> flushed_but(r3.0, r3.1, r3.0.len() - 1, touched),
+        others_kept(v3, touched, v4),
         touched matches Some(c) ==> r4.1.len() > 1 && swept_at(r4.0, r4.1, r4.1.len() - 2, c),
     ensures
         ran(r.0, r.1, r4.0, r4.1, Some(tn)),
@@ -4412,7 +5335,9 @@ proof fn lemma_half_runs(
 {
     lemma_ran_trans(r.0, r.1, r3.0, r3.1, r4.0, r4.1, Some(tn), None);
     if flushed(r.0, r.1, r.0.len() - 1) {
-        lemma_flushed_on(vt, r.0, r.1, v4, r4.0, r4.1, touched, Some(tn));
+        lemma_flushed_but_on(v3, r3.0, r3.1, v4, r4.0, r4.1, touched, touched, None);
+        lemma_explained_len(v4, r4.0, r4.1);
+        lemma_flushed_close(r4.0, r4.1, r4.0.len() - 1, touched);
     }
 }
 
@@ -4531,7 +5456,8 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     let ghost v4 = u.view();
     proof {
         lemma_half_two(vt, v3, v4, now, served, timer_due(v2, now), (din, sent_since(vt, v4), k), (b0, b3, b.n()), (a0, a3, b.asked()), U::capped());
-        lemma_half_runs(vt, v4, touched, tn, (run@, units@), (run3, units3), (run4, units4));
+        lemma_half_runs(vt, v3, v4, touched, tn, (run@, units@), (run3, units3), (run4, units4));
+        lemma_kept_trans(tn.mid, v3.backlog, v4.backlog);
     }
     (held, Ghost(run4), Ghost(units4), Ghost(din), Ghost(sent_since(vt, v4)), next2, Ghost(tn), Ghost(k))
 }

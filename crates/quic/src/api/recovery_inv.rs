@@ -1502,6 +1502,28 @@ pub proof fn lemma_weight_report(v: SpecRecovery, w: SpecRecovery, mad: u64, now
     lemma_sum3_dec(v.space_count, b.space as int);
 }
 
+/// The space of the record `pump_step` reports counts it.
+pub proof fn lemma_live_counted(v: SpecRecovery)
+    requires
+        rec_inv(v),
+        rec_acct(v),
+        pump_report(v) is Some,
+    ensures
+        v.space_count[v.backlog[0].space as int] > 0,
+{
+    let b = v.backlog[0];
+    let gens = v.space_gen;
+    assert(v.teardown == 0 && v.backlog.len() > 0 && b.gen == gens[b.space as int]);
+    assert(b.space < 3 && b.next < b.records.len());
+    lemma_left_step(b, 0);
+    lemma_sums_front(v.backlog, b, gens, b.space, 0);
+    let k = kind_of(b.space as int);
+    assert(sp(k) == b.space as int);
+    assert(bl_count(v, k) == bl_count_s(v.backlog, gens, b.space));
+    assert(bl_count(v, k) <= v.space_count[b.space as int]);
+    assert(left_of(b).len() >= 1);
+}
+
 /// The weight is at most twice the FIFO's capacity: `records_total` covers what it counts.
 pub proof fn lemma_weight_cap(v: SpecRecovery)
     requires

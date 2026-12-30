@@ -507,12 +507,12 @@ proof fn lemma_new_timely(old: SpecServer, u: Unit, new: SpecServer, w: World, g
     lemma_who_on(w, w2, c);
     lemma_known_at(new, g, c);
     let q = new.slots[c].q;
-    assert(z == b + said_acts(conn_in(old, c), q, b, taken_up(old, new)));
-    lemma_open_answers(conn_in(old, c), q, b, taken_up(old, new), n - b.len());
+    assert(z == b + said_acts(conn_in(old, c), q, b, taken_up(old, u, new)));
+    lemma_open_answers(conn_in(old, c), q, b, taken_up(old, u, new), n - b.len());
     if error_known(new.hist, z.take(n), id) {
-        lemma_said_kind(conn_in(old, c), q, b, taken_up(old, new));
+        lemma_said_kind(conn_in(old, c), q, b, taken_up(old, u, new));
         assert forall|i: int| b.len() <= i < z.len() implies !(#[trigger] z[i] is Tick) by {
-            assert(is_said(said_acts(conn_in(old, c), q, b, taken_up(old, new))[i - b.len()]));
+            assert(is_said(said_acts(conn_in(old, c), q, b, taken_up(old, u, new))[i - b.len()]));
         }
         assert(z.take(b.len() as int) =~= b);
         lemma_well_any(old.hist, new.hist, a);

@@ -682,7 +682,27 @@ proof fn lemma_split_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_ends_shape(h, old, u, new, w, w2, fs, j);
 }
 
+/// Past the flights that recovery's history ends with, the unit's other acts are only put on.
+#[verifier::spinoff_prover]
+proof fn lemma_split_join(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, k: int)
+    requires
+        0 <= o <= r.steps.len(),
+        0 <= k <= xs.len(),
+        stop(r, true, o, xs.take(k), xs.take(k).len() as int) == r.steps.len(),
+        forall|v: int| 0 <= v < xs.len() ==> !is_rec(#[trigger] xs[v]),
+    ensures
+        woven(r, addrs, true, o, b, xs) == put_all(woven(r, addrs, true, o, b, xs.take(k)), xs.skip(k)),
+{
+    let (zs, us) = (xs.take(k), xs.skip(k));
+    assert(zs + us =~= xs);
+    assert forall|v: int| 0 <= v < us.len() implies !is_rec(#[trigger] us[v]) by {
+        assert(us[v] == xs[k + v]);
+    }
+    lemma_woven_shut(r, addrs, o, b, zs, us);
+}
+
 /// The life that a transmit ended: the one its last open datagram left, then closes. With none sent while open, the closes join the life before.
+#[verifier::spinoff_prover]
 pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
@@ -735,16 +755,10 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         assert(xs[v] is Sent);
     }
     let k = if y.n <= m { 0 } else { y.n - m };
-    let (zs, us) = (xs.take(k), xs.skip(k));
-    assert(zs + us =~= xs);
-    assert forall|v: int| 0 <= v < us.len() implies !is_rec(#[trigger] us[v]) by {
-        assert(us[v] == xs[k + v]);
-    }
     if y.n <= m {
         assert(r == e.ld);
-        assert(zs =~= Seq::<Act>::empty() && us =~= xs);
-        lemma_nth_in(r, o, zs);
-        lemma_woven_shut(r, addrs, o, b, zs, us);
+        assert(xs.take(k) =~= Seq::<Act>::empty() && xs.skip(k) =~= xs);
+        lemma_nth_in(r, o, xs.take(k));
         lemma_woven_none(r, addrs, o, b);
     } else {
         assert(r == y.r);
@@ -753,8 +767,8 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         }
         assert(addrs == y.addrs);
         lemma_split_open(h, cfg, run, units, i, c, y);
-        lemma_woven_shut(r, addrs, o, b, zs, us);
     }
+    lemma_split_join(r, addrs, o, b, xs, k);
     y
 }
 

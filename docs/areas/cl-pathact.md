@@ -59,15 +59,14 @@ not as at the expiry; `paths_asked` lost the PTO argument. Left: row mm-path-bac
 
 ## Item (1) of row mm-path-act: what blocks it
 
-6. **The history per path conflicts with P14** (`dcid_unshared`, an ensures of `poll_transmit_b`): a 1-RTT packet goes under an ID that
-   another path holds only if the peer's *last* ID of ours on both is one and the same (`Connection::dcid_held`, `v_dcid_held`).
-   `master::cid_for` lets an ID go wherever the peer's reuse ever led (`same_id`). Where a holder's last ID differs, giving its ID to a
-   second path breaks P14 while the holder keeps it: run (i), a path that heard our `one` and then `two`, and a new address that comes with
-   `one`. RFC 9000 §9.5 allows that reuse (the addresses are linked already). So (i) and (ii) need either P14 restated over the history
-   (the pairs "of joined paths" that the row asks; the send-history theorem `lemma_one_chain` stays as it is) or an ID that moves from
-   the holder to the new path, which takes it from a validated path (`none_robbed`). Neither is done: the first weakens a public
-   statement and needs a ruling. Branch `wip-pathact-1-joined` holds the first as far as it goes: `SpecPath::heard`, the sharing, the
-   split's tests; it fails at `conn::tx_commit` `lemma_held`, the proof of P14.
+6. **P14 is over the history** (coordinator's ruling, 2026-12-29). `dcid_unshared` let an ID go to a second path only where the peer's *last*
+   ID of ours on both was one; `master::cid_for` lets it go wherever the peer's reuse ever led (`same_id`), so P14 forbade what `path_ok`
+   requires (run (i): a path that heard our `one` and then `two`, and a new address that comes with `one`). Now `dcid_held` allows a holder of
+   the ID only if the peer's own reuse of our IDs joins it to the sending path (`api_spec::cid_hist::cid_same`: a chain of paths, each two
+   neighbours having heard one ID of ours, retired paths among them; RFC 9000 §9.5). The excuse is `cid_tied`'s: the zero-length ID, and one the
+   peer gave twice, as `master::cid_for` excuses them. It follows from `wf_hist`, which `lemma_one_chain`'s theorem rests on; both are as they
+   were. Critic: `rfc_dcids::lemma_shared_unjoined_rejects`. The server shares by it (`SpecPath::heard`, a bit per recorded ID, bounded), and a
+   path left without an ID has no holder that heard an ID it heard (`conn_paths::none_heard_with`).
 7. **(iii) does not arise for an ID given once** (`cid_tied`): `conn::hist::hist_open` has every such ID that a path ever held, and that
    is not retired, still in use by a path while the connection is open.
 8. **What quic now says of a path left without an ID** (`assign_dcid`, `after_one_rtt`): no unused ID of the client's is left
@@ -115,17 +114,9 @@ validation abandoned is so by it, `amps::expired_by` keeps that in `amp_told`. W
 `conn.now <= time_of(h, a)`; of an open connection a run has it (`recs::conn_rec`'s `rec_at`, and `idled::idled_at`). (4): quic says of a challenge that waits that no logged answer is for it (`asks_fed`), and nothing of one given up
 (`past`): a converse of `on_response` over the log is needed.
 
-## Item 1, P14 over the history: where it stands (2026-12-29 13:45 UTC)
-
-Ruled (note 6): `dcid_unshared` over the history of the client's reuse. Not on this branch yet; `cl-pathact-wip/p14.patch` is the change on
-a28808498 (`git apply`). On that tree: `quic` (7896), `quictls` (2045) and `shell` (7947) passed whole on seed 0 but for one test, which the
-patch updates; gates passed. Then batch 12 (b460a5db0) was merged (local branch `wip-pathact-1-ruled`; conflicts: `Paths::new`'s two proof
-blocks, both kept, and rows of carryovers.tsv): `cargo test` and the gates pass; whole `quic` failed at `Paths::lemma_set`, which needs
-`lemma_set_wf`'s clause on `amp_trace` (added, not verified), with `Paths::answer_at` at 9.8M and `conn_counted::lemma_path_sized` at 8.1M,
-over the cap. Left: those two, the whole runs again, seeds 0-4. Paused for the lock on the coordinator's word.
-
 ## For the integrator (2026-12-29)
 
+- **road == current_path** (item 4, and (2) of item 3) is cl-recpaths5's now.
 - **Ruled (the owner, 2026-12-29)**, row mm-past-full: an answer counts only of the newest challenge sent to the address since it was forgotten, or one
   of the 8 before it (`master::answer_counts`, used by `answered_in` and `carried_full`); `drop_ok` is back to its text. The server is as it was.
 - **Ruled (the owner, 2026-12-29)**, row mm-close-revert: the run below that `sent_allowed` refused is allowed by `master::reverts_to_close` (a closing
@@ -136,7 +127,8 @@ over the cap. Left: those two, the whole runs again, seeds 0-4. Paused for the l
 - **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot
   promise it yet: it needs `master::rtt` and the recovery's estimates by slot to agree for a client with several addresses.
 
-- **Ruling needed, item 1**: note 6 above (the history per path against P14, `dcid_unshared`).
+- Item 1: ruled and done, note 6. Splits it needed (statements unchanged): `Path::settle_answer`, `conn_counted::lemma_path_open`,
+  `stand::lemma_in_sent`, `roads::lemma_off_facts` (the last as on wip-stmt de103088d, so the two merge cleanly).
 - **A run that `sent_allowed` refuses, item 5** (run on quic: tests/path_given_up.rs `a_closing_connection_reverts_when_the_validation_fails`):
   the client moves from path 0 to 1; a packet from path 2 acknowledges a packet never sent, and the close goes to path 1 (`stays_to_close`); the
   validation of path 1 then fails while the connection is still closing, and the close is repeated to path 0. The words:
@@ -175,3 +167,9 @@ that the connection's open challenges are the acts' unanswered ones (`asked_from
 The first of these is confirmed and is the server's: docs/rca/2026-12-30-expiry-replaced-before-the-timer.md (test in
 docs/areas/cl-pathact-wip/expiry-replaced-test.patch; not fixed, it needs a ruling). `paths_resp` and the other six files are the recpaths
 sessions' to port; they have (phase-cl-recpaths-dgleft, not Ready).
+
+## The merge of batch 15 (751e4b047, 2026-12-30)
+
+On the merged tree `quic` verifies whole on seed 0 (8358, 0 errors) with three functions over 8M. `Connection::timeout_ends` (9.40M) and
+`Connection::poll_transmit_b` (8.26M) are session quicseeds' to split (phase-cl-quicseeds, coordinator 2026-12-30) and are left as merged.
+`Connection::poll_open_b` (8.05M) is split here.

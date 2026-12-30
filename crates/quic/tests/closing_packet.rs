@@ -135,6 +135,24 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
     assert_eq!(c.phase(), Phase::Closed);
 }
 
+/// A first close that the amplification limit held back goes once later datagrams raise the limit, undecryptable ones too (RFC 9000 §10.2.1).
+#[test]
+fn a_held_back_first_close_goes_later() {
+    let first = PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first, 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.close(7, true, b"", 1, Tracked::assume_new());
+    let sent_close = |c: &mut Connection, now| sent(c, now).iter().any(|(_, p)| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. })));
+    assert!(!sent_close(&mut c, 1), "nothing counted yet: no room for a close");
+    // nothing opened in this one, and still too little
+    c.on_datagram_b(0, 5, vec![], None, 2, &rnd(2), true, Tracked::assume_new());
+    assert!(!sent_close(&mut c, 2));
+    c.on_datagram_b(0, 100, vec![], None, 3, &rnd(3), true, Tracked::assume_new());
+    assert!(sent_close(&mut c, 3));
+}
+
 /// RFC 9000 §8.1: "receipt of a packet protected with Handshake keys confirms that the peer successfully processed an Initial packet. Once an
 /// endpoint has successfully processed a Handshake packet from the peer, it can consider the peer address to have been validated." So does the
 /// server for the packet it closes for: a client that used up what it may be sent hears why.

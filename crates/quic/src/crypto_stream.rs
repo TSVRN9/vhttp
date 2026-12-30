@@ -32,6 +32,22 @@ pub const MAX_CRYPTO_BUFFER: u64 = 16384;
 /// in-order CRYPTO data to TLS per frame, so it never counts against their reordering limit either.
 pub const MAX_CRYPTO_HELD: u64 = 81919;
 
+/// The most nodes a level's teardown slot holds: `2 · CRX_STORE_BYTES / CHUNK_NODE_BYTES`, rounded up.
+pub open spec fn crx_td_max() -> nat {
+    12032
+}
+
+/// A sequence of chunks takes a node's bytes each at least.
+proof fn lemma_chunk_nodes(s: Seq<(u64, CapVec<u8>)>)
+    ensures
+        s.len() * 64 <= crate::mem::chunk_bytes(s),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_chunk_nodes(s.drop_last());
+    }
+}
+
 /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each. The least value §7.5
 /// allows (CMEM-R4): 4096 out-of-order bytes may lie in 4096 runs of one byte (`lemma_crypto_floor`).
 pub const MAX_CRYPTO_RANGES: usize = 4096;
@@ -391,6 +407,17 @@ impl CryptoStream {
         if self.td_nodes() == 0 {
             assert(crate::avl::seq(self.td) =~= Seq::<(u64, CapVec<u8>)>::empty());
         }
+    }
+
+    /// The teardown slot's nodes at most: each takes its node's bytes of `lemma_heap_bytes`'s bound.
+    pub proof fn lemma_td_nodes(&self)
+        requires
+            self.wf(),
+        ensures
+            self.td_nodes() <= crx_td_max(),
+    {
+        self.lemma_heap_bytes();
+        lemma_chunk_nodes(crate::avl::seq(self.td));
     }
 
     /// A level that holds nothing has no heap memory.

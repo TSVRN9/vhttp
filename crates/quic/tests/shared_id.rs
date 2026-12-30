@@ -87,3 +87,19 @@ fn an_id_of_ours_used_nowhere_else_shares_nothing() {
     assert_eq!(t.c.path_dcid(2), None);
     assert_eq!(t.c.active_path(), 0);
 }
+
+/// Path 1 heard our ID `one` and another since. The client comes from path 2 with `one` again, and no ID of its is unused: path 1's goes
+/// there, though path 1's last ID of ours differs (mm-path-act (1)).
+#[test]
+fn an_id_of_ours_heard_before_the_last_one_still_joins() {
+    let mut t = open();
+    t.send(0, L0.to_vec(), vec![Frame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: D1.to_vec(), reset_token: [1; 16] }], 1_000);
+    let (one, two) = (t.ids[0].clone(), t.ids[1].clone());
+    t.send(1, one.clone(), vec![Frame::Ping], 2_000);
+    t.send(1, two, vec![Frame::Ping], 3_000);
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 4_000);
+    assert_eq!(t.c.active_path(), 0);
+    t.send(2, one, vec![Frame::Ping], 5_000);
+    assert_eq!(t.c.path_dcid(2), Some(D1.to_vec()));
+    assert_eq!(t.c.active_path(), 2);
+}

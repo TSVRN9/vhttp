@@ -85,6 +85,20 @@ pub proof fn lemma_own_kept(old: SpecQuicServer, new: SpecQuicServer, x: Seq<u8>
     assert(new.log == old.log);
 }
 
+/// A reset candidate draws no ID and keeps the log (RFC 9000 §10.3.1).
+pub proof fn lemma_own_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>, x: Seq<u8>)
+    requires
+        own_id(old, x),
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        own_id(new, x),
+{
+    crate::cids::lemma_issues_reset(old, tail, now, new, ev);
+    lemma_drew_empty(old, new);
+    reveal(qs_reset_step);
+    assert(new.log == old.log);
+}
+
 /// After a poll the table routes nothing but the connection's own.
 pub proof fn lemma_polled_own(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>, x: Seq<u8>)
     requires
@@ -288,6 +302,17 @@ pub proof fn lemma_drew_none(old: SpecQuicServer, new: SpecQuicServer)
         lemma_issues_end(old, new, t);
         lemma_drew_empty(old, new);
     }
+}
+
+/// A Stateless Reset taken draws nothing.
+pub proof fn lemma_reset_drew_none(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        draws_of(new) == draws_of(old),
+{
+    crate::cids::lemma_issues_reset(old, tail, now, new, ev);
+    lemma_drew_empty(old, new);
 }
 
 /// No draw, none issued.

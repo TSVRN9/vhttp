@@ -209,6 +209,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.rx_log == o.rx_log
     // Nor the client's connection IDs (`rx_followed`).
     &&& quic::api_spec::conn_paths::ids_stand(c.cids.peer_cids, o.cids.peer_cids) && c.hs.hs_path == o.hs.hs_path
+    // RFC 9000 §12.3: what keeps a closing connection that can number nothing unable to
+    &&& quic::api_spec::numbered::shut_kept(o, c)
     // No CRYPTO byte arrives in them.
     &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p)
     &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p)

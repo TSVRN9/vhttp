@@ -1,6 +1,9 @@
 //! Getters and test-support reads of `Connection` (spec views and plain accessors).
 
 use super::*;
+use crate::taken_mark::TakenMark;
+#[cfg(verus_keep_ghost)]
+use crate::taken_mark::taken_mark_of;
 
 verus! {
 
@@ -24,6 +27,57 @@ impl Connection {
             r == self.phase_spec(),
     {
         self.lc.phase()
+    }
+
+    /// Whether `tail` is the token of a CID sent with on `path`: what `on_reset_candidate` drains an open connection for (RFC 9000 §10.3.1).
+    pub fn reset_matches_on_path(&self, tail: &[u8; 16], path: PathId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view_spec().v_reset_matches_on(tail@, path),
+    {
+        proof {
+            super::bridge::lemma_bridge_reset_matches_on();
+            reveal(super::parts::wf_parts);
+            assert(self.peer_cids.wf());
+        }
+        self.peer_cids.matches_reset(tail, path)
+    }
+
+    /// Whether stream events wait for HTTP/3.
+    pub fn events_wait(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view_spec().v_events_spec().len() > 0),
+    {
+        proof {
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(self.view_spec());
+        }
+        !self.events.is_empty()
+    }
+
+    /// The counts and the phase that the server compares before and after a datagram (`taken_mark`).
+    pub fn taken_mark(&self) -> (r: TakenMark)
+        ensures
+            r == taken_mark_of(self.view_spec()),
+    {
+        proof {
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), PacketKind::Initial);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), PacketKind::Handshake);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), PacketKind::OneRtt);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_close_spec(self.view_spec());
+        }
+        let ph = self.lc.phase();
+        TakenMark {
+            initial: self.recv_i.taken(),
+            handshake: self.recv_h.taken(),
+            one_rtt: self.recv_1.taken(),
+            open: matches!(ph, Phase::Open),
+            draining: matches!(ph, Phase::Draining),
+            aead: self.lc.closed_for_aead(),
+        }
     }
 
     /// `conn_droppable`'s parts on the connection (UNITS-C N3): Closed, retired, no teardown, nothing queued.

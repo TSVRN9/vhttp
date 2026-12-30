@@ -55,3 +55,41 @@ Mutants: patches re-aimed at the merged lines; `EVCAP3-M2` by hand (its line mov
 re-recorded, since losstime changed the line it replaces and the mutant makes the same change.
 
 Still over 7.5M: `quic::conn::Connection::rewrite_active`, 7.52M on seed 0, in a file identical to `phase-srv-int`'s.
+
+## Sixth handover: phase-cl-pathact and phase-cl-weave
+
+On b26382e05, then phase-srv-int 2e407c31f merged in. Taken: phase-cl-pathact (its tip) and phase-cl-weave (Ready: 5d766d018).
+
+Where the merge had to decide:
+
+- `shut_ticks::went_silent` is `told_retire(a)` alone, stricter than either side. goneline had dropped `token_ended` (a datagram that
+  closes and resets) because `told_retire` covered it; weave had dropped `told_retire` because `token_ended` did. With both gone,
+  `shut_ticks::lemma_unsaid_silent` has nothing to say of that datagram. Weave's removal of the packet-numbers ground is in. Left of row
+  mm-quits-settled: show that one datagram cannot have the server close, retire the client's ID and be its stateless reset.
+- `roads::lemma_off_said` also covers the woven case that goneline added, a datagram that ends the connection.
+- `critic::clauses::lemma_clause_witnesses` calls pathact's two witnesses, so `tools/proof-uncalled.txt` stays within `MAX_UNCALLED`.
+
+Split or narrowed for the rlimit: `roads::lemma_off_step` (8.43M), `shut_why::lemma_gone_why` and `ending_home::lemma_ending_split`
+(over the cap on seeds 1 to 4 by `dev.sh`), `settling::lemma_taken_ok` (over the cap on seed 4, whole crate),
+`begun::lemma_begun_retry` (7.73M on seed 4).
+
+Not split: `server::part_work` (7.66M where the coordinator measured; under 7.5M in this tree's seed 4 run) and
+`units_g`'s `UnitsG::datagram` (7.53M on seed 4). Both are exec fns under the cap; hiding one more spec does not lower either reliably.
+
+## Seventh handover: toldtoken and goneline
+
+On the sixth, toldtoken 9a724581a and goneline b5a43fed5.
+
+- goneline's `redrawn::lemma_unit_armed` and `gone_late`'s `lemma_unit_went`, `lemma_unit_paths` had no case for toldtoken's
+  `Unit::Told`; added. `h3s_rx`'s reset step is one fn (`rx_tail`); `shut_why` takes toldtoken's split.
+- Over the cap on the two together, split or narrowed: `quic` `poll_transmit_b` (8.21M), `told_clean::lemma_unit_stash` (8.92M),
+  `gone_tls::lemma_there_prefix` (8.05M). Also `home_end::lemma_rests_end` (7.92M on its worst seed), `told_clean::lemma_apart_who`,
+  `gone_home::lemma_addrs_kept`.
+- ct-check's budget stage refused the budgeted fns that the two bring without a root (`route::owners`, `units_g::owners::key_of`,
+  h3's `drain_all`, `free_closed`, and others). `tools/ct-driver/expected-budget.txt` now roots them, with the pipeline's verdicts;
+  still 3 unpaid. Two lines whose fns are gone went (`drain_step`, `units_g::impl_units::addr_at`).
+
+Between 7.5M and 8M, seed 0, left to split: `quic` `timeout_ends` (7.82M), `on_datagram_body_b` (7.72M); `quictls`
+`qsg::logrx::lemma_walk_log`, `lemma_walk_listed`; `shell` `UnitsG::existing_told` (7.89M), `amps_named::lemma_slot_home`,
+`shut_ticks::lemma_no_tick`, `lemma_timer_step_of`, `home_end::lemma_stays_till`, `born_on::lemma_stop_unit`.
+`gone_pn::lemma_shut_on` is to be split with toldcorner's merge.

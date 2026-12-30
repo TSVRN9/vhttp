@@ -139,6 +139,33 @@ pub open spec fn all_verdicts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     }
 }
 
+/// ... given the act `i` before it that decided it.
+#[verifier::spinoff_prover]
+proof fn lemma_decided_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, i: int, k: PacketKind, pn: u64, lost: Option<SpecPathRtt>)
+    requires
+        0 <= i < m <= a.len(),
+        apart_all(pkts(h, a)),
+        judged(h, a.take(m), Act::Counted { k, pn, grow: false }),
+        crate::ruling::held(h, cfg, l, a.take(m), k),
+        verdict_ok(h, cfg, l, a.take(i), k, pn, lost),
+    ensures
+        to_count(h, cfg, l, a.take(m), k, pn),
+{
+    hide(tls::server::spec_on_crypto);
+    reveal(to_count);
+    reveal(crate::ruling::held);
+    let b = a.take(m);
+    let c = a.take(i);
+    let x = find_pkt(pkts(h, c), k, pn)->0;
+    crate::fated::lemma_find(pkts(h, c), k, pn);
+    let j = choose|j: int| 0 <= j < pkts(h, c).len() && #[trigger] pkts(h, c)[j] == x;
+    assert(c + b.skip(i) =~= b);
+    crate::judged_run::lemma_pkts_cat(h, c, b.skip(i));
+    assert(pkts(h, b)[j] == x);
+    lemma_apart_take(h, a, m);
+    lemma_found(pkts(h, b), j);
+}
+
 /// The controller takes a packet that left, counts, was decided, and waits.
 #[verifier::spinoff_prover]
 proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64)
@@ -165,15 +192,11 @@ proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: in
         choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)
     };
     assert(a[i] == b[i]);
-    let c = a.take(i);
-    let x = find_pkt(pkts(h, c), k, pn)->0;
-    crate::fated::lemma_find(pkts(h, c), k, pn);
-    let j = choose|j: int| 0 <= j < pkts(h, c).len() && #[trigger] pkts(h, c)[j] == x;
-    assert(c + b.skip(i) =~= b);
-    crate::judged_run::lemma_pkts_cat(h, c, b.skip(i));
-    assert(pkts(h, b)[j] == x);
-    lemma_apart_take(h, a, m);
-    lemma_found(pkts(h, b), j);
+    let lost = match a[i] {
+        Act::Lost { est, .. } => Some(est),
+        _ => None,
+    };
+    lemma_decided_ok(h, cfg, l, a, m, i, k, pn, lost);
 }
 
 pub proof fn lemma_over_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
