@@ -650,6 +650,7 @@ proof fn lemma_spent_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, 
     ensures
         spent(a, b, first_try(a, d)),
 {
+    hide(pipe_mid);
     let c = a.h3s.conn;
     let ks = rx_keys(a.keys, opens_1rtt(c));
     lemma_log_count(a, b, d);

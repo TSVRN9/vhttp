@@ -701,6 +701,7 @@ pub trait Units<'a>: Sized + private::Sealed {
                 &&& unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, res.0.2@[0])
                 &&& tail_served(res.0.1@, res.0.2@)
                 &&& pump_less(old(self).view(), final(self).view(), res.0.1@)
+                &&& res.0.0 is None ==> !final(self).view().slots.contains_key(res.0.1@)
             } else {
                 &&& final(self).view() == old(self).view() && res.0.0 is None
                 &&& starved(old(rnd)@, old(self).view().route, None)

@@ -1,6 +1,8 @@
 //! The TLS boundary.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use super::mem::td_units_max;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::conn::frame_crypto_drop;
@@ -458,6 +460,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
             Connection::streams_opened(*old(self), *final(self)),
+            !(old(self).phase_spec() is Open) ==> final(self).peer_tp == old(self).peer_tp,
             old(self).peer_tp is Some ==> final(self).peer_tp == old(self).peer_tp,
             !(old(self).phase_spec() is Open) ==> final(self).streams == old(self).streams,
     {
@@ -1474,6 +1477,8 @@ impl Connection {
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
             Connection::pns_kept(*final(self), *old(self)),
             Connection::ids_left(*old(self), *final(self)),
+            // Closed teardown: a Closed connection's 1-RTT records are all moved.
+            !final(self).rec_left_spec(),
     {
         let ghost c0 = *self;
         self.deliver_streams_b(Tracked(bud));
@@ -1586,6 +1591,7 @@ impl Connection {
             final(self).rs == old(self).rs,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            old(self).td_pending() ==> final(self).td_units() < old(self).td_units(),
     {
         let ghost c0 = *self;
         if self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td() {
@@ -1603,9 +1609,130 @@ impl Connection {
         }
     }
 
+    /// Every teardown slot freed (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md): `free_teardown_body_b` until none is pending, at most
+    /// `td_units_max` steps of `B_PUMP` each.
+    #[verifier::spinoff_prover]
+    pub(super) fn free_closed_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_free_closed(),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            Connection::ins_kept(*old(self), *final(self)),
+            *final(self) == (Connection {
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                dead: final(self).dead,
+                ..*old(self)
+            }),
+            final(self).wf(),
+            final(self).settled(),
+            !final(self).td_pending(),
+            Self::free_teardown_ensures_b(*old(self), *final(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            old(self).closed_retired() ==> final(self).closed_retired(),
+            old(bud).n() - final(bud).n() <= c_free_closed(),
+    {
+        let ghost c0 = *self;
+        let ghost b0 = *bud;
+        proof {
+            c0.lemma_td_units();
+            reveal(parts::wf_parts);
+        }
+        while self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td() || self.ctx_i.has_td()
+            || self.ctx_h.has_td() || self.dead.is_some()
+            invariant
+                self.wf(),
+                self.settled(),
+                bud.asked() <= b0.asked(),
+                c0.td_units() <= td_units_max(),
+                self.td_units() <= c0.td_units(),
+                b0.n() >= c_free_closed(),
+                bud.n() >= b0.n() - (c0.td_units() - self.td_units()) * B_PUMP,
+                Connection::ins_kept(c0, *self),
+                *self == (Connection {
+                    crx_i: self.crx_i,
+                    crx_h: self.crx_h,
+                    crx_1: self.crx_1,
+                    ctx_i: self.ctx_i,
+                    ctx_h: self.ctx_h,
+                    dead: self.dead,
+                    ..c0
+                }),
+                *self == c0 || Self::free_teardown_ensures_b(c0, *self),
+                Connection::rs_kept(c0, *self),
+                self.ctx_i.wf(),
+                self.ctx_h.wf(),
+                self.rs == c0.rs,
+                c0.closed_retired() ==> self.closed_retired(),
+            decreases self.td_units(),
+        {
+            let ghost s = *self;
+            proof {
+                s.lemma_td_units();
+                assert(s.td_pending());
+                lemma_free_room(c0.td_units(), s.td_units(), td_units_max(), B_PUMP as nat);
+            }
+            self.free_teardown_body_b(Tracked(bud));
+            proof {
+                lemma_free_spent(c0.td_units(), s.td_units(), self.td_units(), B_PUMP as nat);
+                Self::lemma_free_trans(c0, s, *self);
+                Connection::lemma_rs_kept_trans(c0, s, *self);
+                reveal(parts::wf_parts);
+                Connection::lemma_retired_same(s, *self);
+            }
+        }
+        proof {
+            lemma_free_spent(c0.td_units(), self.td_units(), 0, B_PUMP as nat);
+            lemma_free_all(c0.td_units(), self.td_units(), td_units_max(), B_PUMP as nat);
+            lemma_rs_kept_view(c0, *self);
+            if *self == c0 {
+                assert(!c0.td_pending());
+                c0.lemma_free_refl();
+            }
+        }
+    }
+
     /// `free_teardown_body_b` on a CRYPTO receive level's teardown slot (split for the rlimit).
     #[verifier::spinoff_prover]
-    fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        /// A connection with nothing pending is as `free_teardown` leaves it.
+    proof fn lemma_free_refl(&self)
+        requires
+            self.wf(),
+            self.settled(),
+            !self.td_pending(),
+        ensures
+            Self::free_teardown_ensures_b(*self, *self),
+    {
+    }
+
+    /// Teardown steps compose: from `a`, none or some of them to `b`, then one.
+    #[verifier::spinoff_prover]
+    proof fn lemma_free_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            a == b || Self::free_teardown_ensures_b(a, b),
+            Self::free_teardown_ensures_b(b, c),
+        ensures
+            Self::free_teardown_ensures_b(a, c),
+    {
+        if a != b {
+            Connection::lemma_crypto_kept_trans(a, b, c);
+            assert(forall|k: PacketKind| #[trigger] crypto_drained(a, k) ==> crypto_drained(c, k)) by {
+                assert forall|k: PacketKind| #[trigger] crypto_drained(a, k) implies crypto_drained(c, k) by {
+                    assert(crypto_drained(b, k));
+                }
+            }
+            lemma_backlog3(b.crx_i, b.crx_h, b.crx_1);
+            lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
+        }
+    }
+
+fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -1642,6 +1769,7 @@ impl Connection {
             final(self).rs == old(self).rs,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            final(self).td_units() < old(self).td_units(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1680,6 +1808,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).td_units() < old(self).td_units(),
     {
         proof { reveal(parts::wf_parts); }
         if self.ctx_i.has_td() {
@@ -1712,6 +1841,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            final(self).td_units() < old(self).td_units(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1749,6 +1879,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            final(self).td_units() < old(self).td_units(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1787,6 +1918,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).td_units() < old(self).td_units(),
     {
         let empty = match &self.dead {
             Some(d) => d.is_empty(),
@@ -1820,11 +1952,13 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            final(self).td_units() < old(self).td_units(),
     {
         proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
         proof {
             self.dead->0.lemma_measure();
+            self.dead->0.lemma_units();
         }
         // The emptied entry vector's free (`c_dfree() == 1`).
         tick(Tracked(bud), 1);
@@ -1858,6 +1992,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            old(self).dead is Some ==> final(self).td_units() < old(self).td_units(),
     {
         proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -2484,6 +2619,52 @@ impl Connection {
             PacketKind::OneRtt => {},
         }
     }
+}
+
+/// The teardown's charge: a step of `B_PUMP` for each of `td_units_max`.
+pub open spec fn c_free_closed() -> nat {
+    td_units_max() * B_PUMP as nat
+}
+
+proof fn lemma_free_room(u0: nat, u: nat, most: nat, per: nat)
+    requires
+        1 <= u <= u0 <= most,
+    ensures
+        (u0 - u) * per + per <= most * per,
+{
+    assert((u0 - u) * per + per <= most * per) by (nonlinear_arith)
+        requires
+            1 <= u <= u0 <= most,
+    ;
+}
+
+proof fn lemma_free_spent(u0: nat, u: nat, u2: nat, per: nat)
+    requires
+        u2 <= u <= u0,
+    ensures
+        u2 < u ==> (u0 - u) * per + per <= (u0 - u2) * per,
+        (u0 - u) * per <= (u0 - u2) * per,
+{
+    assert(u2 < u ==> (u0 - u) * per + per <= (u0 - u2) * per) by (nonlinear_arith)
+        requires
+            u2 <= u <= u0,
+    ;
+    assert((u0 - u) * per <= (u0 - u2) * per) by (nonlinear_arith)
+        requires
+            u2 <= u <= u0,
+    ;
+}
+
+proof fn lemma_free_all(u0: nat, u: nat, most: nat, per: nat)
+    requires
+        u <= u0 <= most,
+    ensures
+        (u0 - u) * per <= most * per,
+{
+    assert((u0 - u) * per <= most * per) by (nonlinear_arith)
+        requires
+            u <= u0 <= most,
+    ;
 }
 
 } // verus!

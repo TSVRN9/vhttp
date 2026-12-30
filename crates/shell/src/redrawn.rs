@@ -153,6 +153,12 @@ proof fn lemma_unit_armed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         Unit::Part { c: e, end, now } => if e == c {
             lemma_part_kept(a, end, now, b);
         },
+        Unit::Told { c: e, d, from, now } => if e == c {
+            assert(crate::told_token::told_step(old, e, d, from, now, new));
+            let t = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, t, now, b, ev);
+            lemma_armed_reset(a, t, now, b, ev);
+        },
         _ => {},
     }
 }

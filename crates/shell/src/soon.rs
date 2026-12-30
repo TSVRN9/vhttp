@@ -48,6 +48,7 @@ use quictls::api_spec::qs_held::{lemma_ext_refl, lemma_ext_trans, log_ext};
 use quictls::api_spec::qs_tls::read_of;
 use quic::conn::B_PUMP;
 use quictls::qsg::given::*;
+use quictls::qsg::given_pump::*;
 use quictls::qsg::turned::*;
 use quictls::rested::{lemma_pumped_fed, lemma_unread, pumped, read_all};
 use quictls::why_known::{app_call, lemma_call_ext};

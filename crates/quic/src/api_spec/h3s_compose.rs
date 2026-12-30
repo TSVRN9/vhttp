@@ -284,6 +284,7 @@ pub open spec fn h3s_step_send_body(
     // No stream event is left where none waited.
     &&& events_drained(old.conn, new.conn)
     &&& table_stood(old.conn, new.conn)
+    &&& crate::conn::conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // N9 (SCT-R10): no connection call it makes touches the CIDs.

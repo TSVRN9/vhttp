@@ -1208,6 +1208,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     }
     reveal(pump_step);
     lemma_ext_refl(q.log);
+    reveal(quic::api_spec::numbered::shut_kept);
     crate::api_spec::qs_acts::lemma_no_rx_refl(q.log);
     crate::qsg::kp::lemma_frames_refl(c);
     tls::rfc8446_run::lemma_fed_none(t, r.tls);
@@ -1222,6 +1223,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         reveal(crate::api_spec::tls_broke::aside_told);
     }
     quic::h3s_once::lemma_once_same(q.h3s, q.h3s);
+    crate::qsg::cuts::lemma_unsampled_refl(q.h3s.conn.ld);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);
@@ -1725,7 +1727,7 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
         h3s_silent(c),
-        c.v_phase_spec() is Closed ==> c.v_closed_retired(),
+        c.v_phase_spec() is Closed ==> c.v_closed_retired() && !c.v_td_pending(),
     ensures
         r == qs_around(h3s_around(c), t),
         qs_inv(r),

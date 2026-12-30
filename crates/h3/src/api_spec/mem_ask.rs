@@ -88,7 +88,7 @@ pub open spec fn m_h3_shutdown() -> nat {
     0x1000
 }
 
-/// `drain_step`, `on_stream_reset`, `on_stop_sending`: a list of `MAX_OUTS` outputs and a table entry.
+/// `on_stream_reset`, `on_stop_sending`: a list of `MAX_OUTS` outputs and a table entry.
 pub open spec fn m_h3_small() -> nat {
     0x2000
 }

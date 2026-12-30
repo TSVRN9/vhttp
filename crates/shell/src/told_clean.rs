@@ -28,6 +28,8 @@ use quictls::api_spec::qs_step::{pump_step, receive_step, timeout_step};
 use quictls::told_marks::none_taken;
 use quictls::glue::TlsCall;
 
+use quictls::api_spec::qs_view::SpecRand;
+
 verus! {
 
 /// What a step's entries are of `h[at]` takes no other datagram, and is no `Reset`.
@@ -194,45 +196,43 @@ pub open spec fn keeps_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         && x == d && new.slots[c].addrs.contains_key(p) && new.slots[c].addrs[p] == from)
 }
 
-/// ... of a datagram's unit.
+/// ... a datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_datagram_stash(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+proof fn lemma_datagram_stash(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
     requires
-        unit_ok(old, u, new),
-        u is Datagram,
+        dispatch_ok(old, d, from, now, rnd, new),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
     ensures
-        new.slots[c].q.stash == old.slots[c].q.stash || new.slots[c].q.stash is None || keeps_new(old, u, new, c),
+        new.slots[c].q.stash == old.slots[c].q.stash || new.slots[c].q.stash is None || keeps_new(old, Unit::Datagram { d, from, now, rnd }, new, c),
         addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
 {
+    let u = Unit::Datagram { d, from, now, rnd };
     let (a, b) = (old.slots[c].q, new.slots[c].q);
-    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-            assert(dispatch_ok(old, d, from, now, rnd, new));
-            match shell_route(old, d, from) {
-                SpecRoute::Existing(e) => {
-                    if e == c && delivered(old, c, d, from, now, rnd, new) {
-                        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(a, d, path, now, rnd, b, ev);
-                        lemma_receive_rx(a, d, path, now, rnd, b, ev);
-                    } else {
-                        assert(new.slots[c] == old.slots[c]);
-                    }
-                },
-                SpecRoute::Reset(e) if e == c => {
-                    let tail = d.subrange(d.len() - 16, d.len() as int);
-                    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
-                    lemma_reset_rx(a, tail, now, b, ev);
-                },
-                SpecRoute::NewInitial => {
-                    assert(initial_ok(old, d, from, now, rnd, new));
-                    assert(new.slots[c] == old.slots[c]);
-                },
-                _ => {
-                    assert(new.slots[c] == old.slots[c]);
-                },
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(e) => {
+            if e == c && delivered(old, c, d, from, now, rnd, new) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(a, d, path, now, rnd, b, ev);
+                lemma_receive_rx(a, d, path, now, rnd, b, ev);
+            } else {
+                assert(new.slots[c] == old.slots[c]);
             }
-        }
+        },
+        SpecRoute::Reset(e) if e == c => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_reset_rx(a, tail, now, b, ev);
+        },
+        SpecRoute::NewInitial => {
+            assert(initial_ok(old, d, from, now, rnd, new));
+            assert(new.slots[c] == old.slots[c]);
+        },
+        _ => {
+            assert(new.slots[c] == old.slots[c]);
+        },
+    }
+}
 
 /// A unit leaves a connection the datagram it kept, or none, or has it keep the one it was given; and no path moves.
 #[verifier::spinoff_prover]
@@ -247,9 +247,7 @@ pub proof fn lemma_unit_stash(old: SpecServer, u: Unit, new: SpecServer, c: Conn
 {
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     match u {
-        Unit::Datagram { d, from, now, rnd } => {
-            lemma_datagram_stash(old, u, new, c);
-        },
+        Unit::Datagram { d, from, now, rnd } => lemma_datagram_stash(old, d, from, now, rnd, new, c),
         Unit::Told { c: e, d, from, now } => {
             if e == c {
                 let tail = d.subrange(d.len() - 16, d.len() as int);
@@ -380,21 +378,8 @@ pub proof fn lemma_hist_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 {
     if k > 0 {
         lemma_hist_len(h, cfg, run, units, k - 1);
-        lemma_hist_step(h, cfg, run, units, k - 1);
+        lemma_run_step(h, cfg, run, units, k - 1);
     }
-}
-
-/// Nor than the one before it (apart for the rlimit: what the unit's step says is not needed here).
-#[verifier::spinoff_prover]
-proof fn lemma_hist_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
-    requires
-        told_run(h, cfg, run, units),
-        0 <= k < units.len(),
-    ensures
-        run[k].hist.len() <= run[k + 1].hist.len(),
-{
-    hide(unit_ok);
-    lemma_run_step(h, cfg, run, units, k);
 }
 
 /// From the datagram's unit to the `Told`, the history stands.
@@ -527,66 +512,6 @@ proof fn lemma_due_marks(old: SpecServer, u: Unit, new: SpecServer) -> (b: ConnI
     b
 }
 
-/// The same of an act said at the unit's end (apart for the rlimit): only a reset takes a datagram, and none is said.
-#[verifier::spinoff_prover]
-proof fn lemma_clean_said(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: ConnId, y: int, i: int)
-    requires
-        world_ok(old, r.0),
-        unit_ok(old, u, new),
-        u is Datagram,
-        grows(r.0.ls, led_next(old, u, new, p, r).0.ls),
-        old.slots.contains_key(b) && new.slots.contains_key(b),
-        r.0.who.contains_key(b),
-        ({
-            let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
-            let (a, c) = (old.slots[b].q, new.slots[b].q);
-            &&& !got ==> a == c
-            &&& got ==> none_taken(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
-                && a.h3s.conn.v_phase_spec() is Open)
-        }),
-        shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
-        0 <= y < led_next(old, u, new, p, r).0.ls.len(),
-        0 <= i < led_next(old, u, new, p, r).0.ls[y].acts.len(),
-        moved_next(old, u, new, r.0).ls[y].acts.len() <= i,
-        !(y < r.0.ls.len() && i < r.0.ls[y].acts.len()),
-    ensures
-        !takes(led_next(old, u, new, p, r).0.ls[y].acts[i], old.hist.len() as int),
-{
-    let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
-    let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    let n = old.hist.len() as int;
-    let z = acts_next(old, u, new, w);
-    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
-        == w2.ls[y].acts) by {
-        reveal(led_next);
-    }
-    let (a, q) = (old.slots[b].q, new.slots[b].q);
-    let got = delivered(old, b, x, from, now, rnd, new);
-    lemma_moved(old, u, new, w);
-    let m = moved_next(old, u, new, w);
-    assert(said_on(m.ls[y], z.ls[y]));
-    if takes(w2.ls[y].acts[i], n) {
-        lemma_new_takes(old, u, new, w, y, i, n);
-        assert(z.ls[y] == said_next(old, u, new, m).ls[y]) by {
-            reveal(acts_next);
-        }
-        lemma_said_of(old, u, new, m, y);
-        assert(led(m, y));
-        let c = leader(m, y);
-        let (o, v, t, a0) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new), m.ls[y].acts);
-        let k0 = i - a0.len();
-        assert(z.ls[y].acts[i] == said_acts(o, v, a0, t)[k0]);
-        lemma_said_kind(o, v, a0, t);
-        assert(is_said(said_acts(o, v, a0, t)[k0]));
-        assert(said_acts(o, v, a0, t)[k0] is Reset);
-        lemma_said_reset(o, v, a0, t, k0);
-        assert(reset_now(o, v, t->Some_0.1));
-        assert(dispatch_ok(old, x, from, now, rnd, new));
-        assert(c == b);
-        assert(false);
-    }
-}
-
 /// An act that the unit leaves takes no datagram of one that names `b`, which logged no packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: ConnId, y: int, i: int)
@@ -628,7 +553,27 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[i] == w.ls[y].acts[i]);
         assert(owns(old.hist, w.owner, w.ls[y], y));
     } else if i >= m.ls[y].acts.len() {
-        lemma_clean_said(old, u, new, p, r, b, y, i);
+        // said at the unit's end: only a reset takes a datagram
+        if takes(w2.ls[y].acts[i], n) {
+            lemma_new_takes(old, u, new, w, y, i, n);
+            assert(z.ls[y] == said_next(old, u, new, m).ls[y]) by {
+                reveal(acts_next);
+            }
+            lemma_said_of(old, u, new, m, y);
+            assert(led(m, y));
+            let c = leader(m, y);
+            let (o, v, t, a0) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new), m.ls[y].acts);
+            let k0 = i - a0.len();
+            assert(z.ls[y].acts[i] == said_acts(o, v, a0, t)[k0]);
+            lemma_said_kind(o, v, a0, t);
+            assert(is_said(said_acts(o, v, a0, t)[k0]));
+            assert(said_acts(o, v, a0, t)[k0] is Reset);
+            lemma_said_reset(o, v, a0, t, k0);
+            assert(reset_now(o, v, t->Some_0.1));
+            assert(dispatch_ok(old, x, from, now, rnd, new));
+            assert(c == b);
+            assert(false);
+        }
     } else {
         assert(z.ls[y].acts[i] == m.ls[y].acts[i]);
         reveal(moved_next);
@@ -858,6 +803,19 @@ proof fn lemma_apart_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     }
 }
 
+/// Filling the lives in moves none of their acts, nor who leads which.
+#[verifier::spinoff_prover]
+proof fn lemma_led_same(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    ensures
+        ({
+            let (z, w2) = (acts_next(old, u, new, r.0), led_next(old, u, new, p, r).0);
+            &&& z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner
+            &&& forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts == w2.ls[y].acts
+        }),
+{
+    reveal(led_next);
+}
+
 /// What a unit leaves of who leads which life, and of whose each datagram was: the new one is the life's of the slot that may keep it.
 #[verifier::spinoff_prover]
 proof fn lemma_apart_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId)
@@ -888,10 +846,7 @@ proof fn lemma_apart_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
     let n = old.hist.len() as int;
     let z = acts_next(old, u, new, w);
-    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
-        == w2.ls[y].acts) by {
-        reveal(led_next);
-    }
+    lemma_led_same(old, u, new, p, r);
     lemma_moved(old, u, new, w);
     lemma_apart_moved(old, u, new, w, w2, c);
     assert forall|e: int| w.owner.contains_key(e) implies w2.owner.contains_key(e) && w2.owner[e] == #[trigger] w.owner[e] by {

@@ -568,6 +568,7 @@ pub open spec fn receive_mid_kp(
         &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
         &&& rx_logged(s2, s2b, d)
         &&& s2b.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s2b.h3s.conn)
+        // under the 1-RTT keys alone
         &&& super::qs_late::only_app(s2.log, s2b.log)
         &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(
             s2b,

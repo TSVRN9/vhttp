@@ -1361,6 +1361,8 @@ impl Connection {
             None => None,
             Some((_, _, None)) => {
                 assert(s0.tx_live(PacketKind::OneRtt) && s0.no_pn(PacketKind::OneRtt));
+                // an open connection has sent no close
+                proof { self.lc.lemma_close_owed(); }
                 self.lc.close_silently();
                 let ghost cs = *self;
                 self.bury_streams();
@@ -1568,6 +1570,22 @@ impl Connection {
         reveal(Connection::tx_frame);
     }
 
+    /// A dry closing connection (`dry_quiet`) is left so by the steps around the run: they leave the numbers and the phase.
+    proof fn lemma_poll_dry(o: Connection, m: Connection, n: Connection, c: Connection, r: Option<OutDatagram>)
+        requires
+            !(o.phase_spec() is Open) ==> m == o,
+            Connection::dry_quiet(m, n, r),
+            r is Some ==> c == n,
+            r is None ==> Connection::marked(n, c),
+        ensures
+            Connection::dry_quiet(o, c, r),
+    {
+        if o.phase_spec() is Closing && o.pn_out() {
+            assert forall|k: PacketKind| #![trigger c.tx_live(k)] #![trigger n.tx_live(k)] c.tx_live(k) == n.tx_live(k) && c.sent(k) == n.sent(k) by {}
+            Connection::lemma_pn_out_same(n, c);
+        }
+    }
+
     /// `poll_transmit_b`'s postcondition from what its three calls state.
     #[verifier::spinoff_prover]
     proof fn lemma_poll_done(o: Connection, m: Connection, n: Connection, c: Connection, now: u64, r: Option<OutDatagram>)
@@ -1632,6 +1650,7 @@ impl Connection {
 impl Connection {
     /// `poll_transmit` on the budget (the transmit budget, FD-7 lane conn): an Initial and a Handshake CRYPTO chunk and
     /// a 1-RTT stream poll at most (`c_tx()`).
+    #[verifier::spinoff_prover]
     pub fn poll_transmit_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
@@ -1656,6 +1675,7 @@ impl Connection {
             frames_held(final(self).streams_view(), final(self).polled()),
             // T4: the limits enforced on the peer are the ones the stream frames sent advertise.
             conn_credits_sent(old(self).view_spec(), final(self).view_spec()),
+            Connection::dry_quiet(*old(self), *final(self), r),
             conn_tx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
@@ -1680,6 +1700,7 @@ impl Connection {
             // A send gives up a packet only when nothing waits, and takes it in at once: it leaves recovery's queue empty.
             !super::rec_view::v_has_records(old(self).view_spec()) ==> !super::rec_view::v_has_records(final(self).view_spec()),
     {
+        hide(Connection::streams_tx);  // `lemma_streams_first` says it (rlimit)
         broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
 
         self.poll_ready(Tracked(bud));
@@ -1698,6 +1719,9 @@ impl Connection {
             // The wait of each challenge sent is by what `old(self)` had: the steps around the run leave the paths and the round trips.
             assert(match &r { Some(d) => old(self).paths.has(d@.path), None => true });
             Connection::lemma_timed_kept(*old(self), m, n, *self, match &r { Some(d) => Some(d@), None => None });
+        }
+        proof {
+            Connection::lemma_poll_dry(*old(self), m, n, *self, r);
         }
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
@@ -1859,6 +1883,7 @@ impl Connection {
             old(self).phase_spec() is Open && old(self).flight_sent() ==> old(self).tx_open(),
             old(bud).n() >= c_tx_one(),
         ensures
+            Connection::dry_quiet(*old(self), *final(self), r),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_F000,
             final(self).wf(),
@@ -3537,6 +3562,7 @@ impl Connection {
             c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
             c.now == clamped(now, o.now),
             Connection::close_step(o, c, m, r),
+            Connection::dry_quiet(o, m, r),
         ensures
             Connection::closing_polled(o, m, now, r),
     {
@@ -3570,6 +3596,7 @@ impl Connection {
             old(self).phase_spec() is Closing,
         ensures
             Connection::closing_polled(*old(self), *final(self), now, r),
+            Connection::dry_quiet(*old(self), *final(self), r),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_closing(),
             final(bud).n() == old(bud).n(),
@@ -3580,6 +3607,7 @@ impl Connection {
         let ghost c = *self;
         let r = self.build_close(Ghost(o), Tracked(bud));
         proof {
+            Connection::lemma_pn_out_clock(o, c);
             Connection::lemma_closing_done(o, c, *self, now, r);
         }
         r
@@ -3640,6 +3668,7 @@ impl Connection {
             old(self).settled(),
             !(old(self).phase_spec() is Open),
         ensures
+            Connection::dry_quiet(*old(self), *final(self), r),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + m_closing(),
             final(bud).n() == old(bud).n(),
@@ -3753,6 +3782,7 @@ impl Connection {
         broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+        proof { self.lc.lemma_close_owed(); }
         self.lc.close_silently();
         let ghost cs = *self;
         self.bury_streams();
@@ -3854,6 +3884,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_one(),
         ensures
+            Connection::dry_quiet(*old(self), *final(self), r),
             r matches Some(d) ==> d@.packets.len() <= 3,
             sized() ==> final(bud).asked() <= old(bud).asked() + 0x1_F000,
             // `polled` starts empty.
@@ -3919,6 +3950,7 @@ impl Connection {
             // RFC 9000 §10.2: an owed CONNECTION_CLOSE that fits went out.
             r is None ==> final(self).close_out(),
             r is None && old(self).phase_spec() is Closing ==> final(self).closes() == old(self).closes(),
+            final(self).close_restarted(*old(self)),
             r is None ==> final(self).owed_kept(*old(self)),
             r is None && !(old(self).phase_spec() is Open) ==> final(self).tx_pns_same(*old(self)),
             r is Some ==> !(final(self).phase_spec() is Closed),

@@ -24,7 +24,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::flushed::{flushed, lemma_flushed_prefix};
 #[cfg(verus_keep_ghost)]
-use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pump_less, queued, slot_fit, slot_sound, slots_sound};
+use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pump_less, pump_quick, queued, slot_fit, slot_sound, slots_sound};
 #[cfg(verus_keep_ghost)]
 use crate::compose::{
     all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, served_at, slot_tail, stretch, works_as,
@@ -323,7 +323,7 @@ pub open spec fn pump_ran(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
 pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
     let n = v0.hist.len() as int;
     &&& v1.hist.len() > n && (v1.hist[n] matches Ev::Clock { now, .. } && now == v1.last_now)
-    &&& t.pumped matches Some(c) ==> pump_ran(v0, v1, c) && pump_less(v0, v1, c)
+    &&& t.pumped matches Some(c) ==> pump_ran(v0, v1, c) && pump_less(v0, v1, c) && pump_quick(v0, v1, c)
     &&& t.starved ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && work_starved(
         v0,
         timer_due(v0, v1.last_now),
@@ -340,7 +340,7 @@ pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
 /// The same for the work's unit alone, from `v2` to `v3` with pool `pool`; `touched`: the slot it leaves to transmit.
 #[verifier::opaque]
 pub open spec fn unit_tied(v2: SpecServer, now: u64, pool: Seq<u8>, t: Turn, touched: Option<ConnId>, v3: SpecServer) -> bool {
-    &&& t.pumped matches Some(c) ==> pump_less(v2, v3, c) && (touched matches Some(x) ==> x == c) && exists|rnd: SpecRand, vs: Seq<SpecServer>|
+    &&& t.pumped matches Some(c) ==> pump_less(v2, v3, c) && (touched matches Some(x) ==> x == c) && (touched is None ==> !v3.slots.contains_key(c)) && exists|rnd: SpecRand, vs: Seq<SpecServer>|
         #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3
     &&& t.starved ==> starved(pool, v2.route, None)
     &&& !t.late
@@ -365,7 +365,7 @@ pub proof fn lemma_unit_tied(
         v3.hist == v2.hist,
         tail_ok(r, v3),
         src is Backlog && ran ==> head_pumped(v2, now, rnd, r.1@, r.2@[0]) && (r.0 matches Some(c) ==> c == r.1@)
-            && pump_less(v2, v3, r.1@),
+            && pump_less(v2, v3, r.1@) && (r.0 is None ==> !v3.slots.contains_key(r.1@)),
         src is Backlog && !ran ==> starved(pool, v2.route, None),
     ensures
         unit_tied(v2, now, pool, turn_of_unit(src, ran, r.1@, v2.backlog, v3.backlog, ask), r.0, v3),
@@ -387,7 +387,7 @@ pub open spec fn work_tied(vt: SpecServer, v4: SpecServer, now: u64, pool: Seq<u
     let n = vt.hist.len() as int;
     let z = v4.hist.len() as int;
     &&& z >= n && v4.hist.take(n) == vt.hist
-    &&& t.pumped matches Some(c) ==> pump_less(vt, v4, c) && exists|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_half(vt, v4, now, c, rnd, vs, due)
+    &&& t.pumped matches Some(c) ==> pump_less(vt, v4, c) && pump_quick(vt, v4, c) && exists|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_half(vt, v4, now, c, rnd, vs, due)
     &&& t.starved ==> starved(pool, vt.route, None)
     &&& if t.src is Datagram {
         z > n && v4.hist[n] is Recv && all_sent(v4.hist, n + 1, z)
@@ -417,6 +417,9 @@ pub proof fn lemma_work_tied(
         again ==> (touched matches Some(c) && slot_due(v3, c, now)),
         !again ==> (touched matches Some(c) ==> drain_ok(v3, c, vm)),
         touched is None ==> vm == v3,
+        left_kept(v3, vm) && none_new(v3, vm) && slots_sound(vm),
+        touched matches Some(c) ==> vm.slots.contains_key(c) ==> !quic::conn::v_has_records(vm.slots[c].q.v_conn_spec()),
+        left_kept(vm, v4) && none_new(vm, v4),
         v4.hist.len() >= vm.hist.len(),
         v4.hist.take(vm.hist.len() as int) == vm.hist,
         all_sent(v4.hist, vm.hist.len() as int, v4.hist.len() as int),
@@ -440,6 +443,11 @@ pub proof fn lemma_work_tied(
         assert(work_end(v3, v4, c, now));
         assert(pump_half(vt, v4, now, c, rnd, vs, due));
         crate::dropped::lemma_pump_less_then(vt, v3, v4, c);
+        if v4.slots.contains_key(c) {
+            assert(vm.slots.contains_key(c) && v3.slots.contains_key(c));
+            assert(touched == Some(c));
+        }
+        crate::dropped::lemma_quick_drained(vt, v3, vm, v4, c);
     }
     if t.src is Datagram {
         let e = choose|e: Ev| e is Recv && #[trigger] dispatch_hist(h2, e, h3);
@@ -527,6 +535,8 @@ pub proof fn lemma_turn_tied(
         let (rnd, vs) = choose|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_half(vt, v4, now, c, rnd, vs, timer_due(v2, now));
         assert(pump_chain(observed(v0, v4), vt, v4, c, rnd, vs));
         crate::dropped::lemma_pump_less_before(v2, vt, v4, c);
+        crate::dropped::lemma_pump_quick_before(v2, vt, v4, c);
+        assert(pump_quick(v0, v4, c));
         assert(pump_less(v0, v4, c)) by {
             reveal(pump_less);
         }
@@ -673,8 +683,8 @@ pub open spec fn aside_ok(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn:
     &&& ring_grew(v0.backlog, t.mid) && ring_grew(t.mid, v1.backlog)
     &&& zn == an
     &&& aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now)
-    // one that reads no clock runs no connection
-    &&& !clocked(v0, v1) ==> v1.timers == v0.timers
+    // one that reads no clock runs no connection, and takes none
+    &&& !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1)
 }
 
 /// The step from `v0` to `v1` began with a clock read.
@@ -1714,7 +1724,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
-        !clocked(v0, v1) ==> v1.timers == v0.timers,
+        !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1),
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),
@@ -1766,7 +1776,7 @@ pub proof fn lemma_sched_part(
         ring_grew(v0.backlog, mid),
         ring_grew(mid, v1.backlog),
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
-        !clocked(v0, v1) ==> v1.timers == v0.timers,
+        !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1),
         ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),

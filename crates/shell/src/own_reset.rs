@@ -954,7 +954,8 @@ proof fn lemma_who_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         if i < k - 1 {
             lemma_slot_stays(h, cfg, run, units, i + 1, k, c);
         }
-        crate::gone_home::lemma_who_kept(h, cfg, run, units, i, c);
+        assert(crate::gone::stays(run, c, i, i + 1));
+        crate::gone_told::lemma_who_back(h, cfg, run, units, i, i + 1, c);
         crate::wrote::lemma_led_heard(h, cfg, run, units, i + 1);
         assert(led_of(run, units, i + 1).0.who.dom().contains(c));
         if i + 1 < k {
