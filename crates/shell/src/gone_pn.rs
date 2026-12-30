@@ -102,7 +102,7 @@ pub open spec fn unretired(run: Seq<SpecServer>, c: ConnId, i: int) -> bool {
 // Acts that take nothing in
 // =====================================================================================================================
 
-proof fn lemma_count_add(x: Seq<Pkt>, y: Seq<Pkt>, k: PacketKind)
+pub(crate) proof fn lemma_count_add(x: Seq<Pkt>, y: Seq<Pkt>, k: PacketKind)
     ensures
         count_of(x + y, k) == count_of(x, k) + count_of(y, k),
     decreases y.len(),
