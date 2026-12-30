@@ -491,6 +491,7 @@ pub proof fn lemma_closed_again(o: SpecConn, n: SpecConn, path: PathId, len: usi
         assert(gave(cs, frames_of(rx_of(l2)), s, rc[s].0, tk));
     }
     assert(again_at(cs, l1, j));
+    reveal(pkt_retires_again);
 }
 
 /// The packet `x`, whose frames gave what is new.

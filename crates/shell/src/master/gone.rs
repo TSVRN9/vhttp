@@ -64,6 +64,32 @@ pub open spec fn told_retire(a: Seq<Act>) -> bool {
     exists|n: int| #[trigger] retires_at(a, n) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened)
 }
 
+/// Frame `i` of the packet act `m` opened gives the number `s` or the connection ID `c`.
+pub open spec fn given_at(a: Seq<Act>, m: int, i: int, s: u64, c: Seq<u8>) -> bool {
+    a[m] matches Act::Opened { p, .. } && 0 <= i < p.frames.len() && (p.frames[i] matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == s || cid == c))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# A sender MUST NOT send another NEW_CONNECTION_ID frame with a different
+//# sequence number for a connection ID it has sent.
+/// Frame `j` of the packet act `n` opened has us retire connection IDs and gives nothing new: its number or its ID is one the client had
+/// given before it (its first, of number 0, or that of an earlier frame). Only such a frame can leave a server without an ID to send with
+/// when it has one path: a new one comes with it.
+pub open spec fn repeats_at(a: Seq<Act>, n: int, j: int) -> bool {
+    0 <= n < a.len() && (a[n] matches Act::Opened { p, .. } && 0 <= j < p.frames.len() && (p.frames[j] matches SpecFrame::NewConnectionId {
+        seq,
+        retire_prior_to,
+        cid,
+        ..
+    } && retire_prior_to > 0 && (seq == 0 || cid == first_scid(a) || exists|m: int, i: int|
+        #[trigger] given_at(a, m, i, seq, cid) && 0 <= m && (m < n || m == n && i < j))))
+}
+
+/// The last packet opened told us to retire connection IDs with such a frame.
+pub open spec fn told_retire_again(a: Seq<Act>) -> bool {
+    exists|n: int, j: int| #[trigger] repeats_at(a, n, j) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened)
+}
+
 /// Act `i` sent a PATH_CHALLENGE with the data `d` to `x`.
 pub open spec fn asks_at(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
     0 <= i < a.len() && (a[i] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|j: int|

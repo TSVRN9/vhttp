@@ -49,6 +49,10 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::rfc_conn::{pkt_closes, pkt_retires};
 #[cfg(verus_keep_ghost)]
+use quic::rfc_cids::gave;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::{again_at, pkt_cut, pkt_retires_again, rx_of};
+#[cfg(verus_keep_ghost)]
 use quic::rfc_tokens::{token_at, token_told};
 use quic::route::{ConnId, SpecRoute};
 use quictls::api_spec::qs_step::*;
@@ -102,6 +106,7 @@ pub proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int
         0 <= n < a.len(),
         a[n] matches Act::Opened { p, .. } && p == rx.last().p,
         forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened),
+        took(h, a.take(n), rx.drop_last()),
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -112,11 +117,13 @@ pub proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int
     } else {
         lemma_took_last(h, a, rx);
         if a.last() is Opened {
+            assert(a.take(a.len() - 1) =~= a.drop_last());
             a.len() - 1
         } else {
             let q = a.drop_last();
             let n = lemma_last_took(h, q, rx);
             assert(q[n] == a[n]);
+            assert(q.take(n) =~= a.take(n));
             assert forall|m: int| n < m < a.len() implies !((#[trigger] a[m]) is Opened) by {
                 if m < q.len() {
                     assert(q[m] == a[m]);
@@ -125,6 +132,97 @@ pub proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int
             n
         }
     }
+}
+
+/// The act that opened packet `x` of those the connection took.
+pub proof fn lemma_packet_came(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, x: int) -> (m: int)
+    requires
+        took(h, a, rx),
+        0 <= x < rx.len(),
+    ensures
+        0 <= m < a.len(),
+        a[m] matches Act::Opened { p, .. } && p == rx[x].p,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(rx.map_values(|x: RxPkt| x.p).len() == rx.len());
+        assert(raw(h, a) =~= Seq::<quictls::glue::TlsCall>::empty());
+        assert(false);
+        0
+    } else {
+        let q = a.drop_last();
+        lemma_took_last(h, a, rx);
+        if a.last() is Opened && x == rx.len() - 1 {
+            a.len() - 1
+        } else if a.last() is Opened {
+            assert(rx.drop_last()[x] == rx[x]);
+            let m = lemma_packet_came(h, q, rx.drop_last(), x);
+            assert(q[m] == a[m]);
+            m
+        } else {
+            let m = lemma_packet_came(h, q, rx, x);
+            assert(q[m] == a[m]);
+            m
+        }
+    }
+}
+
+/// Where frame `k` of those of the packets `l` stands.
+proof fn lemma_rx_place(l: Seq<RxPkt>, k: int) -> (r: (int, int))
+    requires
+        0 <= k < quic::rfc_conn::frames_of(rx_of(l)).len(),
+    ensures
+        0 <= r.0 < l.len(),
+        0 <= r.1 < l[r.0].p.frames.len(),
+        quic::rfc_conn::frames_of(rx_of(l))[k] == l[r.0].p.frames[r.1],
+    decreases l.len(),
+{
+    let b = rx_of(l.drop_last());
+    if k < b.len() {
+        assert(rx_of(l)[k] == b[k]);
+        let (x, i) = lemma_rx_place(l.drop_last(), k);
+        assert(l.drop_last()[x] == l[x]);
+        (x, i)
+    } else {
+        (l.len() - 1, k - b.len())
+    }
+}
+
+/// The last packet's frame that had us retire and gave nothing new is one of the acts'.
+pub proof fn lemma_again_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
+    requires
+        took(h, a, c.rx_log),
+        c.rx_log.len() > 0,
+        pkt_retires_again(c.hs.ids@.client_scid, c.rx_log),
+        first_scid(a) == c.hs.ids@.client_scid,
+    ensures
+        told_retire_again(a),
+{
+    let (rx, cs) = (c.rx_log, c.hs.ids@.client_scid);
+    let n = lemma_last_took(h, a, rx);
+    reveal(pkt_retires_again);
+    let j = choose|j: int| #[trigger] again_at(cs, rx, j);
+    let f = rx.last().p.frames[j];
+    let seq = f->NewConnectionId_seq;
+    let cid = f->NewConnectionId_cid;
+    let l2 = rx.drop_last().push(pkt_cut(rx.last(), j));
+    let (s, x, t) = choose|s: u64, x: Seq<u8>, t: Option<Seq<u8>>| #[trigger] gave(cs, quic::rfc_conn::frames_of(rx_of(l2)), s, x, t) && (s == seq || x == cid);
+    if !(s == 0 && x == cs && t is None) {
+        let g = quic::rfc_conn::frames_of(rx_of(l2));
+        let k = choose|k: int| 0 <= k < g.len() && t is Some && quic::rfc_cids::gives(#[trigger] g[k], s, x, t->0);
+        let (y, i) = lemma_rx_place(l2, k);
+        if y < l2.len() - 1 {
+            assert(l2[y] == rx.drop_last()[y]);
+            let m = lemma_packet_came(h, a.take(n), rx.drop_last(), y);
+            assert(a.take(n)[m] == a[m]);
+            assert(given_at(a, m, i, seq, cid));
+        } else {
+            assert(l2[y] == pkt_cut(rx.last(), j));
+            assert(l2[y].p.frames[i] == rx.last().p.frames[i]);
+            assert(given_at(a, n, i, seq, cid));
+        }
+    }
+    assert(repeats_at(a, n, j));
 }
 
 proof fn lemma_close_there(fs: Seq<Fr>, m: int)
@@ -325,6 +423,7 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     ensures
         end_told(h, a, at),
         !retire_end(c) ==> end_kept(h, a, at),
+        retire_end(c) && first_scid(a) == c.hs.ids@.client_scid ==> told_retire_again(a) || end_kept(h, a, at),
 {
     reveal(logs_as);
     reveal(end_told);
@@ -341,6 +440,9 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         assert(a[n]->Opened_p.frames[i] is NewConnectionId);
         assert(retires_at(a, n));
         assert(told_retire(a));
+        if first_scid(a) == c.hs.ids@.client_scid {
+            lemma_again_told(h, a, c);
+        }
     } else {
         lemma_unfold_v_out_log(c);
         lemma_spent_acts(h, a, c.out_log);

@@ -51,6 +51,7 @@ pub open spec fn call_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: 
     &&& b.v_phase_spec() is Draining && !(a.v_phase_spec() is Draining) ==> peer_closed(a, b) || (t matches Some(x) && token_told(b.rx_log, x))
     &&& b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> last_retires(a, b) && quic::conn::conn_stranded(b) || spent_all(b.out_log) || timed
     &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
+    &&& b.hs.ids@.client_scid == a.hs.ids@.client_scid
     &&& log_grown(a.out_log, b.out_log)
     // RFC 9000 §10.2: a connection that starts to close has its close
     &&& b.v_phase_spec() is Closing && (a.v_phase_spec() is Open || a.v_phase_spec() is Closing && a.v_close_spec() is Some)
@@ -471,7 +472,6 @@ pub proof fn lemma_ended_next(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
         call_over(b, c, None, false),
         crate::shut::conn_shut(b, c, now),
         c.rx_log == b.rx_log,
-        c.hs.ids@.client_scid == b.hs.ids@.client_scid,
         forall|p: PathId| #[trigger] b.paths.paths.has(p) ==> c.paths.paths.has(p),
     ensures
         ended_in(a, c, now, false),

@@ -1152,6 +1152,7 @@ pub open spec fn again_at(cs: Seq<u8>, l: Seq<RxPkt>, j: int) -> bool {
 //# A sender MUST NOT send another NEW_CONNECTION_ID frame with a different
 //# sequence number for a connection ID it has sent.
 /// The last packet has us retire connection IDs with a frame that gives no new one: it repeats a number, or an ID.
+#[verifier::opaque]
 pub open spec fn pkt_retires_again(cs: Seq<u8>, l: Seq<RxPkt>) -> bool {
     l.len() > 0 && exists|j: int| #[trigger] again_at(cs, l, j)
 }
