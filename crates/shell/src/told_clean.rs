@@ -363,8 +363,21 @@ pub proof fn lemma_hist_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 {
     if k > 0 {
         lemma_hist_len(h, cfg, run, units, k - 1);
-        lemma_run_step(h, cfg, run, units, k - 1);
+        lemma_hist_step(h, cfg, run, units, k - 1);
     }
+}
+
+/// Nor than the one before it (apart for the rlimit: what the unit's step says is not needed here).
+#[verifier::spinoff_prover]
+proof fn lemma_hist_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+    ensures
+        run[k].hist.len() <= run[k + 1].hist.len(),
+{
+    hide(unit_ok);
+    lemma_run_step(h, cfg, run, units, k);
 }
 
 /// From the datagram's unit to the `Told`, the history stands.
