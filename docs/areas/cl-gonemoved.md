@@ -34,6 +34,6 @@ the end is tied to it whatever the addresses (`gone_lift::lemma_drop_side_quiet`
 
 ## Checked
 
-`scripts/quick.sh shell/{gone_road,gone_held,gone_paths,gone_idle,gone_stop}` pass on seeds 0-4; `cargo test --workspace` and the comment gate pass.
-Red: `proof-callers` (the new arms have no caller until the road premises are proved), and `textgate`'s neighbours that are red without this branch's
-code (`check-quotes` in `quic/api_spec/ld_heard.rs`, `rfc-quantity` on `paths_unit::Dg::first`, `carryovers.sh` stops on this machine).
+`scripts/quick.sh shell/MOD` passes on seeds 0-4 for `gone_road`, `gone_held`, `gone_paths`, `gone_paths_took`, `gone_first`, `gone_kept`,
+`gone_lift`, `gone_tied`, `gone_pn`, `gone_idle`, `gone_stop`; `cargo test --workspace`, `textgate` and the comment gate pass.
+Red: `proof-callers` (the new arms have no caller until the road premises are proved).
