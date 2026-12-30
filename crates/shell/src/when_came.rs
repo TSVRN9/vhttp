@@ -1202,6 +1202,20 @@ proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>, n: int)
     lemma_time_still(h, g, a);
 }
 
+/// The first of the acts born in a unit is of the event at `n`.
+#[verifier::spinoff_prover]
+proof fn lemma_born_first(h: Seq<Ev>, hist: Seq<Ev>, log: Seq<TlsCall>, l: Life, n: int, d: int)
+    requires
+        ticks_ok(hist, l),
+        l.acts == log_acts(log, 1, log.len() as int, n, d, 0),
+    ensures
+        l.acts.len() > 0,
+        time_of(h, l.acts) == ev_now(h[n]),
+{
+    lemma_log_at(log, 1, log.len() as int, n, d, 0);
+    lemma_first_time(h, l.acts, n);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
@@ -1213,6 +1227,7 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         w2.ls[w2.who[c]].acts.len() > 0,
         time_of(h, w2.ls[w2.who[c]].acts) == new.last_now,
 {
+    hide(unit_ok);
     assert(world_ok(new, w2) && unit_ok(old, u, new) && new.hist.is_prefix_of(h) && unit_turn(old, u)) by {
         reveal(turn_at);
         reveal(unit_at);
@@ -1223,9 +1238,8 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     let a = w2.ls[j].acts;
     assert(ticks_ok(new.hist, w2.ls[j]));
     assert(h[n] == new.hist[n]);
-    let log = new.slots[new_slot(old, new)].q.log;
-    lemma_log_at(log, 1, log.len() as int, n, draw_ix(old.hist), 0);
-    lemma_first_time(h, a, n);
+    assert(ev_now(h[n]) == new.last_now);
+    lemma_born_first(h, new.hist, new.slots[new_slot(old, new)].q.log, w2.ls[j], n, draw_ix(old.hist));
 }
 
 // =====================================================================================================================

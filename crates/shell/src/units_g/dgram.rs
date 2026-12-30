@@ -1962,7 +1962,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let passed = stood(m0, m1) && !kept;
         let ghost q1 = g.q.view();
         proof {
-            assert(quictls::api::qs_inv(q1) && quic::api::conn::conn_inv(q1.v_conn_spec()));
         }
         let ghost ev0 = ev@;
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
@@ -3171,7 +3170,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             if now < u64::MAX && crate::wake::ready(q0, now) {
                 assert(q0.v_conn_spec().v_timers_later(now));
                 assert(g.q.view().kp is None || quictls::api_spec::qs_kp::qs_kp_deadline(g.q.view()) == quictls::api_spec::qs_kp::qs_kp_deadline(q0));
-                assert(crate::wake::ready(g.q.view(), now));
             }
             assert(quictls::api::qs_reset_at(q0, tail@, path as PathId, now, g.q.view(), ev));
             assert(crate::told_token::silent(g.q.view()));
@@ -3186,21 +3184,57 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             lemma_told_mid(a, *self, c, g0, g, base0, tail@, now, ev);
         }
+        let ghost q1 = g.q.view();
+        let ghost mem0 = g.q.mem_len();
         let r = self.finish_kept(c, g, false, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
         proof {
-            crate::units_g::impl_units::lemma_left_kept(a.v@, r, self.v@);
-            assert(crate::units_g::tail_view::tail_done(qs)) by {
-                reveal(crate::units_g::tail_view::tail_done);
-                assert(crate::units_g::tail_view::met_at(qs, 0));
-            }
-            crate::units_g::tail_view::lemma_unit_served(a.v@, cc, qs, r.2@);
-        }
-        proof {
-            lemma_told_end(v0, r.2@[0], cc, d@, from, path as PathId, now, ev);
-            assert(self.v@.slots.dom() =~= v0.slots.dom());
+            lemma_told_after(v0, self.v@, r, cc, path as PathId, d@, from, now, q1, base0, qs, ev, mem0);
         }
         r
+
     }
+}
+
+/// What the step and the slot's tail leave, of `UnitsG::told`.
+#[verifier::spinoff_prover]
+proof fn lemma_told_after(v0: SpecServer, new: SpecServer, r: UnitOut, cc: ConnId, path: PathId, d: Seq<u8>, from: Addr, now: u64, q1: SpecQuicServer,
+    base0: SpecServer, qs: Seq<SpecQuicServer>, ev: Seq<AppEvent>, mem: nat)
+    requires
+        v0.slots.contains_key(cc),
+        v0.slots[cc].addrs.contains_key(path) && v0.slots[cc].addrs[path] == from,
+        d.len() >= 21,
+        v0.slots.dom().len() <= MAX_CONNS,
+        quic::api::conn::conn_inv(v0.slots[cc].q.h3s.conn),
+        v0.slots[cc].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path),
+        quictls::api::qs_reset_at(v0.slots[cc].q, d.subrange(d.len() - 16, d.len() as int), path, now, q1, ev),
+        quictls::api::qs_reset_step(v0.slots[cc].q, d.subrange(d.len() - 16, d.len() as int), now, q1, ev),
+        quic::h3_server_api::h3s_held_ok(q1.h3s),
+        qs == seq![q1],
+        !quic::h3_server_api::h3s_req_due(q1.h3s),
+        q1.v_conn_spec().v_phase_spec() is Draining,
+        base0 == (SpecServer { hist: v0.hist, ..slot_left(v0, cc, q1, mem) }),
+        r.0 == Some(cc) && r.1@ == cc,
+        unit_left(v0, r, new),
+        new.slots.contains_key(cc) && new.slots[cc].q == q1,
+        new.route == v0.route,
+        new.hist == base0.hist,
+        crate::units_g::impl_units::first_view(v0, base0, r.2@[0], cc),
+        crate::units_g::tail_view::tail_shows(cc, qs, r.2@),
+        crate::wake::timers_armed(new),
+    ensures
+        forall|t: u64| #[trigger] timer_left(v0, t, r, new),
+        crate::units::unit_served(v0, cc, r.2@),
+        crate::told_token::told_step(v0, cc, d, from, now, r.2@[0]),
+        admitted_ok(v0, r.2@[0]),
+        new.slots.dom() =~= v0.slots.dom(),
+{
+    crate::units_g::impl_units::lemma_left_kept(v0, r, new);
+    assert(crate::units_g::tail_view::tail_done(qs)) by {
+        reveal(crate::units_g::tail_view::tail_done);
+        assert(crate::units_g::tail_view::met_at(qs, 0));
+    }
+    crate::units_g::tail_view::lemma_unit_served(v0, cc, qs, r.2@);
+    lemma_told_end(v0, r.2@[0], cc, d, from, path, now, ev);
 }
 
 } // verus!
