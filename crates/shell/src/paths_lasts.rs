@@ -500,8 +500,9 @@ proof fn lemma_detected_tagged(h: Seq<Ev>, b: Seq<Act>, r: LdRun, cc: Map<PathId
             assert(space_kind(sp(k) as nat) == k);
         },
         LdAct::Evicted { k } => {
-            assert(1 <= s.fl[sp(k)].len() && sp(k) == detects(s, act)[z].space);
-            assert(detects(s, act)[z].r == s.fl[sp(k)][z]);
+            // the second packet of the flight
+            assert(3 <= s.fl[sp(k)].len() && sp(k) == detects(s, act)[z].space);
+            assert(detects(s, act)[z].r == s.fl[sp(k)][z + 1]);
             assert(space_kind(sp(k) as nat) == k);
         },
         _ => {},
