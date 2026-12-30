@@ -8,7 +8,7 @@ use crate::exact::led_of;
 #[cfg(verus_keep_ghost)]
 use crate::exact::lives_are;
 use crate::lives::owns;
-use crate::master::{alive, client_id_drawn, id_draw_repeated, last_heard, packets_opened, takes, tick_of, was_drawn, Act, Life, Use};
+use crate::master::{born, gone_by, alive, client_id_drawn, id_draw_repeated, last_heard, packets_opened, takes, tick_of, was_drawn, Act, Life, Use};
 use crate::new_ids::*;
 
 use quic::route::{find_key, ConnId};
@@ -376,6 +376,70 @@ pub proof fn lemma_left_excused(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         let owner = lemma_left_owner(h, cfg, run, units, ls, k0, j, y);
         lemma_owned(h, cfg, ls, g, o, a, at, q, x, owner);
     }
+}
+
+/// The same excuses by the acts its life has, whole (`a`), among the lives with theirs (`ms`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k0: int, j: int,
+    k: int, c: ConnId, a: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        crate::strip::same_lives(ls, ms),
+        k < units.len(),
+        crate::redue::left_by(run, units, k0, j, k, c),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.h3s.conn.live.complete,
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        ({
+            let w = led_of(run, units, k).0;
+            crate::strip::strip(a) == crate::strip::strip(w.ls[w.who[c]].acts)
+        }),
+    ensures
+        id_draw_repeated(run[k].hist, cfg, a) || client_id_drawn(run[k].hist, ms, a),
+{
+    hide(server_ok_run);
+    lemma_left_excused(h, cfg, run, units, ls, k0, j, k, c);
+    let w = led_of(run, units, k).0;
+    let b = w.ls[w.who[c]].acts;
+    lemma_heard_strip(a);
+    lemma_heard_strip(b);
+    if id_draw_repeated(run[k].hist, cfg, b) {
+        lemma_same_told(run[k].hist, cfg, b, a);
+    } else {
+        lemma_same_clients(run[k].hist, ls, ms, b, a);
+    }
+}
+
+proof fn lemma_same_clients(g: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, b: Seq<Act>, a: Seq<Act>)
+    requires
+        crate::strip::same_lives(ls, ms),
+        client_id_drawn(g, ls, b),
+        last_heard(a) == last_heard(b),
+    ensures
+        client_id_drawn(g, ms, a),
+{
+    reveal(client_id_drawn);
+    reveal(crate::strip::same_lives);
+    let at = last_heard(b)->0;
+    let (q, c, p, n) = choose|q: int, c: int, p: Seq<u8>, n: int|
+        #![trigger alive(g, ls, q).contains(n), cand(p, c)]
+        tick_of(g, at) <= q < g.len() && g[q] is Rand && (p == crate::io::first_of(g[q]->Rand_bytes) || p == crate::io::second_of(g[q]->Rand_bytes))
+            && 0 <= c < n_cands() && alive(g, ls, q).contains(n) && ls[n].odcid == cand(p, c);
+    crate::blind::lemma_blind_ends(g, ls[n], ms[n]);
+    assert(crate::strip::same_life(ls[n], ms[n]));
+    assert(ls.len() == ms.len() && 0 <= n < ls.len());
+    if ls[n].acts.len() == 0 {
+        crate::strip::lemma_strip_len(ms[n].acts);
+        assert(ls[n].acts =~= ms[n].acts);
+    }
+    assert(born(ms[n]) == born(ls[n]) && gone_by(ms[n], q) == gone_by(ls[n], q));
+    reveal(crate::strip::same_life);
+    assert(ms[n].odcid == ls[n].odcid);
+    assert(vstd::set_lib::set_int_range(0, ms.len() as int).contains(n));
+    assert(alive(g, ms, q).contains(n));
 }
 
 /// A turn's draw `g[q]`, after the last packet of `a`, held the first ID of life `n`, alive at it.
