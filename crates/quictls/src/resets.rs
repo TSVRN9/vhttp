@@ -42,7 +42,7 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, lemma_logged_between, pkt_closes, pkt_retires};
+use quic::rfc_conn::{lemma_closed_retires, lemma_drained_closed, lemma_logged_between, pkt_closes, pkt_retires, pkt_retires_again};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_resets::{reset_told, told_alone, reset_told_on, told_alone_on, token_held};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -70,6 +70,7 @@ pub open spec fn peer_closed(o: SpecConn, n: SpecConn) -> bool {
 /// only as `last_retires` says. Transitive (`lemma_drained_trans`).
 pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> bool {
     &&& n.out_log == o.out_log
+    &&& n.hs.ids@.client_scid == o.hs.ids@.client_scid
     &&& o.rx_log.len() <= n.rx_log.len()
     &&& !(o.v_phase_spec() is Open) ==> n.rx_log == o.rx_log
     &&& conn_close_kept(o, n)
@@ -86,9 +87,9 @@ pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> boo
     }
 }
 
-/// A packet received from `o` to `n`, the last, has us retire connection IDs of the peer's.
+/// A packet received from `o` to `n`, the last, has us retire connection IDs of the peer's, and repeats a number or an ID.
 pub open spec fn last_retires(o: SpecConn, n: SpecConn) -> bool {
-    n.rx_log.len() > o.rx_log.len() && pkt_retires(n.rx_log.last())
+    n.rx_log.len() > o.rx_log.len() && pkt_retires(n.rx_log.last()) && pkt_retires_again(n.hs.ids@.client_scid, n.rx_log)
 }
 
 pub proof fn lemma_drained_trans(a: SpecConn, b: SpecConn, c: SpecConn, t: Option<Seq<u8>>)
@@ -196,6 +197,7 @@ proof fn lemma_drained_packets(o: SpecConn, n: SpecConn, path: PathId, len: usiz
     }
     if o.v_phase_spec() is Open && n.v_phase_spec() is Closed {
         lemma_closed_retires(o, n, path, len, now, rx.packets, rx.error);
+        reveal(quic::rfc_conn::conn_ends_last);
     }
 }
 

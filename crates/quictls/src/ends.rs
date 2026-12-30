@@ -471,6 +471,7 @@ pub proof fn lemma_ended_next(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
         call_over(b, c, None, false),
         crate::shut::conn_shut(b, c, now),
         c.rx_log == b.rx_log,
+        c.hs.ids@.client_scid == b.hs.ids@.client_scid,
         forall|p: PathId| #[trigger] b.paths.paths.has(p) ==> c.paths.paths.has(p),
     ensures
         ended_in(a, c, now, false),
