@@ -367,3 +367,9 @@ and the critic lemmas that build an address from nothing then need it to share `
   server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
 - **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
   response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.
+
+## From cl-asleep13
+- **`hide` can be what is dear.** A lemma of one call, `requires` and `ensures` over views of the run, took 91% of the cap with `hide(led_of)`, `hide(tps_as)` and 2% with neither; three neighbours that ran out passed
+  at 7% to 22% with every `hide` taken out. Before you split a lemma that is over, run it once with none.
+- **A lemma over the cap with all its calls made: give its whole conclusion one opaque name** (`gone_waited::quiet`): a callee's plain `ensures` asserted at the end went from 2% to 148%.
+
