@@ -453,6 +453,8 @@ pub mod uses_close;
 #[cfg(verus_keep_ghost)]
 pub mod uses_held;
 #[cfg(verus_keep_ghost)]
+pub mod gone_free;
+#[cfg(verus_keep_ghost)]
 mod uses_initial;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;

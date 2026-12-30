@@ -772,6 +772,34 @@ proof fn lemma_unable(h: Seq<Ev>, cfg: SpecConfig, z: Life, n: int, until: Optio
     reveal(owing);
 }
 
+/// At a clock read that finds the close held back, no datagram of 1200 bytes may go to the client, by the history until then.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_held_unanswered(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        reads_at(t.r, k),
+        0 <= j < ms.len(),
+        leads(t.run, t.units, t.at[k], c, j),
+        close_held(t.r.views[k].slots[c].q, h, cfg, ms[j], pos(t.r, k)),
+    ensures
+        !may_answer(h.take(pos(t.r, k)), cfg, ms[j], until_tick(ms[j], pos(t.r, k))->0),
+{
+    hide(server_ok_run);
+    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
+    let v = t.r.views[k];
+    lemma_held_view(t, h, cfg, ls, ms, j, c, k);
+    let z = ms[j];
+    let a = until_tick(z, n)->0;
+    let g = h.take(n);
+    let q = v.slots[c].q;
+    let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x) && (hs_taken(q) || bytes_to(g, a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX);
+    crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
+    lemma_view_short(h, cfg, run, units, ls, i, c, j, x);
+    lemma_view_unproved(h, cfg, run, units, i, c, z, a, n, x);
+    lemma_held_core(h, cfg, run, units, ls, ms, i, j, c, x, a);
+}
+
 /// A close that the limit holds back is not owed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_held_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, pk: PacketKind)
@@ -785,21 +813,8 @@ pub proof fn lemma_held_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
     ensures
         !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Close(pk)),
 {
-    hide(server_ok_run);
-    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
-    let v = t.r.views[k];
-    lemma_held_view(t, h, cfg, ls, ms, j, c, k);
-    let l = led_of(run, units, i).0.ls[j];
-    let z = ms[j];
-    let a = until_tick(z, n)->0;
-    let g = h.take(n);
-    let q = v.slots[c].q;
-    let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x) && (hs_taken(q) || bytes_to(g, a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX);
-    crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
-    lemma_view_short(h, cfg, run, units, ls, i, c, j, x);
-    lemma_view_unproved(h, cfg, run, units, i, c, z, a, n, x);
-    lemma_held_core(h, cfg, run, units, ls, ms, i, j, c, x, a);
-    lemma_unable(h, cfg, ms[j], n, timer_of(v, c), pk);
+    lemma_held_unanswered(t, h, cfg, ls, ms, j, c, k);
+    lemma_unable(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), pk);
 }
 
 /// TLS has said that the handshake is complete.
