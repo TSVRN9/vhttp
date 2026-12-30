@@ -470,6 +470,12 @@ pub(crate) proof fn lemma_time_up(h: Seq<Ev>, a: Seq<Act>, n: int)
 // Why it is over, at a view
 // =====================================================================================================================
 
+/// The acts begin with the datagram that the connection was opened or refused by. Opaque: the two cases are dear where many facts are in sight.
+#[verifier::opaque]
+pub(crate) open spec fn begun(a: Seq<Act>) -> bool {
+    0 < a.len() && (a[0] is Opened || a[0] is Refused)
+}
+
 /// What a view has of the acts of slot `c`'s life.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -482,7 +488,7 @@ pub(crate) proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         ({
             let a = led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts;
             &&& ticks_in(h, a) && all_within(a, run[k].hist.len() as int)
-            &&& 0 < a.len() && (a[0] is Opened || a[0] is Refused)
+            &&& begun(a)
         }),
 {
     hide(server_ok_run);
@@ -508,6 +514,9 @@ pub(crate) proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     }
     assert(crate::came::came(s.hist, s.cfg, l, a.take(0), a[0]));
     assert forall|x: int| 0 <= x < s.hist.len() implies h[x] == s.hist[x] by {}
+    assert(begun(a)) by {
+        reveal(begun);
+    }
 }
 
 /// One closed by its timer, in step `m`.
@@ -1257,7 +1266,8 @@ proof fn lemma_shut_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open && !path_out(run[i], units[i], c);
     if exists|x: Addr| #[trigger] stayed_till(h, m, b, n, x) {
         let x = choose|x: Addr| #[trigger] stayed_till(h, m, b, n, x);
-        crate::shut_lapsed::lemma_timed_lapsed(h, cfg, run, units, ls, ms, i, k, c, j, x);
+        assert(timed_slot(run, units, i, k, c));
+        crate::gone_waited::lemma_timer_lapsed(h, cfg, run, units, ls, ms, i, k, c, j, x);
     } else {
         lemma_timed_open(h, cfg, run, units, ls, i, k, c);
         lemma_shut_so(h, cfg, l, m, a, b, n);
