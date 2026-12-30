@@ -1870,6 +1870,8 @@ impl Connection {
             Connection::lemma_parts_facts(*old(self));
             Connection::lemma_streams_facts(*old(self));
         }
+        // an open connection has sent no close
+        proof { self.lc.lemma_close_owed(); }
         self.lc.close_silently();
         let ghost cs = *self;
         self.bury_streams();

@@ -825,3 +825,9 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - An `ensures` under a `let` block cost three times the same clauses written out (102% against 47%). When asserts of each clause pass and the
   postcondition does not, write the clauses out.
 - Items added to a module can push an unrelated, stable lemma of it over on two seeds. Put the new family in a module of its own.
+## A tree in arrays (quic `route::owners`, 2026-12-29)
+- **The ghost shape of an arena tree: keep the in-order slot list as what rotations preserve.** The links hold the shape (`rep`), keys never move during a relink, so order and membership are facts about `ino(shape)` alone and balance about
+  heights alone; a write outside `ino(shape)` leaves `rep` (one lemma). Each arm's facts before and after the recursive call go to lemmas, and the relation the relinking ensures (`joined`, `removed`) is opaque: `ins`/`unlink` swung 71% to
+  150% over five seeds with the lemmas' `forall`s in the exec body, at most 77% after. A rotation that regroups four sequences: the `=~=` in a lemma of its own (`lemma_regroup`; `rot_r` over 150% to under 35%).
+- **textgate counts a ghost `Box::new` as an allocation site** (`MAX_ASKS` is full): a recursive ghost datatype holds its children in a `Seq` (`enum Sh { Nil, Node(Seq<Sh>, int) }`), not in `Box`es. It costs seed stability; see above.
+- **Disk full:** `DEVFAST_HOME=/dev/shm/x` moves dev.sh's copy to RAM, `CARGO_TARGET_DIR` does it for quick.sh (about 1 GB each for quic).

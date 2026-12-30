@@ -695,8 +695,9 @@ impl Connection {
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
             old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(q).dcid is Some,
-            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share.
-            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q),
+            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share, and no ID is unused.
+            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q)
+                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()),
     {
         let ghost s0 = *self;
         self.feed_home(Tracked(bud));
@@ -789,8 +790,9 @@ impl Connection {
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
             old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(q).dcid is Some,
-            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share.
-            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q),
+            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share, and no ID is unused.
+            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q)
+                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -2045,7 +2047,7 @@ impl Connection {
 
     /// `no_pn_left`, opaque: a live space can number no packet more, so the connection can send no word of its end.
     #[verifier::opaque]
-    pub(super) open(super) spec fn pn_out(&self) -> bool {
+    pub open(super) spec fn pn_out(&self) -> bool {
         exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k)
     }
 
@@ -2058,6 +2060,8 @@ impl Connection {
             &&& c.crypto_backlog() <= o.crypto_backlog()
             &&& c.rec_w() <= o.rec_w()
             &&& o.closed_retired() ==> c.closed_retired()
+            // Closed teardown: 1-RTT records moved to the teardown do not come back.
+            &&& !o.rec_left_spec() ==> !c.rec_left_spec()
         }
     }
 
@@ -2082,9 +2086,11 @@ impl Connection {
         &&& o.phase_spec() is Closing && self.phase_spec() is Closing && self.owes_close() ==> o.owes_close()
     }
 
-    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`). It composes within the poll.
+    /// A connection Closed by a poll for a datagram is out of packet numbers (`pn_out`), and was open: a closing one keeps its period. It
+    /// composes within the poll.
     pub(super) open(super) spec fn tx_ground(o: Connection, c: Connection) -> bool {
-        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.pn_out()) ==> c.pn_out()
+        &&& c.phase_spec() is Closed && !(o.phase_spec() is Closed) ==> o.phase_spec() is Open
     }
 
     /// `tx_ground`, and a connection Closed before the poll has no more left to free after it.
@@ -2383,60 +2389,6 @@ impl Connection {
         }
     }
 
-    /// `rewrite_active` of an ID in use that no fresh one replaces (split from it for the rlimit): another path the connection may send
-    /// on, or a silent close where there is none.
-    #[verifier::spinoff_prover]
-    fn home_or_strand(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
-        requires
-            old(bud).n() >= c_home() + c_path_walk(),
-            old(self).wf_rest(),
-            old(self).dcids_weak(),
-            a == old(self).paths.active_spec(),
-            !old(self).not_stale(a),
-            cur@.len() <= MAX_CID_LEN,
-            peer_has_cid(old(self).peer_cids.entries(), cur@),
-            forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
-            old(self).two_paths(),
-        ensures
-            final(bud).asked() <= old(bud).asked() + m_cid(),
-            old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
-            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
-            Connection::n9_kept(*old(self), *final(self)),
-            final(self).amp_grew(*old(self)),
-            final(self).wf_rest(),
-            final(self).dcids_weak(),
-            final(self).frames_kept(*old(self)),
-            final(self).paths.active_spec() == r,
-            final(self).not_stale(r),
-            final(self).paths.ids() == old(self).paths.ids(),
-            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
-            r == a ==> final(self).phase_spec() is Closed,
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
-            Connection::rs_kept(*old(self), *final(self)),
-            Connection::streams_cut(*old(self), *final(self)),
-            Connection::rx_quiet_any(*old(self), *final(self)),
-            Connection::crx_kept(*old(self), *final(self)),
-    {
-        proof {
-            reveal(parts::wf_streams);
-            reveal(parts::wf_parts);
-            self.paths.lemma_wf();
-            self.peer_cids.lemma_wf();
-        }
-        if let Some(v) = self.other_home(a, Tracked(bud)) {
-            self.go_home(v);
-            return v;
-        }
-        proof {
-            assert(self.stranded()) by {
-                assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
-            }
-        }
-        self.strand_active(a, cur, Tracked(bud));
-        a
-    }
-
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -2482,10 +2434,8 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
-        hide(Connection::peer_used_kept);
         hide(kept);
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
             self.peer_cids.lemma_wf();
@@ -2496,8 +2446,6 @@ impl Connection {
         if taken && self.fresh_dcid(a, Tracked(bud)) {
             return a;
         }
-        // Nothing moved yet.
-        proof { assert(self.paths == old(self).paths); assert(self.peer_cids == old(self).peer_cids); }
         let ghost s0 = *self;
         proof {
             lemma_current_used(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
@@ -2513,10 +2461,71 @@ impl Connection {
             }
             return a;
         }
+        self.leave_active(a, cur.as_slice(), Tracked(bud))
+    }
+
+    /// `rewrite_active` with no ID left for `a`, which keeps none of the peer's it may send with: home, or closed silently (apart for
+    /// the rlimit).
+    #[verifier::spinoff_prover]
+    fn leave_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
+        requires
+            old(bud).n() >= c_home() + c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+            forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
+            old(self).two_paths(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
+            old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == r,
+            final(self).not_stale(r),
+            final(self).paths.ids() == old(self).paths.ids(),
+            // It moves only to a path it may send on, and closes only when there is none.
+            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            (exists|i: int|
+                0 <= i < old(self).peer_cids.entries().len() && !(
+                #[trigger] old(self).peer_cids.entries()[i]).3) ==> kept(
+                old(self).paths,
+                final(self).paths,
+                a,
+            ),
+            !kept(old(self).paths, final(self).paths, a) ==> final(self).phase_spec() is Closed || r != a,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        hide(kept);
+        proof { reveal(parts::wf_parts); }
         proof {
-            assert(peer_has_cid(self.peer_cids.entries(), cur@));
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
         }
-        self.home_or_strand(a, cur.as_slice(), Tracked(bud))
+        if let Some(v) = self.other_home(a, Tracked(bud)) {
+            self.go_home(v);
+            return v;
+        }
+        proof {
+            assert(self.stranded()) by {
+                assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
+            }
+        }
+        self.strand_active(a, cur, Tracked(bud));
+        a
     }
 
     /// A path other than the active `a`: if it holds a retired CID it takes `a`'s when the peer
@@ -3506,7 +3515,7 @@ impl Connection {
             path != old(self).paths.active_spec() && final(self).paths.path(path).dcid is None ==> none_to_share(
                 final(self).paths,
                 path,
-            ),
+            ) && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()),
     {
         if path == self.paths.active() {
             // `on_path_response` starts the second validation unless this datagram's draws for it were spent
@@ -3574,6 +3583,7 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             // What a path could not share before, it cannot after (no DCID and no `peer_used` changes).
             forall|q: PathId| #[trigger] none_to_share(old(self).paths, q) ==> none_to_share(final(self).paths, q),
+            final(self).peer_cids == old(self).peer_cids,
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.path(path).mtu_failed == old(self).paths.path(path).mtu_failed,
             Connection::rs_kept(*old(self), *final(self)),
@@ -3669,6 +3679,7 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             // What a path could not share before, it cannot after (no DCID and no `peer_used` changes).
             forall|q: PathId| #[trigger] none_to_share(old(self).paths, q) ==> none_to_share(final(self).paths, q),
+            final(self).peer_cids == old(self).peer_cids,
             final(self).paths.active_spec() == if old(self).paths.path(path).dcid is Some && !old(
                 self,
             ).paths.path(path).mtu_failed {

@@ -288,7 +288,7 @@ proof fn lemma_path_roomy(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: in
     assert(m.contains_key(p));
     assert(m[p] == x);
     if validated_in(tr(ps, p)) {
-        lemma_path_valid(h, o, j, n, a, q, m, p, tr(ps, p));
+        lemma_path_valid(h, o, j, n, a, q, m, p);
     } else {
         assert(path_counts(h, o, j, n, a, tr(ps, p), m[p]));
         lemma_recv_more(h, o, o2, j, n, turn_end(h, a) as int, x);

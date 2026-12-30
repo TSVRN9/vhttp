@@ -441,6 +441,8 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
     // RFC 9000 §7.4: the client's parameters it goes by are those TLS has from it, also once it has ended.
     &&& res matches Some(q) ==> peer_told(q.h3s.conn, q.tls)
+    // Its path table keeps its invariant (`conn_fed::trs_lawful`): each event of each path's history was allowed when it happened.
+    &&& res matches Some(q) ==> quic::api_spec::conn_fed::trs_lawful(q.v_conn_spec())
     // RFC 9002 §6: and its recovery is where its history led, open or not.
     &&& res matches Some(q) ==> quic::conn::conn_ld_ok(q.v_conn_spec())
     // Its path table keeps its invariant: each path's history is one that was allowed (`conn_fed::trs_lawful`; RFC 9000 §8.1).
@@ -575,6 +577,8 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& qs_kp_glue(v1, v2)
     // The CRYPTO feed keeps the stash: the datagram refed is the one stashed.
     &&& v2.stash == v1.stash
+    // A CRYPTO feed that leaves the connection open has refused nothing.
+    &&& v2.v_conn_spec().v_phase_spec() is Open && crate::api_spec::qs_tls::fold_ok(v1.log, v1.tls) ==> crate::api_spec::qs_ensures::open_told(v1, v2)
     &&& pump_refeed(v2, v3, now, r)
     &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
     &&& qs_kp_glue(v3, new)
@@ -594,6 +598,7 @@ pub open spec fn pump_step(
     &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    &&& quic::api_spec::numbered::shut_kept(old.v_conn_spec(), new.v_conn_spec())
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9000 §8.1: no byte is counted as received, the connection having the stash's path, and a path is validated only by a packet of
     // the stash's datagram, on its path.
@@ -610,6 +615,12 @@ pub open spec fn pump_step(
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
+    // RFC 9002 §6.2.1: once it is no longer open (and until it is Closed, after which nothing is sent), no pump samples the round trip or
+    // starts an estimate again, so the probe timeout a closing period is counted by is no lower.
+    &&& !(old.v_conn_spec().v_phase_spec() is Open) && !(old.v_conn_spec().v_phase_spec() is Closed) ==> crate::qsg::cuts::unsampled(
+        old.h3s.conn.ld,
+        new.h3s.conn.ld,
+    )
     // TLS moved by reading CRYPTO bytes alone.
     &&& tls_fed_by(old.tls, new.tls, r.tls)
     // The log stays one the RFC allows: its new packets are the stash's, its new calls of TLS drew `r.tls`.

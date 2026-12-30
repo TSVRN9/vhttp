@@ -18,7 +18,6 @@ use crate::gone_first::took_far;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::numbered::spent_count;
 
 verus! {
 
@@ -32,7 +31,6 @@ pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 pub open spec fn packet_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& took_far(a, s) && ending(h, cfg, l, a.take(s + 1))
     &&& !asked_ever(h, a)
-    &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
@@ -46,7 +44,6 @@ pub open spec fn closed_by_server(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 pub open spec fn server_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& spoke_last(a, s)
     &&& closed_by_us(h, a) is Some && !unproved(a) && !asked_ever(h, a)
-    &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
@@ -350,6 +347,11 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    if spent(h, cfg, m, m.acts.drop_last()) {
+        // its numbers are used up: the clause's own ground
+        return;
+    }
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
     lemma_took_it(h, cfg, m, s);
@@ -361,6 +363,7 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
 /// `took_whole` of that packet.
 proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
+        !spent(h, cfg, m, m.acts.drop_last()),
         m.acts.len() > 0 && m.acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, m),
         packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
@@ -593,6 +596,11 @@ pub proof fn lemma_gone_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    if spent(h, cfg, m, m.acts.drop_last()) {
+        // its numbers are used up: the clause's own ground
+        return;
+    }
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
     assert(spoke_last(a, s));

@@ -815,7 +815,9 @@ impl Connection {
             // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
             // 9b4).
             old(bud).n() - final(bud).n() <= c_disc_one(),
-            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rs_base(*old(self), *final(self)),
+            final(self).rx_log == old(self).rx_log,
+            !(old(self).phase_spec() is Closing && old(self).live(k)) ==> Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1), the clock and handshake path, and `rs`'s step.
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),

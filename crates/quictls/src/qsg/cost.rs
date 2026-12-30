@@ -272,7 +272,8 @@ pub proof fn lemma_ledger_next_timeout(ns: nat, n: nat)
 /// when called, at most `mem_h3s()`), and the sync.
 pub proof fn lemma_ledger_retire(n: nat)
     ensures
-        k_h3s() + 2 * (0x10_0000 * (B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s() <= x_qs_call(n),
+        k_h3s() + 2 * (0x10_0000 * (B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s() + quic::api::cost::x_free_closed()
+            <= x_qs_call(n),
 {
     lemma_cost_floor(0, 0, n);
 }

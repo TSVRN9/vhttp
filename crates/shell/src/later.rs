@@ -104,12 +104,12 @@ proof fn lemma_dgram_here(old: SpecServer, u: Unit, new: SpecServer, w: World, j
     let v = moved_next(old, u, new, w);
     lemma_dgram_moved(old, u, new, w, j);
     let w2 = acts_next(old, u, new, w);
-    assert(w2 == said_next(old, new, v));
+    assert(w2 == said_next(old, u, new, v));
     if led(v, j) {
         let p = conn_in(old, leader(v, j));
         let q = new.slots[leader(v, j)].q;
-        let xs = said_acts(p, q, v.ls[j].acts, taken_up(old, new));
-        lemma_said_opens_nothing(p, q, v.ls[j].acts, taken_up(old, new));
+        let xs = said_acts(p, q, v.ls[j].acts, taken_up(old, u, new));
+        lemma_said_opens_nothing(p, q, v.ls[j].acts, taken_up(old, u, new));
         assert(w2.ls[j] == more(v.ls[j], xs));
         assert forall|i: int| w.ls[j].acts.len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Opened implies w2.ls[j].acts[i]->Opened_at == old.hist.len() by {
             if i >= v.ls[j].acts.len() {
@@ -178,13 +178,13 @@ proof fn lemma_quiet_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, j
     lemma_moved_quiet(old, u, new, w, j);
     let w2 = acts_next(old, u, new, w);
     if !(u is Transmit || u is Observe) {
-        assert(w2 == said_next(old, new, v));
+        assert(w2 == said_next(old, u, new, v));
         assert(w2.ls.len() == v.ls.len());
         if led(v, j) {
             let p = conn_in(old, leader(v, j));
             let q = new.slots[leader(v, j)].q;
-            let xs = said_acts(p, q, v.ls[j].acts, taken_up(old, new));
-            lemma_said_opens_nothing(p, q, v.ls[j].acts, taken_up(old, new));
+            let xs = said_acts(p, q, v.ls[j].acts, taken_up(old, u, new));
+            lemma_said_opens_nothing(p, q, v.ls[j].acts, taken_up(old, u, new));
             assert(w2.ls[j] == more(v.ls[j], xs));
             assert forall|i: int| w.ls[j].acts.len() <= i < w2.ls[j].acts.len() implies !((#[trigger] w2.ls[j].acts[i]) is Opened) by {
                 if i >= v.ls[j].acts.len() {

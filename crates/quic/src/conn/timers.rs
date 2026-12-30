@@ -2174,6 +2174,7 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): 
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0),
     ensures
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
@@ -2304,6 +2305,8 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         final(r).view().loss_time[crate::api::recovery::sp(k)] matches Some(x) ==> t < x || x == u64::MAX,
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
             == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
+        // Closed teardown: a timeout files no record.
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
         // QC6CUT6-R6: the PTO's inputs (RFC 9002 §6.2.1) are not the loss pass's.
@@ -2478,6 +2481,7 @@ fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tr
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= 3 * c_rs_loss(),
     ensures
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
@@ -2545,6 +2549,7 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
         old(r).view().rtt.contains_key(a),
         old(bud).n() >= crate::api::cost::x_rec(0),
     ensures
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         final(bud).asked() <= old(bud).asked(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
@@ -2645,6 +2650,8 @@ fn rs_timeout_r(
         forall|k: PacketKind| later(#[trigger] ld_term(final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), k), t),
         // A.9: a PTO fires exactly when it expired with no loss time set in any space, one per expiry.
         pto_ran(old(r).view(), final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), t),
+        // Closed teardown: a timeout files no record.
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
@@ -2713,6 +2720,8 @@ fn rs_timeout_new(
         final(r).view().cc.dom() == old(r).view().cc.dom(),
         forall|k: PacketKind| later(#[trigger] ld_term(final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), k), t),
         pto_ran(old(r).view(), final(r).view(), ld_env_of(li, lh, lo, blocked, a, mad), t),
+        // Closed teardown: a timeout files no record.
+        crate::api::recovery::files_no_one_rtt(old(r).view(), final(r).view()),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         super::sizes::rs_sub(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
@@ -2948,6 +2957,7 @@ impl Connection {
         }
     }
 
+    /// `homed_target` reads, of the paths as they are, which are usable.
     proof fn lemma_homed_usable(hist: Seq<PathId>, a: crate::path::Paths, b: crate::path::Paths, o: crate::path::Paths)
         requires
             forall|q: PathId| #[trigger] crate::api_spec::p10a::usable(b, q) == crate::api_spec::p10a::usable(a, q),
@@ -2966,6 +2976,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     proof fn lemma_probed_timeout(o: Connection, m: Connection, c: Connection, now: u64, rand: &[u8; RAND_LEN])
         requires
+            crate::api_spec::conn_paths::v_armed(m.view_spec()),
             Connection::on_timeout_ensures(o, m, now, rand),
             o.wf(),
             o.settled(),
@@ -3005,6 +3016,7 @@ impl Connection {
             crate::api_spec::path_heard::chals_held(m.paths, c.paths),
             forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
         ensures
+            crate::api_spec::conn_paths::v_armed(c.view_spec()),
             Connection::on_timeout_ensures(o, c, now, rand),
             Connection::rs_kept(o, c),
             conn_rec_kept(o.view_spec(), c.view_spec()),
@@ -3025,6 +3037,11 @@ impl Connection {
         let (x, y, z) = (o.view_spec(), m.view_spec(), c.view_spec());
         let w = crate::api_spec::path_heard::PathWhy::Timer(x.v_pto_spec());
         assert(z == crate::api_spec::conn_view::SpecConn { paths: crate::api_spec::conn_view::SpecPaths { paths: c.paths, ..y.paths }, ..y });
+        assert(crate::api_spec::conn_paths::v_armed(z)) by {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(y);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(z);
+        }
         crate::api_spec::path_heard::lemma_step_timed(m.paths, c.paths, x.v_pto_spec(), m.now, rand@, Seq::empty());
         crate::api_spec::path_heard::lemma_step_trans(x.paths.paths, y.paths.paths, z.paths.paths, w, w, w, y.now, Seq::empty());
         assert forall|q: PathId| #[trigger] z.paths.paths.chals(q) != x.paths.paths.chals(q) implies q == z.paths.paths.active_spec() && q
@@ -3051,8 +3068,12 @@ impl Connection {
         assert(c.timed_out(o, now)) by {
             super::bridge::lemma_bridge_timed_out();
             assert(c.view_spec().v_timed_out(o.view_spec(), now) == m.view_spec().v_timed_out(o.view_spec(), now)) by {
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(c.view_spec(), o.view_spec(), now);
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(m.view_spec(), o.view_spec(), now);
                 reveal_with_fuel(crate::api_spec::p10a::fallback_target, 1);
-                reveal_with_fuel(crate::api_spec::p10a::homed_target, 1);
+                if c != m {
+                    Connection::lemma_homed_usable(m.paths.hist_spec(), m.paths, c.paths, o.view_spec().paths.paths);
+                }
             }
         }
         assert(c.timers_later(now)) by {

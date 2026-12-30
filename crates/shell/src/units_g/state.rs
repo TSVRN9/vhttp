@@ -60,6 +60,8 @@ pub struct UnitsG<'a, S, R> {
     pub route: R,
     pub timers: TimerIndex,
     pub backlog: IdRing,
+    /// The keys (address, reset token, slot) of the slots' connections (`units_g::owners`).
+    pub owners: Option<quic::route::owners::Trie>,
     pub hs: usize,
     pub handler: StaticHandler,
     /// The Retry token key and the admission decision (`AdmissionApi`).
@@ -363,6 +365,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.slots_ok(None)
         &&& self.free_ok()
         &&& self.tables_ok()
+        &&& super::owners::held_ok(self.owners, self.slots@)
         &&& self.view_ok()
         &&& routes_ok::<S>(self.v@.slots, self.v@.route)
         &&& timers_armed(self.v@)
@@ -386,7 +389,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// configuration (the operator's chains and keys, `cfg`).
     pub open spec fn tables_mem_spec(&self) -> nat {
         self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5
-            + self.tp.mem_len() + MAX_RECV as nat + self.names.mem() + self.cfg.mem_len()
+            + self.owners->0.mem_len() + self.tp.mem_len() + MAX_RECV as nat + self.names.mem() + self.cfg.mem_len()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every
@@ -411,6 +414,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             z.hs == handshakes(z.v@).len(),
             z.free_ok(),
             z.tables_ok(),
+            super::owners::held_ok(z.owners, z.slots@),
             routes_ok::<S>(z.v@.slots, z.v@.route),
             z.v@.slots.contains_key(c) ==> armed(z.v@, c),
         ensures

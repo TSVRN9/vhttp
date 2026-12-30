@@ -410,7 +410,7 @@ proof fn lemma_reset_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, 
     lemma_reset_ends(h, cfg, m, at, k);
 }
 
-/// A packet that a life opened, it opened with loss recovery's acts among its own.
+/// A packet that a life decrypted, it decrypted with loss recovery's acts among its own.
 #[verifier::spinoff_prover]
 proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
@@ -419,8 +419,11 @@ proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     ensures
         opened_by_one(ms, at),
 {
-    let (j, i) = choose|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && (ls[j].acts[i] matches Act::Opened { at: n, .. }
-        && n == at);
+    let (j, i) = choose|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && match ls[j].acts[i] {
+        Act::Opened { at: n, .. } => n == at,
+        Act::Refused { at: n, .. } => n == at,
+        _ => false,
+    };
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);
     }
@@ -429,7 +432,11 @@ proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     }
     let k = lemma_act_in(ls[j].acts, ms[j].acts, i);
     assert(blank(ms[j].acts[k]) == blank(ls[j].acts[i]));
-    assert(ms[j].acts[k] matches Act::Opened { at: n, .. } && n == at);
+    assert(match ms[j].acts[k] {
+        Act::Opened { at: n, .. } => n == at,
+        Act::Refused { at: n, .. } => n == at,
+        _ => false,
+    });
 }
 
 /// **`reset_seen` of every life but in the corners**: `ms` are the lives `ls` with loss recovery's acts among them.

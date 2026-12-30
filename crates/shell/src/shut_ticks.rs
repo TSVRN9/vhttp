@@ -65,12 +65,12 @@ pub open spec fn none_after(a: Seq<Act>, n: int) -> bool {
     forall|i: int| 0 <= i < a.len() && #[trigger] live_act(a[i]) ==> live_at(a[i]) <= n
 }
 
-/// The connection may have ended with nothing said of it: the last packet told us to retire the client's connection IDs, or a space has no
-/// number left.
+/// The connection may have ended with nothing said of it: the last packet told us to retire the client's connection IDs, and the same
+/// datagram closed it and was the client's reset (`lemma_unsaid_silent`). Packet numbers used up are no such ground: the acts then
+/// show `master::spent`, so the life is ending.
 #[verifier::opaque]
 pub open spec fn went_silent(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
-    ||| told_retire(a)
-    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+    told_retire(a)
 }
 
 /// A clock read after the acts `a` of life `l`.
@@ -722,32 +722,6 @@ proof fn lemma_silent_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     reveal(tick_fine);
 }
 
-/// What the connection's logs say of it, by the acts.
-#[verifier::spinoff_prover]
-proof fn lemma_logs_silent(h: Seq<Ev>, a: Seq<Act>, at: int, c: quic::api_spec::conn_view::SpecConn)
-    requires
-        logs_as(h, a, c),
-        0 <= at <= h.len(),
-        crate::shut_why::retired_last(c) || quic::api_spec::numbered::spent_all(c.out_log),
-    ensures
-        went_silent(h, a, at),
-{
-    reveal(went_silent);
-    if crate::shut_why::retired_last(c) {
-        reveal(logs_as);
-        let rx = c.rx_log;
-        let n = lemma_last_took(h, a, rx);
-        let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
-        assert(a[n]->Opened_p.frames[i] is NewConnectionId);
-        assert(retires_at(a, n));
-        assert(told_retire(a));
-    } else {
-        reveal(logs_as);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
-        lemma_spent_acts(h, a, c.out_log);
-    }
-}
-
 // =====================================================================================================================
 // One view
 // =====================================================================================================================
@@ -844,8 +818,7 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open),
         ({
             let v = run[m].slots[c].q.h3s.conn;
-            ||| m == k && (closed_sent(v) || crate::shut_why::retired_last(v) || quic::api_spec::numbered::spent_all(v.out_log)
-                || was_reset(led_of(run, units, m).0.ls[j].acts))
+            ||| m == k && (closed_sent(v) || was_reset(led_of(run, units, m).0.ls[j].acts))
             ||| peer_end(v)
         }),
     ensures
@@ -882,12 +855,9 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         assert(a0 == a);
         lemma_both_reset(l, z, a, b);
         lemma_reset_fine(h, cfg, z, b, at);
-    } else if closed_sent(v) {
+    } else {
         lemma_closed_told(h, a0, v);
         lemma_said_fine(h, cfg, l, z, a, b, at);
-    } else {
-        lemma_logs_silent(h, a0, at, v);
-        lemma_silent_fine(h, cfg, l, z, a, b, at);
     }
 }
 
@@ -1065,6 +1035,40 @@ proof fn lemma_unsaid_silent(h: Seq<Ev>, h1: Seq<Ev>, v: SpecConn, owner: Map<in
     reveal(went_silent);
 }
 
+/// ... that its packet numbers ended at unit `m`: its acts show `master::spent` from there on.
+#[verifier::spinoff_prover]
+proof fn lemma_went_dried(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, m: int, k: int, c: ConnId, j: int, x: Addr)
+    requires
+        ran_so(h, cfg, run, units, ls, ms, j, x),
+        0 <= m < k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        run[k].slots.contains_key(c),
+        stays(run, c, m, k),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        !closed_sent(run[m + 1].slots[c].q.h3s.conn),
+        !crate::gone::retire_end(run[m + 1].slots[c].q.h3s.conn),
+        !times_out(run[m], units[m], run[m + 1], c),
+    ensures
+        tick_fine(h, cfg, ms[j], whole_of(run, units, k)[j], run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_told(h, cfg, run, units, ls) && one_clock(h)) by {
+        reveal(ran_so);
+        reveal(run_told);
+    }
+    assert(run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c) && stays(run, c, m + 1, k));
+    lemma_who_back(h, cfg, run, units, m + 1, k, c);
+    crate::gone_pn::lemma_dry_open(h, cfg, run, units, ls, m, c);
+    crate::gone_pn::lemma_spent_later(h, cfg, run, units, ls, m + 1, k, c);
+    let (a, b) = (led_of(run, units, k).0.ls[j].acts, whole_of(run, units, k)[j]);
+    lemma_led_heard(h, cfg, run, units, k);
+    lemma_life_there(h, cfg, run, units, ls, ms, k, j, x);
+    lemma_both_start(ls[j], ms[j], a, b);
+    crate::gone_pn::lemma_rest_is_spent(h, cfg, ls[j], ms[j], a, b);
+    reveal(tick_fine);
+}
+
 /// One whose logs say nothing of its end: its life has the reset, or an earlier view says why (`shut_why.rs`).
 #[verifier::spinoff_prover]
 proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, x: Addr)
@@ -1075,8 +1079,7 @@ proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         led_of(run, units, k).0.who[c] == j,
         run[k].slots.contains_key(c),
         no_more(run[k].slots[c].q),
-        !closed_sent(run[k].slots[c].q.h3s.conn) && !peer_end(run[k].slots[c].q.h3s.conn) && !crate::shut_why::retired_last(run[k].slots[c].q.h3s.conn),
-        !quic::api_spec::numbered::spent_all(run[k].slots[c].q.h3s.conn.out_log),
+        !closed_sent(run[k].slots[c].q.h3s.conn) && !peer_end(run[k].slots[c].q.h3s.conn),
     ensures
         tick_fine(h, cfg, ms[j], whole_of(run, units, k)[j], run[k].hist.len() as int),
 {
@@ -1094,11 +1097,24 @@ proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     let m = choose|m: int| 0 <= m <= k && #[trigger] went_at(run, units, m, k, c);
     reveal(went_at);
+    // a client that stays gave the connection one path, so retiring IDs did not end it (RFC 9000 §5.1.2)
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    lemma_stayed_there(h, cfg, run, units, ls, ms, m, j, x);
+    crate::gone_home::lemma_one_path(h, cfg, run, units, m, c, x);
+    assert(!crate::gone::retire_end(run[m].slots[c].q.h3s.conn));
+    if m < k {
+        lemma_who_back(h, cfg, run, units, m + 1, k, c);
+        lemma_stayed_there(h, cfg, run, units, ls, ms, m + 1, j, x);
+        crate::gone_home::lemma_one_path(h, cfg, run, units, m + 1, c, x);
+    }
     let p = run[m].slots[c].q.h3s.conn.v_phase_spec();
     if m < k && p is Closing {
         lemma_went_closing(h, cfg, run, units, ls, ms, m, k, c, j, x);
     } else if m < k && !no_more(run[m].slots[c].q) && times_out(run[m], units[m], run[m + 1], c) {
         lemma_went_timed(h, cfg, run, units, ls, ms, m, k, c, j, x);
+    } else if m < k && p is Open && run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(run[m + 1].slots[c].q.h3s.conn)
+        && !times_out(run[m], units[m], run[m + 1], c) {
+        lemma_went_dried(h, cfg, run, units, ls, ms, m, k, c, j, x);
     } else {
         lemma_view_unsaid(h, cfg, run, units, ls, ms, m, k, c, j, x);
     }
@@ -1135,7 +1151,7 @@ proof fn lemma_view_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_state(h, cfg, run, units, ls, k, c);
     if v.v_phase_spec() is Closing {
         lemma_view_reason(h, cfg, run, units, ls, ms, k, k, c, j, x);
-    } else if closed_sent(v) || peer_end(v) || crate::shut_why::retired_last(v) || quic::api_spec::numbered::spent_all(v.out_log) {
+    } else if closed_sent(v) || peer_end(v) {
         lemma_view_logs(h, cfg, run, units, ls, ms, k, k, c, j, x);
     } else {
         lemma_view_gone(h, cfg, run, units, ls, ms, k, c, j, x);

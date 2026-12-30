@@ -326,6 +326,15 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
     reveal(hears);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_quiet(old, d, from, now, rnd, new, c),
+        Unit::Told { c: e, d, from, now } => if e == c {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            lemma_went_reset(a, tail, now, b, ev);
+            lemma_reset_rx(a, tail, now, b, ev);
+            lemma_calm_hushed(a.h3s.conn.ld, b.h3s.conn.ld);
+        } else {
+            assert(new.slots[c] == old.slots[c]);
+        },
         Unit::Timer { now, rnd } => {
             let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(e) && old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] timeout_step(

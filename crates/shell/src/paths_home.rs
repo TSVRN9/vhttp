@@ -50,8 +50,7 @@ pub open spec fn path_unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t
 }
 
 /// The per-path invariant of a view: `m` is the slot's table of addresses, `s` the connection's recovery state (`ld.now_state()`), `a` the
-/// whole acts of its life up to the view. The lemmas of rows mm-rec-paths take it as a premise; what proves it of a life may ask that no
-/// path's list of challenges overflowed (row mm-past-full).
+/// whole acts of its life up to the view. The lemmas of rows mm-rec-paths take it as a premise.
 pub open spec fn paths_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>) -> bool {
     &&& crate::slot_paths::addrs_apart(m)
     &&& forall|q: PathId| #[trigger] m.contains_key(q) ==> path_told(h, cfg, l, a, s, path_slot(q), m[q])

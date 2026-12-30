@@ -172,6 +172,50 @@ proof fn lemma_none_out(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     }
 }
 
+/// Where no frame went, no PATH_CHALLENGE did, at any time.
+proof fn lemma_no_asks(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    requires
+        forall|i: int| 0 <= i < frames_out(h, a).len() ==> (#[trigger] frames_out(h, a)[i]).peer != to,
+    ensures
+        forall|i: int| 0 <= i <= a.len() ==> asks_sent_to(h, #[trigger] a.take(i), to).len() == 0,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert forall|i: int| 0 <= i <= a.len() implies asks_sent_to(h, #[trigger] a.take(i), to).len() == 0 by {
+            assert(a.take(i) =~= a);
+        }
+    } else {
+        let q = a.drop_last();
+        let e = match a.last() {
+            Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
+            _ => Seq::empty(),
+        };
+        assert(frames_out(h, a) =~= frames_out(h, q) + e);
+        assert forall|i: int| 0 <= i < frames_out(h, q).len() implies (#[trigger] frames_out(h, q)[i]).peer != to by {
+            assert(frames_out(h, a)[i] == frames_out(h, q)[i]);
+        }
+        lemma_no_asks(h, q, to);
+        assert(q.take(q.len() as int) =~= q);
+        if let Act::Sent { at, ps, .. } = a.last() {
+            if ev_peer(h[at]) == to {
+                lemma_frames_to(ev_now(h[at]), to, ps);
+                if e.len() > 0 {
+                    assert(frames_out(h, a)[frames_out(h, q).len() as int] == e[0]);
+                }
+                assert(e =~= Seq::empty());
+            }
+        }
+        assert(asks_sent_to(h, a, to) =~= asks_sent_to(h, q, to));
+        assert forall|i: int| 0 <= i <= a.len() implies asks_sent_to(h, #[trigger] a.take(i), to).len() == 0 by {
+            if i < a.len() {
+                assert(a.take(i) =~= q.take(i));
+            } else {
+                assert(a.take(i) =~= a);
+            }
+        }
+    }
+}
+
 /// So nothing sent there was answered; and with no Handshake packet from there either, the address is not validated.
 proof fn lemma_not_valid(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     requires
@@ -181,7 +225,15 @@ proof fn lemma_not_valid(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
         !validated(h, a, to),
 {
+    reveal(answered_in);
     lemma_none_out(h, a, to);
+    let t = since_drop(a, to);
+    lemma_no_asks(h, t, to);
+    assert(!answered_in(h, t, to, false)) by {
+        assert forall|i: int, d: Seq<u8>| 0 <= i < t.len() implies !#[trigger] answer_counts(h, t.take(i), to, d, false) by {
+            assert(asks_sent_to(h, t.take(i), to).len() == 0);
+        }
+    }
     assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to) by {
         assert(!is_hs_from(h, a[i], to));
     }

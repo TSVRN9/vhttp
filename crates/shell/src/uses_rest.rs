@@ -58,12 +58,12 @@ use quictls::rested::{lemma_all_used, pumped};
 verus! {
 
 /// What the flushed output of a clock read settles already, of an open connection: HTTP/3's control stream is written, and once the
-/// handshake is complete no CRYPTO data and no probe of the handshake's packets is owed; and of one not in the backlog (`queued`)
-/// whose client has not moved, no credit to send (`rest_credit`).
+/// handshake is complete no CRYPTO data and no probe of the handshake's packets is owed; and of one whose client has not moved, no
+/// credit for data, and if it is not in the backlog (`queued`) none for streams to open (`rest_credit`).
 pub open spec fn settled_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, queued: bool, d: Duty) -> bool {
     ||| d is Control
     ||| until_tick(l, n) matches Some(a) && past_handshake(h.take(n), cfg, l, a, d)
-    ||| !queued && credit_quiet(h, cfg, l, n, d)
+    ||| (d is Streams ==> !queued) && credit_quiet(h, cfg, l, n, d)
 }
 
 /// What the server's flushed output settles of an open connection that is not in the backlog, at any clock read, if its client had not moved

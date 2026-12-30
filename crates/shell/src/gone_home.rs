@@ -109,11 +109,22 @@ proof fn lemma_addrs_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     ensures
         u->Datagram_from == x,
 {
+    hide(unit_ok);
     lemma_heard_own(old, u, new, w, c);
     reveal(stayed);
     let n = old.hist.len() as int;
     assert(w2.owner.contains_key(n) && w2.owner[n] == w2.who[c]);
     assert(h.take(new.hist.len() as int)[n] == new.hist[n]);
+}
+
+/// Slots with the same addresses are at the same address.
+proof fn lemma_all_at_same(a: SpecSlot, b: SpecSlot, x: Addr)
+    requires
+        a.addrs == b.addrs,
+        all_at(a, x),
+    ensures
+        all_at(b, x),
+{
 }
 
 /// One that was there: it gets an address only from a datagram delivered to it, which is its life's.
@@ -131,6 +142,7 @@ proof fn lemma_addrs_kept(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     ensures
         all_at(new.slots[c], x),
 {
+    hide(all_at);  // (rlimit)
     hide(unit_ok);
     hide(world_ok);
     if new.slots[c].addrs != old.slots[c].addrs {
@@ -138,6 +150,8 @@ proof fn lemma_addrs_kept(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
         lemma_addrs_from(h, old, u, new, w, w2, c, x);
         lemma_addrs_delivered(old, c, d, from, now, rnd, new);
+    } else {
+        lemma_all_at_same(old.slots[c], new.slots[c], x);
     }
 }
 

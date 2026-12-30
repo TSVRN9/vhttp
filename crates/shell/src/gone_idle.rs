@@ -18,6 +18,7 @@ use crate::gone_still::closed_after;
 use crate::gone_stop::closed_by_stop;
 use crate::gone_held::closed_held;
 use crate::gone_lead::closed_led;
+use crate::gone_late::closed_late;
 use crate::gone_tls::closed_by_tls;
 use crate::gone::*;
 use crate::gone_lift::{lemma_lift_from, lift_from};
@@ -53,7 +54,8 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// nor by a handshake TLS failed (`closed_by_tls`) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
 /// amplification limit held back (`closed_held`), nor one of ours after a packet that was an
 /// application's close or left the probe timeout no shorter, to a proved client or gone at the packet's time (`closed_after`), nor one
-/// after a packet that was not the first of its datagram, the later ones up to it without ACK frames (`closed_led`)
+/// after a packet that was not the first of its datagram, the later ones up to it without ACK frames (`closed_led`), nor a close of our choice
+/// first sent after the connection ended, to a client whose max_ack_delay is not the default (`closed_late`)
 /// (carryover e5-deadlines). Nothing is excused of a connection whose numbers `master::spent` says are used up: `gone_ok` takes that for itself.
 /// The reasons are
 /// `gone_pn`'s: numbers used up are `master::spent`, and the client's asking us to retire connection IDs is none. A path that failed is
@@ -65,6 +67,7 @@ pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         ||| gone_else_unasked(h, cfg, l, a, at) && !asked_ever(h, a) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
             && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
             && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at) && !closed_led(h, cfg, l, a, at)
+            && !closed_late(h, cfg, l, a)
     }
 }
 
@@ -233,6 +236,7 @@ pub(crate) proof fn lemma_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act
         rtt(h, cfg, l, g.take(m), x).var == rtt(h, cfg, l, g.take(n), x).var,
     decreases m - n,
 {
+    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     if n < m {
         lemma_still(h, cfg, l, g, n, m - 1, x);
         let a = g.take(m);
@@ -754,6 +758,12 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
                 lemma_whole_clocked(h, ts[j], m);
             }
             crate::gone_lead::lemma_gone_led(h, cfg, run, units, ts, ls, j, x);
+        } else if closed_late(h, cfg, m, m.acts.drop_last()) {
+            assert(clocked(h, m)) by {
+                reveal(same_life);
+                lemma_whole_clocked(h, ts[j], m);
+            }
+            crate::gone_latest::lemma_gone_late(h, cfg, run, units, ts, ls, j, x);
         } else if closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
                 reveal(same_life);

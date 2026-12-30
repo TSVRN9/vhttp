@@ -532,7 +532,7 @@ pub proof fn lemma_weave_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: 
     }
 }
 
-proof fn lemma_put_all_strip(b: Seq<Act>, xs: Seq<Act>)
+pub(crate) proof fn lemma_put_all_strip(b: Seq<Act>, xs: Seq<Act>)
     ensures
         strip(put_all(b, xs)) == strip(b) + strip(xs),
         starts(b) ==> starts(put_all(b, xs)),

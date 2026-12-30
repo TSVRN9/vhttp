@@ -38,8 +38,34 @@ T1-M5, T1-M6, U2-M1) and ACQ-stream_close, CLS-M7, RFCQ-M3 not at all. ACQ-strea
 `enter_closing` line in `rx_frames.rs` (now `false, c,`); RFCQ-M3's close is now `close_internal_may(c, may)`, so its digest in
 `mutants-changes.txt` changes with it, and whether Verus still kills it has not been run.
 
+## The second batch
+
+Merged since: `phase-cl-goneshut` 8eea9dc81, `phase-cl-gone2` 92cd8eb08, `phase-cl-closedwake` edcdcad7d (it holds
+`phase-cl-asleep4` a1ad4dfbe and `phase-cl-credit` 7c7880d68) and `phase-srv-int`. Row mm-held-close-late stays closed.
+
+- **One narrowing to judge.** `uses_held::close_held` now also asks `!v_pn_dry()`: a closing connection that sent no close and can
+  number no packet in a space in use is not excused there, so it stays in `uses_rest::lives_asleep_rest` and the premise asks a
+  little more than on `phase-cl-asleep4`, whose base forgot such a connection. Row close-dry-held says why `master::spent` does
+  not cover it.
+- `quic`: the clause on a connection with no packet number left is part of `poll_transmit_ensures`, so the generated view keeps it;
+  `v_pn_dry`, `v_tx_frozen` and their lemmas are hand-written in `conn_vocab/trans.rs`. The critic lemma about a kept close now
+  requires a number left.
+- `rewrite_active`'s exits with no ID left are in `leave_active` (rlimit); contract unchanged.
+- `tools/rfc-quantity-allow.txt`: the digest of `recv_allowed_err` renewed; `cl-credit` had moved its lines only.
+- Split for the rlimit, statements unchanged: `gone_tls` (`lemma_there_rest`, `lemma_read_said`, the opaque `unfailed_by`),
+  `gone_tls_lone` (the opaque `lone_pre`), `quictls` (`lemma_receive_first`, `lemma_pump_unsampled`).
+
+## Batch 13 (`phase-srv-int` 2e407c31f)
+
+- A datagram that ends a connection now has recovery's acts woven among the unit's own (`ending_heard::cuts_here`), so
+  `lemma_unit_step` can no longer say the whole acts are `put_all` of the unit's. It says `gone_spread::spread` of them: the same
+  acts but for recovery's, in order, the first next to those before. The lone-packet lemmas of `gone_tls_lone` and `lemma_no_new`
+  speak of places among the acts that are not recovery's (`rank_in`). No statement of the theorem changed.
+- `lemma_late_new` had no arm for that datagram; `lemma_late_after` covers every arm by the strip equality
+  (`gone_tls::lemma_unit_strip`), so `lemma_late_woven` and `gone_late::lemma_put_slight` are gone.
+- For the rlimit: `gone_pn::lemma_dry_step`, `gone_tls_lone::lemma_none_refused`; `quictls` `lemma_pipe_cids` hides `pipe_mid`.
+- `quic`: `lemma_probed_timeout` passes `v_armed` on, and `lemma_free_step` reveals it.
+
 ## Not in this branch
 
-Accepted since, to follow: `phase-cl-goneshut` 567237ea4, `phase-cl-credit` 7c7880d68. `phase-cl-asleep4` a1ad4dfbe is not merged.
-`phase-cl-gone2` 228529b44 (a closing connection that can number nothing keeps its period) is not merged either: it conflicts in
-`gone_first.rs`, `gone_kept.rs`, `gone_pn.rs`, `gone_tls.rs`.
+Nothing of the parts listed to this area is left out.

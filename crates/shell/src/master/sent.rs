@@ -605,6 +605,19 @@ pub open spec fn stays_to_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         && closes_with(ps, c)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// `ps` only closes, and `to` is the address validated last, the one an earlier close went to having since failed its validation: a closing connection
+/// reverts like any other, and says its CONNECTION_CLOSE there.
+#[verifier::opaque]
+pub open spec fn reverts_to_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>) -> bool {
+    &&& only_closes(ps)
+    &&& Some(to) == last_valid(h, cfg, l, a, a.len())
+    &&& exists|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) matches Act::Sent { at, ps: qs, .. } && only_closes(qs) && path_failed(h, cfg, l, a, ev_peer(h[at])))
+}
+
 /// Each CONNECTION_CLOSE in `ps` has the transport's code `c`.
 pub open spec fn closes_with(ps: Seq<SpecOutPacket>, c: u64) -> bool {
     forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } ==> !app
@@ -651,7 +664,9 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
     // "if": one that closes for the packet that would have moved it permits none (`stays_to_close`)
-    &&& to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    // nor does a close for a failed address stop the revert (`reverts_to_close`)
+    &&& to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || reverts_to_close(h, cfg, l, a, to, ps) || forall|i: int|
+        0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
     &&& amp_ok(h, cfg, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight

@@ -53,7 +53,7 @@ pub open spec fn poll_goes_on(run: Seq<SpecServer>, units: Seq<Unit>, i: int, n:
 
 /// The units that move a connection, with the shell's own calls on it after them.
 pub open spec fn moves_one(u: Unit) -> bool {
-    u is Datagram || u is Timer || u is Pump || u is Part
+    u is Datagram || u is Timer || u is Pump || u is Part || u is Told
 }
 
 /// The shell's own calls after step `i`, up to view `e - 1`, are on connection `c`, and with them it was served (`units::unit_served`).
@@ -84,6 +84,42 @@ pub open spec fn flushed(run: Seq<SpecServer>, units: Seq<Unit>, n: int) -> bool
     &&& forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) ==> exists|k: int|
         0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c]
     &&& polls_end(run, units, 0, n)
+}
+
+/// `flushed`, but for the connection `t`, which is yet to be swept.
+#[verifier::opaque]
+pub open spec fn flushed_but(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>) -> bool {
+    &&& forall|c: ConnId| t != Some(c) && #[trigger] run[n].slots.contains_key(c) ==> exists|k: int|
+        0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c]
+    &&& polls_end(run, units, 0, n)
+}
+
+pub proof fn lemma_flushed_but(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>)
+    requires
+        flushed(run, units, n),
+    ensures
+        flushed_but(run, units, n, t),
+{
+    reveal(flushed);
+    reveal(flushed_but);
+}
+
+/// Once the one left is swept, all are.
+pub proof fn lemma_flushed_close(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>)
+    requires
+        flushed_but(run, units, n, t),
+        t matches Some(c) ==> n >= 2 && swept_at(run, units, n - 2, c),
+    ensures
+        flushed(run, units, n),
+{
+    reveal(flushed_but);
+    reveal(flushed);
+    assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies exists|k: int|
+        0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c] by {
+        if t == Some(c) {
+            assert(swept_at(run, units, n - 2, c));
+        }
+    }
 }
 
 pub proof fn lemma_flushed_polls(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
@@ -233,6 +269,55 @@ pub proof fn lemma_flushed_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run:
 }
 
 /// Steps, those of turn `tn`, that end in the transmit of the one slot they touched, `t`, if any, keep it.
+pub proof fn lemma_flushed_but_on(
+    old: SpecServer,
+    run0: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    new: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    t: Option<ConnId>,
+    j: Option<ConnId>,
+    tn: Option<Turn>,
+)
+    requires
+        flushed_but(run0, units0, run0.len() - 1, t),
+        explained(old, run0, units0),
+        explained(new, run, units),
+        ran(run0, units0, run, units, tn),
+        others_kept(old, j, new),
+        j matches Some(c) ==> t == j || units.len() > 1 && swept_at(run, units, units.len() - 2, c),
+    ensures
+        flushed_but(run, units, run.len() - 1, t),
+{
+    reveal(ran);
+    reveal(crate::compose::ran_part);
+    reveal(explained);
+    let (m, n) = (run0.len() - 1, run.len() - 1);
+    assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
+        assert(run.take(run0.len() as int)[i] == run[i]);
+    }
+    assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
+        assert(units.take(units0.len() as int)[i] == units[i]);
+    }
+    reveal(flushed_but);
+    lemma_polls_join(run0, units0, run, units, 0);
+    reveal(others_kept);
+    assert forall|c: ConnId| t != Some(c) && #[trigger] run[n].slots.contains_key(c) implies exists|k: int|
+        0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c] by {
+        if j == Some(c) {
+            assert(swept_at(run, units, n - 2, c));
+        } else {
+            assert(run[m].slots.contains_key(c));
+            assert(run[m] == run0[m]);
+            let k = choose|k: int| 0 <= k < m - 1 && #[trigger] swept_at(run0, units0, k, c) && run0[k + 2].slots[c] == run0[m].slots[c];
+            assert(run[k] == run0[k] && run[k + 1] == run0[k + 1] && run[k + 2] == run0[k + 2] && units[k] == units0[k] && units[k + 1] == units0[k + 1]);
+            assert(swept_at(run, units, k, c));
+        }
+    }
+}
+
+/// Steps, those of turn `tn`, that end in the transmit of the one slot they touched, `t`, if any, keep it.
 pub proof fn lemma_flushed_on(
     old: SpecServer,
     run0: Seq<SpecServer>,
@@ -253,29 +338,18 @@ pub proof fn lemma_flushed_on(
     ensures
         flushed(run, units, run.len() - 1),
 {
+    lemma_flushed_but(run0, units0, run0.len() - 1, t);
+    lemma_flushed_but_on(old, run0, units0, new, run, units, t, t, tn);
+    reveal(flushed_but);
+    reveal(flushed);
+    let n = run.len() - 1;
     reveal(ran);
     reveal(crate::compose::ran_part);
-    reveal(explained);
-    let (m, n) = (run0.len() - 1, run.len() - 1);
-    assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
-        assert(run.take(run0.len() as int)[i] == run[i]);
-    }
-    assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
-        assert(units.take(units0.len() as int)[i] == units[i]);
-    }
-    lemma_flushed_polls(run0, units0, m);
-    lemma_polls_join(run0, units0, run, units, 0);
-    lemma_flushed_prefix(run0, units0, run, units, m);
-    reveal(flushed);
-    reveal(others_kept);
     assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies exists|k: int|
         0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c] by {
         if t == Some(c) {
+            reveal(explained);
             assert(swept_at(run, units, n - 2, c));
-        } else {
-            assert(run[m].slots.contains_key(c));
-            let k = choose|k: int| 0 <= k < m - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[m].slots[c];
-            assert(swept_at(run, units, k, c));
         }
     }
 }

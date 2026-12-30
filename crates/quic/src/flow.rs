@@ -9,9 +9,10 @@ use wire::varint::*;
 verus! {
 
 // Half-window threshold, fixed window (no autotuning, §4.2).
-/// An update is due once less than half the window remains unconsumed.
-pub open spec fn credit_due(limit: u64, consumed: u64, window: u64) -> bool {
-    2 * (limit - consumed) < window
+/// An update is due once less than half the window remains unconsumed, and at once where the client has no credit left
+/// (`spent`): it can send nothing more, and `master::owes_data` and `owes_stream_data` owe the update from then on.
+pub open spec fn credit_due(limit: u64, consumed: u64, window: u64, spent: bool) -> bool {
+    2 * (limit - consumed) < window || spent
 }
 
 /// The limit to advertise: a full window past what was consumed, capped.
@@ -25,10 +26,10 @@ pub open spec fn credit_target(consumed: u64, window: u64, cap: u64) -> u64 {
 
 /// The pending update after `consumed` was reached: a new target if one is due and larger
 /// than the limit as sent, else the previous pending value.
-pub open spec fn credit_after(limit: u64, consumed: u64, window: u64, cap: u64, prev: Option<u64>) -> Option<
+pub open spec fn credit_after(limit: u64, consumed: u64, window: u64, cap: u64, prev: Option<u64>, spent: bool) -> Option<
     u64,
 > {
-    if credit_due(limit, consumed, window) && credit_target(consumed, window, cap) > limit {
+    if credit_due(limit, consumed, window, spent) && credit_target(consumed, window, cap) > limit {
         Some(credit_target(consumed, window, cap))
     } else {
         prev
@@ -66,13 +67,13 @@ impl RecvCredit {
         &&& self.undue()
     }
 
-    /// No larger limit is due than the one pending, or, with none pending, the one sent.
+    /// By the half window alone, no larger limit is due than the one pending, or, with none pending, the one sent.
     closed spec fn undue(&self) -> bool {
         let v = match self.next {
             Some(v) => v,
             None => self.limit,
         };
-        !(credit_due(v, self.consumed, self.window) && credit_target(self.consumed, self.window, self.cap) > v)
+        !(credit_due(v, self.consumed, self.window, false) && credit_target(self.consumed, self.window, self.cap) > v)
     }
 
     pub closed spec fn limit_spec(&self) -> u64 {
@@ -100,6 +101,14 @@ impl RecvCredit {
         }
     }
 
+    /// The largest limit the peer has been told or will be: the one pending, else the one sent.
+    pub open spec fn advertised(&self) -> u64 {
+        match self.pending_spec() {
+            Some(v) => v,
+            None => self.limit_spec(),
+        }
+    }
+
     pub closed spec fn cap_spec(&self) -> u64 {
         self.cap
     }
@@ -114,6 +123,24 @@ impl RecvCredit {
             self.limit_spec() <= self.consumed_spec() + self.window_spec(),
             self.pending_spec() matches Some(v) ==> self.limit_spec() <= v <= self.cap_spec() && v
                 <= self.consumed_spec() + self.window_spec(),
+    {
+    }
+
+    /// Consumption by a peer that has `counted` of the credit: none left of it, or a byte taken where none was, leaves
+    /// the peer with credit, or it has all there is (`cap`). Nothing taken lowers no limit told.
+    pub proof fn lemma_consumed_room(c0: RecvCredit, c1: RecvCredit, n: u64, counted: u64)
+        requires
+            c0.wf(),
+            c1.wf(),
+            c1.consumed_spec() == c0.consumed_spec() + n,
+            c1.limit_spec() == c0.limit_spec(),
+            c1.window_spec() == c0.window_spec(),
+            c1.cap_spec() == c0.cap_spec(),
+            c1.pending_spec() == credit_after(c0.limit_spec(), c1.consumed_spec(), c0.window_spec(), c0.cap_spec(), c0.pending_spec(), counted >= c0.limit_spec()),
+            counted <= c0.limit_spec(),
+        ensures
+            c1.advertised() >= c0.advertised(),
+            n > 0 ==> counted < c1.advertised() || c1.advertised() == c1.cap_spec(),
     {
     }
 
@@ -162,8 +189,9 @@ impl RecvCredit {
         self.next
     }
 
-    /// Counts `n` more units consumed; the update depends on consumption alone.
-    pub fn on_consumed(&mut self, n: u64)
+    /// Counts `n` more units consumed; an update depends on consumption, and on whether the peer has any credit left
+    /// (`spent`: it used all up to the limit).
+    pub fn on_consumed(&mut self, n: u64, spent: bool)
         requires
             old(self).wf(),
             old(self).consumed_spec() + n <= old(self).limit_spec(),
@@ -179,6 +207,7 @@ impl RecvCredit {
                 old(self).window_spec(),
                 old(self).cap_spec(),
                 old(self).pending_spec(),
+                spent,
             ),
     {
         self.consumed = self.consumed + n;
@@ -187,7 +216,7 @@ impl RecvCredit {
         } else {
             self.cap
         };
-        if 2 * (self.limit - self.consumed) < self.window && target > self.limit {
+        if (spent || 2 * (self.limit - self.consumed) < self.window) && target > self.limit {
             self.next = Some(target);
         }
     }
@@ -222,6 +251,7 @@ impl RecvCredit {
             final(self).consumed_spec() == old(self).consumed_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
+            final(self).advertised() >= old(self).advertised(),
     {
         let cur = match self.next {
             Some(v) => v,

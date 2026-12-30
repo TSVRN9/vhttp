@@ -475,6 +475,20 @@ impl Connection {
         }
     }
 
+    /// How many packet numbers space `k` has processed, ever: the server reads it before and after a datagram
+    /// (RFC 9000 §10.3.1: a datagram none of whose packets was processed may be a stateless reset).
+    pub fn packets_taken(&self, k: PacketKind) -> (r: u64)
+        ensures
+            r == self.view_spec().v_recv(k).taken_spec(),
+    {
+        proof { crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), k); }
+        match k {
+            PacketKind::Initial => self.recv_i.taken(),
+            PacketKind::Handshake => self.recv_h.taken(),
+            PacketKind::OneRtt => self.recv_1.taken(),
+        }
+    }
+
     /// Space `k`'s packet numbers: the next to send and the largest acknowledged, its store's (QC-6b).
     pub closed spec fn sent(&self, k: PacketKind) -> SpecPns {
         match k {
@@ -735,6 +749,14 @@ impl Connection {
     /// The nodes in the three teardown slots.
     pub closed spec fn crypto_td_total(&self) -> nat {
         self.crx_i.td_nodes() + self.crx_h.td_nodes() + self.crx_1.td_nodes()
+    }
+
+    /// The teardown steps left at most, unweighted: each `free_teardown_body_b` with any pending takes one or more.
+    pub closed spec fn td_units(&self) -> nat {
+        self.crypto_td_total() + self.ctx_i.td_nodes() + self.ctx_h.td_nodes() + match self.dead {
+            Some(d) => d.units(),
+            None => 0,
+        }
     }
 
     /// The end of level `k`'s in-order CRYPTO data (`crypto_contiguous`).
@@ -1278,9 +1300,10 @@ impl Connection {
     }
 
     /// A Closing connection's `poll_transmit` that sends nothing: it had no close to send, or the path's limit (§8.1) holds
-    /// it back. The first close is owed from the start, so it is not sent only for that limit.
+    /// it back, or a space in use can number no packet more (§12.3: nothing further may be sent). The first close is owed from the start, so
+    /// it is not sent only for one of those two.
     pub closed spec fn close_out(&self) -> bool {
-        self.phase_spec() is Closing ==> {
+        self.phase_spec() is Closing && !self.pn_out() ==> {
             &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.complete && (self.close_spec() matches Some(c) && c.2.len() == 0) ==> {
@@ -2437,6 +2460,12 @@ impl Connection {
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    /// `lifecycle::sent_restarted`, of a call from `o` to here.
+    pub closed spec fn close_restarted(&self, o: Connection) -> bool {
+        crate::lifecycle::sent_restarted(o.closes(), self.closes(), self.lc.choice_spec(), self.phase_spec(), self.lc.deadline_spec(), self.now,
+            self.pto_spec())
+    }
+
     pub open spec fn poll_transmit_ensures(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>) -> bool {
         &&& new.wf()
         &&& new.settled()
@@ -2451,6 +2480,11 @@ impl Connection {
         &&& r matches Some(d) ==> initial_padded(d@)
         // P3.
         &&& old.phase_spec() is Draining || old.phase_spec() is Closed ==> r is None
+        // RFC 9000 §12.3, §10.2: a closing connection that can number no packet in some space sends nothing, and stays unable to.
+        &&& old.phase_spec() is Closing && old.pn_out() ==> r is None && !(new.phase_spec() is Open) && (new.phase_spec() is Closing
+            ==> new.pn_out())
+        // §10.2: the first CONNECTION_CLOSE of choice restarts the closing period from this call.
+        &&& new.close_restarted(old)
         &&& r matches Some(d) ==> (old.phase_spec() is Closing ==> only_close(d@) && new.close_sent(
             old,
             out_datagram_len(d@),
@@ -2869,6 +2903,7 @@ impl Connection {
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         // §10.3.1: one that was closing stops sending too.
         &&& old.reset_matches_on(tail@, path) && old.phase_spec() is Closing ==> new.phase_spec() is Draining
+        &&& old.phase_spec() is Open && now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         &&& old.reset_matches_on(tail@, path) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches_on(tail@, path) ==> new.phase_spec() == old.phase_spec()
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()

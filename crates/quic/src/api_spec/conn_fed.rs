@@ -62,6 +62,8 @@ pub open spec fn backed(l: Seq<RxPkt>, q: PathId, e: AmpEv) -> bool {
 pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
     &&& (b.rs is Some) == (a.rs is Some)
     &&& b.out_log == a.out_log
+    // the connection's clock does not go back
+    &&& a.now <= b.now
     &&& a.rx_log.len() <= b.rx_log.len() && b.rx_log.take(a.rx_log.len() as int) == a.rx_log
     &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() ==> path == Some((#[trigger] b.rx_log[k]).path)
     &&& forall|i: PathId| #[trigger] b.paths.paths.ever(i) ==> a.paths.paths.ever(i) || path == Some(i)
@@ -75,6 +77,10 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
             i,
             tr(b.paths.paths, i)[m],
         )
+    // RFC 9000 §8.2.4: a validation abandoned is so at a time the connection's clock has reached
+    &&& forall|i: PathId, m: int|
+        tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() && (#[trigger] tr(b.paths.paths, i)[m]) is Expired
+            ==> tr(b.paths.paths, i)[m]->Expired_now <= b.now
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) && (
         a.paths.paths.has(i) || !a.paths.paths.ever(i)) { n } else { 0 }
     // and no less, of a path it holds (RFC 9000 §8.1)
@@ -409,6 +415,7 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
     requires
         (b.rs is Some) == (a.rs is Some),
         b.out_log == a.out_log,
+        a.now <= b.now,
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
         b.hs.hs_path == a.hs.hs_path,
@@ -720,6 +727,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     requires
         (b.rs is Some) == (a.rs is Some),
         b.out_log == a.out_log,
+        a.now <= b.now,
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
         paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, first),
         cx.len == len as nat,
@@ -976,7 +984,7 @@ pub open spec fn close_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagra
 
 /// One poll's step: nothing was received, what went is in the log, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.hs.hs_path == a.hs.hs_path && b.rx_log == a.rx_log && b.out_log == (match r {
+    a.now <= b.now && super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.hs.hs_path == a.hs.hs_path && b.rx_log == a.rx_log && b.out_log == (match r {
         Some(d) => a.out_log.push(d),
         None => a.out_log,
     }) && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
@@ -1051,49 +1059,6 @@ pub proof fn lemma_lawful_none()
     }
 }
 
-/// The PATH_CHALLENGE that an answer answers was sent before it.
-pub proof fn lemma_answer_asked(t: Seq<AmpEv>, n: int) -> (i: int)
-    requires
-        run_may(t),
-        0 <= n < t.len(),
-        t[n] is Answered,
-    ensures
-        0 <= i < n,
-        t[i] matches AmpEv::Asked { data, .. } && data == t[n]->Answered_0,
-{
-    super::path_run::lemma_run_prefix(t, n);
-    super::path_run::lemma_run_prefix(t, n + 1);
-    let (u, v) = (t.take(n), t.take(n + 1));
-    assert(v.drop_last() =~= u && v.last() == t[n]);
-    let x = t[n]->Answered_0;
-    let w = val_run(u);
-    let i = if !w.owed && (w.challenge matches Some(c) && c.0 == x) {
-        lemma_asked(u)
-    } else {
-        super::path_run::lemma_past_asked(u, x)
-    };
-    assert(u[i] == t[i]);
-    i
-}
-
-/// A validated history has the event that did it.
-pub proof fn lemma_valid_at(t: Seq<AmpEv>) -> (n: int)
-    requires
-        validated_in(t),
-    ensures
-        0 <= n < t.len(),
-        t[n] is Validated || t[n] is Answered,
-    decreases t.len(),
-{
-    if t.last() is Validated || t.last() is Answered {
-        t.len() - 1
-    } else {
-        let n = lemma_valid_at(t.drop_last());
-        assert(t.drop_last()[n] == t[n]);
-        n
-    }
-}
-
 /// Events of a send that are not the bytes count nothing and validate nothing.
 proof fn lemma_unspent(t: Seq<AmpEv>, u: Seq<AmpEv>)
     requires
@@ -1165,6 +1130,7 @@ pub proof fn lemma_poll_asked(a: SpecConn, b: SpecConn, d: SpecOutDatagram, now:
     ensures
         d.packets.len() == 1,
         d.packets[0].frames.contains(SpecFrame::PathChallenge(tr(b.paths.paths, d.path)[i]->Asked_data@)),
+        tr(b.paths.paths, d.path)[i]->Asked_padded == (out_datagram_len(d) == 1200),
 {
     reveal(paths_sent);
     let (t, u, fs) = (tr(a.paths.paths, d.path), tr(b.paths.paths, d.path), path_frames(d));

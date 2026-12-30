@@ -525,6 +525,99 @@ pub proof fn theorem_expired_rfc9000_8_2_4(t: Seq<AmpEv>, n: int) -> (i: int)
     i
 }
 
+/// Of a path not confirmed to carry 1200 bytes: a challenge that is out on it, validated, went in that size; and only such a
+/// path fails its MTU check. No handshake validated one that is so.
+pub open spec fn mtu_kept(v: PathVal) -> bool {
+    &&& v.state is Validated && !v.mtu_ok && !v.owed && v.challenge is Some ==> (v.challenge->0).2
+    &&& v.mtu_failed ==> v.state is Validated && !v.mtu_ok
+}
+
+proof fn lemma_mtu_kept(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+    ensures
+        mtu_kept(val_run(t)),
+        !val_run(t).mtu_ok ==> forall|n: int| 0 <= n < t.len() ==> !(#[trigger] t[n] is Validated),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let d = t.drop_last();
+        lemma_mtu_kept(d);
+        if !val_run(t).mtu_ok {
+            assert(!val_run(d).mtu_ok);
+            assert forall|n: int| 0 <= n < t.len() implies !(#[trigger] t[n] is Validated) by {
+                if n < d.len() {
+                    assert(d[n] == t[n]);
+                }
+            }
+        }
+    }
+}
+
+/// The index of the expiry that failed the MTU check.
+proof fn lemma_mtu_expired(t: Seq<AmpEv>) -> (n: int)
+    requires
+        run_may(t),
+        val_run(t).mtu_failed,
+    ensures
+        0 <= n < t.len(),
+        t[n] is Expired,
+        val_run(t.take(n)).state is Validated && !val_run(t.take(n)).mtu_ok,
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    let n = t.len() - 1;
+    assert(t.take(n) =~= d);
+    if val_run(d).mtu_failed {
+        let m = lemma_mtu_expired(d);
+        assert(d[m] == t[m]);
+        assert(d.take(m) =~= t.take(m));
+        m
+    } else {
+        n
+    }
+}
+
+/// The challenge asked at `s` of `t`, in a datagram of 1200 bytes, is the one given up at `e`: nothing between answered it, and
+/// three PTOs, as they were at `s`, had passed.
+pub open spec fn mtu_gave_up(t: Seq<AmpEv>, s: int, e: int) -> bool {
+    &&& 0 <= s < e < t.len()
+    &&& t[e] is Expired
+    &&& exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(e), s, c) && c.2
+    &&& t[s] matches AmpEv::Asked { padded, now, pto_us, .. } && padded && t[e]->Expired_now >= spec_sat_add(now, spec_sat3(pto_us))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// A path marked as carrying no 1200 bytes: a challenge sent on it in a datagram of that size stayed unanswered for three PTOs,
+/// as they were at the send; and no handshake showed that it carries as much.
+pub proof fn theorem_mtu_failed_rfc9000_14_2(p: SpecPath) -> (w: (int, int))
+    requires
+        path_ran(p),
+        p.mtu_failed,
+    ensures
+        mtu_gave_up(p.amp_trace, w.0, w.1),
+        p.state is Validated && !p.mtu_ok,
+        forall|n: int| 0 <= n < p.amp_trace.len() ==> !(#[trigger] p.amp_trace[n] is Validated),
+{
+    reveal(path_ran);
+    let t = p.amp_trace;
+    lemma_mtu_kept(t);
+    let j = lemma_mtu_expired(t);
+    lemma_run_prefix(t, j);
+    lemma_mtu_kept(t.take(j));
+    let i = lemma_asked(t.take(j));
+    let c = val_run(t.take(j)).challenge->0;
+    assert(c.2);
+    assert(asked_at(t.take(j), i, c));
+    assert(t.take(j)[i] == t[i]);
+    (i, j)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
 //# Prior to validating the client address, servers MUST NOT send more
 //# than three times as many bytes as the number of bytes they have

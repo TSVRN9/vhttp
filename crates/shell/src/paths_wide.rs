@@ -6,7 +6,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::amps::{amp_told, asked_full, asks_in, ev_at, is_hs_from, lemma_amps_upto, no_drop, rx_at, slot_amp};
+use crate::amps::{amp_told, asked_full, asks_in, ev_at, full_to, is_hs_from, lemma_amps_upto, no_drop, rx_at, slot_amp};
 use crate::blind::{lemma_came_in, lemma_came_strip};
 use crate::credit::bare;
 use crate::exact::led_of;
@@ -68,7 +68,7 @@ pub proof fn lemma_path_wide(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
         let e = choose|e: int| 0 <= e < t.take(i).len() && (#[trigger] t.take(i)[e] matches AmpEv::Asked { data, padded, .. } && data == d && padded);
         assert(t.take(i)[e] == t[e]);
         assert(ev_at(h, a, l, p, t[e], m));
-        assert(asked_full(h, a, d@, m[p]));
+        lemma_full_asked(h, a, d@, m[p]);
         let k = choose|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], d@);
         let pk = rx_pkts(c);
         assert(pk[k] == l[k].p);
@@ -78,6 +78,46 @@ pub proof fn lemma_path_wide(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
         assert(frames_in(h, a)[v].f == SpecFrame::PathResponse(d@));
         lemma_answered_full(h, a, d@, m[p], v);
     }
+}
+
+/// A frame of one of the packets is among those of them all.
+proof fn lemma_frame_of(now: u64, peer: Addr, ps: Seq<SpecOutPacket>, j: int, f: SpecFrame) -> (k: int)
+    requires
+        0 <= j < ps.len(),
+        ps[j].frames.contains(f),
+    ensures
+        0 <= k < frames_of(now, peer, ps).len(),
+        frames_of(now, peer, ps)[k].f == f,
+    decreases ps.len(),
+{
+    let n = frames_of(now, peer, ps.drop_last()).len() as int;
+    if j == ps.len() - 1 {
+        let p = ps.last();
+        let i = choose|i: int| 0 <= i < p.frames.len() && p.frames[i] == f;
+        assert(frs(p.kind, p.pn, now, peer, p.frames)[i].f == f);
+        assert(frames_of(now, peer, ps)[n + i].f == f);
+        n + i
+    } else {
+        assert(ps.drop_last()[j] == ps[j]);
+        let k = lemma_frame_of(now, peer, ps.drop_last(), j, f);
+        assert(frames_of(now, peer, ps)[k] == frames_of(now, peer, ps.drop_last())[k]);
+        k
+    }
+}
+
+/// `amps::full_to`, which the trace of a path has, is `asked_full`.
+proof fn lemma_full_asked(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, x: Addr)
+    requires
+        full_to(h, a, d, x),
+    ensures
+        asked_full(h, a, d, x),
+{
+    reveal(full_to);
+    let i = choose|i: int| #[trigger] asks_at(h, a, i, d, x) && ev_data(h[a[i]->Sent_at]).len() >= 1200;
+    let ps = a[i]->Sent_ps;
+    let j = choose|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(d));
+    let k = lemma_frame_of(0, x, ps, j, SpecFrame::PathChallenge(d));
+    assert(asks_in(h, a[i], d, x));
 }
 
 /// A challenge that went in 1200 bytes, its response among the frames got, in a life that forgot no path.

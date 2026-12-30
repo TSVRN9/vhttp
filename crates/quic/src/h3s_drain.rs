@@ -1,5 +1,5 @@
 //! The glue's part of h3's teardown (ruling QSG-R3, rule 7's move-aside-and-drain): once the connection has left
-//! Open, `drain_h3` closes h3 and drops one of its tracked streams per call (`H3Api::drain_step`), at a constant cost;
+//! Open, `drain_h3` closes h3 and drops all of its tracked streams (`H3Api::drain_all`), at a constant cost;
 //! `h3_droppable` reads whether any is left. A closed h3 takes no later call (`h3_closed`), and every `wf` conjunct
 //! that reads h3's tables is guarded by its being open, so closing it keeps `wf`.
 #[cfg(verus_keep_ghost)]
@@ -24,7 +24,7 @@ use crate::h3s_held::held_view;
 use byteq::budget::Budget;
 use h3::api::H3Api;
 #[cfg(verus_keep_ghost)]
-use h3::api::{h3_droppable, h3_fresh, h3_step_drain, lemma_h3_cost_values, x_h3_call};
+use h3::api::{h3_droppable, h3_fresh, h3_step_drain, lemma_h3_cost_values, x_h3_call, x_h3_drain};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_view::SpecH3;
 
@@ -49,17 +49,36 @@ pub proof fn lemma_fresh_droppable(v: SpecH3)
     }
 }
 
-/// An h3 call fits a glue call's bound, twice over.
+/// An h3 call, and h3's whole teardown after one, fit a glue call's bound.
 proof fn lemma_h3_in_glue(hn: nat, n: nat)
     requires
         hn <= h3::api::mem_h3(),
     ensures
         2 * x_h3_call(hn) <= x_h3s_call(n),
+        x_h3_call(hn) + x_h3_drain() <= x_h3s_call(n),
 {
     lemma_h3_cost_values();
     lemma_h3s_cost_values();
-    lemma_log2_mem(hn);
+    lemma_h3_call_most(hn);
+    lemma_h3_call_most(h3::api::mem_h3());
     assert(0x1000 * (h3::api::cost_log2(n) + 1) >= 0) by (nonlinear_arith);
+    let x = x_h3_call(h3::api::mem_h3());
+    assert(h3::api::h3_drain_most() * x <= 108 * 0x5a00) by (nonlinear_arith)
+        requires
+            h3::api::h3_drain_most() == 108,
+            x <= 0x5a00,
+    ;
+}
+
+/// An h3 call on a state within h3's memory cap.
+proof fn lemma_h3_call_most(hn: nat)
+    requires
+        hn <= h3::api::mem_h3(),
+    ensures
+        x_h3_call(hn) <= 0x5a00,
+{
+    lemma_h3_cost_values();
+    lemma_log2_mem(hn);
     assert(0x100 * (h3::api::cost_log2(hn) + 1) <= 0x100 * 26) by (nonlinear_arith)
         requires
             h3::api::cost_log2(hn) <= 25,
@@ -125,6 +144,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).wf(),
             old(self).live() ==> final(self).live(),
             h3_step_drain(old(self).view().h3, final(self).view().h3),
+            h3_droppable(final(self).view().h3),
             final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     {
@@ -142,7 +162,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
         }
         let ghost g0 = *self;
-        self.h3.drain_step(Tracked(b));
+        self.h3.drain_all(Tracked(b));
         self.h3_closed = true;
         proof {
             lemma_closed_wf(g0, *self);

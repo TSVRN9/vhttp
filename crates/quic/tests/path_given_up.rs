@@ -308,6 +308,67 @@ fn a_challenge_keeps_the_deadline_it_went_with() {
     assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
 }
 
+/// A connection closed by a packet from a third address says so on the path it was on, and after that path's validation fails, on the last
+/// validated one, as RFC 9000 §9.3.2 asks (docs/areas/cl-pathact.md, the run against `sent_allowed`).
+#[test]
+fn a_closing_connection_reverts_when_the_validation_fails() {
+    let mut t = open_holding(4);
+    let one = t.ids[0].clone();
+    t.send(1, &one, vec![Frame::Ping], 100 * MS);
+    let bad = Frame::Ack(AckFrame { largest: 9999, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    let feed = |t: &mut Client, path: PathId, frames: Vec<Frame>, now: u64| {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid: one.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames };
+        t.pn += 1;
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * t.pn as u8), true, Tracked::assume_new());
+        t.drain(now);
+    };
+    feed(&mut t, 2, vec![bad], 200 * MS);
+    assert_eq!((t.c.phase(), t.out.last().unwrap().1), (Phase::Closing, 1));
+    t.wait(100 * MS + THREE);
+    feed(&mut t, 1, vec![Frame::Ping], 100 * MS + THREE + MS);
+    assert_eq!((t.c.phase(), t.out.last().unwrap().1), (Phase::Closing, 0));
+}
+
+/// The client's path 1 is validated in small datagrams, and `rounds` challenges of 1200 bytes there have no answer in time, the client going on
+/// to use it (§8.2.4, §14.2). Then the answer to the first of them comes. The path the server is on afterwards, the client using path 1.
+fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
+    let mut t = open();
+    let id = t.ids[0].clone();
+    t.send_len(1, &id, vec![Frame::Ping], 100 * MS, 60);
+    let (_, _, small) = t.asked(1);
+    // (a gap in the numbers: `rnd` of two neighbours overlaps, and the data of each challenge must be its own)
+    t.pn += 5;
+    t.send(1, &id, vec![Frame::PathResponse(small)], 110 * MS);
+    let (sent, pn, first) = t.asked(1);
+    assert_eq!(sent, 110 * MS);
+    assert!(first != small);
+    let at = t.out.iter().position(|o| o.2 == pn && o.1 == 1).unwrap();
+    assert!(t.lens[t.lens.len() - t.out.len() + at] >= 1200);
+    let mut now = 110 * MS + 2 * THREE;
+    t.wait(now);
+    assert_eq!(t.c.active_path(), 0);
+    for _ in 1..rounds {
+        let before = t.asked(1).2;
+        t.send(1, &id, vec![Frame::Ping], now);
+        assert!(t.asked(1).2 != before);
+        now += 2 * THREE;
+        t.wait(now);
+    }
+    t.send(1, &id, vec![Frame::PathResponse(first)], now + MS);
+    t.send(1, &id, vec![Frame::Ping], now + 2 * MS);
+    assert_eq!(t.c.phase(), Phase::Open);
+    t.c.active_path()
+}
+
+/// An answer to a challenge given up is taken while the path keeps it (§8.2.3): eight are kept (`path::MAX_PAST`). After nine the answer to the
+/// first is dropped, and the path stays without its 1200 bytes, though the client has answered a challenge in a datagram of that size there.
+/// The statement counts it no more than the server does (`master::answer_counts`, the owner's ruling of 2026-12-29).
+#[test]
+fn an_answer_to_a_challenge_no_longer_kept_is_not_taken() {
+    assert_eq!(late_answer_to_the_first_full_challenge(8), 1);
+    assert_eq!(late_answer_to_the_first_full_challenge(9), 0);
+}
+
 /// Paths 1 to 3 each get a short challenge (the client's datagrams from there are small, so the amplification limit allows no more), and one
 /// datagram answers all three: a datagram's draws serve the second probes (RFC 9000 §8.2.1) of two, and path 3 is validated without one.
 fn three_answered() -> Client {
