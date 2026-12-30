@@ -31,8 +31,8 @@ every history not marked proved.
 | The same with H3_NO_ERROR, whatever the ACK did | proved | `closed_by_stop` |
 | An application's close (any code) after that packet, whatever the ACK did | proved | `closed_after`: HTTP/3 closes only once all the frames are taken (quictls `lemma_one_app`, `gone_first::took_whole`, `gone_app`) |
 | A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
-| The closing packet (ours found, or the client's CLOSE) not first of its datagram, itself and the later ones up to it without ACK frames (as an ACK packet before it in one datagram) | proved | `gone_lead::lemma_gone_led`, `closed_led`; `quictls::qsg::heard_lead` |
-| The same, the closing packet or one between carrying an ACK frame | left | the round trip after the first packet is not read off the call (`ackless_act`) |
+| The closing packet (ours found, or the client's CLOSE) not first of its datagram, the packets before it without ACK frames but one at most, and the closing one with them only if that one is without or of another packet number space (as ACKs of two spaces, or an ACK and a CONNECTION_CLOSE, in one datagram) | proved | `gone_lead::lemma_gone_led`, `closed_led` (`one_ack`); `quictls::qsg::heard_lead`, `gone_alike` |
+| The same, two or more packets before the closing one each with an ACK frame (as Initial, Handshake and 1-RTT packets all acknowledging, the last closing) | left (carryover `goneshut-acks`) | `lemma_before_close` reads the round trip after one packet with ACK frames off the call; a second needs recovery's acts in between, as in the next row |
 | Two packets of one packet number space in the closing (or failing) datagram, each with an ACK frame | left (carryover `goneshut-acks`) | the acts of an ended connection have no `Acked`/`Lost`, so they judge the second ACK as if the first had not happened; `woven.rs` has to give ended units their recovery acts |
 | Bytes for TLS before that packet with no datagram since, the packet an Initial or a Handshake one (rows of `closed_by_packet` and `closed_led`) | proved | `gone_first::took_far`; `quictls::api_spec::qs_late::fed_then_app` (a packet taken after a call of TLS is a 1-RTT one) |
 | The same, the packet a 1-RTT one; and bytes for TLS before the packet of `closed_by_stop`, `closed_after`, `closed_held` | left | a pump calls TLS and then takes the 1-RTT packet kept; the three still ask `took_last` |
@@ -218,11 +218,13 @@ Checked at c88264aa7 (a handshake TLS failed in the first datagram, whatever its
 and users, seeds 0-4 and `proof-callers` are of this same tree; here the cheap gates and `cargo test --workspace` pass (`carryovers.sh`
 red on the roadmap's cl-asleep2 row, as at base). Not run: whole crates, ct-check.
 
-## Open: the closing packet carrying an ACK (not proved)
+## The closing packet carrying an ACK
 
-Branch `cl-goneshut-led2-wip` (aef88d1cf) has step (a), `quictls::qsg::heard_lead::lemma_lead_last`: verified by `dev.sh` on seeds 0-4,
-not called, so not merged. Still to do: `gone_ended::lemma_ended_sync` on the log before that packet, handing out `sync` and `stands` at
-its history; `gone_took::lemma_left` split so that it can take those facts instead of `seen_all`; then `gone_lead`'s chain measuring the
-closing packet. There `lasted_for` is enough (`gone_closed::lemma_by_lasted_for`), so an application's close needs no fact about the
-cut. `gone_first::lemma_took_why` asks `ended_first` of the first packet's bound, which an ACK in a later packet can break, though its
-proof reads only `ended_in` and `!(units[m] is Observe)` of it (by reading, not tried).
+The call did all the frames of the packets before the closing one and, of the closing one, those before the one that ended the connection
+(`quictls::qsg::heard_lead::lemma_lead_last`, `lemma_around_one`). The estimate before the closing packet is the one that the packet with
+ACK frames left (`gone_lead::lemma_call_before`). Recovery's acts up to the closing packet, woven with the packets taken until then
+(`gone_ended::lemma_cut_sync`), judge its ACK frames as the acts without recovery's do, for frames of other spaces left this space's packets
+in flight where they were (`gone_alike::lemma_frames_kept`, `lemma_no_more`, `lemma_alike`). The period asked is `lasted_for` of the closing
+packet (`gone_closed::lemma_by_lasted_for`), no longer of the datagram's first, which an ACK in a later packet can shorten.
+`gone_first::lemma_took_why` asks `ended_by` (the unit's side of `ended_first`, `lemma_ended_by`) instead of `ended_first`. No statement of
+the master theorem changed and the server did not change.

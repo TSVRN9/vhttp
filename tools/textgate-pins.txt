@@ -1560,6 +1560,7 @@ mod crates/shell/src/lib.rs pub home_pto ;
 mod crates/shell/src/lib.rs pub idled ;
 mod crates/shell/src/lib.rs pub gone ;
 mod crates/shell/src/lib.rs pub gone_first ;
+mod crates/shell/src/lib.rs pub gone_alike ;
 mod crates/shell/src/lib.rs pub gone_lead ;
 mod crates/shell/src/lib.rs pub gone_home ;
 mod crates/shell/src/lib.rs pub gone_kept ;
