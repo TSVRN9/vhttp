@@ -17,7 +17,7 @@ use crate::gone_told::*;
 use crate::gone_waited::*;
 use crate::heard::*;
 use crate::home_fired::lemma_viewed_count;
-use crate::home_full::{goes_on, puts_all};
+use crate::home_full::{goes_on, lemma_on_woven, puts_all, steps_all};
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_polls_woven, lemma_unit_at, poll_added};
 use crate::home_tally::spaces_told;
 use crate::heard_step::{heard_ok, lemma_told_idle, slot_told};
@@ -516,6 +516,32 @@ proof fn lemma_ender_goes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }
         assert forall|y: Act| #[trigger] poll_added(y) implies (quiet())(y) by {}
         lemma_polls_woven(end_ld(old, u->Transmit_now, new, d), new.slots[d].addrs, o, f, xs, quiet());
+    } else if crate::ending_heard::cuts_here(old, u, new, w1, j) {
+        let d = leader(w1, j);
+        lemma_unit_at(h, cfg, run, units, m);
+        assert(j < w1.ls.len()) by {
+            reveal(crate::judged_run::unit_at);
+        }
+        crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+        let z = cut_ld(old, u->Datagram_now, new, d);
+        let o = old.slots[d].q.h3s.conn.ld.steps.len() as int;
+        assert(puts_all(xs, quiet())) by {
+            reveal(puts_all);
+            assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies (quiet())(#[trigger] moved(a, xs[i])) by {
+                assert(slight(xs[i]));
+            }
+        }
+        let addrs = new.slots[d].addrs;
+        assert(steps_all(z, addrs, o, quiet())) by {
+            reveal(steps_all);
+            assert forall|v: int, y: Act| o <= v < z.steps.len() && #[trigger] step_acts(z.at(v), z.steps[v].act, z.steps[v].to, addrs).contains(y) implies (quiet())(y) by {
+                let ys = step_acts(z.at(v), z.steps[v].act, z.steps[v].to, addrs);
+                lemma_step_rec(z.at(v), z.steps[v].act, z.steps[v].to, addrs);
+                let x = choose|x: int| 0 <= x < ys.len() && ys[x] == y;
+                assert(is_rec(ys[x]));
+            }
+        }
+        lemma_on_woven(z, addrs, false, o, f, xs, quiet());
     } else {
         lemma_put_quiet(f, xs);
     }
