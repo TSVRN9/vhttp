@@ -481,7 +481,7 @@ Every `ensures` or statement predicate that now says less, all forced by the rul
 - `shell` `counted::takes_counted` and `lemma_held_counts`: conclude `counted_at` (the old `answer_counts`); `takes_counted`
   also says `claims_told` (what counts at an address was sent by a path of it). `lemma_view_counts`, `lemma_new_agree` the
   same.
-- `shell` `master::answer_counts`: the second conjunct.
+- `shell` `master::answer_counts`: the second conjunct, `!counted_elsewhere` (opaque, for the rlimit of users).
 - `shell` `critic::clauses::lemma_kept_answer_counts`: a new premise, that no other address counts the data.
 
 Said more: `conn::chal_same` (recent data `<==>`), `conn_fed`, `asks_fed`, `paths_step`, `paths_heard`, `tr_same`, `used_on`
@@ -490,3 +490,14 @@ Said more: `conn::chal_same` (recent data `<==>`), `conn_fed`, `asks_fed`, `path
 
 Internal caps: `PATH_BYTES` 232 -> 312 (the ring), `conn_mem_cap` +1280 bytes, `H3S_PENDING_BYTES` -1280 by it,
 `conn::asks` proof bound `0x5800` -> `0x6000`.
+
+`answers_kept` and `pkt_kept` are still asked by `dg_left` / `rtts_step`. What removing them needs (read, not built):
+- `pkt_kept`: `frame_kept` at frame `n` follows from the table there if (a) it is well formed, so a path not validated takes
+  each of its newest data (`chals_by::lemma_newest_taken`), and (b) `claims_told` is an iff, so no other path has the data
+  among its newest (`chal_same` keeps `recent` both ways). (a) is not there: `ld_resp::moved_chain`'s middle states have no
+  `wf`, so `frame_moved`, `gap` and `pkt_moved` have to say `a.wf() ==> b.wf()`.
+- `answers_kept`: `holds_answer` and `conn_fed::takes_fed` except `other_takes`, which counts another path's older answers; the
+  server's rule does not look at those for a path that sent the data itself, so both have to except `sole_taker` instead.
+
+Over 8,000,000 in `scripts/quick.sh shell/MOD` before this change and after, not touched: `paths_unit::lemma_level_got`,
+`lemma_got_close` (8.0M), `roads::lemma_off_step` (8.4M).
