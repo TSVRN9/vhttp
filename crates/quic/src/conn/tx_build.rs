@@ -93,6 +93,7 @@ impl Connection {
             Connection::tx_frame(Connection { now: n.now, polled: Ghost(Seq::empty()), ..m }, n),
             Connection::sent_counted(m, n, r),
             if r is None { Connection::marked(n, f) } else { f == n },
+            r is None ==> m.rs == o.rs,
             m.rs.wf(),
             n.rs.wf(),
             n.phase_spec() is Open ==> m.phase_spec() is Open,
@@ -1738,6 +1739,8 @@ impl Connection {
             Connection::streams_quiet(*old(self), *final(self)),
             super::rec_room::rs_freed(old(self).rs, final(self).rs),
             !final(self).room_short(),
+            !old(self).room_short() ==> final(self).rs == old(self).rs,
+            old(self).probe_due() ==> final(self).probe_due(),
             final(self).phase_spec() is Open && final(self).flight_sent() ==> final(self).tx_open(),
             final(self).half_opened(*old(self)),
             !crate::api::recovery::rec_has_backlog(old(self).rs.view()) ==> !crate::api::recovery::rec_has_backlog(final(self).rs.view()),
@@ -1748,14 +1751,17 @@ impl Connection {
                 lemma_sized();
             }
         }
+        let ghost s0 = *self;
         self.open_half_rtt();
         let ghost e = *self;
+        proof { Connection::lemma_half_due(s0, e); }
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));
         let ghost f = *self;
         // The free rounds report losses to the flight's CRYPTO stream, so the level is looked at once more.
         self.open_half_rtt();
         proof {
+            Connection::lemma_half_due(f, *self);
             Connection::lemma_half_freed(*old(self), e, f, *self);
         }
     }
@@ -1798,6 +1804,8 @@ impl Connection {
             final(self).now == clamped(now, old(self).now),
             Connection::poll_transmit_ensures(*old(self), *final(self), now, r),
             Connection::close_tx(*old(self), r),
+            // RFC 9002 §6.2.4: a probe that is to go goes.
+            old(self).probe_due() ==> r is Some,
             Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
             Connection::tx_ended(*old(self), *final(self)),
             old(self).tx_open() ==> final(self).tx_open(),
@@ -3105,6 +3113,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
             forall|k: PacketKind| #[trigger] old(self).tx_live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
+            old(self).nums_left(),
             old(bud).n() >= c_tx_pkts(),
         ensures
             r matches Some(d) ==> d@.packets.len() <= 3,
@@ -3142,6 +3151,8 @@ impl Connection {
             r is None && final(self).phase_spec() is Open ==> sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             // QC6CUT5-R1.
             r is None && !old(self).room_short() ==> final(self).probes_out(),
+            // RFC 9002 §6.2.4: a probe that is to go goes, so a record given up for it is followed by a datagram.
+            old(self).probe_due() && !old(self).room_short() ==> r is Some,
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             // Every CRYPTO byte due that fits went out.
@@ -3177,6 +3188,7 @@ impl Connection {
                     assert(!self.ack_fits(k));
                 }
                 assert forall|k: PacketKind| !#[trigger] self.probe_fits(k) by {}
+                assert(!self.probe_due());
                 Connection::lemma_stx_cut(*old(self), *self);
                 assert(!self.stream_fits());
                 assert forall|k: PacketKind| !#[trigger] self.crypto_fits(k) by {}
@@ -3212,6 +3224,7 @@ impl Connection {
         }
         proof { Connection::lemma_tx_levels(s00, b0); }
         if !matches!(self.lc.phase(), Phase::Open) {
+            proof { s00.lemma_nums_no_out(); }
             self.record_built_b(&d, now, Tracked(bud));
             proof {
                 Connection::lemma_tx_frame_trans(s00, b0, *self);
@@ -3231,6 +3244,7 @@ impl Connection {
                 self.lemma_built_none_pns(o);
                 if !old(self).room_short() {
                     Connection::lemma_probes_out(*self, s00);
+                    s00.lemma_due_ready();
                 }
                 // With no packet nothing was polled, so HANDSHAKE_DONE is where it was (`done_tx`).
                 assert(self.hs_done == s00.hs_done) by { reveal(Connection::tx_frame); }
@@ -3254,6 +3268,7 @@ impl Connection {
             o.now <= old(self).now,
             n0 <= old(self).now,
             forall|k: PacketKind| #[trigger] o.tx_live(k) ==> o.sent(k).next_pn_spec() < pn_end(k),
+            old(self).nums_left(),
             old(bud).n() >= c_tx_one(),
         ensures
             r matches Some(d) ==> d@.packets.len() <= 3,
@@ -3288,6 +3303,7 @@ impl Connection {
             // QC6CUT5-R1.
             Connection::burst_kept(o, *final(self)),
             r is None && !o.room_short() ==> final(self).probes_out(),
+            old(self).probe_due() && !old(self).room_short() ==> r is Some,
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             // Every CRYPTO byte due that fits went out.
@@ -3343,6 +3359,7 @@ impl Connection {
             proof {
                 assert(self.polled@ =~= s0.polled@);
                 assert(self.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= s0.local_cids.sent_spec());
+                s0.lemma_nums_no_out();
                 s0.lemma_no_pn_left_kept(o);
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_phase(s0, now);
@@ -3361,6 +3378,7 @@ impl Connection {
                 assert(self.sent(k) == o.sent(k));
             }
             self.lemma_probe_kept(o);
+            s0.lemma_probe_kept(o);
         }
         let r = self.data_datagram_b(now, Ghost(o), Tracked(bud));
         proof {
@@ -3605,6 +3623,7 @@ impl Connection {
             self.wf(),
         ensures
             r ==> self.nums_left(),
+            !r ==> !self.nums_left(),
             !r ==> exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k),
     {
         let ghost (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
@@ -3612,15 +3631,24 @@ impl Connection {
             assert(self.tx_live(i) == self.live_i && self.tx_live(h) == self.live_h);
         }
         if self.live_i && self.next_pn_len(PacketKind::Initial).is_none() {
-            proof { assert(self.tx_live(i) && self.pn_spent(i)); }
+            proof {
+                assert(self.tx_live(i) && self.pn_spent(i));
+                assert(self.no_pn(i)) by { reveal(Connection::no_pn); }
+            }
             return false;
         }
         if self.live_h && self.next_pn_len(PacketKind::Handshake).is_none() {
-            proof { assert(self.tx_live(h) && self.pn_spent(h)); }
+            proof {
+                assert(self.tx_live(h) && self.pn_spent(h));
+                assert(self.no_pn(h)) by { reveal(Connection::no_pn); }
+            }
             return false;
         }
         if self.is_tx_live(PacketKind::OneRtt) && self.next_pn_len(PacketKind::OneRtt).is_none() {
-            proof { assert(self.tx_live(o) && self.pn_spent(o)); }
+            proof {
+                assert(self.tx_live(o) && self.pn_spent(o));
+                assert(self.no_pn(o)) by { reveal(Connection::no_pn); }
+            }
             return false;
         }
         proof {
@@ -3831,6 +3859,7 @@ impl Connection {
             // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).
             Connection::burst_kept(*old(self), *final(self)),
             r is None && !old(self).room_short() ==> final(self).probes_out(),
+            old(self).probe_due() && !old(self).room_short() ==> r is Some,
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             // Every CRYPTO byte due that fits went out.

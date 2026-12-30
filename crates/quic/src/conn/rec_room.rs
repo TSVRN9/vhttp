@@ -411,14 +411,11 @@ impl Connection {
         &&& c.streams matches Some(s) ==> crate::streams::tidy(s)
     }
 
-    /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.
+    /// QC6CUT5-R4: a probe is to go (`probe_due`) and fewer than three records (a datagram's packets) can be taken. A
+    /// probe owed that the next poll cannot send gives nothing up (RFC 9002 §6.2.4; docs/rca/2026-12-30-evict-no-probe.md).
     pub open(super) spec fn room_short(&self) -> bool {
-        &&& self.lc.phase_spec() is Open
-        &&& {
-            let v = self.rs.view();
-            &&& v.probes_owed[0] > 0 || v.probes_owed[1] > 0 || v.probes_owed[2] > 0
-            &&& v.records_total + 3 > MAX_RECORDS
-        }
+        &&& self.probe_due()
+        &&& self.rs.view().records_total + 3 > MAX_RECORDS
     }
 
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
@@ -589,6 +586,78 @@ impl Connection {
         }
     }
 
+    /// A free round leaves what probe is to go: it gives packets up, and changes neither what is owed nor what fits.
+    proof fn lemma_freed_due(o: Connection, c: Connection)
+        requires
+            Connection::freed_frame(o, c),
+            rs_freed(o.rs, c.rs),
+        ensures
+            c.probe_due() == o.probe_due(),
+    {
+        reveal(Connection::hs_keyed);
+        reveal(Connection::no_pn);
+        Connection::lemma_pns_sent(c, o);
+        assert forall|k: PacketKind| #[trigger] c.no_pn(k) == o.no_pn(k) by {
+            assert(c.sent(k) == o.sent(k));
+        }
+        assert forall|k: PacketKind| #[trigger] c.live(k) == o.live(k) by {}
+        assert(c.nums_left() == o.nums_left());
+        assert(c.rs.view().probes_owed == o.rs.view().probes_owed);
+        assert forall|k: PacketKind| #[trigger] c.probe_goes(k) == o.probe_goes(k) by {
+            assert(c.header_bytes_spec(k) == o.header_bytes_spec(k));
+            assert(c.hs_keyed() == o.hs_keyed());
+            assert(c.rs_view()->0.probes_owed == o.rs_view()->0.probes_owed);
+        }
+    }
+
+    /// Space `k` owes a probe that fits in `left` bytes (`probe_goes`).
+    fn probe_goes_b(&self, k: PacketKind, left: usize) -> (r: bool)
+        requires
+            self.wf(),
+            self.nums_left(),
+            left == self.left_for_ack(),
+        ensures
+            r == self.probe_goes(k),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.paths.lemma_wf();
+            reveal(Connection::no_pn);
+            assert(self.live(k) ==> !self.no_pn(k));
+        }
+        let owed = self.rs.probe_state_core(k, 0, false).0;
+        if !owed || !self.is_live(k) || matches!(k, PacketKind::Handshake) && !self.is_hs_keyed() {
+            return false;
+        }
+        let q = self.paths.active();
+        if self.paths.mtu_failed(q) || matches!(k, PacketKind::Initial) && left < MIN_INITIAL_DATAGRAM {
+            return false;
+        }
+        self.probe_room(k, left)
+    }
+
+    /// `probe_due`, of an open connection.
+    fn probe_due_b(&self) -> (r: bool)
+        requires
+            self.wf(),
+            self.lc.phase_spec() is Open,
+        ensures
+            r == self.probe_due(),
+    {
+        if !self.pns_left() {
+            return false;
+        }
+        proof {
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
+        let b = self.paths.budget(self.paths.active());
+        let left = if b > MAX_DATAGRAM as u64 { MAX_DATAGRAM } else { b as usize };
+        self.probe_goes_b(PacketKind::Initial, left) || self.probe_goes_b(PacketKind::Handshake, left)
+            || self.probe_goes_b(PacketKind::OneRtt, left)
+    }
+
     /// A free round if `room_short`, or (`clean`: nothing waited before the rounds) while a lot given up still waits, else nothing.
     pub(super) fn free_step_b(&mut self, clean: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -607,6 +676,7 @@ impl Connection {
             old(self).room_short() ==> final(self).rs.view().records_total + 1 == old(self).rs.view().records_total,
             !old(self).room_short() && !(clean && rec_has_backlog(old(self).rs.view())) ==> *final(self) == *old(self),
             !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
+            old(self).probe_due() ==> final(self).probe_due(),
             clean && old(self).phase_spec() is Open && rec_has_backlog(old(self).rs.view()) ==> drains(final(self).rs.view(), 3)
                 && lot(final(self).rs.view()) == lot(old(self).rs.view()) - 1,
             clean && old(self).phase_spec() is Open && !rec_has_backlog(old(self).rs.view()) && old(self).room_short() ==> drains(final(self).rs.view(), 3)
@@ -622,13 +692,15 @@ impl Connection {
         let waiting = self.rs.has_backlog_core();
         let short = match self.lc.phase() {
             Phase::Open => {
-                let (owed, few) = self.rs.room_state_core();
-                clean && waiting || owed && few
+                let (_, few) = self.rs.room_state_core();
+                clean && waiting || few && self.probe_due_b()
             },
             _ => false,
         };
         if short {
+            let ghost o = *self;
             self.free_one_b(Tracked(bud));
+            proof { Connection::lemma_freed_due(o, *self); }
         } else {
             proof {
                 lemma_freed_refl(self.rs);
@@ -654,6 +726,8 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
             !final(self).room_short(),
+            !old(self).room_short() ==> *final(self) == *old(self),
+            old(self).probe_due() ==> final(self).probe_due(),
             !rec_has_backlog(old(self).rs.view()) ==> !rec_has_backlog(final(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_free(),
     {

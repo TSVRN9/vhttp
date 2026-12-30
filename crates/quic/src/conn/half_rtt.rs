@@ -106,6 +106,27 @@ impl Connection {
         self.ctx_h.lemma_unwritten();
     }
 
+    /// The level's step leaves what probe is to go, and the room for it.
+    pub(super) proof fn lemma_half_due(o: Connection, e: Connection)
+        requires
+            e == (Connection { hs_done: e.hs_done, ..o }),
+        ensures
+            e.probe_due() == o.probe_due(),
+            e.room_short() == o.room_short(),
+    {
+        reveal(Connection::hs_keyed);
+        reveal(Connection::no_pn);
+        assert forall|k: PacketKind| #[trigger] e.no_pn(k) == o.no_pn(k) by {
+            assert(e.sent(k) == o.sent(k));
+        }
+        assert forall|k: PacketKind| #[trigger] e.live(k) == o.live(k) by {}
+        assert(e.nums_left() == o.nums_left());
+        assert forall|k: PacketKind| #[trigger] e.probe_goes(k) == o.probe_goes(k) by {
+            assert(e.header_bytes_spec(k) == o.header_bytes_spec(k));
+            assert(e.hs_keyed() == o.hs_keyed());
+        }
+    }
+
     /// Opens the send-only level once our flight is out.
     pub(super) fn open_half_rtt(&mut self)
         requires

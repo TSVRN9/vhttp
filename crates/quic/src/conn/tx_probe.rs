@@ -94,6 +94,19 @@ impl Connection {
         self.rs_view() matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    /// Space `k` owes a probe that fits.
+    pub open(super) spec fn probe_goes(&self, k: PacketKind) -> bool {
+        self.probe_fits(k) && self.probe_owed_spec(k)
+    }
+
+    /// The next `poll_transmit` sends a probe, given a record slot for it: one owed fits, and no space in use is out of
+    /// packet numbers, which would end the connection without a word (§12.3).
+    pub open(super) spec fn probe_due(&self) -> bool {
+        &&& self.lc.phase_spec() is Open
+        &&& self.nums_left()
+        &&& self.probe_goes(PacketKind::Initial) || self.probe_goes(PacketKind::Handshake) || self.probe_goes(PacketKind::OneRtt)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
     //# When a PTO timer expires, a sender MUST send at least one ack-
     //# eliciting packet in the packet number space as a probe.
@@ -243,6 +256,26 @@ impl Connection {
         &&& self.rs_view()->0.records_total < crate::api::recovery::MAX_RECORDS
     }
 
+    /// With numbers left in every space, no space in use is out of them.
+    pub(super) proof fn lemma_nums_no_out(&self)
+        requires
+            self.nums_left(),
+        ensures
+            !self.no_pn_left(),
+    {
+        assert forall|k: PacketKind| #[trigger] self.tx_live(k) implies !self.no_pn(k) by {}
+    }
+
+    /// A probe that is to go, with a datagram's record slots free, is ready.
+    pub(super) proof fn lemma_due_ready(&self)
+        requires
+            !self.room_short(),
+        ensures
+            self.probe_due() ==> self.probe_ready(PacketKind::Initial) || self.probe_ready(PacketKind::Handshake)
+                || self.probe_ready(PacketKind::OneRtt),
+    {
+    }
+
     /// `tx_kept` keeps every probe's readiness and `room_short`.
     pub(super) proof fn lemma_probe_kept(&self, o: Connection)
         requires
@@ -251,6 +284,8 @@ impl Connection {
             forall|k: PacketKind| #[trigger] self.probe_ready(k) == o.probe_ready(k),
             forall|k: PacketKind| #[trigger] self.probe_fits(k) == o.probe_fits(k),
             forall|k: PacketKind| #[trigger] self.probe_owed_spec(k) == o.probe_owed_spec(k),
+            self.nums_left() == o.nums_left(),
+            self.probe_due() == o.probe_due(),
             self.room_short() == o.room_short(),
             self.left_for_ack() == o.left_for_ack(),
     {
@@ -260,12 +295,20 @@ impl Connection {
             assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
         }
         assert(self.rs.view() == o.rs.view());
+        assert forall|k: PacketKind| #[trigger] self.no_pn(k) == o.no_pn(k) by {
+            reveal(Connection::no_pn);
+            assert(self.sent(k) == o.sent(k));
+        }
+        assert(self.nums_left() == o.nums_left()) by {
+            assert forall|k: PacketKind| #[trigger] self.live(k) == o.live(k) by {}
+        }
     }
 
     /// No ready probe and room for one in `o`, the same in `c`: `c` sent every probe that fits.
     pub(super) proof fn lemma_probes_out(c: Connection, o: Connection)
         requires
             c.tx_kept(o),
+            o.nums_left(),
             !o.room_short(),
             forall|k: PacketKind| !#[trigger] o.probe_ready(k),
         ensures
@@ -279,10 +322,13 @@ impl Connection {
                     assert(!o.probe_ready(k));
                     let v = o.rs.view();
                     assert(o.rs_view()->0 == v);
-                    match k {
-                        PacketKind::Initial => assert(v.probes_owed[0] > 0),
-                        PacketKind::Handshake => assert(v.probes_owed[1] > 0),
-                        PacketKind::OneRtt => assert(v.probes_owed[2] > 0),
+                    assert(o.probe_goes(k));
+                    assert(o.probe_due()) by {
+                        match k {
+                            PacketKind::Initial => {},
+                            PacketKind::Handshake => {},
+                            PacketKind::OneRtt => {},
+                        }
                     }
                     assert(o.room_short());
                 }
