@@ -2584,7 +2584,14 @@ proof fn lemma_heard_on(h: Seq<Ev>, e: Ev, h2: Seq<Ev>)
 }
 
 /// From `a` to `b`, no connection but `t` was changed and left open (the one told of a stateless reset drains, RFC 9000
+/// Connection `j` is there and is not open.
+#[verifier::opaque]
+pub open spec fn ended_at(v: SpecServer, j: ConnId) -> bool {
+    v.slots.contains_key(j) && !conn_open(v.slots[j].q)
+}
+
 /// §10.3.1).
+#[verifier::opaque]
 pub open spec fn others_hushed(a: SpecServer, t: Option<ConnId>, b: SpecServer) -> bool {
     forall|c: ConnId| t != Some(c) && #[trigger] b.slots.contains_key(c) && a.slots.contains_key(c) ==> b.slots[c] == a.slots[c]
         || !conn_open(b.slots[c].q)
@@ -2599,6 +2606,7 @@ proof fn lemma_hushed_on(a: SpecServer, b: SpecServer, c: SpecServer, t: Option<
         forall|d: ConnId| #[trigger] c.slots.contains_key(d) && a.slots.contains_key(d) && c.slots[d] != a.slots[d] && conn_open(c.slots[d].q)
             ==> t == Some(d),
 {
+    reveal(others_hushed);
     reveal(others_kept);
 }
 
@@ -2608,6 +2616,7 @@ proof fn lemma_hushed_kept(a: SpecServer, t: Option<ConnId>, b: SpecServer)
     ensures
         others_hushed(a, t, b),
 {
+    reveal(others_hushed);
     reveal(others_kept);
 }
 
@@ -2659,6 +2668,9 @@ fn backlog_step<'a, U: Units<'a>>(
         U::capped() ==> final(b).asked() <= old(b).asked() + m_unit_pump(),
         r.0 matches Some(c) && old(u).view().slots.contains_key(c) ==> crate::redue::no_issue(r.1@, r.2@, units@.len() as int, r.2@.len() as int),
 {
+    proof {
+        reveal(others_hushed);
+    }
     let ghost v2 = u.view();
     proof {
         lemma_step_room(u, 0);
@@ -2946,7 +2958,7 @@ fn tell_sweep<'a, U: Units<'a>, I: Io>(
         final(u).view().size == old(u).view().size,
         final(u).view().slots.contains_key(j as u64),
         others_kept(v3, Some(j as u64), final(u).view()),
-        !conn_open(final(u).view().slots[j as u64].q),
+        ended_at(final(u).view(), j as u64),
         units_frame(v3, final(u).view(), Some(j as u64)),
         ring_kept(v3.backlog, final(u).view().backlog),
         cids_fewer(old(u).view().route, final(u).view().route),
@@ -3028,7 +3040,7 @@ fn tell_after<'a, U: Units<'a>, I: Io>(
         told_kept(old(u).view(), final(u).view()),
         units_frame(old(u).view(), final(u).view(), Some(j as u64)),
         others_kept(old(u).view(), Some(j as u64), final(u).view()),
-        !conn_open(final(u).view().slots[j as u64].q),
+        ended_at(final(u).view(), j as u64),
         r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, j as u64),
         cids_fewer(old(u).view().route, final(u).view().route),
         ring_kept(old(u).view().backlog, final(u).view().backlog),
@@ -3081,7 +3093,7 @@ proof fn lemma_swept_run(v3: SpecServer, v4: SpecServer, m: SpecServer, v5: Spec
         told_kept(v3, v5),
         v5.hist == v3.hist,
         others_kept(v3, Some(j), v5),
-        v5.slots.contains_key(j) && !conn_open(v5.slots[j].q),
+        ended_at(v5, j),
         units_frame(v3, v5, Some(j)),
         ring_kept(v3.backlog, v5.backlog),
 {
@@ -3130,6 +3142,7 @@ proof fn lemma_swept_run(v3: SpecServer, v4: SpecServer, m: SpecServer, v5: Spec
     }
     assert(v5.stop == v3.stop && v5.cfg == v3.cfg && v5.last_now == v3.last_now);
     crate::marks::lemma_sent_shut(v4, j, now, m, v5);
+    reveal(ended_at);
     (a, z)
 }
 
@@ -3591,10 +3604,12 @@ proof fn lemma_hushed_told(v2: SpecServer, v3: SpecServer, v5: SpecServer, t: Op
     requires
         others_kept(v2, t, v3),
         others_kept(v3, Some(j), v5),
-        v5.slots.contains_key(j) ==> !conn_open(v5.slots[j].q),
+        ended_at(v5, j),
     ensures
         others_hushed(v2, t, v5),
 {
+    reveal(ended_at);
+    reveal(others_hushed);
     reveal(others_kept);
 }
 
@@ -3814,6 +3829,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         U::capped() ==> final(b).asked() <= old(b).asked() + m_middle(r.4@),
         r.0 matches Some(c) && old(u).view().slots.contains_key(c) ==> crate::redue::no_issue(r.2@, r.3@, units@.len() as int, r.3@.len() as int),
 {
+    proof {
+        reveal(others_hushed);
+    }
     let ghost v2 = u.view();
     proof {
         u.lemma_wf();
