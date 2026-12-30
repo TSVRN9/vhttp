@@ -51,6 +51,8 @@ use tls::flight::Level;
 use crate::units::slot_due;
 use crate::wake::timer_of;
 use quic::route::ConnId;
+use quic::amp::validated_in;
+use quic::api_spec::path_heard::tr;
 use quictls::resets::quiet;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::rested::{lemma_all_used, pumped};
@@ -1200,6 +1202,48 @@ proof fn lemma_wide_went(g: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<Sp
     crate::home_road::lemma_view_phase_any(g, cfg, ms, run, units, i, c);
     crate::home_road::lemma_slot_inv(run[i].slots[c].q);
     quic::api_spec::road::lemma_challenge_gone(conn, conn.paths.paths.active_spec());
+}
+
+/// Items (1) and (2) of docs/areas/cl-asleep11.md: on the road (`road_upto::road_step`), with no answer lost
+/// (`paths_valid::answers_kept`), the path the acts have the connection on (`master::current_path`) is the active one and held
+/// validated, where the acts validated it, but for a road that had failed and no timer ran yet.
+pub proof fn lemma_road_second(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, y: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        crate::road_upto::road_step(h, cfg, ls, run, units),
+        crate::road_upto::rtts_step(h, cfg, ls, run, units),
+        crate::road_upto::road_upto(h, cfg, ls, run, units, 0),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        crate::gone_paths::open_one(run, units, k, c),
+        crate::paths_valid::answers_kept(h, run, units, k, c),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            &&& y == current_path(h, cfg, ls[j], a)
+            &&& validated(h, a, y)
+            &&& !path_failed(h, cfg, ls[j], a, crate::pathed::road(run[k], c))
+            &&& crate::amps::addrs_apart(run[k].slots[c].addrs)
+        }),
+    ensures
+        ({
+            let s = run[k].slots[c];
+            let p = s.q.h3s.conn.paths.paths.active_spec();
+            &&& s.addrs.contains_key(p) && s.addrs[p] == y
+            &&& validated_in(tr(s.q.h3s.conn.paths.paths, p))
+        }),
+{
+    hide(server_ok_run);
+    crate::road_upto::lemma_road_rtts(h, cfg, ls, run, units, k);
+    assert(crate::road_upto::road_view(h, cfg, ls, run, units, k, c)) by {
+        reveal(crate::road_upto::road_upto);
+    }
+    assert(crate::roads::open_slot(run[k], c)) by {
+        reveal(crate::roads::open_slot);
+    }
+    crate::paths_valid::lemma_paths_same(h, cfg, run, units, k, c);
+    assert(crate::paths_valid::path_told(run[k], c, y));
 }
 
 /// `owing`'s arm of a challenge, where none of its three grounds holds.
