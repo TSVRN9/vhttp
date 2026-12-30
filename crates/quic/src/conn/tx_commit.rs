@@ -423,6 +423,7 @@ impl Connection {
             self.dues() == o.dues(),
             self.paths.path(q).responses == o.paths.path(q).responses,
             crate::api_spec::p6::has_response(d) ==> o.paths.path(q).responses.len() == 0 && o.slack(q),
+            !self.paths.path(q).lone,
         ensures
             self.wf_amp(),
             self.wf_log_paths(),
@@ -467,6 +468,12 @@ impl Connection {
                     assert(self.out_log@[i] == log[i]);
                 }
                 super::hist::lemma_dgram_kept(o.paths, self.paths, q, self.out_log@[i]);
+            }
+            assert forall|i: int| 0 <= i < self.out_log@.len() implies super::hist::dgram_spent(self.paths, #[trigger] self.out_log@[i]) by {
+                if i < log.len() {
+                    assert(self.out_log@[i] == log[i]);
+                    super::hist::lemma_spent_kept(o.paths, self.paths, q, log[i]);
+                }
             }
         }
         assert(o.paths.wf() && o.paths.has(o.hs_path)) by { reveal(parts::wf_parts); }
