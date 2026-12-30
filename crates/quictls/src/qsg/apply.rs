@@ -89,6 +89,7 @@ pub open spec fn k_bytes(d: nat) -> nat {
 /// fed bound (`v_fed_kept`).
 pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
     requires
+        o.now <= c.now,
         quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept(o),
         c.v_rx_measure() <= o.v_rx_measure(),
@@ -121,6 +122,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
 /// `lemma_fed_kept_of` from a CRYPTO write's frame (`v_crypto_kept_sent`).
 pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
     requires
+        o.now <= c.now,
         quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept_sent(o),
         c.v_rx_measure() <= o.v_rx_measure(),
@@ -153,6 +155,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
 /// `lemma_fed_kept_of` from `v_crypto_kept_base`.
 pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
     requires
+        o.now <= c.now,
         quic::api_spec::conn_rx::conn_turned(o, c),
         c.v_crypto_kept_base(o),
         c.v_rx_measure() <= o.v_rx_measure(),
@@ -367,6 +370,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= k_bytes(0),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
     {
+        proof {
+            reveal(quic::api_spec::conn_paths::v_armed);
+        }
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
@@ -448,6 +454,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= k_bytes(data@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_write(data@.len() as nat),
     {
+        proof {
+            reveal(quic::api_spec::conn_paths::v_armed);
+        }
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
@@ -532,6 +541,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= 2 * k_bytes(0),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params() + m_h3s_close(0),
     {
+        proof {
+            reveal(quic::api_spec::conn_paths::v_armed);
+        }
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
         proof {
@@ -553,6 +565,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             Some(Ok(t)) => {
                 self.s.on_peer_params(t, None, now, Tracked(b));
                 proof {
+                    // TLS has not completed (`WaitFinished`), so no ID is owed yet.
+                    reveal(quic::api_spec::conn_paths::v_armed);
+                    lemma_unfold_v_live(c0, PacketKind::OneRtt);
+                    lemma_unfold_v_live(self.view().h3s.conn, PacketKind::OneRtt);
+                    assert(!c0.live.complete);
                     self.s.lemma_wf();
                     lemma_cost_floor(self.s.mem_len(), 0, 0);
                 }

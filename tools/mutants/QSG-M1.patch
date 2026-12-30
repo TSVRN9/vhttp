@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
-index a2c302f01..efe6d4db7 100644
+index 2dbdbf20c..7bd229e3b 100644
 --- a/crates/quictls/src/qsg/apply.rs
 +++ b/crates/quictls/src/qsg/apply.rs
-@@ -543,7 +543,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -555,7 +555,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
          }
          match &self.tls.got {
              None | Some(Err(_)) => {

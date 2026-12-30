@@ -503,6 +503,12 @@ pub proof fn lemma_run_gens(top: nat, cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: S
     }
 }
 
+/// Of the packets that `b` has after `a`, one taken is the first: none was taken or refused before it.
+#[verifier::opaque]
+pub open spec fn one_got(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    forall|k: int, i: int| a.len() <= k < i < b.len() && (#[trigger] b[i]) is Got ==> !((#[trigger] b[k]) is Got || b[k] is Bad)
+}
+
 /// `b` is `a` and then packets of `d`, taken or refused.
 #[verifier::opaque]
 pub open spec fn rx_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>) -> bool {

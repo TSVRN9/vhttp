@@ -122,6 +122,9 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& crate::api_spec::conn_paths::conn_paths_kept(c0, c1)
     // N9 (SCT-R10): no call the pump makes touches the CIDs.
     &&& c1.cids == c0.cids
+    &&& c1.redraw_at == c0.redraw_at
+    &&& c1.hs.peer_tp == c0.hs.peer_tp
+    &&& c1.live.complete == c0.live.complete
     // The handshake deadline stays accept's.
     &&& c1.hs.hs_dl == c0.hs.hs_dl
     &&& pump_tp_kept(c1, c0)

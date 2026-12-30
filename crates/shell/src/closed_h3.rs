@@ -816,9 +816,6 @@ proof fn lemma_who_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         acts_next(run[m], units[m], run[m + 1], led_of(run, units, m).0).who.contains_key(c),
 {
-    hide(server_ok_run);
-    hide(unit_ok);
-    hide(led_of);
     lemma_led_heard(h, cfg, run, units, m + 1);
     assert(led_of(run, units, m + 1).0.who.dom().contains(c));
     lemma_led_same(run, units, m);

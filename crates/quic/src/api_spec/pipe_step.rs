@@ -246,10 +246,22 @@ proof fn lemma_accept_failed_walked(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, 
         accept_failed(d, keys) <= rfc_open_datagram(d, gk, none).end <= d.len(),
 {
     hide(crate::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(rfc_open_datagram);
     reveal(accept_failed);
-    let nn0 = keys[0]->Some_0;
-    crate::api_spec::p4d_pipe::lemma_walk_failed_bound(d, gk, none, nn0, 0, 0);
-    crate::api_spec::p4d_pipe::lemma_open_datagram_kp_none(d, gk, 0, none, nn0, 0, 0);
+    lemma_walk_counted(d, gk, none, keys[0]->Some_0);
+}
+
+/// The same of the walk itself, with no key phase.
+proof fn lemma_walk_counted(d: Seq<u8>, gk: Seq<Option<SpecKeyPair>>, none: Seq<Option<u64>>, nn: SpecKeyPair)
+    requires
+        d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        crate::api_spec::p4d_pipe::rfc_open_datagram_kp(d, gk, None, 0, none, nn, 0, 0).2 <= rfc_open_datagram(d, gk, none).end <= d.len(),
+{
+    hide(crate::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(rfc_open_datagram);
+    crate::api_spec::p4d_pipe::lemma_walk_failed_bound(d, gk, none, nn, 0, 0);
+    crate::api_spec::p4d_pipe::lemma_open_datagram_kp_none(d, gk, 0, none, nn, 0, 0);
 }
 
 /// A datagram counts no more failures than it has bytes.

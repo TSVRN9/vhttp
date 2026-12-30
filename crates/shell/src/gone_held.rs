@@ -801,6 +801,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
         time_of(h, l.acts.drop_last().take(s + 1)) + kept_for(h, cfg, l, l.acts.drop_last().take(s + 1), false) <= time_of(h, l.acts.drop_last()),
 {
     hide(kept_for);
+    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     let a = l.acts.drop_last();
     lemma_held_took(h, cfg, l, s);
     assert(took_last(a, s) && 0 < s < a.len());

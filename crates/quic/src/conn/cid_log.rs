@@ -696,6 +696,9 @@ pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
     &&& log_grown(o.v_out_log(), n.v_out_log())
     &&& crypto_step(o, n)
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
+    // nor which of them are in use, nor whether another draw is due
+    &&& n.cids.local_cids.active_spec() == o.cids.local_cids.active_spec()
+    &&& n.redraw_at == o.redraw_at
     &&& tokens_kept(o, n)
     // The client's tokens the shell's table holds for it: only the CID poll changes them.
     &&& n.cids.tokens_registered == o.cids.tokens_registered
@@ -708,12 +711,15 @@ pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& cids_same(o, n)
     &&& super::conn_why_kept(o, n)
     &&& super::conn_rx_ended(o, n)
+    // RFC 9000 §5.1.1: nor is an ID left short with no redraw armed (`conn_cids_by`; `on_timeout`, which may, claims `conn_cids_ran`).
+    &&& crate::api_spec::conn_paths::v_armed_kept(o, n)
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
 /// `ks`'s only (`conn_issued_by`), and the recorded close kept. Transitive (`lemma_cids_by_trans`); the clause the glue's relations carry.
 pub open spec fn conn_cids_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
     cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_why_kept(o, n) && super::conn_rx_ended(o, n)
+        && crate::api_spec::conn_paths::v_armed_kept(o, n)
 }
 
 /// `conn_cids_by` less the ground of a silent close: what a call that `on_timeout` or `poll_transmit` may end keeps too.

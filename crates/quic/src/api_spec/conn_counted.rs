@@ -148,7 +148,42 @@ pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
         o.paths.paths.has(d.path),
         out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200) && sent_sum(tr(o.paths.paths, d.path)) == 0,
 {
+    lemma_path_step(o, v, now, d);
+    lemma_path_sized_of(o, v, d);
+}
+
+/// What `lemma_path_sized` reads of the step (split for the rlimit: the whole step's facts stay out of its context).
+#[verifier::spinoff_prover]
+proof fn lemma_path_step(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, v, now, Some(d)),
+    ensures
+        super::conn_fed::conn_polled(o, v, Some(d), v.now),
+        super::conn_vocab::v_transmit_ok(o, v, d),
+        o.v_phase_spec() is Closing ==> crate::conn::only_close(d),
+        !(o.v_phase_spec() is Draining || o.v_phase_spec() is Closed),
+        v.v_dcid_unshared(d),
+        crate::conn::path_expanded(d, o.v_budget_at(d.path), o.v_sent_at(d.path)),
+{
     super::conn_fed::lemma_fed_poll(o, v, now, Some(d));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_path_sized_of(o: SpecConn, v: SpecConn, d: SpecOutDatagram)
+    requires
+        super::conn_fed::conn_polled(o, v, Some(d), v.now),
+        super::conn_vocab::v_transmit_ok(o, v, d),
+        o.v_phase_spec() is Closing ==> crate::conn::only_close(d),
+        !(o.v_phase_spec() is Draining || o.v_phase_spec() is Closed),
+        v.v_dcid_unshared(d),
+        crate::conn::path_expanded(d, o.v_budget_at(d.path), o.v_sent_at(d.path)),
+        super::conn_fed::trs_lawful(o),
+        crate::conn::carries_path_frame(d),
+    ensures
+        o.v_phase_spec() is Open,
+        o.paths.paths.has(d.path),
+        out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200) && sent_sum(tr(o.paths.paths, d.path)) == 0,
+{
     let (i, j) = choose|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j] is PathChallenge
             || d.packets[i].frames[j] is PathResponse);

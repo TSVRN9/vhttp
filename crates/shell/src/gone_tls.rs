@@ -1543,6 +1543,52 @@ proof fn lemma_there_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1
     lemma_read_there(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
 }
 
+/// What one unit leaves of the two views.
+#[verifier::spinoff_prover]
+proof fn lemma_there_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
+    r1: Seq<Act>, at: int, r: int) -> (ys: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        ls[j].acts.len() > 0,
+        whole_of(run, units, m)[j].is_prefix_of(whole_of(run, units, m + 1)[j]),
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        whole_of(run, units, m)[j].len() <= e <= whole_of(run, units, m + 1)[j].len(),
+        tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
+        unit_grew(led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int, at, r,
+            r1),
+        forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
+        !(their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000),
+    ensures
+        strip(whole_of(run, units, m)[j]) == strip(led_of(run, units, m).0.ls[j].acts),
+        strip(whole_of(run, units, m + 1)[j]) == strip(led_of(run, units, m + 1).0.ls[j].acts),
+        led_of(run, units, m + 1).0.ls[j].acts == led_of(run, units, m).0.ls[j].acts + (ys + r1),
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v]),
+{
+    hide(tls_failed_at);
+    let l = ls[j];
+    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    let (w0, w1) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
+    let ys = log_acts(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
+    lemma_view_strip(h, cfg, run, units, ls, m, c, j);
+    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+    lemma_log_none_sent(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
+    assert(w1 == w0 + (ys + r1)) by {
+        reveal(unit_grew);
+    }
+    ys
+}
+
 /// ... where it reads more than the default.
 #[verifier::spinoff_prover]
 proof fn lemma_there_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
@@ -1569,19 +1615,10 @@ proof fn lemma_there_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
 {
-    hide(tls_failed_at);
-    let l = ls[j];
-    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
-    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
-    let (w0, w1) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
-    let ys = log_acts(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
-    lemma_view_strip(h, cfg, run, units, ls, m, c, j);
-    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
-    lemma_log_none_sent(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
-    assert(w1 == w0 + (ys + r1)) by {
-        reveal(unit_grew);
-    }
-    lemma_there_same(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
+    hide(run_ok);
+    let ys = lemma_there_facts(h, cfg, run, units, ls, m, c, j, e, r1, at, r);
+    lemma_there_same(h, cfg, ls[j], whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], led_of(run, units, m).0.ls[j].acts,
+        led_of(run, units, m + 1).0.ls[j].acts, ys, r1, e);
 }
 
 /// A connection that was there reads by the end a max_ack_delay at most the default, or the one it had before the unit.

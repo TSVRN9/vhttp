@@ -383,13 +383,14 @@ pub open spec fn said_acts(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<
     }
 }
 
-/// The connection was not closed by the client's CONNECTION_CLOSE, and either it was open and drains without having closed itself, or it was open
-/// or closing, drains, and its logs, the
-/// packets of the datagram `d` among them, still show the token at `d`'s end as one to take (`rfc_resets::reset_told`): a Stateless Reset ended it.
+/// The connection was not closed by the client's CONNECTION_CLOSE, was open or closing and now drains, and one of: it was open and had not closed
+/// itself; it was open and processed no packet of the datagram `d` (then a packet in error may have closed it first, and the token at the end
+/// drained it all the same); or its logs, this datagram's packets among them, still show the token at `d`'s end as one to take
+/// (`rfc_resets::reset_told`). A Stateless Reset ended it.
 pub open spec fn reset_now(p: Option<SpecQuicServer>, q: SpecQuicServer, d: Seq<u8>) -> bool {
-    p matches Some(o) && (o.h3s.conn.v_phase_spec() is Open || o.h3s.conn.v_phase_spec() is Closing) && (o.h3s.conn.v_phase_spec() is Open
-        && quiet(q.h3s.conn) || q.h3s.conn.v_phase_spec() is Draining && d.len() >= 21 && reset_told(q.h3s.conn, d.subrange(d.len() - 16,
-        d.len() as int))) && !peer_closed(o.h3s.conn, q.h3s.conn)
+    p matches Some(o) && (o.h3s.conn.v_phase_spec() is Open || o.h3s.conn.v_phase_spec() is Closing) && q.h3s.conn.v_phase_spec() is Draining && (
+    o.h3s.conn.v_phase_spec() is Open && (quiet(q.h3s.conn) || q.h3s.conn.rx_log == o.h3s.conn.rx_log) || d.len() >= 21 && reset_told(q.h3s.conn,
+        d.subrange(d.len() - 16, d.len() as int))) && !peer_closed(o.h3s.conn, q.h3s.conn)
 }
 
 /// The datagram that the unit took up.

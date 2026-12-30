@@ -56,6 +56,8 @@ pub open spec fn path_life(p: SpecPath, n: int) -> bool {
     let t = p.amp_trace;
     // RFC 9000 §8.2.3: validated by the handshake or by the echo of the challenge last sent there.
     &&& p.state is Validated ==> exists|v: int| 0 <= v < t.len() && #[trigger] validated_by(t, v)
+    // §14.2: marked as carrying no 1200 bytes only once a challenge in that size stayed unanswered.
+    &&& p.mtu_failed ==> exists|s: int, e: int| #[trigger] mtu_gave_up(t, s, e)
     &&& 0 <= n < t.len() ==> {
         // §8.2.1: a challenge sent has the data drawn for it, and is sent once.
         &&& t[n] is Asked ==> exists|s: int| 0 <= s < n && (#[trigger] t[s] matches AmpEv::Started { data, .. } && data == t[n]->Asked_data)
@@ -112,6 +114,10 @@ proof fn lemma_path_life(p: SpecPath, n: int)
     if p.state is Validated {
         let v = theorem_validated_rfc9000_8_2_3(p);
         assert(validated_by(t, v));
+    }
+    if p.mtu_failed {
+        let w = theorem_mtu_failed_rfc9000_14_2(p);
+        assert(mtu_gave_up(t, w.0, w.1));
     }
     reveal(path_ran);
     if 0 <= n < t.len() {
