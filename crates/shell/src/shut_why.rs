@@ -106,11 +106,42 @@ pub proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         }
     }
     lemma_who_back(h, cfg, run, units, i, k, c);
+    if no_more(old.slots[c].q) {
+        lemma_gone_why(h, cfg, run, units, i, c);
+    }
+    lemma_gone_next(h, cfg, run, units, i, c);
+}
+
+/// The step: from the view before, where the connection was there.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        no_more(run[i + 1].slots[c].q),
+        stays(run, c, i, i + 1),
+        led_of(run, units, i).0.who.contains_key(c),
+        no_more(run[i].slots[c].q) ==> gone_for(run, units, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, i, c),
+        run[i].hist.is_prefix_of(run[i + 1].hist),
+    ensures
+        gone_for(run, units, led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts, i + 1, c),
+{
+    hide(server_ok_run);
+    let k = i + 1;
+    let (old, u, new) = (run[i], units[i], run[k]);
+    crate::drained::lemma_unit_has(h, cfg, run, units, i);
+    crate::drain_told::lemma_unit_as(old, u, new, c);
+    lemma_led_heard(h, cfg, run, units, k);
+    lemma_led_heard(h, cfg, run, units, i);
+    lemma_who_back(h, cfg, run, units, i, k, c);
     let (w, w3) = (led_of(run, units, i).0, led_of(run, units, k).0);
     let (x, y) = (w.ls[w.who[c]].acts, w3.ls[w3.who[c]].acts);
     assert(x.is_prefix_of(y));
     if no_more(old.slots[c].q) {
-        lemma_gone_why(h, cfg, run, units, i, c);
         lemma_gone_carry(run, units, x, y, i, c);
     } else {
         crate::drain_told::lemma_told_upto(h, cfg, run, units, k);
