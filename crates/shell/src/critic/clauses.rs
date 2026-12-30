@@ -287,9 +287,12 @@ pub proof fn lemma_persist_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// A datagram without a reset token the client gave ends the connection (RFC 9000 §10.3.1).
+#[verifier::spinoff_prover]
 pub proof fn lemma_reset_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         forall|to: Addr| !#[trigger] is_reset_to(h, a, ev_data(h[at]), to),
+        // nor one of an ID that a connection that had ended still looked for (`reset_shut_ok`)
+        forall|to: Addr| !#[trigger] is_held_to(h, a, ev_data(h[at]), to),
     ensures
         !act_ok(h, cfg, l, a, Act::Reset { at }),
 {

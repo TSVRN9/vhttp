@@ -473,6 +473,7 @@ proof fn lemma_before_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
     assert(sents(b) =~= sents(a));
     assert(placed(a, q.h3s.conn.rx_log)) by {
         reveal(ground);
+        reveal(placed);
         assert(packets_opened(b) == packets_opened(a));
         assert forall|n: int| 0 <= n < a.len() implies #[trigger] placed_at(a, q.h3s.conn.rx_log, n) by {
             assert(placed_at(b, q.h3s.conn.rx_log, n));
@@ -590,6 +591,7 @@ pub proof fn lemma_closing_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     lemma_view_ground(h, cfg, ls, w2.owner, j, run[k + 1].hist, w2.ls[j], q);
     assert(packets_opened(v) == p.h3s.conn.rx_log.len() && packets_opened(b) == q.h3s.conn.rx_log.len()) by {
         reveal(ground);
+        reveal(placed);
     }
     assert(sents(v) == sent_log(p) && sents(b) == sent_log(q)) by {
         reveal(slot_said);
