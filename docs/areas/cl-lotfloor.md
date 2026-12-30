@@ -19,16 +19,16 @@ floors only of a history that does; that nothing is left owing in it comes of `q
 `lemma_judged_cut` is five lemmas; with its `hide`s it was over 150% of the cap, without any 28% (dev, seed 0).
 
 ## Left
-1. What the pairs seen owe at each datagram sent, not only at views. Had: `lemma_judged_weave_acts` ensures `judged_at` of
-   `weave(.., n)`, the acts in front of the unit's `n`th own act, and `paths_kept::lemma_persisted_sent` gives from it that at a
-   datagram that is no probe the pairs seen before it are persisted (but those of the 1-RTT space given up), for a transmit of a
-   client that stayed (`rooms_between`, `homed`). Datagrams that take of the records kept for probes (PATH_CHALLENGE,
-   HANDSHAKE_DONE) are covered: they pass the same window, which is nothing while a lost record waits (`cwnd_gate`), so the server
-   needs no change. Missing:
-   - the run-level lemma that calls it, carried over the life as `paths_kept::lemma_kept_upto` carries `kept_act`, with
-     `judged_at` from `home_judged_life`'s unit lemmas (`lemma_stopped`, then `lemma_judged_weave_acts`);
-   - that the 1-RTT space given up has no datagram after it.
-2. With cl-lotarm's second arm of `lost_together`: take `persists_counted` out of `act_ok::window_left`.
+1. (done) What the pairs seen owe at each datagram sent: `sent_persisted::lemma_persisted_end`. At every datagram with a packet in
+   flight of a whole life whose client stayed, the pairs seen before it are persisted, or it is the probe of a PTO. The induction
+   is `paths_kept`'s, made generic over the property of an act (`unsent_ok`, `lemma_each_sends`, `lemma_next_quiet`);
+   `home_judged_life::lemma_open_weaves_judged` and `lemma_ending_weaves_judged` give `judged_at` in front of each datagram, and
+   `paths_kept::lemma_persisted_sent` the datagram itself. PATH_CHALLENGE and HANDSHAKE_DONE datagrams are covered: they pass the
+   window that is nothing while a lost record waits (`cwnd_gate`). The server needed no change. No caller yet: it is stated over
+   `seen_in_run`.
+2. Take `persists_counted` out of `act_ok::window_left`, from `lemma_persisted_end`, `home_tidy::lemma_tidy_upto` and
+   `home_look::lemma_seen_looked` (branch phase-cl-lotarm2, not merged here), which turns `persistent_seen` into `seen_in_run` under
+   `sends_keep`. Needs phase-cl-lotarm2's item 1 (a transmit that evicts), open there; that session is archived.
 
 ## Checked at this head
 On the tree merged with b26382e05: seed 0 (quick.sh) of each module changed since b26382e05 (`paths_home` and `conn_api` have
