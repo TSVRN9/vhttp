@@ -186,3 +186,15 @@ which the joint induction will call); the number is the merge's.
 **Memory constants.** A path's slot grew by 8 bytes (312 to 320, `PATH_BYTES`) where the two records meet on `Path`: `heard` and
 `sent`. So `conn_mem_cap` is 0x43_B080 (was 0x43_B000: 16 paths, 8 bytes each), `small_mem` 11316 and `conn_mem_sum` follow, and
 `H3S_PENDING_BYTES` is 0xF_C580 (was 0xF_C600), taken from the glue's queue so that `mem_h3s`, `mem_qs` and `MEM_TOTAL` stay.
+
+The six shell failures the coordinator found on 3ec3f7552 are mended (no statement weakened, no premise). Checked: with `dev.sh`,
+the modules touched and their users (1006 functions on seed 0; the changed ones on seeds 1-4), `cargo test`, the cheap gates but
+for `proof-callers` as above. Not run here: whole `shell` (the coordinator runs the whole crates). `dev.sh` reads
+`roads::lemma_new_opened` over 8M on seed 2 in a many-module run only; `quick.sh shell/roads` passes on that seed.
+
+Not done: the direction "the server gives a path up only where `given_up` holds". It waits on `chal_told` over the run
+(cl-recpaths10) and the road step of a failing timer.
+
+
+`qsg::paths::lemma_begun_first` (7.72M) is split: `lemma_begun_rx` takes the states `pipe_receive_rx` has between. Module
+`quictls/qsg::paths` passes on seeds 0-4 at cec029bd6 (29 verified; the two at 71k and 240k).
