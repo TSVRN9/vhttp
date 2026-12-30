@@ -501,3 +501,18 @@ Internal caps: `PATH_BYTES` 232 -> 312 (the ring), `conn_mem_cap` +1280 bytes, `
 
 Over 8,000,000 in `scripts/quick.sh shell/MOD` before this change and after, not touched: `paths_unit::lemma_level_got`,
 `lemma_got_close` (8.0M), `roads::lemma_off_step` (8.4M).
+
+## `answers_kept` and `pkt_kept` are gone (2026-12-30)
+
+`dg_left` and `rtts_step` no longer ask that no answer was lost. What proves it:
+- `counted::claims_told` is an iff: what counts for an address is among the newest sent of a path for it, and each of those counts.
+- quic `conn_fed::takes_fed` excuses an answer only by `path::sole_taker`; `ld_resp::frame_moved`, `gap`, `pkt_moved` keep the
+  table well formed.
+- `paths_resp::lemma_frame_is_kept` gives `frame_kept` within a datagram; `paths_valid::lemma_step_answer` gives `holds_answer`
+  for an address a unit first validated: the table before has the data as sole taker (`lemma_answer_table`), a path never
+  validated takes each of its newest nine (`chals_by::lemma_newest_taken`), and no challenge is sent in a unit that opens a
+  packet (`roads::heard_alone`).
+`counted::lemma_held_takes` and `counted_taken` were deleted: the proof speaks of the table after the unit, not of what a path
+took before it. The server needed no change.
+
+The only premise left in `entry_left` is what a path's failure needs (item 2 above).
