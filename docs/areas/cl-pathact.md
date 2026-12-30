@@ -178,3 +178,8 @@ WIP not merged here: `docs/areas/cl-pathact-wip/order-on-20f417b2c.patch` applie
 and the statement change ported in shell). It has `master::challenged` counting only an answer after the act that asked (the coordinator's
 ruling), its critic `critic::early`, the proof users, the shell history of the replaced probe and the RCA's update. Its modules verify on seed 0;
 not yet: the crate whole, seeds 1-4, and the merge with this head (22 files conflict with 20f417b2c).
+
+Checks of the merge: `quic` whole seed 0 before the split (8358, 0 errors); `conn::tx_build` after it on seeds 0-4 (`poll_open_b` 2.6M;
+`poll_transmit_b` 8.3M to 8.6M, quicseeds'); `shell` `stand`, `roads`, `gone_held` on seed 0, the merged `shell` not checked whole and no
+`quictls` run of the merge's own (its sources are batch 15's); `cargo test` of `quic`, `quictls`, `shell` and the cheap gates pass.
+`shell::shut_ticks` and `quictls::qsg::logrx`, the proof-split session's, pass on seeds 0-2; its seeds 3 and 4 were still queued.
