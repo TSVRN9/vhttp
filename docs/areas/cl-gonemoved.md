@@ -51,18 +51,16 @@ from the datagram that makes it, RFC 9000 §8.1 counts every datagram attributed
 the first: it asks `held_on_path` (every view holding the close back has the current path as its active one; opaque) and `stays`, and is
 weaker than before. A path evicted after `MAX_PATHS` needs no excuse: the server forgets no path yet (`Act::Dropped` is never written).
 
-### The TLS arm (begun, not closed)
+### The TLS arm (done, over its road premise)
 
-Proved for a connection that was there when TLS failed, wherever the client had moved: `gone_tls::lemma_moved_after_there` gives the
-server's probe timeout at least what the acts give the path they are on then. It asks `rtts_at` of the view before the unit, a path of
-the slot's to `current_path` of the acts at the failure (the walk's to give, as `road_at` is), and `no_drop` of the acts. Parts it uses:
-`quictls::qsg::tls_rtt::lemma_end_rtt_at` (a call with no ACK leaves every path's estimate), `gone_tls::lemma_mild_any` (so do the
-acts, with no one-address premise), `gone_paths::lemma_pto_has` (the PTO is the longest of the paths', so the active one does not matter),
-and `lemma_tls_over`, which now asks only where the connection was at the failure.
+`gone_tls::lemma_moved_tls`: a connection that a failed handshake ended meets `master::gone_ok`, whatever addresses the client used, both
+when it was there before the unit that failed and when its first datagram made and closed it. It asks `rtts_told`, `tls_road` and
+`moved_about ==> never_held`. No premise of one address is left (`lemma_newborn_tls`, `lemma_born_mild` needed it only to show the
+estimate still the initial one, which `lemma_mild_any` shows of any address).
 
-Left: the same for a connection its first datagram closed (`lemma_newborn_tls`, `lemma_born_mild`, `lemma_born_prefix` ask `one_address`
-of the whole life; they need `homebody` of the first unit's acts only); (the time it took is done: `gone_tls::lemma_ended_time_any`, whatever the addresses); then the arm, asking `rtts_told`, `road_step`
-and the road premise above. `lemma_moved_after_there` has no caller until then (`proof-callers`, already red at `MAX_UNCALLED`).
+`tls_road` (opaque): before the unit in which TLS fails, the slot had a path to `current_path` of the acts at the failure. It is the
+road's to give, as `gone_paths::road_at` is, and `road_step` alone does not: `road_upto` speaks of open views, and the failure is inside
+the closing unit. Row cl-gonemoved-tls-road. The arm has no caller until it is there (`proof-callers`, already red at `MAX_UNCALLED`).
 
 ## cl-gonemoved2
 
