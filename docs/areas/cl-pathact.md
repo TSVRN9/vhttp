@@ -177,3 +177,12 @@ On the merged tree `quic` verifies whole on seed 0 (8358, 0 errors) with three f
 
 By the coordinator's order the join is made here: cl-recpaths8 (0af035180, WIP, which has 55029c2f7) and cl-recpaths9's
 310c38dde. `master::taken_for` takes the act that asked, so only an answer got after it meets that act.
+
+Then cl-recpaths10 (cf5b4b4af, `chal_told` over a `Transmit` unit), cl-recpaths5 (97e5179f2, `path_ok`'s `reverts_past` arm) and
+cl-recpaths8 up to c4a87bf82 were joined. Fixed on the join: `woven::strayed` and `roads::off_road`
+(docs/rca/2026-12-30-a-path-act-to-where-the-acts-are.md). `proof-callers` is one over `MAX_UNCALLED` (`chal_unit::lemma_chal_transmit`,
+which the joint induction will call); the number is the merge's.
+
+**Memory constants.** A path's slot grew by 8 bytes (312 to 320, `PATH_BYTES`) where the two records meet on `Path`: `heard` and
+`sent`. So `conn_mem_cap` is 0x43_B080 (was 0x43_B000: 16 paths, 8 bytes each), `small_mem` 11316 and `conn_mem_sum` follow, and
+`H3S_PENDING_BYTES` is 0xF_C580 (was 0xF_C600), taken from the glue's queue so that `mem_h3s`, `mem_qs` and `MEM_TOTAL` stay.

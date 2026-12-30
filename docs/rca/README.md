@@ -237,3 +237,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-29-merge-checked-by-cargo-check.md`: a merge resolved `act_ok.rs` to call a definition the other side had removed; `cargo check` passed, as it reads no spec code (C11).
 - `2026-12-30-expiry-replaced-before-the-timer.md`: a challenge whose time had passed, replaced by a move before any timer ran, gave its path up never, so the server went back to a path that carries no 1200 bytes (C9). Fixed: the turn serves the due timer first (55029c2f7).
 - `2026-12-30-batch-moved-the-near-cap.md`: batch 13 took nine quic proofs over the cap or out of rlimit: exec fns unfolding their contract at the return, cost products left to the solver, a grown module process; no contract changed (C11).
+- `2026-12-30-a-path-act-to-where-the-acts-are.md`: on the join, the run's writer could put a path act naming the address the acts were already at; it leaves it out now (C11).
