@@ -1831,6 +1831,10 @@ proof fn lemma_unit_big(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_starts_tied(h, r, m, tx, o, b, xs);
     lemma_laid_tied(h, r, m, tx, o, b, xs);
     lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, new, woven(r, m, tx, o, b, xs), b);
+    let big = woven(r, m, tx, o, b, xs);
+    assert(apart_all(pkts(h, big)));
+    assert(apart_all(pkts(h, b)));
+    assert(b.is_prefix_of(big));
 }
 
 #[verifier::spinoff_prover]
