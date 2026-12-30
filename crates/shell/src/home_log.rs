@@ -1375,4 +1375,56 @@ pub proof fn lemma_unit_looked(g: Rx)
     assert(a + Seq::<Act>::empty() =~= a);
 }
 
+/// A transmit, or any unit, whose steps lose nothing: the acts stay looked and swept, whatever it sends.
+pub proof fn lemma_quiet_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, x: Addr)
+    requires
+        0 <= o <= r.steps.len(),
+        forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted),
+        forall|u: int| 0 <= u < xs.len() ==> crate::home_run::sent_or_said(#[trigger] xs[u]),
+        crate::home_look::looked(h, cfg, l, a),
+        crate::home_look::swept(h, cfg, l, a),
+        all_judged(h, a),
+        a.len() > 0,
+        a[0] is Opened || a[0] is Refused,
+        homebody(h, woven(r, addrs, tx, o, a, xs), x),
+        crate::home_ack::apart_all(pkts(h, woven(r, addrs, tx, o, a, xs))),
+    ensures
+        crate::home_look::looked(h, cfg, l, woven(r, addrs, tx, o, a, xs)),
+        crate::home_look::swept(h, cfg, l, woven(r, addrs, tx, o, a, xs)),
+{
+    let q = |y: Act| crate::home_look::inert(y) || y is Sent;
+    assert(crate::home_full::steps_all(r, addrs, o, q)) by {
+        reveal(crate::home_full::steps_all);
+        assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, addrs).contains(y) implies q(y) by {
+            lemma_lossless_acts(r, addrs, v, v + 1);
+            lemma_steps_rec(r, addrs, v, v + 1);
+            let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, addrs);
+            assert(run_acts(r, addrs, v, v) =~= Seq::<Act>::empty());
+            assert(run_acts(r, addrs, v, v + 1) =~= ys);
+            let u = choose|u: int| 0 <= u < ys.len() && ys[u] == y;
+            assert(is_rec(run_acts(r, addrs, v, v + 1)[u]));
+        }
+    }
+    assert(crate::home_full::puts_all(xs, q)) by {
+        reveal(crate::home_full::puts_all);
+        assert forall|i: int, b: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(b, xs[i])) by {
+            assert(crate::home_run::sent_or_said(xs[i]));
+        }
+    }
+    crate::home_full::lemma_on_woven(r, addrs, tx, o, a, xs, q);
+    let g = woven(r, addrs, tx, o, a, xs);
+    let b = g.skip(a.len() as int);
+    assert(a + b =~= g && forall|u: int| 0 <= u < b.len() ==> q(#[trigger] b[u])) by {
+        reveal(crate::home_full::goes_on);
+        assert forall|u: int| 0 <= u < b.len() implies q(#[trigger] b[u]) by {
+            assert(b[u] == g[a.len() + u]);
+        }
+        assert(g.take(a.len() as int) == a);
+    }
+    assert forall|e: int| 0 <= e < b.len() implies crate::home_look::inert(#[trigger] b[e]) || b[e] is Sent by {
+        assert(q(b[e]));
+    }
+    crate::home_look::lemma_looked_unlost(h, cfg, l, a, b, x);
+}
+
 } // verus!

@@ -45,9 +45,16 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
   (`home_look::lemma_looked_said`).
 
 ## Left
-1. A transmit unit with an eviction: an eviction with a due packet happens only at a connection that was not `ready`, after which
-   `timers_first` has no timer unit follow and `theorem_one_lot` no second eviction before a send; `swept` there may need the form "no
-   due packet, or neither can come". Evicted packets that are not due are no `one_look` partner at all.
+1. A transmit unit with an eviction. A transmit that loses nothing is done (`home_log::lemma_quiet_looked`, by
+   `home_look::lemma_looked_unlost`: it may send). With an eviction:
+   - `looked` needs no more than what is had: `lemma_looked_look` takes a `swept` list and packets neither acknowledged nor uncounted,
+     which evicted ones in flight are (`decided::agrees` at the step, still to be carried through a transmit's weave, as
+     `lemma_paused_stands` does for the timer's). Between two sends there is one eviction at most (`theorem_one_lot`), and the send
+     after it gives `swept` again (`lemma_swept_ended`).
+   - Only a transmit that evicts and then sends nothing may leave a list not `swept`. No look follows it before the window ends: no
+     second eviction (`theorem_one_lot`), and no timer unit before a clock read, at an early transmit by `order::timers_first`, at a
+     ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that. No
+     quic invariant about the packet threshold is needed.
 2. `looked` and `swept` as an invariant of the home run over every unit (datagram and pump units: the ACK frames' losses have a frame,
    `home_ack::lemma_packet_looked`; a clock read, a packet or a datagram sent ends the window, `lemma_swept_ended`).
    Had for each unit that hears (`home_log::lemma_unit_looked`: both, over the unit's woven acts; a loss after a packet's frames has a

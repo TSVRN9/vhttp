@@ -4,7 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::decided::{agrees, all_there, decided};
+use crate::decided::{agrees, all_judged, all_there, decided, flew, judged};
 use crate::doomed::{doom, doom_at, doomed, named, parted, unfated};
 #[cfg(verus_keep_ghost)]
 use crate::home_ack::{apart_all, flew_as, lemma_flown_pkt, lemma_pkt_flown, stands};
@@ -61,6 +61,25 @@ pub open spec fn looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, a, m, n, pkts(h, a)[i], pkts(h, a)[j])] 0 <= i < pkts(h, a).len() && 0 <= j < pkts(h, a).len()
         && one_look(h, cfg, l, a, m, n, pkts(h, a)[i], pkts(h, a)[j]) && loses(a, m, pkts(h, a)[i]) && loses(a, n, pkts(h, a)[j]) && pkts(h, a)[i].k == pkts(h, a)[j].k
         ==> losses_between(a, m, n)
+}
+
+/// ... and is read off them alone.
+proof fn lemma_one_look_back(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, ys: Seq<Act>, m: int, n: int, x: Pkt, y: Pkt)
+    requires
+        0 <= m < b.len(),
+        0 <= n < b.len(),
+        one_look(h, cfg, l, b + ys, m, n, x, y),
+    ensures
+        one_look(h, cfg, l, b, m, n, x, y),
+{
+    let a = b + ys;
+    assert(a.take(m) =~= b.take(m));
+    assert(a.take(n) =~= b.take(n));
+    assert(still_between(b, m, n)) by {
+        assert forall|i: int| m <= i <= n || n <= i <= m implies !((#[trigger] b[i]) is Tick || b[i] is Opened || b[i] is Sent) by {
+            assert(a[i] == b[i]);
+        }
+    }
 }
 
 /// What a look reads of the first `b` acts stays in a longer list.
@@ -668,6 +687,138 @@ pub proof fn lemma_looked_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         }
     }
     lemma_looked_block(h, cfg, l, a, b);
+}
+
+/// What the acts say was lost had left.
+proof fn lemma_lost_left(h: Seq<Ev>, a: Seq<Act>, m: int) -> (i: int)
+    requires
+        all_judged(h, a),
+        0 <= m < a.len(),
+        a[m] is Lost,
+    ensures
+        0 <= i < pkts(h, a).len(),
+        pkts(h, a)[i].k == a[m]->Lost_k,
+        pkts(h, a)[i].pn == a[m]->Lost_pn,
+{
+    assert(judged(h, a.take(m), a[m])) by {
+        reveal(all_judged);
+    }
+    let b = a.take(m);
+    let k = a[m]->Lost_k;
+    let pn = a[m]->Lost_pn;
+    assert(flew(h, b, k, pn));
+    let f = choose|f: int| 0 <= f < flights(h, b).len() && (#[trigger] flights(h, b)[f]).p.kind == k && flights(h, b)[f].p.pn == pn && elic(flights(h, b)[f].p);
+    let i = lemma_flown_pkt(h, b, f);
+    crate::act_ok::lemma_pkts_prefix(h, a, m);
+    assert(pkts(h, a)[i] == pkts(h, b)[i]);
+    i
+}
+
+/// A send after a list whose losses are of packets that left before them keeps it looked.
+proof fn lemma_looked_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Act, f: int)
+    requires
+        looked(h, cfg, l, c),
+        y is Sent,
+        0 <= f <= c.len(),
+        all_judged(h, c.take(f)),
+        forall|m: int| 0 <= m < c.len() && (#[trigger] c.push(y)[m]) is Lost ==> m < f,
+        apart_all(pkts(h, c.push(y))),
+    ensures
+        looked(h, cfg, l, c.push(y)),
+{
+    let z = c.push(y);
+    let a = c.take(f);
+    assert(z.take(c.len() as int) =~= c);
+    assert(z.take(f) =~= a);
+    crate::act_ok::lemma_pkts_prefix(h, z, c.len() as int);
+    crate::act_ok::lemma_pkts_prefix(h, z, f);
+    crate::act_ok::lemma_pkts_prefix(h, c, f);
+    assert forall|m: int, j: int| 0 <= j < pkts(h, z).len() && #[trigger] loses(z, m, pkts(h, z)[j]) implies m < c.len() && j < pkts(h, c).len() by {
+        if m == c.len() {
+            assert(z[m] == y);
+        }
+        assert(z[m] == c[m] && a[m] == c[m]);
+        let i = lemma_lost_left(h, a, m);
+        assert(pkts(h, z)[i] == pkts(h, a)[i]);
+        if i != j {
+            assert(pkts(h, z)[i].k == pkts(h, z)[j].k && pkts(h, z)[i].pn == pkts(h, z)[j].pn);
+        }
+    }
+    reveal(looked);
+    assert forall|m: int, n: int, i: int, j: int| #![trigger one_look(h, cfg, l, z, m, n, pkts(h, z)[i], pkts(h, z)[j])] 0 <= i < pkts(h, z).len() && 0 <= j < pkts(h, z).len()
+        && one_look(h, cfg, l, z, m, n, pkts(h, z)[i], pkts(h, z)[j]) && loses(z, m, pkts(h, z)[i]) && loses(z, n, pkts(h, z)[j]) && pkts(h, z)[i].k == pkts(h, z)[j].k
+        implies losses_between(z, m, n) by {
+        let (p, q) = (pkts(h, z)[i], pkts(h, z)[j]);
+        assert(m < c.len() && i < pkts(h, c).len());
+        assert(n < c.len() && j < pkts(h, c).len());
+        assert(pkts(h, c)[i] == p && pkts(h, c)[j] == q);
+        assert(z[m] == c[m] && z[n] == c[n]);
+        assert(c + seq![y] =~= z);
+        lemma_one_look_back(h, cfg, l, c, seq![y], m, n, p, q);
+        assert(one_look(h, cfg, l, c, m, n, pkts(h, c)[i], pkts(h, c)[j]));
+        assert(losses_between(c, m, n));
+        assert forall|e: int| m <= e <= n || n <= e <= m implies (#[trigger] z[e]) is Lost by {
+            assert(z[e] == c[e]);
+        }
+    }
+}
+
+/// Acts that lose nothing, sends among them, keep a list of a client at home looked and swept.
+pub proof fn lemma_looked_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, x: Addr)
+    requires
+        looked(h, cfg, l, a),
+        swept(h, cfg, l, a),
+        all_judged(h, a),
+        a.len() > 0,
+        a[0] is Opened || a[0] is Refused,
+        forall|e: int| 0 <= e < b.len() ==> inert(#[trigger] b[e]) || b[e] is Sent,
+        homebody(h, a + b, x),
+        apart_all(pkts(h, a + b)),
+    ensures
+        looked(h, cfg, l, a + b),
+        swept(h, cfg, l, a + b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        return;
+    }
+    let d = b.drop_last();
+    let y = b.last();
+    let c = a + d;
+    let z = a + b;
+    assert(z =~= c.push(y));
+    assert(z.take(c.len() as int) =~= c);
+    crate::home::lemma_home_take(h, c, z, x);
+    crate::act_ok::lemma_pkts_prefix(h, z, c.len() as int);
+    assert(apart_all(pkts(h, c))) by {
+        assert forall|i: int, j: int| 0 <= i < j < pkts(h, c).len() implies !((#[trigger] pkts(h, c)[i]).k == (#[trigger] pkts(h, c)[j]).k && pkts(h, c)[i].pn == pkts(h, c)[j].pn) by {
+            assert(pkts(h, z)[i] == pkts(h, c)[i] && pkts(h, z)[j] == pkts(h, c)[j]);
+        }
+    }
+    assert forall|e: int| 0 <= e < d.len() implies inert(#[trigger] d[e]) || d[e] is Sent by {
+        assert(d[e] == b[e]);
+    }
+    lemma_looked_unlost(h, cfg, l, a, d, x);
+    assert(y == b[b.len() - 1]);
+    if y is Sent {
+        lemma_swept_ended(h, cfg, l, z);
+        assert forall|m: int| #![trigger z[m]] 0 <= m < c.len() && z[m] is Lost implies m < a.len() by {
+            assert(z[m] == c[m]);
+            if m >= a.len() {
+                assert(c[m] == d[m - a.len()]);
+                assert(c[m] == b[m - a.len()]);
+            }
+        }
+        assert(c.take(a.len() as int) =~= a);
+        lemma_looked_send(h, cfg, l, c, y, a.len() as int);
+    } else {
+        assert(c[0] == a[0]);
+        let s = seq![y];
+        assert(c + s =~= z);
+        assert(inert(s[0]));
+        lemma_looked_inert(h, cfg, l, c, s, x);
+    }
 }
 
 /// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.
