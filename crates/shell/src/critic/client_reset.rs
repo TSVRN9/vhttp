@@ -141,9 +141,10 @@ pub proof fn lemma_retired_before_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     lemma_no_reset_rejects(h, cfg, ls, j, i);
 }
 
-/// The corner: the connection gave a reason to close with its last packet, behind which that packet asks for the ID to be retired. An open
+/// `reset_ok` rejects, and `act_ok` still takes, the reset in the corner: the connection gave a reason to close with its last packet,
+/// behind which that packet asks for the ID to be retired. An open
 /// connection would check the token no more; one that had ended there still does, and its `Reset` is taken.
-pub proof fn lemma_behind_close_accepted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, m: int, i: int, n: int, k: int, to: Addr)
+pub proof fn lemma_behind_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, m: int, i: int, n: int, k: int, to: Addr)
     requires
         a.len() > 0 && a.last() is Opened,
         this_turns(h, a, at),
