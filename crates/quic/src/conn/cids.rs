@@ -2591,6 +2591,9 @@ impl Connection {
             peer_has_cid(old(self).peer_cids.entries(), cur@),
             forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
             old(self).two_paths(),
+            exists|w: int| 0 <= w < old(self).peer_cids.entries().len() && (#[trigger] old(self).peer_cids.entries()[w]).0
+                == old(self).peer_cids.current_spec() && old(self).peer_cids.entries()[w].3 && cur@ == old(self).peer_cids.entries()[w].1@,
+            exists|q: PathId| #[trigger] old(self).paths.has(q) && old(self).paths.path(q).dcid == Some(cur@),
         ensures
             final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
@@ -2608,6 +2611,7 @@ impl Connection {
             // It moves only to a path it may send on, and closes only when there is none.
             r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            final(self).lc != old(self).lc ==> old(self).id_stuck() && forall|q: PathId| #[trigger] old(self).paths.has(q) && q != a ==> !old(self).is_home(q),
             (exists|i: int|
                 0 <= i < old(self).peer_cids.entries().len() && !(
                 #[trigger] old(self).peer_cids.entries()[i]).3) ==> kept(

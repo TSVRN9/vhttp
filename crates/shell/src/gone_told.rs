@@ -538,11 +538,10 @@ proof fn lemma_tok_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     hide(server_ok_run);
     hide(run_ok);
     let new = run[i + 1];
-    let n = run[i].hist.len() as int;
+    let x = crate::gone::lemma_tok_end(run[i], units[i], new, c);
+    let n = new.hist.len() - 1;
     lemma_tok_view(h, cfg, run, units, i + 1, c);
     let w = led_of(run, units, i + 1).0;
-    reveal(tok_unit);
-    let x = choose|x: Seq<u8>| #[trigger] ends_with(new.hist[n], x) && token_told(new.slots[c].q.h3s.conn.rx_log, x);
     assert(h[n] == new.hist[n]);
     lemma_token_told(h, w.ls[w.who[c]].acts, n, x, new.slots[c].q.h3s.conn);
 }

@@ -157,14 +157,27 @@ pub open spec fn tok_taken(t: Option<Seq<u8>>, b: SpecConn) -> bool {
     t matches Some(y) && token_told(b.rx_log, y)
 }
 
-/// Unit `u` took up a datagram that ends in a reset token that slot `c`'s connection has been given by its end.
+/// Unit `u` took up, or told slot `c` of (`Unit::Told`), a datagram that ends in a reset token that slot `c`'s connection has been given by
+/// its end.
 #[verifier::opaque]
 pub open spec fn tok_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
-    &&& u is Datagram
     &&& new.slots.contains_key(c)
-    // The datagram is all the unit added to the history.
-    &&& new.hist.len() == old.hist.len() + 1
-    &&& exists|x: Seq<u8>| #[trigger] ends_with(new.hist[old.hist.len() as int], x) && token_told(new.slots[c].q.h3s.conn.rx_log, x)
+    // The datagram is all the unit added to the history, or what the history ends in.
+    &&& (u is Datagram && new.hist.len() == old.hist.len() + 1) || (u is Told && u->Told_c == c && new.hist == old.hist && old.hist.len() > 0)
+    &&& exists|x: Seq<u8>| #[trigger] ends_with(new.hist[new.hist.len() - 1], x) && token_told(new.slots[c].q.h3s.conn.rx_log, x)
+}
+
+/// What `tok_unit` says of the history's end and the log, whichever unit it was (apart for the rlimit).
+pub(crate) proof fn lemma_tok_end(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (x: Seq<u8>)
+    requires
+        tok_unit(old, u, new, c),
+    ensures
+        new.hist.len() > 0,
+        ends_with(new.hist[new.hist.len() - 1], x),
+        token_told(new.slots[c].q.h3s.conn.rx_log, x),
+{
+    reveal(tok_unit);
+    choose|x: Seq<u8>| #[trigger] ends_with(new.hist[new.hist.len() - 1], x) && token_told(new.slots[c].q.h3s.conn.rx_log, x)
 }
 
 /// The call's token is the unit's.
@@ -178,6 +191,9 @@ proof fn lemma_tok_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, t:
         tok_taken(t, new.slots[c].q.h3s.conn) ==> tok_unit(old, u, new, c),
 {
     reveal(tok_unit);
+    if tok_taken(t, new.slots[c].q.h3s.conn) {
+        assert(ends_with(new.hist[new.hist.len() - 1], t->Some_0));
+    }
 }
 
 /// Over one call.
@@ -521,6 +537,11 @@ pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: Conn
             lemma_state_later(old.hist, now, x, new.hist, new.last_now, y, p.h3s.conn);
         },
         Unit::Datagram { .. } => lemma_state_unit_datagram(old, u, new, c, x),
+        Unit::Told { .. } => {
+            let z = Else { tok: x.tok, ..y };
+            lemma_state_later(old.hist, now, x, old.hist, now, z, p.h3s.conn);
+            lemma_state_told_unit(old, u, new, c, z);
+        },
         _ => {
             assert(!tok_unit(old, u, new, c)) by {
                 reveal(tok_unit);
@@ -635,10 +656,15 @@ proof fn lemma_state_told_unit(old: SpecServer, u: Unit, new: SpecServer, c: Con
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
     ensures
-        state_told(new.hist, new.last_now, x, new.slots[c].q.h3s.conn),
+        state_told(new.hist, new.last_now, Else { tok: x.tok || tok_unit(old, u, new, c), ..x }, new.slots[c].q.h3s.conn),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let z = Else { tok: x.tok || tok_unit(old, u, new, c), ..x };
     lemma_state_later(old.hist, old.last_now, x, new.hist, old.last_now, x, p.h3s.conn);
+    if u->Told_c != c {
+        assert(new.slots[c] == old.slots[c]);
+        lemma_state_later(new.hist, old.last_now, x, new.hist, new.last_now, z, q.h3s.conn);
+    }
     if let Unit::Told { c: e, d, from, now } = u {
         if e == c {
             let n = old.hist.len() as int - 1;
@@ -652,6 +678,10 @@ proof fn lemma_state_told_unit(old: SpecServer, u: Unit, new: SpecServer, c: Con
             lemma_shut(p, q, now);
             assert(ends_with(new.hist[n], t));
             lemma_state_call(new.hist, now, x, p.h3s.conn, q.h3s.conn, Some(t), n, false);
+            assert(tok_taken(Some(t), q.h3s.conn) ==> tok_unit(old, u, new, c)) by {
+                reveal(tok_unit);
+            }
+            lemma_state_later(new.hist, now, Else { tok: x.tok || tok_taken(Some(t), q.h3s.conn), ..x }, new.hist, new.last_now, z, q.h3s.conn);
         }
     }
 }
@@ -663,6 +693,7 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         unit_turn(old, u),
         !(u is Observe),
         !(u is Datagram),
+        !(u is Told),
         old.hist.is_prefix_of(new.hist),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
@@ -682,7 +713,6 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         Unit::Pump { now, rnd } => {
             lemma_state_pump(old, u, new, c, y);
         },
-        Unit::Told { .. } => lemma_state_told_unit(old, u, new, c, y),
         Unit::Transmit { slot, now } => {
             if slot == c {
                 let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
