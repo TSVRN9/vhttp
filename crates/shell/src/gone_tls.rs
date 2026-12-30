@@ -183,6 +183,95 @@ proof fn lemma_mild_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: 
 }
 
 /// Once TLS failed it reads no more.
+/// With no ACK the round trip to every address stays, whatever addresses the client used.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_mild_any(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        0 <= n <= a.len(),
+        mild_from(a, n),
+        forall|v: int| n <= v < a.len() ==> !(#[trigger] a[v] is Dropped),
+    ensures
+        same_est(rtt(h, cfg, l, a, x), rtt(h, cfg, l, a.take(n), x)),
+    decreases a.len(),
+{
+    if a.len() > n {
+        let q = a.drop_last();
+        assert(mild_from(q, n)) by {
+            assert forall|v: int| n <= v < q.len() implies mild(#[trigger] q[v]) by {
+                assert(q[v] == a[v]);
+            }
+        }
+        assert forall|v: int| n <= v < q.len() implies !(#[trigger] q[v] is Dropped) by {
+            assert(q[v] == a[v]);
+        }
+        lemma_mild_any(h, cfg, l, q, n, x);
+        assert(q.take(n) =~= a.take(n));
+        assert(mild(a[a.len() - 1]) && !(a[a.len() - 1] is Dropped));
+        if a.last() is Opened {
+            lemma_mild_packet(h, cfg, l, q, a.last(), a.last()->Opened_p.frames.len() as int, x);
+        }
+    } else {
+        assert(a.take(n) =~= a);
+    }
+}
+
+/// A packet with no PATH_RESPONSE that is no Handshake packet confirms no address (RFC 9000 §8.2.3).
+proof fn lemma_mild_unconfirmed(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, x: Addr)
+    requires
+        o is Opened && mild(o),
+        0 <= n <= o->Opened_p.frames.len(),
+    ensures
+        !confirms(h, q.push(cut_to(o, n)), x),
+{
+    let z = cut_to(o, n);
+    let b = q.push(z);
+    assert(b.drop_last() =~= q);
+    assert(z->Opened_p.frames =~= o->Opened_p.frames.take(n));
+    if confirms(h, b, x) {
+        assert(z->Opened_p.kind is OneRtt);
+        assert(since_drop(b, x) == since_drop(q, x).push(z));
+        let c = since_drop(q, x);
+        let d = c.push(z);
+        assert(d.drop_last() =~= c);
+        assert(frames_out(h, d) =~= frames_out(h, c));
+        let new = frs(z->Opened_p.kind, z->Opened_p.pn, time_of(h, d), ev_peer(h[z->Opened_at]), z->Opened_p.frames);
+        assert(frames_in(h, d) == frames_in(h, c) + new);
+        if answered_in(h, d, x) {
+            let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, d)[i], frames_in(h, d)[j]]
+                0 <= i < frames_out(h, d).len() && 0 <= j < frames_in(h, d).len() && frames_out(h, d)[i].peer == x && (frames_out(h, d)[i].f matches
+                    SpecFrame::PathChallenge(y) && frames_in(h, d)[j].f == SpecFrame::PathResponse(y));
+            if j >= frames_in(h, c).len() {
+                let t = j - frames_in(h, c).len();
+                assert(frames_in(h, d)[j] == new[t]);
+                assert(new[t].f == o->Opened_p.frames[t]);
+            } else {
+                assert(frames_in(h, d)[j] == frames_in(h, c)[j]);
+                assert(frames_out(h, c)[i] == frames_out(h, d)[i]);
+                assert(answered_in(h, c, x));
+            }
+        }
+        if exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
+            let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
+            assert(q[i] == b[i]);
+        }
+    }
+}
+
+proof fn lemma_mild_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, x: Addr)
+    requires
+        o is Opened && mild(o),
+        0 <= n <= o->Opened_p.frames.len(),
+    ensures
+        same_est(rtt_acked(h, cfg, l, q, o, n, x), rtt(h, cfg, l, q, x)),
+    decreases n,
+{
+    lemma_mild_unconfirmed(h, q, o, n, x);
+    if 0 < n {
+        lemma_mild_packet(h, cfg, l, q, o, n - 1, x);
+        assert(!(o->Opened_p.frames[n - 1] is Ack) && !(o->Opened_p.frames[n - 1] is PathResponse));
+    }
+}
+
 proof fn lemma_stopped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int)
     requires
         0 <= e <= a.len(),
