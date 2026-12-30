@@ -28,3 +28,12 @@ whole, mutants, ct-check.
 
 - As in cl-asleep6, "Open": `told_retire` of a moved client, then `unshown`'s other arms.
 - `paths_wide::lemma_paths_wide` still waits for its caller (`owes_wide`, cl-asleep7).
+
+## For the reviewer
+
+Requires added, each met by its caller's proof: `Paths::set_validated` (`path_run::asks_wide` of the path's history),
+`Paths::take_challenge` (a path the handshake validated is challenged padded only), `Connection::take_path_frames` (the same),
+`path::lemma_quiet_push` and `rx::lemma_path_event`; `rx_gone::validate_closed_b` asks `!old.complete` in place of "every path held is
+the handshake's". `conn::cids::rewrite_held` and `rewrite_fresh` are new halves of `rewrite_active`, whose contract is unchanged.
+Specs that read differently: `path_run::run_may` (+`ask_fits`), `path::quiet` (every `Started` comes after an answer, not only the
+trace as a whole), `parts::wf_solo` (over `ever`), `amps::amp_told` (+`narrow_held`). Each is stronger.
