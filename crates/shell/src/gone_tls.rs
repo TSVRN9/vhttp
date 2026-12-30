@@ -767,7 +767,7 @@ pub(crate) proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             let (r1, at, r) = res;
             let log = run[m + 1].slots[c].q.log;
             &&& f0.is_prefix_of(f1)
-            &&& f1 == put_all(f0, log_acts(log, run[m].slots[c].q.log.len() as int, log.len() as int, at, r, w0.len()) + r1)
+            &&& crate::gone_spread::spread(f0, f1, log_acts(log, run[m].slots[c].q.log.len() as int, log.len() as int, at, r, w0.len()) + r1)
             &&& w1 == w0 + (log_acts(log, run[m].slots[c].q.log.len() as int, log.len() as int, at, r, w0.len()) + r1)
             &&& said_only(r1)
         }),
@@ -784,28 +784,78 @@ pub(crate) proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     assert(!crate::judged_run::ends_here(run[m], units[m], run[m + 1], w1, j)) by {
         reveal(hears);
     }
-    // A unit that ended the connection weaves recovery's acts in: the acts before stay in front.
-    assert(f0.is_prefix_of(whole_of(run, units, m + 1)[j])) by {
-        let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
-        lemma_went_on(h, cfg, run, units, m);
-        crate::slept::lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
-        assert(w.ls.len() <= w1.ls.len()) by {
-            reveal(grows);
-        }
-        reveal(whole_next);
-        assert(whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m)));
-        if crate::lives::led(w1, j) {
-            crate::woven::lemma_one_strip(run[m], units[m], run[m + 1], crate::wrote::leader(w1, j), f0, xs);
-        } else {
-            lemma_put_prefix(f0, xs);
-        }
-    }
     assert(w1.ls[j].acts =~= w.ls[j].acts + (r0 + r1));
     assert(w1.ls[j].acts.skip(w.ls[j].acts.len() as int) =~= r0 + r1);
     assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) && !is_rec(r1[v]) by {
         assert(is_said(r1[v]));
     }
+    // A unit that ended the connection may weave recovery's acts in among its own.
+    assert(crate::gone_spread::all_plain(r0 + r1) && forall|v: int| 0 <= v < (r0 + r1).len() ==> !((#[trigger] (r0 + r1)[v]) is Sent)) by {
+        let log = run[m + 1].slots[c].q.log;
+        let n = run[m].slots[c].q.log.len() as int;
+        lemma_log_plain(log, n, log.len() as int, heard_at(run[m], units[m], w, c), draw_ix(run[m].hist), w.ls[j].acts.len());
+        crate::gone_spread::lemma_log_unsent(log, n, log.len() as int, heard_at(run[m], units[m], w, c), draw_ix(run[m].hist), w.ls[j].acts.len());
+    }
+    lemma_unit_spread(h, cfg, run, units, m, c, j, r0, r1);
+    crate::gone_spread::lemma_spread_head(f0, whole_of(run, units, m + 1)[j], r0 + r1);
     (r1, heard_at(run[m], units[m], w, c), draw_ix(run[m].hist))
+}
+
+/// The unit's acts stand after the life's in their order, the first next to them: recovery's may be among them.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_spread(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int, r0: Seq<Act>, r1: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m + 1].slots.contains_key(c),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        led_of(run, units, m).0.ls[j].acts.len() > 0,
+        !crate::judged_run::ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
+        led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int) == r0 + r1,
+        crate::gone_spread::all_plain(r0 + r1),
+        forall|v: int| 0 <= v < (r0 + r1).len() ==> !((#[trigger] (r0 + r1)[v]) is Sent),
+    ensures
+        crate::gone_spread::spread(whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], r0 + r1),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let f0 = whole_of(run, units, m)[j];
+    let f1 = whole_of(run, units, m + 1)[j];
+    let xs = r0 + r1;
+    lemma_ender_whole(h, cfg, run, units, m, c, j);
+    lemma_went_on(h, cfg, run, units, m);
+    crate::slept::lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
+    assert(w.ls.len() <= w1.ls.len()) by {
+        reveal(grows);
+    }
+    assert(f0.is_prefix_of(f1) && strip(f1) == strip(f0) + strip(xs)) by {
+        reveal(whole_next);
+        assert(whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], w, w1, whole_of(run, units, m)));
+        if crate::lives::led(w1, j) {
+            crate::woven::lemma_one_strip(run[m], units[m], run[m + 1], crate::wrote::leader(w1, j), f0, xs);
+        } else {
+            crate::woven::lemma_put_all_strip(f0, xs);
+        }
+    }
+    if xs.len() > 0 {
+        assert(!is_rec(xs[0]));
+        if crate::ending_heard::cuts_here(run[m], units[m], run[m + 1], w1, j) {
+            let now = units[m]->Datagram_now;
+            let e = run[m].slots[c].q.h3s.conn.ld;
+            let z = crate::woven::cut_ld(run[m], now, run[m + 1], c);
+            crate::gone_kept::lemma_cut_lead(run[m], now, run[m + 1], c);
+            crate::gone_kept::lemma_woven_first(e, z, run[m + 1].slots[c].addrs, f0, xs);
+            reveal(crate::gone_kept::after_first);
+            assert(f1.take(f0.len() as int + 1) == f0.push(moved(f0, xs[0])));
+            assert(f1[f0.len() as int] == f1.take(f0.len() as int + 1)[f0.len() as int]);
+        } else {
+            crate::gone_spread::lemma_put_head(f0, xs);
+        }
+    }
+    crate::gone_spread::lemma_spread_intro(f0, f1, xs);
 }
 
 pub(crate) proof fn lemma_call_log(p: SpecQuicServer, q: SpecQuicServer, now: u64)
@@ -1419,7 +1469,7 @@ pub(crate) proof fn lemma_quiet_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: Spe
 /// A call that entered no packet opened none.
 pub(crate) proof fn lemma_no_new(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: Seq<TlsCall>, n: int, at: int, r: int, m: nat)
     requires
-        f1 == put_all(f0, log_acts(log, n, log.len() as int, at, r, m) + ss),
+        crate::gone_spread::spread(f0, f1, log_acts(log, n, log.len() as int, at, r, m) + ss),
         0 <= n <= log.len(),
         said_only(ss),
         no_got(log, n),
@@ -1437,11 +1487,13 @@ pub(crate) proof fn lemma_no_new(f0: Seq<Act>, f1: Seq<Act>, ss: Seq<Act>, log: 
             assert(nw[t] == ss[t - ys.len()]);
         }
     }
-    crate::gone_lone::lemma_put_len(f0, nw);
+    crate::gone_spread::lemma_spread_head(f0, f1, nw);
     assert forall|v: int| f0.len() <= v < f1.len() implies mild(#[trigger] f1[v]) by {
-        let t = v - f0.len();
-        let q = crate::gone_lone::lemma_put_at(f0, nw, t);
-        if nw[t] is Opened {
+        if f1[v] is Opened {
+            let t = crate::gone_spread::lemma_spread_at(f0, f1, nw, v);
+            assert(nw[t] is Opened) by {
+                assert(blank(f1[v]) == blank(nw[t]));
+            }
             if t >= ys.len() {
                 assert(nw[t] == ss[t - ys.len()]);
             }

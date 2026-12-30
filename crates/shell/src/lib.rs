@@ -309,6 +309,8 @@ pub mod gone_tls_fed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lone;
 #[cfg(verus_keep_ghost)]
+pub mod gone_spread;
+#[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
 pub mod gone_unasked;
