@@ -197,3 +197,20 @@ That head has the fixed deadlines (a34efbb58). A timer that fails the server's p
 
 So the piece to state first is the invariant of 1, beside `road_upto` and `rtts_upto`, with its step over `Transmit` (the only unit that
 times a challenge).
+
+### The invariant, as a draft (not typechecked)
+
+```
+/// Each challenge the server is timing went in an act whose wait ends no later than the server's deadline.
+pub open spec fn chal_told(h, cfg, l: Life, a: Seq<Act>, ps: SpecPaths, addrs: Map<PathId, Addr>) -> bool {
+    forall|p: PathId| #[trigger] ps.has(p) && timed(ps.path(p)) && addrs.contains_key(p) ==> exists|n: int, i: int| 0 <= n < a.len() && {
+        let (d, t) = (ps.path(p).challenge.unwrap().0, ps.path(p).challenge.unwrap().1);
+        &&& #[trigger] a[n] matches Act::Sent { at, ps: sent, .. } && ev_peer(h[at]) == addrs[p]
+        &&& 0 <= i < frames_of(0, addrs[p], sent).len() && (#[trigger] frames_of(0, addrs[p], sent)[i]).f == SpecFrame::PathChallenge(d@)
+        &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), addrs[p]) <= t || answers_since(h, a, n, d@)
+    }
+}
+```
+
+Open while writing it: a saturated `t` (`asked` saturates at `u64::MAX`; `master_proof::lemma_clock_low` keeps the clock below), and
+whether recpaths9's `answer_counts` form of `path_failed` replaces `answers_since` here.
