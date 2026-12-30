@@ -17,3 +17,15 @@ Takes over from cl-asleep8 (`docs/areas/cl-asleep8.md`), at its tip 6358d63b9. p
   the path's ID, so nothing closes), `rfc_conn::{above_all, again_at}`, `rfc_tokens::lemma_closed_again` (by `floor_told`).
   No exec code changed. What is left in the arm: a client that sends an ID again with a *higher* Retire Prior To. RFC 9000
   does not say that is an error, and the server then has no ID to send with.
+
+## Checks (items 1 and 2, at fb5246365)
+
+Module runs, seeds 0 to 4, all pass: `quic` `conn::{frame_stop, rx_frames, rx, rx_ev, cids, rec_ack}`, `rfc_conn`, `rfc_tokens`,
+`api_spec::conn_vocab::critic`; `quictls` `resets`; `shell` `asked_from`, `amps`, `gone_told`, `blind_gone`, `gone_unasked`,
+`critic::gone`, `shut_silent` and the users of `amps::amp_told` and `master::gone`. `cargo test` of quic, quictls, shell and os passes.
+The cheap gates pass but three, which are red the same way on the base 6358d63b9: proof-callers, rfc-quantity
+(`paths_unit::Dg::first`) and mutants (`LQC2-D3.patch` applies with an offset). No crate was run whole.
+
+For the reviewer, what reads differently: `master::gone::asked_path` asks for the newest challenge to the address; `repeats_at`
+asks `none_asked`; `amps::amp_told` has `newest_held`; quic's `frame_ends`, `frame_judged` and `again_at` ask that the frame raise
+Retire Prior To. Each makes the statement stronger. No exec code changed, no server bug found.
