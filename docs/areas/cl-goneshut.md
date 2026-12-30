@@ -31,8 +31,7 @@ every history not marked proved.
 | The same with H3_NO_ERROR, whatever the ACK did | proved | `closed_by_stop` |
 | An application's close (any code) after that packet, whatever the ACK did | proved | `closed_after`: HTTP/3 closes only once all the frames are taken (quictls `lemma_one_app`, `gone_first::took_whole`, `gone_app`) |
 | A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
-| The closing packet (ours found, or the client's CLOSE) not first of its datagram, the packets before it without ACK frames but one at most, and the closing one with them only if that one is without or of another packet number space (as ACKs of two spaces, or an ACK and a CONNECTION_CLOSE, in one datagram) | proved | `gone_lead::lemma_gone_led`, `closed_led` (`one_ack`); `quictls::qsg::heard_lead`, `gone_alike` |
-| The same, two or more packets before the closing one each with an ACK frame (as Initial, Handshake and 1-RTT packets all acknowledging, the last closing) | left (carryover `goneshut-acks`) | `lemma_before_close` reads the round trip after one packet with ACK frames off the call; a second needs recovery's acts in between, as in the next row |
+| The closing packet (ours found, or the client's CLOSE) not first of its datagram, no two packets of the datagram up to it, it too, with an ACK frame in one packet number space (as Initial, Handshake and 1-RTT packets all acknowledging, the last closing) | proved | `gone_lead::lemma_gone_led`, `closed_led` (`gone_spaced::acks_apart`), `gone_spaced::lemma_spaced_rtt`; `quictls::qsg::heard_lead`, `gone_alike` |
 | Two packets of one packet number space in the closing (or failing) datagram, each with an ACK frame | left (carryover `goneshut-acks`) | the acts of an ended connection have no `Acked`/`Lost`, so they judge the second ACK as if the first had not happened; `woven.rs` has to give ended units their recovery acts |
 | Bytes for TLS before that packet with no datagram since, the packet an Initial or a Handshake one (rows of `closed_by_packet` and `closed_led`) | proved | `gone_first::took_far`; `quictls::api_spec::qs_late::fed_then_app` (a packet taken after a call of TLS is a 1-RTT one) |
 | The same, the packet a 1-RTT one; and bytes for TLS before the packet of `closed_by_stop`, `closed_after`, `closed_held` | left | a pump calls TLS and then takes the 1-RTT packet kept; the three still ask `took_last` |
@@ -265,6 +264,20 @@ Its final checks (the remaining modules, five seeds) are not reported yet. `git 
 
 Checked at 31264f418: `gone_tls::lemma_newborn` and `lemma_born_mad` are under the limit with margin on seeds 0-4 (42% and 4%; the module's
 dearest is `lemma_there_prefix`, about 55%). No `ensures` or rlimit changed. Cheap gates and `cargo test --workspace` pass.
+
+## ACKs in several spaces of the closing datagram (row `goneshut-acks`, part)
+
+Packet by packet, recovery's estimate before a packet of the closing datagram is the one the acts without recovery's give
+(`gone_spaced::lemma_spaced_rtt`): an earlier packet of the datagram that acknowledged in another space left this space's packets in flight
+(`lemma_space_since`), so the acts judge this ACK frame as recovery did. No statement of the master theorem changed, no server code changed.
+
+Still excused, two ACKs of one space in that datagram (`closed_led`, `closed_by_tls`): `woven::whole_one` gives a connection that a
+datagram ended no recovery acts (`put_all`). The change is to weave that call's history there as it does for a connection that stays open;
+every conjunct of `story::accounted_by` over the whole acts whose proof takes the ended case as `put_all` then needs it of the woven acts
+(the modules that name `put_all` or `ending_unit`, about thirty). Not started.
+
+Checked: `quick.sh` on `shell/{gone_lead,gone_spaced,gone_idle}` and `quictls/qsg::heard_lead`; seeds 0-4 by `dev.sh` of `gone_lead`,
+`gone_spaced` (dearest: `lemma_left_say`, 71.5% of 8M on seed 3; `lemma_call_close` is split, it was at 93%). Not run: a whole crate, ct-check.
 
 ## Gates that earlier hand-overs did not run
 

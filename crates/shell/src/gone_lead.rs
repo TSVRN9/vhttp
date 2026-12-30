@@ -249,21 +249,6 @@ pub(crate) proof fn lemma_back_same(g: Seq<Act>, k: int, n: int, a: Seq<Act>, t:
     }
 }
 
-/// ... and two of `a` with as much before them are one.
-proof fn lemma_back_same_place(a: Seq<Act>, i: int, j: int)
-    requires
-        0 <= i < a.len() && 0 <= j < a.len(),
-        !is_rec(a[i]) && !is_rec(a[j]),
-    ensures
-        strip(a.take(i)) == strip(a.take(j)) ==> i == j,
-{
-    if i < j {
-        lemma_strip_longer(a, i, j);
-    } else if j < i {
-        lemma_strip_longer(a, j, i);
-    }
-}
-
 // =====================================================================================================================
 // The log of the unit that took them
 // =====================================================================================================================
