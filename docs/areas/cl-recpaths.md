@@ -531,3 +531,12 @@ The only premise left in `entry_left` is what a path's failure needs (item 2 abo
   `road_units.rs` and `road_upto.rs`; it changes `challenged` and `last_valid`.
 - Gates red before this work and after it: `scripts/proof-callers.sh` (`lemma_rtts_step`, `lemma_since_heard`, 108 lines in
   tools/proof-uncalled.txt), `scripts/rfc-quantity.sh` (`paths_unit::Dg::first`).
+
+## recpaths9: a validation fails where the server's timer fails it (phase-cl-recpaths9)
+
+`path_failed`, `given_up` and `small_at` read `master::ask_met`: answered only by a counted answer (`taken_for`), so an answer to data
+two addresses were sent leaves the validation out. RCA docs/rca/2026-12-30-one-answer-two-challenged-paths.md (closed). Split with
+recpaths5: they keep the failing timer's road step; this branch takes `dg_left`, `entry_left` and the deadline invariant.
+recpaths8 narrows `challenged` to answers got after the challenge (docs/rca/2026-12-30-an-answer-before-its-challenge.md): at that
+merge `taken_for` takes the act's index too.
+
