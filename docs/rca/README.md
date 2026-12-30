@@ -235,3 +235,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-28-reset-behind-an-opened-packet.md`: a Stateless Reset behind a packet that opened and was not processed was never looked for; the last 16 bytes are compared whatever the first packet did (C6).
 - `2026-12-28-a-deadline-that-moved.md`: a path validation was timed by the PTO as it was when the timer looked, so a late acknowledgement moved its end past the time at which `master::current_path` has the server back (C9).
 - `2026-12-29-merge-checked-by-cargo-check.md`: a merge resolved `act_ok.rs` to call a definition the other side had removed; `cargo check` passed, as it reads no spec code (C11).
+- `2026-12-30-batch-moved-the-near-cap.md`: batch 13 took nine quic proofs over the cap or out of rlimit: exec fns unfolding their contract at the return, cost products left to the solver, a grown module process; no contract changed (C11).
