@@ -619,3 +619,22 @@ unit moved. The server's loop proves it from `unit_ahead` and the first half's s
 Left of item (a), the deadline bound: recpaths5's draft `chal_told` (docs/areas/cl-recpaths5.md, last section), with `taken_for`
 for `answers_since`, in the joint induction beside `road_upto` and `rtts_upto`; its step over `Transmit` needs the round trips
 told at the send and the server's active path the acts' `current_path` (no deadline due, above, and the timer's road step).
+
+### The deadline bound: what `quic` says (2026-12-30)
+
+`conn_paths_sent` says it already: `path_heard::asked_pto(.., conn_chal_pto(old, d.path))`, every `Asked` a poll adds has
+`pto_us` the larger `rtt_base` of the active path's and the sending path's round trips (cl-quits' be86a3b34 and cab7be3d3, on
+`phase-srv-int`; picked onto this branch, seeds 0-4 of the modules that use them). An earlier note here called it missing: this
+branch did not have the two commits.
+
+`shell/chal_wait.rs`: `lemma_chal_wait` (at a view where the active path is to `current_path` and the round trips are told,
+`waits_until(.., t, x) == t + 3 * conn_chal_pto(s, q)`); `chal_told`, the invariant over the path histories' `Asked` entries;
+`lemma_chal_kept` (no history gains one, the acts grow) and `lemma_chal_send` (one send, from `conn_paths_sent` and those
+facts at the view it was sent from). `lemma_chal_kept` and `lemma_chal_send` have no caller.
+
+Left: (1) `chal_told` over a whole `Transmit` unit, along `sent_ok`'s chain, which needs `conn_paths_sent` out of each
+`transmit_step` and the road, round trips and `max_ack_delay` at each chain state; (2) the other units by `lemma_chal_kept`, in
+the joint induction with `road_upto` and `rtts_upto`; (3) a view in `road_view`'s second arm that sends: it needs the timer's
+road step (recpaths5); (4) `dg_left`'s two failed arms from (1) to (3) and `worked_run`.
+
+`dev.sh` verifies with `--no-lifetime`: a borrow error in proof code passes it. Run `quick.sh` on a changed module before Ready.
