@@ -185,6 +185,11 @@ proof fn lemma_next_owed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
         if i > 0 {
             lemma_turned_owed(a, i, road(new, c), k);
         }
+        let g = pathed(new.hist, a, b.len() as int, road(old, c), road(new, c));
+        if strays(old, u, new, c) && g.len() > 0 {
+            lemma_turned_last(g, g.len() as int, road(new, c));
+            lemma_turned_owed(g, g.len() as int, road(new, c), k);
+        }
     }
 }
 
@@ -224,6 +229,7 @@ proof fn lemma_probe_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     lemma_probe_woven(h, n, u is Transmit, z, fs[j], xs, m);
     if on_road(old, new, c) {
         crate::pathed_probe::lemma_pathed_probes(new.hist, woven(n, m, u is Transmit, z, fs[j], xs), fs[j].len() as int, road(old, c), road(new, c), n.now_state());
+        crate::pathed_probe::lemma_strayed_probes(new.hist, old, u, new, c, pathed(new.hist, woven(n, m, u is Transmit, z, fs[j], xs), fs[j].len() as int, road(old, c), road(new, c)), n.now_state());
     }
 }
 

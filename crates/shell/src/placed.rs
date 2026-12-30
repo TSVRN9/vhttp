@@ -14,7 +14,7 @@ use crate::heard::*;
 use crate::lives::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{last_opened, lemma_last_opened, lemma_turned_strip, on_road, pathed, road, turned};
+use crate::pathed::{last_opened, lemma_last_opened, lemma_turned_last, lemma_turned_strip, on_road, pathed, road, turned};
 #[cfg(verus_keep_ghost)]
 use crate::plain::{all_plain, lemma_plain_upto};
 use crate::strip::*;
@@ -311,6 +311,11 @@ proof fn lemma_fits_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a:
         lemma_fits_join(a + xs, weave(r, addrs, tx, o, b, xs, n), run_acts(r, addrs, stop(r, tx, o, xs, n), r.steps.len() as int));
         if on_road(old, new, c) {
             lemma_fits_pathed(new.hist, a + xs, woven(r, addrs, tx, o, b, xs), b.len() as int, road(old, c), road(new, c));
+            let g = pathed(new.hist, woven(r, addrs, tx, o, b, xs), b.len() as int, road(old, c), road(new, c));
+            if strays(old, u, new, c) && g.len() > 0 {
+                lemma_turned_last(g, g.len() as int, road(new, c));
+                lemma_fits_turned(a + xs, g, g.len() as int, road(new, c));
+            }
         }
     }
 }

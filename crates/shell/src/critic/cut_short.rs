@@ -339,7 +339,7 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     lemma_out_of_time(h, cfg, l, a, n, x);
     lemma_leaves(h, cfg, l, a, x);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
-    lemma_path_at_tick_rejects(h, cfg, l, a, x);
+    crate::critic::lawful::lemma_reverts_to_failed_rejects(h, cfg, l, a, x);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
@@ -433,17 +433,6 @@ proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     reveal(stays_to_close);
     reveal(reverts_to_close);
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
-}
-
-/// An `Act::Path` comes only right after a packet.
-proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
-    requires
-        a.len() > 0,
-        a.last() is Tick,
-    ensures
-        !act_ok(h, cfg, l, a, Act::Path { to }),
-{
-    reveal(path_ok);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2

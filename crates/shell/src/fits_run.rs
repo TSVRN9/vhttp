@@ -251,7 +251,7 @@ pub proof fn lemma_open_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             &&& run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
             &&& w2.who[c] == j && 0 <= j < w.ls.len() <= w2.ls.len() && w.ls[j].acts.len() <= w2.ls[j].acts.len()
             &&& starts_at(h, r, units[i] is Transmit, o, b, xs, m)
-            &&& whole_of(run, units, i + 1)[j] == roaded(run[i], run[i + 1], c, woven(r, m, units[i] is Transmit, o, b, xs), b.len() as int)
+            &&& whole_of(run, units, i + 1)[j] == strayed(run[i], units[i], run[i + 1], c, roaded(run[i], run[i + 1], c, woven(r, m, units[i] is Transmit, o, b, xs), b.len() as int))
             &&& even(h, r, o, b)
             &&& r.at(o) == e.now_state() && r.grew(e)
             &&& b.len() > 0
@@ -363,6 +363,11 @@ proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lemma_owed_still(h, r, m, u is Transmit, o, b, xs, m);
     }
     lemma_roaded(h, old, new, c, woven(r, m, u is Transmit, o, b, xs), b.len() as int);
+    let g = roaded(old, new, c, woven(r, m, u is Transmit, o, b, xs), b.len() as int);
+    if strays(old, u, new, c) && g.len() > 0 {
+        // the path act of a timer lets no probe go
+        assert(g.push(Act::Path { to: road(new, c) }).drop_last() =~= g);
+    }
 }
 
 /// Recovery's steps in a transmit of an open connection.

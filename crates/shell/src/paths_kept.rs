@@ -247,7 +247,7 @@ pub open spec fn each_act(p: spec_fn(Seq<Act>, Act) -> bool, a: Seq<Act>) -> boo
     forall|i: int| 0 <= i < a.len() ==> p(a.take(i), #[trigger] a[i])
 }
 
-proof fn lemma_each_push(p: spec_fn(Seq<Act>, Act) -> bool, a: Seq<Act>, y: Act)
+pub proof fn lemma_each_push(p: spec_fn(Seq<Act>, Act) -> bool, a: Seq<Act>, y: Act)
     requires
         each_act(p, a),
         p(a, y),
@@ -392,6 +392,19 @@ pub proof fn lemma_each_pathed(p: spec_fn(Seq<Act>, Act) -> bool, h: Seq<Ev>, a:
                 assert(g[v] == a[v - 1]);
             }
         }
+    }
+}
+
+/// ... nor does the path act of a timer (`woven::strayed`).
+pub proof fn lemma_each_strayed(p: spec_fn(Seq<Act>, Act) -> bool, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    requires
+        each_act(p, g),
+        forall|f: Seq<Act>, y: Act| !(y is Sent) ==> #[trigger] p(f, y),
+    ensures
+        each_act(p, strayed(old, u, new, c, g)),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        lemma_each_push(p, g, Act::Path { to: road(new, c) });
     }
 }
 
@@ -544,6 +557,9 @@ proof fn lemma_next_quiet(
         let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
         lemma_next_pathed(h, old, u, new, w, w2, fs, c);
         lemma_kept_quiet(h, cfg, l, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.hist, road(old, c), road(new, c));
+        lemma_keeps_unsent(h, cfg, l);
+        lemma_each_strayed(keeps(h, cfg, l), old, u, new, c,
+            pathed(new.hist, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs), b.len() as int, road(old, c), road(new, c)));
     } else if cuts_here(old, u, new, w2, j) {
         let c = leader(w2, j);
         lemma_cuts_shape(h, old, u, new, w, w2, fs, j);

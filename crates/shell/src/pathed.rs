@@ -346,7 +346,7 @@ pub proof fn lemma_pathed_tallied(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, t
     }
 }
 
-proof fn lemma_turned_tallied(a: Seq<Act>, i: int, to: Addr, pto: bool)
+pub proof fn lemma_turned_tallied(a: Seq<Act>, i: int, to: Addr, pto: bool)
     requires
         0 <= i <= a.len(),
     ensures

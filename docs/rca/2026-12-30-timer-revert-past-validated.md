@@ -1,4 +1,4 @@
-# The statement does not let a failed validation revert past a path with no ID (open)
+# The statement does not let a failed validation revert past a path with no ID (fixed)
 
 **Gap.** RFC 9000 §9.3.2 has a server revert to the last validated address when validating a new one fails, and §9.5 forbids sending there with
 no connection ID. `quic`'s `home_of` then goes back to an older validated path that has one (`Paths::last_homed`,
@@ -17,6 +17,11 @@ Found by reading, proving the road step of a timer. No proof that the clause rej
 
 **Class.** C6 the other way round: a clause of the statement narrower than what the server rightly does.
 
-**Ways out, none taken (the statement's owner rules).** (a) `master` lets the revert skip an `unusable` address, or `path_ok` allows `Act::Path`
-after the act by which a path failed: a wider statement. (b) The server closes instead of going back further: compliant with the clause as it
-is, and it undoes `an_older_validated_path_with_an_id_is_gone_back_to`.
+**Fix** (the coordinator's ruling: the server is right, the statement narrower than it). `path_ok` has a second arm,
+`master::reverts_past`: once a validation has failed, an `Act::Path` may go to the newest validated address that there is an ID for, when the
+last validated one has none (RFC 9000 §9.5, §9.3.2). `current_path` and `last_valid` are unchanged. `woven::strayed` puts that act in the
+unit of the timer that moved the server so. Closing instead would fail `gone_ok`: an older validated address with an ID is a path.
+
+**Caught by** `critic::lawful`: `lemma_reverts_past_an_id_rejects`, `lemma_reverts_to_unvalidated_rejects`,
+`lemma_reverts_to_older_rejects`, `lemma_reverts_to_failed_rejects`. Still to prove: that the act the writer puts there is allowed (the road
+step of a failing timer, `road_view`); until then only the reading above says so.

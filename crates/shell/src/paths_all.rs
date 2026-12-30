@@ -233,7 +233,8 @@ pub proof fn lemma_quiet_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             let b = whole_of(run, units, i)[j];
             &&& quiet_from(h, b, t, r, e.steps.len() as int, m)
             &&& r.at(e.steps.len() as int) == e.now_state()
-            &&& whole_of(run, units, i + 1)[j] == b + t
+            &&& whole_of(run, units, i + 1)[j] == strayed(run[i], units[i], run[i + 1], c, b + t)
+            &&& woven(r, m, units[i] is Transmit, e.steps.len() as int, b, led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int)) == b + t
         }),
 {
     hide(server_ok_run);
@@ -254,7 +255,8 @@ pub proof fn lemma_quiet_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         reveal(starts_at);
     }
     let a2 = whole_of(run, units, i + 1)[j];
-    assert(a2 == woven(r, m, tx, o, b, xs));
+    assert(a2 == strayed(run[i], units[i], run[i + 1], c, woven(r, m, tx, o, b, xs)));
+    lemma_strayed_same(h, cfg, arbitrary(), run[i], units[i], run[i + 1], c, woven(r, m, tx, o, b, xs));
     lemma_woven_tail(h, r, m, tx, o, b, xs);
     let t = choose|t: Seq<Act>| #[trigger] still_shut(t) && woven(r, m, tx, o, b, xs) == b + t;
     lemma_ledger_at(h, cfg, run, units, i, c);
@@ -312,14 +314,23 @@ pub proof fn lemma_quiet_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     let b = whole_of(run, units, i)[j];
     let a = b + t;
     let s = r.now_state();
+    lemma_strayed_same(h, cfg, ls[j], run[i], units[i], run[i + 1], c, a);
     assert(view_all(h, cfg, ls[j], b, e.now_state(), m)) by {
         reveal(carried);
     }
     assert(win_all(h, a, s, m)) by {
         reveal(win_at);
     }
-    assert(rtt_told(h, cfg, ls[j], a, s, m)) by {
+    let w = strayed(run[i], units[i], run[i + 1], c, a);
+    assert(rtt_told(h, cfg, ls[j], w, s, m)) by {
         reveal(rtt_view);
+    }
+    assert(rtt_told(h, cfg, ls[j], a, s, m)) by {
+        reveal(rtt_told);
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies s.v.rtt.contains_key(path_slot(p)) && s.v.cc.contains_key(path_slot(p))
+            && s.v.rtt[path_slot(p)] == rtt(h, cfg, ls[j], a, m[p]) by {
+            assert(rtt(h, cfg, ls[j], w, m[p]) == rtt(h, cfg, ls[j], a, m[p]));
+        }
     }
     assert(rtt_all(h, cfg, ls[j], a, s, m)) by {
         reveal(rtt_told);
@@ -330,9 +341,12 @@ pub proof fn lemma_quiet_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
                     p < 16u64,
             ;
             assert(path_slot(p) == p);
+            assert(rtt(h, cfg, ls[j], strayed(run[i], units[i], run[i + 1], c, a), m[p]) == rtt(h, cfg, ls[j], a, m[p]));
         }
     }
     lemma_quiet_spaces(h, cfg, ls[j], b, t, r, e.steps.len() as int, m);
+    assert(view_all(h, cfg, ls[j], a, s, m));
+    lemma_strayed_views(h, cfg, ls[j], run[i], units[i], run[i + 1], c, a, s, m);
     lemma_carried_make(h, cfg, ls, run, units, i + 1, c);
 }
 

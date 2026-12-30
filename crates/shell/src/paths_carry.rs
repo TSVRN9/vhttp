@@ -7,8 +7,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::paths_q::queue_ok;
 #[cfg(verus_keep_ghost)]
-use crate::paths_q_ack::{age_ok, flying_ok, lemma_queue_as, queued};
+use crate::paths_q_ack::{age_ok, flying_ok, lemma_queue_as, lemma_queue_ok_as, queued};
 use crate::decided::{agrees, all_judged, decided};
+#[cfg(verus_keep_ghost)]
+use crate::decided::lemma_agrees_as;
 use crate::exact::*;
 use crate::fits_run::roaded;
 use crate::home_rtt::tps_as;
@@ -22,7 +24,7 @@ use crate::paths_win::win_all;
 #[cfg(verus_keep_ghost)]
 use crate::paths_home::same_cwnd;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{last_opened, lemma_last_opened, lemma_pathed_judged, lemma_turned_decided, lemma_turned_frames, lemma_turned_last, on_road, pathed, road, turned};
+use crate::pathed::{lemma_turned_judged, last_opened, lemma_last_opened, lemma_pathed_judged, lemma_turned_decided, lemma_turned_frames, lemma_turned_last, on_road, pathed, road, turned};
 use crate::recs::{flights, recs_told, tied};
 use crate::theorem::*;
 use crate::woven::*;
@@ -569,6 +571,79 @@ proof fn lemma_queue_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let r = run[k].slots[c].q.h3s.conn.ld;
     lemma_roaded_view(h, cfg, ls[j], old, new, c, a, n, r.now_state(), r, r.steps.len() as int, run[k].slots[c].addrs);
     reveal(queued_at);
+}
+
+/// The path act of a timer (`woven::strayed`) stands last and is none of the datagrams: what the ledger and the views read of
+/// the acts is the same with it, both ways.
+pub proof fn lemma_strayed_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    ensures
+        flights(h, strayed(old, u, new, c, g)) == flights(h, g),
+        pkts(h, strayed(old, u, new, c, g)) == pkts(h, g),
+        forall|x: Addr| #[trigger] cc(h, strayed(old, u, new, c, g), x) == cc(h, g, x),
+        forall|x: Addr| #[trigger] rtt(h, cfg, l, strayed(old, u, new, c, g), x) == rtt(h, cfg, l, g, x),
+        all_judged(h, strayed(old, u, new, c, g)) == all_judged(h, g),
+        forall|r: LdRun, i: int| #[trigger] agrees(strayed(old, u, new, c, g), r, i) == agrees(g, r, i),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let (n, to) = (g.len() as int, road(new, c));
+        let y = g.push(Act::Path { to });
+        lemma_turned_last(g, n, to);
+        lemma_turned_pkts(h, g, n, to);
+        lemma_turned_decided(h, g, n, to);
+        assert(y.drop_last() =~= g);
+        assert forall|x: Addr| #[trigger] cc(h, y, x) == cc(h, g, x) by {
+            lemma_turned_paths(h, cfg, l, g, n, to, x);
+        }
+        assert forall|x: Addr| #[trigger] rtt(h, cfg, l, y, x) == rtt(h, cfg, l, g, x) by {
+            lemma_turned_paths(h, cfg, l, g, n, to, x);
+        }
+        if all_judged(h, g) {
+            lemma_turned_judged(h, g, n, to);
+        }
+        assert(all_judged(h, y) ==> all_judged(h, g)) by {
+            reveal(all_judged);
+            if all_judged(h, y) {
+                assert forall|m: int| 0 <= m < g.len() implies y[m] == #[trigger] g[m] && y.take(m) == g.take(m) by {
+                    assert(y.take(m) =~= g.take(m));
+                }
+            }
+        }
+        assert forall|r: LdRun, i: int| #[trigger] agrees(y, r, i) == agrees(g, r, i) by {
+            if agrees(y, r, i) {
+                lemma_agrees_as(y, g, r, i);
+            }
+            if agrees(g, r, i) {
+                lemma_agrees_as(g, y, r, i);
+            }
+        }
+    }
+}
+
+/// ... and a view that holds without it holds with it, the controller's queue too.
+pub proof fn lemma_strayed_views(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>, s: LdState, m: Map<PathId, Addr>)
+    ensures
+        view_all(h, cfg, l, g, s, m) ==> view_all(h, cfg, l, strayed(old, u, new, c, g), s, m),
+        queue_ok(h, g, s, m) ==> queue_ok(h, strayed(old, u, new, c, g), s, m),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let (n, to) = (g.len() as int, road(new, c));
+        lemma_turned_last(g, n, to);
+        if view_all(h, cfg, l, g, s, m) {
+            lemma_turned_view(h, cfg, l, g, n, to, s, m);
+        }
+        if queue_ok(h, g, s, m) {
+            let y = g.push(Act::Path { to });
+            lemma_turned_pkts(h, g, n, to);
+            assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(y, k, pn) == is_acked(g, k, pn) by {
+                lemma_turned_decided(h, g, n, to);
+            }
+            assert forall|p: PathId, e: u32, x: Pkt| m.contains_key(p) && s.v.cc.contains_key(p) && m[p] == x.to && find_pkt(pkts(h, g), x.k, x.pn) is Some
+                && #[trigger] age_ok(h, g, s, p, e, x) implies age_ok(h, y, s, p, e, x) by {
+                lemma_turned_old(h, g, n, to, x);
+            }
+            lemma_queue_ok_as(h, g, y, s, m);
+        }
+    }
 }
 
 } // verus!

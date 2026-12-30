@@ -674,7 +674,15 @@ proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         crate::home_rtt::lemma_next_pathed(h, old, u, new, w, w2, fs, c);
         let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
         let y = woven(s.q.h3s.conn.ld, s.addrs, u is Transmit, p.ld.steps.len() as int, b, xs);
+        let g = pathed(new.hist, y, n, road(old, c), road(new, c));
+        // The path act of a timer stands last, and no clock is read there (`follows`): `m` is short of it.
+        assert(a.take(m).last() is Opened);
+        assert(a.take(m) =~= g.take(m));
+        assert forall|i: int| m <= i < g.len() implies !((#[trigger] g[i]) is Opened) by {
+            assert(a[i] == g[i]);
+        }
         lemma_pathed_says(new.hist, y, n, road(old, c), road(new, c), m);
+        assert(a[m] == g[m]);
     }
 }
 

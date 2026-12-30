@@ -256,9 +256,9 @@ pub open spec fn took_at(old: SpecServer, u: Unit, w: World, c: ConnId) -> int {
     }
 }
 
-/// A unit that takes up a datagram.
+/// A unit that hears: a delivered datagram, or a pump, of the datagram kept if there is one.
 pub open spec fn takes(old: SpecServer, u: Unit, c: ConnId) -> bool {
-    u is Datagram || u is Pump && old.slots[c].q.stash is Some
+    u is Datagram || u is Pump
 }
 
 #[verifier::opaque]
@@ -770,7 +770,7 @@ proof fn lemma_unit_hists(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 proof fn lemma_hears_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
-        u is Pump ==> heard_ok(old, w),
+        u is Pump ==> heard_ok(old, w) && old.hist.len() > 0,
         takes(old, u, c),
         hears(old, u, new, c),
         old.slots.contains_key(c),
@@ -782,11 +782,13 @@ proof fn lemma_hears_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
     lemma_unit_hists(h, old, u, new, w, w2);
     if u is Pump {
         let (j, slot) = (w.who[c], old.slots[c]);
-        assert(stash_told(old.hist, w.owner, j, slot)) by {
-            reveal(heard_ok);
+        if slot.q.stash is Some {
+            assert(stash_told(old.hist, w.owner, j, slot)) by {
+                reveal(heard_ok);
+            }
+            lemma_stash_ix(old.hist, w.owner, j, slot);
+            assert(kept_at(old.hist, w.owner, j, slot, stash_ix(old.hist, w.owner, j, slot)));
         }
-        lemma_stash_ix(old.hist, w.owner, j, slot);
-        assert(kept_at(old.hist, w.owner, j, slot, stash_ix(old.hist, w.owner, j, slot)));
     } else {
         assert(old.hist.len() < new.hist.len()) by {
             reveal(unit_at);
@@ -975,7 +977,7 @@ pub(crate) proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, k: 
     reveal(whole_of);
 }
 
-/// The road step of a datagram, delivered or kept and pumped, that found the connection on the path where the acts had it, that path not failed by them: of a
+/// The road step of a datagram, delivered or pumped (or of a pump of a slot that keeps none), that found the connection on the path where the acts had it, that path not failed by them: of a
 /// datagram that moves the connection, adds a path, or neither.
 #[verifier::spinoff_prover]
 pub proof fn lemma_road_datagram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)

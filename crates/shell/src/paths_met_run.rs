@@ -293,15 +293,16 @@ pub open spec fn path_act(to: Addr) -> Act {
 }
 
 /// What the acts as the life keeps them have of those woven: the growths, and the burst.
-proof fn lemma_roaded_goes(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: ConnId, b: Seq<Act>, a: Seq<Act>, q: spec_fn(Act) -> bool)
+proof fn lemma_roaded_goes(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, a: Seq<Act>, q: spec_fn(Act) -> bool)
     requires
         goes_on(b, a, q),
         forall|to: Addr| q(#[trigger] path_act(to)),
     ensures
-        goes_on(b, roaded(old, new, c, a, b.len() as int), q),
-        burst_most(h, roaded(old, new, c, a, b.len() as int)) == burst_most(h, a),
+        goes_on(b, strayed(old, u, new, c, roaded(old, new, c, a, b.len() as int)), q),
+        burst_most(h, strayed(old, u, new, c, roaded(old, new, c, a, b.len() as int))) == burst_most(h, a),
 {
     reveal(goes_on);
+    let t = roaded(old, new, c, a, b.len() as int);
     if on_road(old, new, c) {
         let (from, to, n) = (road(old, c), road(new, c), b.len() as int);
         assert(q(path_act(to)));
@@ -313,6 +314,20 @@ proof fn lemma_roaded_goes(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: Conn
         let i = crate::pathed::last_opened(a, n);
         if i > 0 {
             lemma_turned_most(h, a, i, to);
+        }
+    }
+    assert(goes_on(b, t, q) && burst_most(h, t) == burst_most(h, a));
+    if strays(old, u, new, c) && t.len() > 0 {
+        // the path act of a timer: no growth, and nothing of a burst
+        let to = road(new, c);
+        assert(q(path_act(to)));
+        let y = t.push(path_act(to));
+        assert(y.drop_last() =~= t);
+        assert(y.take(b.len() as int) =~= t.take(b.len() as int));
+        assert forall|i: int| b.len() <= i < y.len() implies q(#[trigger] y[i]) by {
+            if i < t.len() {
+                assert(y[i] == t[i]);
+            }
         }
     }
 }
@@ -342,7 +357,7 @@ proof fn lemma_open_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             &&& run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
             &&& w2.who[c] == j && 0 <= j < w.ls.len() <= w2.ls.len()
             &&& starts_at(h, r, units[i] is Transmit, o, b, xs, m)
-            &&& whole_of(run, units, i + 1)[j] == roaded(run[i], run[i + 1], c, woven(r, m, units[i] is Transmit, o, b, xs), b.len() as int)
+            &&& whole_of(run, units, i + 1)[j] == strayed(run[i], units[i], run[i + 1], c, roaded(run[i], run[i + 1], c, woven(r, m, units[i] is Transmit, o, b, xs), b.len() as int))
             &&& ld_ok(r) && r.at(o) == e.now_state() && r.steps.take(o) =~= e.steps && o <= r.steps.len()
             &&& marks_last(r, o)
             &&& burst_how(h, units[i] is Transmit, b, xs, r, o)
@@ -450,12 +465,13 @@ proof fn lemma_grown_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let pred = |y: Act| grows_on(h, g, r, o, m, calm, y);
     lemma_woven_goes(h, r, m, tx, o, b, xs, g, calm);
     assert forall|to: Addr| pred(#[trigger] path_act(to)) by {}
-    lemma_roaded_goes(h, old, new, c, b, a, pred);
+    lemma_roaded_goes(h, old, u, new, c, b, a, pred);
     lemma_judged_woven(h, r, m, tx, o, b, xs, m);
     assert(all_judged(h, g)) by {
         if on_road(old, new, c) {
             lemma_pathed_judged(h, new.hist, a, b.len() as int, road(old, c), road(new, c));
         }
+        lemma_strayed_judged(h, old, u, new, c, roaded(old, new, c, a, b.len() as int));
     }
     lemma_woven_flights(h, r, m, tx, o, b, xs);
     assert(sents(r.steps.take(o)).len() == flights(h, b).len());

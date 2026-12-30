@@ -163,8 +163,64 @@ pathact (2026-12-29, their change not landed yet): `answered_in` and `carried_fu
 act; `challenged(.., true)`, which `path_failed` uses, stays unordered. Ordering it would be a further change of the statement, for the
 coordinator or owner to rule on.
 
-## Open row: a revert past a validated path with no ID (docs/rca/2026-12-30-timer-revert-past-validated.md)
+## A revert past a validated path with no ID (docs/rca/2026-12-30-timer-revert-past-validated.md)
 
-`road_view` is false after a timer that fails a path when the last validated one has no connection ID and an older validated one has: the
-server goes to the older, `current_path` to the last. So the road step of a failing timer can be proved only with "the path the timer goes to
-is `last_valid`'s" as an open condition, until the statement or the server changes. Needs a ruling; neither was changed.
+Ruled by the coordinator and done: `path_ok` has the arm `reverts_past`, `woven::strayed` writes the act in the timer's unit. Not yet proved:
+that this act is allowed, which is part of the road step of a failing timer.
+
+## The pump of a kept datagram
+
+`road_dgram::lemma_road_datagram` covers it (a pump writes its acts as a delivered datagram does), with
+`quictls::pkts_run::lemma_pump_short`.
+Of a slot that keeps nothing too.
+Checked at dcc2f70fc: `quick.sh quictls/{one_short,pkts_run} shell/road_dgram` seeds 0-4, `cargo test --workspace`, textgate, comment_gate.
+
+## For the join (recpaths7)
+
+- **The statement changed** (coordinator's ruling): `path_ok` has a second arm, `master::reverts_past` — after a failed validation an `Act::Path`
+  may go past a validated address there is no ID for, to the newest validated one with an ID (RFC 9000 §9.3.2, §9.5). Refusals in
+  `critic::lawful`. `woven::whole_one` appends that act in the timer's unit (`woven::strayed`), so `fits_run::lemma_open_any`,
+  `paths_run::lemma_quiet_facts` and `paths_all::lemma_quiet_start` state the unit's acts through `strayed(..)`.
+- **`gone_closed`**: `lemma_gone_packet` and `lemma_moved_packet` were over the limit before this change too; fixed as your 111af380c does.
+  `paths_kept.rs`, `road_units.rs` and `woven.rs` conflict with `phase-cl-recpaths7` at 127e3b00c.
+
+## The failing timer's road step: what it takes (read on phase-cl-recpaths7 0ad9dfffc, nothing proved)
+
+That head has the fixed deadlines (a34efbb58). A timer that fails the server's path needs, at the view before it:
+
+1. **The path has failed in the acts** (`path_failed(.., road)`): of an expired challenge `d` of path `p`, an `Act::Sent` to `p`'s address
+   with `d`; `waits_until` at that act no later than the deadline the server stored; no answer to `d` among `frames_in`; and `p` not
+   validated by another 1200-byte challenge's answer. This is the list in docs/areas/cl-pathact.md, "Not proved: `path_ok`'s
+   `too_small`", items 1-5. It is an invariant over the run (each timed challenge of each path has such an act), not a fact of the timer.
+2. **The server falls back to where the acts do**: `paths.last_validated` is `master::last_valid`'s address where that one has an ID, and
+   `reverted_to`'s otherwise (the `Act::Path` that `woven::strayed` writes, not yet shown allowed by `path_ok`).
+
+So the piece to state first is the invariant of 1, beside `road_upto` and `rtts_upto`, with its step over `Transmit` (the only unit that
+times a challenge).
+
+### The invariant, as a draft (not typechecked)
+
+```
+/// Each challenge the server is timing went in an act whose wait ends no later than the server's deadline.
+pub open spec fn chal_told(h, cfg, l: Life, a: Seq<Act>, ps: SpecPaths, addrs: Map<PathId, Addr>) -> bool {
+    forall|p: PathId| #[trigger] ps.has(p) && timed(ps.path(p)) && addrs.contains_key(p) ==> exists|n: int, i: int| 0 <= n < a.len() && {
+        let (d, t) = (ps.path(p).challenge.unwrap().0, ps.path(p).challenge.unwrap().1);
+        &&& #[trigger] a[n] matches Act::Sent { at, ps: sent, .. } && ev_peer(h[at]) == addrs[p]
+        &&& 0 <= i < frames_of(0, addrs[p], sent).len() && (#[trigger] frames_of(0, addrs[p], sent)[i]).f == SpecFrame::PathChallenge(d@)
+        &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), addrs[p]) <= t || answers_since(h, a, n, d@)
+    }
+}
+```
+
+Open while writing it: a saturated `t` (`asked` saturates at `u64::MAX`; `master_proof::lemma_clock_low` keeps the clock below), and
+whether recpaths9's `answer_counts` form of `path_failed` replaces `answers_since` here.
+
+## Handed over (2026-12-30): the `reverts_past` arm
+
+Whole `shell`, seeds 0-4: every proof passes. `quic/api_spec::path_heard`, `quictls/{one_short,pkts_run}`, seeds 0-4: pass.
+`cargo test --workspace`, textgate, comment_gate: pass. Not clean:
+
+- over the 8M cap, in modules this branch did not change: `shell::paths_heard::{lemma_dg_held (9.0-9.8M), lemma_from_unit (8.3M)}`,
+  `shell::gone_tls::lemma_there_over` (8.0-8.7M), `shell::paths_q_weave::lemma_weave_ok` (8.6M, seed 2);
+- proof-callers: `lemma_held_bare`, `lemma_paths_took`, `lemma_road_datagram`, `lemma_rtts_step` uncalled and unlisted, stale and doubled
+  lines, more than MAX_UNCALLED.
