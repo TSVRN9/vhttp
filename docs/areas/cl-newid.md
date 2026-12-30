@@ -246,3 +246,6 @@ Still asked of `NewId`, each a gap (open):
 - **A moved client's connection with a NEW_CONNECTION_ID waiting to be sent**: needs the path side, that the acts' room to send on the
   path followed means quic has nothing unsent (`uses_rest::fit_tied` has it as antecedent only; recpaths8's and asleep11's).
 - **A connection no longer open** (asleep12's and asleep13's).
+
+Checked for the first case (`e5663c30e`): quick.sh on `moved_ids`, `id_quiet`, `home_owed`, `home_held`, `home_unit`, `home_new`,
+`uses_rest`, `rest_held`, `rest_echo`, `assembly`, `home_retires`, seeds 0-4.
