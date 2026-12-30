@@ -170,18 +170,20 @@ Done:
 
 Left:
 
-- *due at a clock read*: keeps(v, c, NewId) is false, so the case must be excused. `redue::lemma_due` leaves only an open slot short with its
-  redraw due and no refusal since the last packet: the datagram of this turn armed it and `serve_again` skipped it (its part of the pool is
-  not four new IDs, `!part_fresh`). Design:
-  - Run fact `marked(k, c)`: short ==> `unheard_since` or `skipped_since(j)` (`turn_draw(run[j].hist, q)`, `!part_fresh(again_of(first_of(h[q])),
-    run[j].route)`, no packet since). Asked of `run_ok` at every clock-read unit; `server.rs` keeps it at turn boundaries (`serve_again`'s
-    ensures already give the skip).
-  - Only a datagram unit may break it. For the others: short(new) ==> short(old) is needed. No lemma yet. Tried: the conjunct in
-    `conn_paths::v_due_kept` that, with `rx_log` unchanged and the handshake already complete, short-after means short-before: all quic
-    callers prove it, but quictls `cids::lemma_pass_cids` and `lemma_refeed_cids` then need `on_datagram`'s contract (`sc_conn_view.py`
-    `REDRAW_STEP`, proved in `conn/rx.rs::on_datagram_b`) to say the same of a datagram whose packets were all dropped.
-  - Then: `!part_fresh` + `routes_held` ==> a candidate is in the table ==> a drawn ID (`id_draw_repeated`) or a live client's first ID
-    (`client_id_drawn`; check the table drops it with the life). Work-pool IDs cannot clash (`clashes`, the turn does nothing then).
+- *the skipped slot*, all `lives_asleep_rest` still asks of `NewId`: short, its redraw due, no refusal since its last packet.
+  `server::serve_again` left it, so `!part_fresh(again_of(pool), route)`. `server::lemma_again_after` gives the part fresh whenever the
+  first half cleaned the pool (a timer served) and the pools do not clash. So a skip means a candidate of `p[RAND_LEN..]` was bad:
+  equal to another (the `c2` clause of `id_draw_repeated`), or in the table, which `turn_lives::lemma_table_known` splits into an ID
+  drawn before (`id_draw_repeated`), a live client's first ID or one this turn's datagram brings (`client_id_drawn`). Both excuses
+  cover it; no behaviour change and no RCA.
+  - A skip leaves no unit in the run. Add a ghost one, `Unit::Skipped { c, pool }` (`unit_ok`: `new == old` and
+    `!part_fresh(again_of(pool), old.route)`; `pool_drawn`), recorded by `serve_again`, and count it in `redue` as a refusal is:
+    `unheard_since` from it, `lemma_unheard_repeats` for it. `Unit::Deferred` will not do: it asks `starved` (over `DRAW_K` bad).
+  - Then `short ==> unheard_since` at every turn boundary (not inside a turn: the datagram arms before `serve_again`). `run_ok` asks
+    it at the clock read, `server.rs` keeps it over `turn` and `part`. For a slot not touched in the turn the unit leaves `q` as it was;
+    for the touched one `serve_again` serves or skips whatever is due, and `v_due_kept` says one not due was short, unheard, before.
+    The backlog's and the transmits' units need `short(new) ==> short(old)` (`cids_same`; `live.complete` and `peer_tp` kept).
+    No change to `on_datagram`'s contract is needed.
 - *the excuse*: `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, `full_duty` goes.
 
 Checked at 6344f8472: quick.sh on seeds 0-4 on the changed modules (quic `api::conn`, `conn::bridge`, `conn::api_lemmas`, `conn::api_impl`,
@@ -189,3 +191,6 @@ Checked at 6344f8472: quick.sh on seeds 0-4 on the changed modules (quic `api::c
 `new_ids`, `redue`, `master_proof`, `turn_lives`, `units`, `gone_tls`, `units_g::impl_units`), the direct users with dev.sh on seed 0,
 cargo test, the text gates, mutants.sh check. Red and not of this branch: carryovers and the requirements ratchet (shallow clone). Not run:
 whole crates, mutants, ct-check, ct-binary, interop, gate-demos. `shell::gone_tls::lemma_over_grown` sits at 94.5% on seed 0.
+
+Checked at c2ba8a209: quick.sh on seeds 0-4 on shell `new_ids`, `uses_rest`, `assembly`, `uses_hs`, cargo test, textgate,
+proof-callers, mutants.sh check. Not run: as above.
