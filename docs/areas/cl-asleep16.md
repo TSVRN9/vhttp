@@ -18,6 +18,32 @@ close_over, premises}`, `uses_close`, `uses_held`, `uses_rest`, `assembly` and `
 `conflict-markers`, `stub-gate`, `check-quotes`, `duvet`, `clean-tree`. `carryovers` fails on the roadmap's cl-rulings row, not
 touched here. No crate was run whole.
 
+## Item 2, second route: what reading found (nothing tried in proof)
+
+- **The quic guarantee for a processed Handshake packet is already there.** `held::hs_logged` (in `conn_inv`): a `Closing` connection
+  with no Initial keys and no completed handshake has a Handshake packet recorded, and then its path is validated. No new clause is
+  needed for that.
+- **It is false of a Handshake packet refused on opening, and cannot be made true without a change to `master`.** `close_on_error`
+  (`conn/rx.rs`) closes and neither discards the Initial keys nor validates the path, which RFC 9000 §8.1 allows ("Once an endpoint has
+  successfully processed a Handshake packet ..."). `master::validated` counts `Opened` acts only, so a server that validated there and
+  sent its close past three times what came would break `amp_ok`.
+- **History that the room argument misses.** The server has sent its flight and used the limit; a short datagram brings a Handshake
+  packet that is refused (say, reserved bits set); the server closes and the close is held back. `must_close` is true of the acts,
+  so "a close held back is never owed because nothing had to end" does not hold. The deadline route does cover it: once the closing
+  period is over, `close_wanted` asks nothing.
+- **Closing periods do not differ on `max_ack_delay`.** `quic`'s `pto_max` takes `PacketKind::OneRtt` in every space, as
+  `three_ptos` does, and `gone_kept::lemma_pto_left` proves the two read the same `max_ack_delay`. What the first note below says of
+  the deadline route ("`quic`'s probe timeout in the Initial and Handshake spaces has none") is not about the closing period; the gap
+  left is `gone_tls::tls_failed_at`'s (docs/areas/cl-gone.md, "Left").
+- **So item 2 looks cheaper by the deadline:** a `Closed` slot had its timer run out, `gone_kept::lemma_end_late` bounds that deadline
+  from below by `kept_for`, and no `quic` or `master` change is needed where `lemma_end_late` applies.
+
+## Item 3, a start
+
+`quic` already fixes the end exactly where the period is set (`Lifecycle::enter_closing`: `now + 3 * pto`). What is lost above it is
+`quictls::ends::ended_in` (`>=` only) and `close_body`'s `shut_after`. For a connection with one path `lemma_pto_left` should hold as an
+equality, which is the first piece of the upper bound against `end_at(.., true)`.
+
 ## Not done, and what each needs (by reading; nothing here was tried in proof)
 
 ### 2. `Close` with none sent, client stayed
