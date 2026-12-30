@@ -1935,6 +1935,18 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_after_there(h, cfg, run, units, ls, m, c, j, x, e, a);
 }
 
+proof fn lemma_home_no_drop(h: Seq<Ev>, a: Seq<Act>, x: Addr)
+    requires
+        homebody(h, a, x),
+    ensures
+        no_drop(a),
+{
+    reveal(homebody);
+    assert forall|v: int| 0 <= v < a.len() implies !((#[trigger] a[v]) is Dropped) by {
+        assert(home_act(h, a[v], x));
+    }
+}
+
 /// Acts of the life's first are of its one address.
 proof fn lemma_whole_home(h: Seq<Ev>, l: Life, f: Seq<Act>, x: Addr)
     requires
@@ -2041,24 +2053,26 @@ pub(crate) proof fn lemma_after_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 proof fn lemma_mild_init(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, f: Seq<Act>, x: Addr)
     requires
         mild_acts(f),
-        homebody(h, f, x),
+        no_drop(f),
         b.is_prefix_of(f),
     ensures
         same_est(rtt(h, cfg, l, b, x), rtt_init()),
 {
-    lemma_home_take(h, b, f, x);
+    assert forall|v: int| 0 <= v < b.len() implies !(#[trigger] b[v] is Dropped) by {
+        assert(b[v] == f[v]);
+    }
     assert(mild_from(b, 0)) by {
         assert forall|v: int| 0 <= v < b.len() implies mild(#[trigger] b[v]) by {
             assert(b[v] == f[v]);
         }
     }
-    lemma_mild_rtt(h, cfg, l, b, 0, x);
+    lemma_mild_any(h, cfg, l, b, 0, x);
     assert(b.take(0) =~= Seq::<Act>::empty());
 }
 
 /// A first datagram's connection that TLS refused: every packet of it was mild.
 #[verifier::spinoff_prover]
-proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int,
+proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
     d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -2071,14 +2085,13 @@ proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
         mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e),
-        one_address(h, ls[j], x),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
         ({
             let f1 = whole_of(run, units, m + 1)[j];
-            &&& mild_acts(f1) && homebody(h, f1, x)
+            &&& mild_acts(f1)
             &&& ls[j].acts.drop_last().take(e).is_prefix_of(f1)
         }),
 {
@@ -2089,7 +2102,7 @@ proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let f1 = whole_of(run, units, m + 1)[j];
     let w1 = led_of(run, units, m + 1).0.ls[j].acts;
     lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
-    lemma_born_prefix(h, cfg, ls, f1, j, x, e);
+    lemma_born_prefix(h, cfg, ls, f1, j, e);
     let (ss, at, rd) = lemma_born_step(h, cfg, run, units, m, c, j, d, now, r, tp, ev);
     let e0 = Seq::<Act>::empty();
     assert(e0.is_prefix_of(f1));
@@ -2109,22 +2122,28 @@ proof fn lemma_born_all(f1: Seq<Act>, log: Seq<TlsCall>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_born_prefix(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, f1: Seq<Act>, j: int, x: Addr, e: int)
+proof fn lemma_born_prefix(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, f1: Seq<Act>, j: int, e: int)
     requires
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
-        one_address(h, ls[j], x),
         f1.is_prefix_of(ls[j].acts),
         tls(h, cfg, ls[j], f1).2 is Some,
     ensures
-        homebody(h, f1, x),
         agree(f1, ls[j].acts.drop_last()),
         0 <= e <= f1.len(),
         ls[j].acts.drop_last().take(e).is_prefix_of(f1),
 {
     let l = ls[j];
     let a = l.acts.drop_last();
-    lemma_whole_home(h, l, f1, x);
+    assert(agree(f1, a)) by {
+        reveal(agree);
+        assert forall|v: int| 0 <= v < f1.len() && v < a.len() implies a[v] == #[trigger] f1[v] by {
+            assert(f1[v] == l.acts[v]);
+        }
+        assert forall|v: int| 0 <= v < f1.len() && (#[trigger] f1[v]) is Opened implies v < a.len() by {
+            assert(f1[v] == l.acts[v]);
+        }
+    }
     lemma_failed_there(h, cfg, l, f1, e);
     assert(a.take(e) =~= f1.take(e)) by {
         assert forall|v: int| 0 <= v < e implies a[v] == f1[v] by {
@@ -2259,7 +2278,8 @@ proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
         mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e),
-        one_address(h, ls[j], x),
+        // (no act forgets a path: the server does none)
+        no_drop(whole_of(run, units, m + 1)[j]),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
@@ -2287,7 +2307,7 @@ proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(new.cfg.chains == cfg.chains) by {
         lemma_cfg_upto(h, cfg, run, units, m + 1);
     }
-    lemma_born_mild(h, cfg, run, units, ls, m, c, j, x, e, d, now, r, tp, ev);
+    lemma_born_mild(h, cfg, run, units, ls, m, c, j, e, d, now, r, tp, ev);
     lemma_after_call(h, cfg, run, units, ls, m + 1, c, j);
     quictls::qsg::born_rtt::lemma_born_rtt(d, 0, now, r, tp, q, ev);
     assert(quictls::api_spec::qs_view::peer_told(q.h3s.conn, q.tls)) by {
@@ -2501,6 +2521,10 @@ proof fn lemma_ended_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_there_prefix(h, cfg, run, units, ls, m, c, j, e);
     assert(whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts)) by {
         lemma_viewed_prefix(h, cfg, run, units, ls, m + 1, c, j);
+    }
+    assert(no_drop(whole_of(run, units, m + 1)[j])) by {
+        lemma_whole_home(h, ls[j], whole_of(run, units, m + 1)[j], x);
+        lemma_home_no_drop(h, whole_of(run, units, m + 1)[j], x);
     }
     lemma_born_mad(h, cfg, run, units, ls, m, c, j, e);
     lemma_newborn_tls(h, cfg, run, units, ls, m, c, j, x, e);
