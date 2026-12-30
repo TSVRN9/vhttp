@@ -29,6 +29,8 @@ use quic::amp::AmpEv;
 use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
+use quic::rfc_conn::above_all;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::clamped;
@@ -206,6 +208,7 @@ pub proof fn lemma_again_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
     let seq = f->NewConnectionId_seq;
     let cid = f->NewConnectionId_cid;
     let l2 = rx.drop_last().push(pkt_cut(rx.last(), j));
+    assert(above_all(l2, f));
     let (s, x, t) = choose|s: u64, x: Seq<u8>, t: Option<Seq<u8>>| #[trigger] gave(cs, quic::rfc_conn::frames_of(rx_of(l2)), s, x, t) && (s == seq || x == cid);
     if !(s == 0 && x == cs && t is None) {
         let g = quic::rfc_conn::frames_of(rx_of(l2));
@@ -222,6 +225,23 @@ pub proof fn lemma_again_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
             assert(given_at(a, n, i, seq, cid));
         }
     }
+    let r = f->NewConnectionId_retire_prior_to;
+    assert forall|m: int, i: int| 0 <= m && (m < n || m == n && i < j) implies !#[trigger] asked_below(a, m, i, r) by {
+        if asked_below(a, m, i, r) {
+            if m < n {
+                assert(a.take(n)[m] == a[m]);
+                let y = lemma_took_act(h, a.take(n), rx.drop_last(), m, m);
+                assert(l2[y] == rx.drop_last()[y]);
+                assert(quic::conn::frame_retires_below(l2[y].p.frames[i], (r - 1) as u64));
+            } else {
+                let y = rx.len() - 1;
+                assert(l2[y] == pkt_cut(rx.last(), j));
+                assert(l2[y].p.frames[i] == rx.last().p.frames[i]);
+                assert(quic::conn::frame_retires_below(l2[y].p.frames[i], (r - 1) as u64));
+            }
+        }
+    }
+    assert(none_asked(a, n, j, r));
     assert(repeats_at(a, n, j));
 }
 
@@ -786,6 +806,29 @@ proof fn lemma_path_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     reveal(crate::asked_from::waits_at);
     let i = choose|i: int| #[trigger] asks_open(h, a, i, d@, m[x]);
     assert(asks_open(h, a, i, d@, m[x]));
+    // the challenge that waits is the last that went, and so the newest that the acts sent to the address
+    let y = ps.path(x);
+    assert(quic::path::path_ok(y));
+    reveal(quic::api_spec::path_run::path_ran);
+    assert(tr(ps, x) == ps.amp_trace(x));
+    crate::asked_from::lemma_last_ask(y.amp_trace);
+    assert(crate::asked_from::newest_to(h, a, d@, m[x])) by {
+        reveal(amp_told);
+        reveal(crate::asked_from::newest_held);
+        assert(ps.has(x) && ps.ever(x));
+    }
+    let k = choose|k: int| #[trigger] asks_at(h, a, k, d@, m[x]) && newest_ask(h, a, k, m[x]);
+    assert(i <= k) by {
+        if k < i {
+            assert(asks_at(h, a, i, d@, m[x]));
+        }
+    }
+    assert(asks_open(h, a, k, d@, m[x])) by {
+        if answered_since(a, k, d@) {
+            let n = choose|n: int| k < n < a.len() && answered_by(#[trigger] a[n], d@);
+            assert(answered_since(a, i, d@));
+        }
+    }
 }
 
 proof fn lemma_path_ever(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64, p: u64)
@@ -842,11 +885,23 @@ proof fn lemma_asked_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         asked_path(h, b),
 {
-    let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+    let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x) && newest_ask(h, a, i, x);
     assert forall|n: int| a.len() <= n < b.len() implies !answered_by(#[trigger] b[n], d) by {
         assert(!live_act(b[n]));
     }
     crate::asked_from::lemma_open_more(h, a, b, i, d, x);
+    assert(newest_ask(h, b, i, x)) by {
+        assert forall|j: int, e: Seq<u8>| i < j implies !#[trigger] asks_at(h, b, j, e, x) by {
+            if asks_at(h, b, j, e, x) {
+                if j < a.len() {
+                    assert(b.take(a.len() as int)[j] == a[j]);
+                    assert(asks_at(h, a, j, e, x));
+                } else {
+                    assert(!live_act(b[j]));
+                }
+            }
+        }
+    }
 }
 
 proof fn lemma_ever_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)

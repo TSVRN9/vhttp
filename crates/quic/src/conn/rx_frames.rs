@@ -337,7 +337,7 @@ impl Connection {
             new_cid_stop(o.peer_cids, o.rxq().cid_limit, seq, rpt, cid, token) is None,
             new_cid_moves(o.peer_cids, o.rxq().cid_limit, seq, rpt, cid, token, c.peer_cids),
             c.phase_spec() is Open ==> c.rxq() == (RxQ { peer_cids: c.peer_cids, ..o.rxq() }),
-            !(c.phase_spec() is Open) ==> rpt > 0 && !(c.phase_spec() is Draining) && c.close_spec() is None
+            !(c.phase_spec() is Open) ==> rpt > 0 && rpt > o.peer_cids.largest_rpt_spec() && !(c.phase_spec() is Draining) && c.close_spec() is None
                 && super::frame_stop::frame_repeats(o.peer_cids.received_cids(), SpecFrame::NewConnectionId { seq, retire_prior_to: rpt, cid, reset_token: token }),
         ensures
             forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d,
@@ -434,8 +434,9 @@ impl Connection {
                     s0.lemma_weak_of_wf();
                     s0.paths.lemma_wf();
                     assert(s0.peer_cids.wf()) by { reveal(parts::wf_parts); }
-                    if seq < s0.peer_cids.largest_rpt_spec() {
-                        assert(n0.peer_cids == s0.peer_cids);
+                    // A frame that asks to retire no more than before (a lawful retransmission of one processed, too)
+                    // forgets no ID, so the path in use keeps its own: nothing ends the connection.
+                    if retire_prior_to <= s0.peer_cids.largest_rpt_spec() {
                         assert(s0.not_stale(s0.paths.active_spec()));
                         assert(n0.not_stale(n0.paths.active_spec()));
                         assert(false);

@@ -1141,17 +1141,26 @@ pub open spec fn gave_in(cs: Seq<u8>, l: Seq<RxPkt>, f: SpecFrame) -> bool {
         #[trigger] gave(cs, frames_of(rx_of(l)), s, c, t) && (s == seq || c == cid)
 }
 
-/// Frame `j` of the last packet of `l` has us retire connection IDs and repeats a number or an ID given before it.
+/// The Retire Prior To of `f` is above that of every frame of the packets `l`.
+pub open spec fn above_all(l: Seq<RxPkt>, f: SpecFrame) -> bool {
+    f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && forall|i: int, k: int|
+        0 <= i < l.len() && 0 <= k < l[i].p.frames.len() ==> crate::conn::frame_retires_below(#[trigger] l[i].p.frames[k], (retire_prior_to - 1) as u64)
+}
+
+/// Frame `j` of the last packet of `l` has us retire connection IDs, more than any frame before it did, and repeats a number
+/// or an ID given before it.
 pub open spec fn again_at(cs: Seq<u8>, l: Seq<RxPkt>, j: int) -> bool {
     &&& 0 <= j < l.last().p.frames.len()
     &&& crate::conn::retires(l.last().p.frames[j])
+    &&& above_all(l.drop_last().push(pkt_cut(l.last(), j)), l.last().p.frames[j])
     &&& gave_in(cs, l.drop_last().push(pkt_cut(l.last(), j)), l.last().p.frames[j])
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
 //# As a trivial example, this means the same connection ID
 //# MUST NOT be issued more than once on the same connection.
-/// The last packet has us retire connection IDs with a frame that gives no new one: it repeats a number, or an ID.
+/// The last packet has us retire more connection IDs than was asked before, with a frame that gives no new one: it repeats a
+/// number, or an ID. A frame processed before, sent again, asks for no more.
 #[verifier::opaque]
 pub open spec fn pkt_retires_again(cs: Seq<u8>, l: Seq<RxPkt>) -> bool {
     l.len() > 0 && exists|j: int| #[trigger] again_at(cs, l, j)

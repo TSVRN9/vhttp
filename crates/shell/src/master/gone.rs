@@ -72,7 +72,21 @@ pub open spec fn given_at(a: Seq<Act>, m: int, i: int, s: u64, c: Seq<u8>) -> bo
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
 //# As a trivial example, this means the same connection ID
 //# MUST NOT be issued more than once on the same connection.
-/// Frame `j` of the packet act `n` opened has us retire connection IDs and gives nothing new: its number or its ID is one the client had
+/// Frame `i` of the packet act `m` opened has us retire the connection IDs below `r` or more.
+pub open spec fn asked_below(a: Seq<Act>, m: int, i: int, r: u64) -> bool {
+    a[m] matches Act::Opened { p, .. } && 0 <= i < p.frames.len() && (p.frames[i] matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to >= r)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+//# Once a sender indicates a Retire Prior To value, smaller values sent
+//# in subsequent NEW_CONNECTION_ID frames have no effect.
+/// No frame before frame `j` of act `n` asked to retire as much as `r`: a frame processed before has retired what it asks to
+/// retire, so one sent again, or one that asks for no more, can leave no server without an ID.
+pub open spec fn none_asked(a: Seq<Act>, n: int, j: int, r: u64) -> bool {
+    forall|m: int, i: int| 0 <= m && (m < n || m == n && i < j) ==> !#[trigger] asked_below(a, m, i, r)
+}
+
+/// Frame `j` of the packet act `n` opened has us retire connection IDs, more than was asked before, and gives nothing new: its number or its ID is one the client had
 /// given before it (its first, of number 0, or that of an earlier frame). Only such a frame can leave a server without an ID to send with
 /// when it has one path: a new one comes with it.
 pub open spec fn repeats_at(a: Seq<Act>, n: int, j: int) -> bool {
@@ -81,7 +95,7 @@ pub open spec fn repeats_at(a: Seq<Act>, n: int, j: int) -> bool {
         retire_prior_to,
         cid,
         ..
-    } && retire_prior_to > 0 && (seq == 0 || cid == first_scid(a) || exists|m: int, i: int|
+    } && retire_prior_to > 0 && none_asked(a, n, j, retire_prior_to) && (seq == 0 || cid == first_scid(a) || exists|m: int, i: int|
         #[trigger] given_at(a, m, i, seq, cid) && 0 <= m && (m < n || m == n && i < j))))
 }
 
@@ -118,9 +132,17 @@ pub open spec fn asks_open(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr)
     asks_at(h, a, i, d, x) && (answered_since(a, i, d) ==> asks_else(h, a, d, x))
 }
 
-/// We asked whether the client is at an address, and it did not answer: the path in use may have failed that (RFC 9000 §8.2.4, §9.3.2).
+/// No act after `i` sent a PATH_CHALLENGE to `x`.
+pub open spec fn newest_ask(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr) -> bool {
+    forall|j: int, d: Seq<u8>| i < j ==> !#[trigger] asks_at(h, a, j, d, x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// We asked whether the client is at an address, and the newest challenge sent there has no answer: the path in use may have failed
+/// that (RFC 9000 §8.2.4, §9.3.2). An older one that was lost is no reason once a later one went: that one is the server's question now.
 pub open spec fn asked_path(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    exists|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x)
+    exists|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x) && newest_ask(h, a, i, x)
 }
 
 /// We asked whether the client is at an address, answered or not.

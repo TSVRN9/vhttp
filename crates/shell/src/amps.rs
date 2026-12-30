@@ -475,6 +475,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& crate::heard_again::owes_again(h, o, j, n, a, c)
     // §8.2.3: each challenge it waits on is one that its acts sent, and none of them opened the answer
     &&& crate::asked_from::asks_by(h, a, c, m)
+    // §8.2.4: the last challenge in a path's history is the newest that went to its address
+    &&& crate::asked_from::newest_held(h, a, c, m)
     // §9: the addresses it holds are where packets opened from
     &&& crate::opened_from::heard_from(h, a, c, m)
     // §9.5: each datagram it sent went to the address of the path the log has it on
@@ -526,6 +528,16 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     crate::echo_from::lemma_by_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::heard_again::lemma_again_fed(h, o, o2, j, n, n2, a, a2, c, c2, path, len);
     crate::asked_from::lemma_asks_on(h, a, a2, c, c2, path, len, m, m2);
+    assert(crate::asked_from::newest_held(h, a2, c2, m2)) by {
+        assert forall|p: PathId| #[trigger] m2.contains_key(p) && !m.contains_key(p) implies tr(x, p).len() == 0 by {
+            assert(!x.ever(p));
+        }
+        assert forall|p: PathId, i: int| tr(x, p).len() <= i < tr(y, p).len() implies !((#[trigger] tr(y, p)[i]) is Asked) by {
+            assert(!of_send(tr(y, p)[i]));
+        }
+        assert forall|p: PathId| tr_grew(tr(x, p), #[trigger] tr(y, p)) by {}
+        crate::asked_from::lemma_newest_on(h, a, a2, c, c2, m, m2);
+    }
     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::went::lemma_went_fed(h, a, a2, c, c2, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
@@ -766,6 +778,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     assert(crate::asked_from::asks_by(h, b, c2, m)) by {
         reveal(amp_told);
         crate::asked_from::lemma_asks_sent(h, a, x, c, c2, dg, m);
+    }
+    assert(crate::asked_from::newest_held(h, b, c2, m)) by {
+        reveal(amp_told);
+        crate::asked_from::lemma_newest_sent(h, a, x, c, c2, m, dg, c2.now);
     }
     assert(crate::opened_from::heard_from(h, b, c2, m)) by {
         reveal(amp_told);
@@ -1639,6 +1655,10 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
         assert forall|p: PathId| #[trigger] m.contains_key(p) implies path_counts(h, o, j, n, e, tr(c0.paths.paths, p), m[p]) by {
             assert(tr(c0.paths.paths, p).len() == 0);
         }
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies crate::asked_from::last_ask(tr(c0.paths.paths, p)) is None by {
+            assert(tr(c0.paths.paths, p).len() == 0);
+        }
+        crate::asked_from::lemma_newest_none(h, e, c0, m);
         lemma_replies_none(h, c0, m);
         lemma_asks_none(h, c0, m);
     }

@@ -612,6 +612,11 @@ pub open spec fn frame_repeats(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, f: Spe
     f matches SpecFrame::NewConnectionId { seq, cid, .. } && (rc.dom().contains(seq) || exists|s: u64| #[trigger] rc.dom().contains(s) && rc[s].0 == cid)
 }
 
+/// `f` asks to retire more than was asked before: its Retire Prior To is above `floor`, the largest had (RFC 9000 §19.15).
+pub open spec fn raises(floor: u64, f: SpecFrame) -> bool {
+    f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to > floor
+}
+
 /// Frame `n` of `fs` is the first to end the connection: with the code `x`, or (`None`) breaking no rule, by the
 /// peer's own CONNECTION_CLOSE (`drains`: the connection then drains, §10.2.2) or, for a connection ID frame that has us retire
 /// others, for want of one to use, which sends nothing.
@@ -621,7 +626,8 @@ pub open spec fn frame_ends(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFr
     &&& frame_stop(m, k, dcid, fs[n]) == x
     &&& crate::frame::frame_wf(fs[n])
     &&& x is Some ==> past_floor(m, k, fs[n])
-    &&& x is None ==> if drains { fs[n] is ConnectionClose } else { retires(fs[n]) && frame_repeats(m.peer_cids.received_cids(), fs[n]) }
+    &&& x is None ==> if drains { fs[n] is ConnectionClose } else { retires(fs[n]) && raises(m.peer_cids.largest_rpt_spec(), fs[n])
+        && frame_repeats(m.peer_cids.received_cids(), fs[n]) }
 }
 
 #[verifier::opaque]
@@ -1424,7 +1430,7 @@ impl Connection {
         &&& r is Err ==> past_floor(o.rxq(), k, f)
         &&& r is Ok && c.phase_spec() is Open ==> frame_moves(o.rxq(), k, f, c.rxq())
         &&& r is Ok && !(c.phase_spec() is Open) ==> (if c.phase_spec() is Draining { f is ConnectionClose } else {
-            retires(f) && frame_repeats(o.peer_cids.received_cids(), f) }) && c.close_spec() is None
+            retires(f) && raises(o.peer_cids.largest_rpt_spec(), f) && frame_repeats(o.peer_cids.received_cids(), f) }) && c.close_spec() is None
         // What an ended connection has of the client's connection IDs, the client gave too.
         &&& !(r is Ok && c.phase_spec() is Open) ==> given_by(o.peer_cids, seq![f], c.peer_cids)
     }

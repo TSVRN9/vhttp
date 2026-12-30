@@ -490,6 +490,17 @@ pub proof fn lemma_closed_again(o: SpecConn, n: SpecConn, path: PathId, len: usi
         let tk = lemma_recorded_gave(cs, m.peer_cids, l2, s);
         assert(gave(cs, frames_of(rx_of(l2)), s, rc[s].0, tk));
     }
+    // the frame asked to retire more than any processed before it
+    assert(above_all(l2, f)) by {
+        lemma_floor_more(v.cids.peer_cids, l + a, m.peer_cids);
+        lemma_floor_push(m.peer_cids, l + a, y);
+        let r = f->NewConnectionId_retire_prior_to;
+        assert(r > m.peer_cids.largest_rpt_spec());
+        reveal(floor_told);
+        assert forall|i: int, k: int| 0 <= i < l2.len() && 0 <= k < l2[i].p.frames.len() implies frame_retires_below(#[trigger] l2[i].p.frames[k], (r - 1) as u64) by {
+            assert(frame_retires_below(l2[i].p.frames[k], m.peer_cids.largest_rpt_spec()));
+        }
+    }
     assert(again_at(cs, l1, j));
     reveal(pkt_retires_again);
 }

@@ -6,6 +6,16 @@
 use vstd::prelude::*;
 
 use crate::amps::{addrs_apart, asked_to, unsent_from};
+#[cfg(verus_keep_ghost)]
+use quic::amp::AmpEv;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_heard::{paths_sent, tr, tr_grew};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_run::{run_may, val_run};
+#[cfg(verus_keep_ghost)]
+use quic::datagram::out_datagram_len;
+#[cfg(verus_keep_ghost)]
+use quic::path::Paths;
 use crate::credit::*;
 use crate::master::*;
 use crate::opened_from::fresh_from;
@@ -37,6 +47,237 @@ pub open spec fn waits_at(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, x: Addr) -> bool 
 #[verifier::opaque]
 pub open spec fn asks_by(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
     c.v_phase_spec() is Open ==> forall|p: PathId, d: [u8; 8]| #[trigger] asked_out(c, p, d) ==> m.contains_key(p) && waits_at(h, a, d@, m[p])
+}
+
+/// The data of the last PATH_CHALLENGE that the path's history `t` sent.
+pub open spec fn last_ask(t: Seq<AmpEv>) -> Option<Seq<u8>>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        None
+    } else if let AmpEv::Asked { data, .. } = t.last() {
+        Some(data@)
+    } else {
+        last_ask(t.drop_last())
+    }
+}
+
+/// The newest challenge that the acts `a` sent to `x` had the data `d`.
+pub open spec fn newest_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, x: Addr) -> bool {
+    exists|i: int| #[trigger] asks_at(h, a, i, d, x) && newest_ask(h, a, i, x)
+}
+
+/// The last challenge in each path's history is the newest that was sent to its address.
+#[verifier::opaque]
+pub open spec fn newest_held(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
+    forall|p: PathId| #[trigger] m.contains_key(p) ==> (last_ask(tr(c.paths.paths, p)) matches Some(d) ==> newest_to(h, a, d, m[p]))
+}
+
+/// The challenge that waits for its answer is the last that went.
+pub proof fn lemma_last_ask(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+        val_run(t).challenge is Some,
+        !val_run(t).owed,
+    ensures
+        last_ask(t) == Some((val_run(t).challenge->0).0@),
+    decreases t.len(),
+{
+    match t.last() {
+        AmpEv::Asked { .. } => {},
+        AmpEv::Started { .. } => {},
+        AmpEv::Expired { .. } => {},
+        _ => {
+            lemma_last_ask(t.drop_last());
+        },
+    }
+}
+
+/// What a history grown by no challenge last sent, and what one grown by some did.
+proof fn lemma_ask_grown(t: Seq<AmpEv>, u: Seq<AmpEv>) -> (k: int)
+    requires
+        tr_grew(t, u),
+    ensures
+        k == -1 ==> last_ask(u) == last_ask(t) && forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Asked),
+        k != -1 ==> t.len() <= k < u.len() && u[k] is Asked && last_ask(u) == Some(u[k]->Asked_data@),
+    decreases u.len(),
+{
+    if u.len() == t.len() {
+        assert(u =~= t);
+        -1
+    } else if u.last() is Asked {
+        u.len() - 1
+    } else {
+        let v = u.drop_last();
+        assert(tr_grew(t, v)) by {
+            assert(v.take(t.len() as int) =~= u.take(t.len() as int));
+        }
+        let k = lemma_ask_grown(t, v);
+        if k == -1 {
+            assert forall|i: int| t.len() <= i < u.len() implies !((#[trigger] u[i]) is Asked) by {
+                if i < v.len() {
+                    assert(v[i] == u[i]);
+                }
+            }
+        } else {
+            assert(v[k] == u[k]);
+        }
+        k
+    }
+}
+
+/// Acts that send nothing keep the newest challenge newest.
+proof fn lemma_newest_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, x: Addr)
+    requires
+        newest_to(h, a, d, x),
+        a.is_prefix_of(b),
+        unsent_from(b, a.len() as int),
+    ensures
+        newest_to(h, b, d, x),
+{
+    let i = choose|i: int| #[trigger] asks_at(h, a, i, d, x) && newest_ask(h, a, i, x);
+    lemma_asks_more(h, a, b, i, d, x);
+    assert forall|j: int, e: Seq<u8>| i < j implies !#[trigger] asks_at(h, b, j, e, x) by {
+        if asks_at(h, b, j, e, x) {
+            assert(j < a.len() && b.take(a.len() as int)[j] == a[j]);
+            assert(asks_at(h, a, j, e, x));
+        }
+    }
+}
+
+/// An act that sends no challenge to `x` keeps it too.
+proof fn lemma_newest_push(h: Seq<Ev>, a: Seq<Act>, y: Act, d: Seq<u8>, x: Addr)
+    requires
+        newest_to(h, a, d, x),
+        forall|e: Seq<u8>| !#[trigger] asks_at(h, a.push(y), a.len() as int, e, x),
+    ensures
+        newest_to(h, a.push(y), d, x),
+{
+    let b = a.push(y);
+    let i = choose|i: int| #[trigger] asks_at(h, a, i, d, x) && newest_ask(h, a, i, x);
+    assert(b.take(a.len() as int) =~= a);
+    lemma_asks_more(h, a, b, i, d, x);
+    assert forall|j: int, e: Seq<u8>| i < j implies !#[trigger] asks_at(h, b, j, e, x) by {
+        if asks_at(h, b, j, e, x) && j < a.len() {
+            assert(b[j] == a[j]);
+            assert(asks_at(h, a, j, e, x));
+        }
+    }
+}
+
+/// A connection that asked nothing yet.
+pub proof fn lemma_newest_none(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>)
+    requires
+        forall|p: PathId| #[trigger] m.contains_key(p) ==> last_ask(tr(c.paths.paths, p)) is None,
+    ensures
+        newest_held(h, a, c, m),
+{
+    reveal(newest_held);
+}
+
+/// A step that sends nothing.
+pub proof fn lemma_newest_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
+    requires
+        newest_held(h, a, c, m),
+        a.is_prefix_of(b),
+        unsent_from(b, a.len() as int),
+        addrs_grew(m, m2),
+        forall|p: PathId| #[trigger] m2.contains_key(p) && !m.contains_key(p) ==> tr(c.paths.paths, p).len() == 0,
+        forall|p: PathId| tr_grew(tr(c.paths.paths, p), #[trigger] tr(c2.paths.paths, p)),
+        forall|p: PathId, i: int| tr(c.paths.paths, p).len() <= i < tr(c2.paths.paths, p).len() ==> !((#[trigger] tr(c2.paths.paths, p)[i]) is Asked),
+    ensures
+        newest_held(h, b, c2, m2),
+{
+    reveal(newest_held);
+    assert forall|p: PathId| #[trigger] m2.contains_key(p) implies (last_ask(tr(c2.paths.paths, p)) matches Some(d) ==> newest_to(h, b, d, m2[p])) by {
+        let (t, u) = (tr(c.paths.paths, p), tr(c2.paths.paths, p));
+        assert(tr_grew(t, u));
+        let k = lemma_ask_grown(t, u);
+        if k != -1 {
+            assert(!(tr(c2.paths.paths, p)[k] is Asked));
+        }
+        if let Some(d) = last_ask(u) {
+            assert(t.len() > 0);
+            assert(m.contains_key(p));
+            assert(m2[p] == m[p]);
+            lemma_newest_idle(h, a, b, d, m[p]);
+        }
+    }
+}
+
+/// One datagram sent, on path `dg.path` to its address.
+pub proof fn lemma_newest_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>, dg: SpecOutDatagram, now: u64)
+    requires
+        newest_held(h, a, c, m),
+        addrs_apart(m),
+        paths_sent(c.paths.paths, c2.paths.paths, Some(dg), now),
+        x is Sent,
+        x->Sent_ps == dg.packets,
+        m.contains_key(dg.path),
+        ev_peer(h[x->Sent_at]) == m[dg.path],
+    ensures
+        newest_held(h, a.push(x), c2, m),
+{
+    reveal(newest_held);
+    reveal(paths_sent);
+    let b = a.push(x);
+    let (y, z) = (c.paths.paths, c2.paths.paths);
+    let n = a.len() as int;
+    assert(b[n] == x);
+    let fs = path_frames(dg);
+    assert forall|p: PathId| #[trigger] m.contains_key(p) implies (last_ask(tr(z, p)) matches Some(d) ==> newest_to(h, b, d, m[p])) by {
+        if p != dg.path {
+            assert(tr(z, p) == tr(y, p));
+            assert(m[p] != m[dg.path]);
+            if let Some(d) = last_ask(tr(z, p)) {
+                assert forall|e: Seq<u8>| !#[trigger] asks_at(h, b, n, e, m[p]) by {}
+                lemma_newest_push(h, a, x, d, m[p]);
+            }
+        } else {
+            let (t, u) = (tr(y, p), tr(z, p));
+            let k = lemma_ask_grown(t, u);
+            if k != -1 {
+                lemma_poll_asked_in(y, z, dg, now, k);
+                let d = u[k]->Asked_data@;
+                assert(asks_at(h, b, n, d, m[p]));
+                assert(newest_ask(h, b, n, m[p])) by {
+                    assert forall|j: int, e: Seq<u8>| n < j implies !#[trigger] asks_at(h, b, j, e, m[p]) by {}
+                }
+            } else if let Some(d) = last_ask(u) {
+                assert forall|e: Seq<u8>| !#[trigger] asks_at(h, b, n, e, m[p]) by {
+                    if asks_at(h, b, n, e, m[p]) {
+                        let ps = dg.packets;
+                        let j = choose|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(e));
+                        let i = choose|i: int| 0 <= i < ps[j].frames.len() && ps[j].frames[i] == SpecFrame::PathChallenge(e);
+                        assert(quic::api_spec::path_heard::path_frame(ps[j].frames[i]));
+                        assert(fs.len() > 0);
+                        assert(fs == ps[0].frames && j == 0);
+                        assert(quic::api_spec::path_heard::frame_out(u[t.len() + i], fs[i], now, out_datagram_len(dg)));
+                        assert(u[t.len() + i] is Asked);
+                    }
+                }
+                lemma_newest_push(h, a, x, d, m[p]);
+            }
+        }
+    }
+}
+
+/// A challenge that a datagram added to its path's history is one of its frames.
+proof fn lemma_poll_asked_in(a: Paths, b: Paths, dg: SpecOutDatagram, now: u64, i: int)
+    requires
+        paths_sent(a, b, Some(dg), now),
+        tr(a, dg.path).len() <= i < tr(b, dg.path).len(),
+        tr(b, dg.path)[i] is Asked,
+    ensures
+        0 < dg.packets.len(),
+        dg.packets[0].frames.contains(SpecFrame::PathChallenge(tr(b, dg.path)[i]->Asked_data@)),
+{
+    reveal(paths_sent);
+    let (t, u, fs) = (tr(a, dg.path), tr(b, dg.path), path_frames(dg));
+    assert(u.last() is Sent);
+    let j = i - t.len();
+    assert(quic::api_spec::path_heard::frame_out(u[t.len() + j], fs[j], now, out_datagram_len(dg)));
+    assert(dg.packets[0].frames[j] == fs[j]);
 }
 
 // ---- acts ----------------------------------------------------------------------------------------------------------------
