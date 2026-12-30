@@ -1849,6 +1849,39 @@ impl Connection {
         }
     }
 
+    /// What the arrival left of the paths and of the connection's own fields stays through the datagram (split from `on_arrived_b`
+    /// for the rlimit).
+    proof fn lemma_arrived_moved(o: Connection, sc: Connection, c: Connection, path: PathId, len: nat)
+        requires
+            o.wf(),
+            sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
+            sc.paths.ids() == o.paths.ids(),
+            sc.paths.active_spec() == o.paths.active_spec(),
+            Connection::counted(o.paths, sc.paths, path, len),
+            forall|q: PathId| #[trigger] crate::api_spec::conn_paths::path_unprobed(sc.paths, q) ==> crate::api_spec::conn_paths::path_unprobed(o.paths, q),
+            Connection::paths_within(sc, c, path),
+            Connection::moved_asked(sc, c),
+            Connection::probes_kept(sc, c),
+            Connection::dgram_out(sc, c),
+        ensures
+            Connection::paths_within(o, c, path),
+            Connection::moved_asked(o, c),
+            Connection::probes_kept(o, c),
+            Connection::dgram_out(o, c),
+    {
+        assert forall|q: PathId| #[trigger] o.paths.has(q) implies sc.paths.has(q) by {}
+        assert forall|q: PathId| #[trigger] c.paths.has(q) implies o.paths.has(q) || q == path by {
+            assert(sc.paths.has(q) == o.paths.has(q));
+        }
+        assert forall|q: PathId| #[trigger] c.paths.has(q) implies o.paths.has(q) || !o.paths.ever(q) by {
+            assert(sc.paths.has(q) == o.paths.has(q));
+            assert(sc.paths.ever(q) == o.paths.ever(q));
+        }
+        assert forall|q: PathId| #[trigger] o.paths.has(q) implies c.paths.has(q) by {
+            assert(sc.paths.has(q));
+        }
+    }
+
     /// `on_arrived_b` on a connection that takes no datagram (split from it for the rlimit): only the clock moved.
     proof fn lemma_arrived_none(o: Connection, c: Connection, path: PathId, len: usize, pv: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, rand: Seq<u8>)
         requires
@@ -1864,6 +1897,7 @@ impl Connection {
             Connection::paths_within(o, c, path),
             Connection::rs_left(o, c),
             Connection::moved_asked(o, c),
+            Connection::probes_kept(o, c),
             Connection::n9_op(o, c, rand),
             Connection::streams_rx(o, c, packets_frames(pv)),
             Connection::ev_load(o, c) == 0,
@@ -2074,7 +2108,6 @@ impl Connection {
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
     {
-        hide(Connection::n9_op);
         let ghost pv = crate::protect::plains_view(packets@);
         let known = match if first {
             self.arrive(path, datagram_len, now)
@@ -2108,7 +2141,9 @@ impl Connection {
             if first {
                 Connection::lemma_arrived_all(*old(self), sc, *self, datagram_len, crate::protect::error_view(error), cx);
                 Connection::lemma_arrived_rest(*old(self), sc, *self, known, cx);
+                Connection::lemma_arrived_moved(*old(self), sc, *self, path, datagram_len as nat);
             } else {
+                Connection::lemma_arrived_moved(*old(self), sc, *self, path, datagram_len as nat);
                 Connection::lemma_work_pass(sc, *self, cx);
             }
             Connection::lemma_work_stays(sc, *self, cx);
