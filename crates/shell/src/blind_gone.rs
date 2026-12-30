@@ -150,7 +150,7 @@ pub proof fn lemma_again_blind(a: Seq<Act>, b: Seq<Act>)
             if m < k {
                 let y = lemma_place(a, b, m);
                 assert(blank(a[y]) == blank(b[m]));
-                lemma_place_order(a, b, k, m, n, y);
+                lemma_place_order(a, b, m, k, y, n);
                 assert(asked_below(a, y, i, r));
             } else {
                 assert(asked_below(a, n, i, r));
