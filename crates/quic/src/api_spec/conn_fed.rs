@@ -176,6 +176,11 @@ pub proof fn lemma_takes_unsent(a: SpecConn, b: SpecConn)
         assert(super::path_run::val_of(x.path(q)) == super::path_run::val_of(y.path(q))) by {
             reveal(super::path_run::path_ran);
         }
+        assert forall|d: [u8; 8]| #[trigger] crate::path::recent(y.path(q), d) <==> crate::path::recent(x.path(q), d) by {
+            crate::path::lemma_recent_sent(x.path(q), d);
+            crate::path::lemma_recent_sent(y.path(q), d);
+            assert(x.path(q).amp_trace == y.path(q).amp_trace);
+        }
     }
     lemma_takes_quiet(a, b);
 }

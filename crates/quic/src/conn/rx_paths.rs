@@ -42,13 +42,13 @@ pub open spec fn answered_in(p: SpecPath, fs: Seq<SpecFrame>) -> bool {
         && #[trigger] crate::path::takes(p, d))
 }
 
-/// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed. `r` answers for no data that `p` did not, sent no data
-/// among its newest that `p` had not, and is validated if `p` was.
+/// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed. `r` answers for no data that `p` did not, has sent among
+/// its newest what `p` had, and is validated if `p` was.
 pub open spec fn chal_same(p: SpecPath, r: SpecPath) -> bool {
     &&& p.state is Validated ==> r.state is Validated
     &&& r.challenge is Some && !r.owed ==> p.challenge == r.challenge && !p.owed
     &&& forall|d: [u8; 8]| #[trigger] crate::path::takes(r, d) ==> crate::path::takes(p, d)
-    &&& forall|d: [u8; 8]| #[trigger] crate::path::recent(r, d) ==> crate::path::recent(p, d)
+    &&& forall|d: [u8; 8]| #[trigger] crate::path::recent(r, d) <==> crate::path::recent(p, d)
 }
 
 /// A path `p` left alone by the PATH frames' rules: nothing recorded, nothing owed, no new sent challenge.

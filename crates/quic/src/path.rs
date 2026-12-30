@@ -622,7 +622,13 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
     &&& p.dcid matches Some(c) ==> c.len() <= MAX_CID_LEN
     &&& p.peer_used matches Some(c) ==> c.len() <= MAX_CID_LEN && p.peer_dcids.contains(c)
     // what was sent among the newest is its history's
-    &&& ring_data(p.sent) == newest(asked_data(p.amp_trace))
+    &&& sent_told(p)
+}
+
+/// `sent` is the newest of what the history sent. (Opaque: what has `path_ok` of a table need not look in.)
+#[verifier::opaque]
+pub open spec fn sent_told(p: SpecPath) -> bool {
+    ring_data(p.sent) == newest(asked_data(p.amp_trace))
 }
 
 /// The newest `PAST_CAP` of `s`.
@@ -725,6 +731,7 @@ pub proof fn lemma_recent_sent(p: SpecPath, d: [u8; 8])
             recent(p, d) <==> exists|k: int| 0 <= k < s.len() && s.len() - 1 - MAX_PAST <= k && #[trigger] s[k] == d@
         }),
 {
+    reveal(sent_told);
     let (r, s) = (p.sent, asked_data(p.amp_trace));
     let n = newest(s);
     assert(ring_data(r) == n);
@@ -1639,6 +1646,7 @@ impl Paths {
             sent: Past::new(),
         };
         proof {
+            reveal(sent_told);
             assert(ring_data(p@.sent) =~= newest(asked_data(p@.amp_trace)));
             let f = Seq::<int>::empty();
             assert(subseq_at(Seq::<[u8; 8]>::empty() + Seq::<[u8; 8]>::empty(), Seq::empty(), f));
@@ -2178,6 +2186,7 @@ impl Paths {
                 ..old(self).path(id)
             }),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         let ghost a = *self;
         self.paths.at_mut(i).amp.on_recv(n);
@@ -2241,6 +2250,7 @@ impl Paths {
             final(self).path(id).budget <= old(self).path(id).budget,
             amp_ok(final(self).amp_trace(id)),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         let ghost a = *self;
         proof {
@@ -2285,6 +2295,7 @@ impl Paths {
                 ..old(self).path(id)
             }),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         let ghost a = *self;
         proof {
@@ -2328,6 +2339,7 @@ impl Paths {
                 ..old(self).path(id)
             }),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         let ghost a = *self;
         proof {
@@ -2384,6 +2396,7 @@ impl Paths {
             },
             r is None ==> *final(self) == *old(self),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         if self.paths.index(i).responses.len() == 0 {
             return None;
@@ -2444,6 +2457,7 @@ impl Paths {
                 ..old(self).path(id)
             }),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         let ghost a = *self;
         proof {
@@ -2520,6 +2534,7 @@ impl Paths {
             },
             !old(self).path(id).owed ==> *final(self) == *old(self),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         if !self.paths.index(i).challenge_owed {
             return None;
@@ -2800,6 +2815,7 @@ impl Paths {
             final(self).hist == old(self).hist,
             final(self).nh == old(self).nh,
     {
+        proof { reveal(sent_told); }
         proof {
             assert(path_wf(self.paths@[i as int]));
         }
@@ -3018,6 +3034,7 @@ impl Paths {
             }),
             final(self).timed_count() < old(self).timed_count(),
     {
+        proof { reveal(sent_told); }
         let id = self.paths.index(i).id;
         let ghost a = *self;
         proof {
@@ -3328,6 +3345,7 @@ impl Paths {
             final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == dcid_set(old(self).path(id), opt_slice_view(d), rec),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         let ghost a = *self;
         proof {
@@ -3376,6 +3394,7 @@ impl Paths {
                 ..old(self).path(id)
             }),
     {
+        proof { reveal(sent_told); }
         let i = self.find(id);
         let ghost a = *self;
         proof {
