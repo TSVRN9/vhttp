@@ -153,3 +153,23 @@ was run whole on seeds 1 to 4.
 
 Merged with phase-srv-int at 73abe3cd5 and checked at 53bd8a61b: the shell whole on seed 0 (four fns over the cap, then split or cut), the
 modules of those four and of the conflicts on seeds 0 to 4, and `cargo test`.
+
+## Emptying `told_left`: what each case needs (2026-12-30)
+
+(1) The named connection `b` is not left as it was. What `taken_mark` shows moved: a packet number was counted, `b` began to drain, or
+it left Open. Needed: from quictls, the converse of `told_marks::lemma_receive_marks` (a mark that moved means a `Got` or a `Bad` was
+logged, but for `silent_close` and the AEAD limit), so that `b`'s life has an `Opened` or `Refused` act at the datagram and the
+statement's `opened_by_one` holds. The `silent_close` arm has no such act: the server must either tell `c` there too (ask the packet
+counts alone) or the arm be shown impossible in a datagram's unit. A drain by `b`'s own token is `given_to_another`.
+
+(2) `b` keeps the datagram (D13). A server fault: §10.3.1 asks for the check when the datagram cannot be decrypted. The change:
+where `c` is due and `b` took nothing, drop `b`'s kept datagram (RFC 9001 §5.7 makes keeping it optional) before `c` is told. The
+ledger (`client_reset::apart`) then has no `Pump` that can open it. Two places for the drop: a `Unit::Slot` step of `b` (a new arm of
+`theorem::shell_moved`, which lemmas of both quictls and the shell go through by case), or inside `told_step` (the `Told` unit then
+changes `b`'s stash too, and every `Told` arm of the shell that reads its frame changes; quictls needs only the method). The second
+touches less. `left_due` loses its `stash is None`.
+
+(3) `c` has stream events and has not started. `rested::pumped` gives: live 1-RTT keys and streams there ==> started. No invariant
+says that a connection that looks for a reset token, or that has stream events, has both. It would go into quic's `conn_inv` (a
+peer's token comes in NEW_CONNECTION_ID, read in 1-RTT). The other way, `on_reset_quiet` with events waiting, asks `x_q` of
+`QS_EVENTS_CAP` more than `x_told` has: measure it against the datagram's share first.
