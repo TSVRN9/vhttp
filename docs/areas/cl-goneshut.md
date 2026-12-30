@@ -322,7 +322,9 @@ off the code, not run as a test.
 
 **Checked (`closed_early`)**: seeds 0 to 4 by `dev.sh` of `shell/{early_acts,early_facts,early_period,early_view,gone_early,gone_woken,
 gone_idle}`. `early_*` are separate modules to keep each proof's context small: with the lemmas in one module they passed alone and
-went over 8,000,000 together.
+went over 8,000,000 together. `quick.sh` on those and on `shell/{gone_halt,act_ok,gone_first,gone_told,gone_pn}`, `cargo test
+--workspace` and `ready.sh`'s gates but `closes` and `mutants` pass. Not run: a whole crate, ct-check; no run is exhibited that
+satisfies `closed_early`.
 
 ## Gates that earlier hand-overs did not run
 
