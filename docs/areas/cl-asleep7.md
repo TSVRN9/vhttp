@@ -14,6 +14,9 @@ Takes over from cl-asleep6 (`docs/areas/cl-asleep6.md`, merged with phase-srv-in
   (`paths_wide::lemma_wide_left`). No `road_step`, `answers_kept` or tie of `current_path` to the road is asked: the excuse is stated of
   the path the slot's table holds for the address.
 - `rewrite_active` split (9.33M on the merged tree).
+- Merge seams of `phase-cl-asleep6` into `phase-srv-int` (no statement changed): the datagram that ends a connection
+  (`ending_heard::cuts_here`) in `paths_fits_run`, `paths_met_run`, `gone_paths`, `gone_paths_took`; an eviction of the second packet
+  (`ld_run::evict_recs`) in `paths_quiet`; a `hide(pipe_mid)` in `quictls` `closing` that crashed the whole-crate check.
 
 ## Choices
 
