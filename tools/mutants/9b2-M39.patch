@@ -1,15 +1,15 @@
 diff --git a/crates/quic/src/streams/map.rs b/crates/quic/src/streams/map.rs
-index 9ecea6b26..9ab887ebe 100644
+index 5e02ec928..9f1ed4d55 100644
 --- a/crates/quic/src/streams/map.rs
 +++ b/crates/quic/src/streams/map.rs
-@@ -279,6 +279,10 @@ impl Streams {
-                 None => true,
-             })
-         };
+@@ -403,6 +403,10 @@ impl Streams {
+             let Ghost(w) = self.gc_remove(id, Ghost(i));
+             return (cr, Ghost(w));
+         }
 +        // Mutant 9b2-M39: a removal is charged whether or not the entry goes.
 +        proof {
 +            work = work + c_gc();
 +        }
-         if done {
-             proof {
-                 lemma_entries_bound(s0);
+         proof {
+             lemma_gc_measure(s0, *self, i as int);
+             lemma_tidy_swept(s0, *self, i as int);
