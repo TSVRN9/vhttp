@@ -566,6 +566,8 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            // A validated path has room for a full datagram (§8.1), so its challenge goes padded (`path_run::ask_fits`).
+            old(self).paths.state_spec(q) is Validated ==> padded,
         ensures
             final(self).peer_cids == old(self).peer_cids,
             final(bud).asked() == old(bud).asked() + path_list(),
@@ -608,6 +610,17 @@ impl Connection {
             assert(p1.ids() == s0.paths.ids()) by {
                 reveal(kept);
             }
+        }
+        proof {
+            assert(p1.path(q).state == s0.paths.path(q).state) by {
+                reveal(kept);
+            }
+            p1.lemma_wf();
+            assert(p1.has(q)) by {
+                reveal(kept);
+            }
+            assert(path_ok(p1.path(q)));
+            crate::api_spec::home_ids::lemma_proven(p1.path(q));
         }
         if let Some(y) = self.paths.take_challenge(q, padded, now, pto) {
             let f = Frame::PathChallenge(y);
@@ -1193,6 +1206,11 @@ impl Connection {
             Connection::lemma_parts_facts(s0);
             s0.paths.lemma_wf();
             assert(path_ok(s0.paths.path(q)));
+        }
+        proof {
+            if s0.paths.state_spec(q) is Validated {
+                s0.paths.lemma_budget_valid(q);
+            }
         }
         let fs = self.take_path_frames(q, expand, now, Tracked(bud));
         let ghost sf = frames_view(fs@);

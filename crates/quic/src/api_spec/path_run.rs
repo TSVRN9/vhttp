@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in};
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
+use super::home_ids::hs_in;
+#[cfg(verus_keep_ghost)]
 use crate::lifecycle::{spec_sat3, spec_sat_add};
 #[cfg(verus_keep_ghost)]
 use crate::path::MAX_RESPONSES;
@@ -139,11 +141,28 @@ pub open spec fn val_run(t: Seq<AmpEv>) -> PathVal
     }
 }
 
+/// Every PATH_CHALLENGE of the history went in a datagram of at least 1200 bytes.
+pub open spec fn asks_wide(t: Seq<AmpEv>) -> bool {
+    forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]) is Asked ==> t[i]->Asked_padded
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+//# to at least the smallest allowed maximum datagram size of 1200 bytes,
+//# unless the anti-amplification limit for the path does not permit
+//# sending a datagram of this size.
+/// The handshake validates a path on which no narrow challenge went, and from then on every one is padded: a path it validated has
+/// none that was not (`lemma_hs_wide`).
+pub open spec fn ask_fits(t: Seq<AmpEv>, e: AmpEv) -> bool {
+    &&& e is Validated ==> asks_wide(t)
+    &&& e is Asked && hs_in(t) ==> e->Asked_padded
+}
+
 /// Each event was allowed when it happened.
 pub open spec fn run_may(t: Seq<AmpEv>) -> bool
     decreases t.len(),
 {
-    t.len() > 0 ==> run_may(t.drop_last()) && val_may(val_run(t.drop_last()), t.last())
+    t.len() > 0 ==> run_may(t.drop_last()) && val_may(val_run(t.drop_last()), t.last()) && ask_fits(t.drop_last(), t.last())
 }
 
 /// What came before was allowed.
@@ -246,6 +265,7 @@ pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
     requires
         path_ran(a),
         val_may(val_of(a), e),
+        ask_fits(a.amp_trace, e),
         b.amp_trace == a.amp_trace.push(e),
         val_of(b) == val_step(val_of(a), e),
         if let AmpEv::Started { data, .. } = e {
@@ -302,6 +322,27 @@ pub proof fn lemma_run_prefix(t: Seq<AmpEv>, n: int)
             assert(d.take(n + 1) =~= t.take(n + 1));
         } else {
             assert(d =~= t.take(n));
+        }
+    }
+}
+
+/// A path the handshake validated has no narrow challenge.
+pub proof fn lemma_hs_wide(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+        hs_in(t),
+    ensures
+        asks_wide(t),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    if t.last() is Validated {
+    } else {
+        lemma_hs_wide(d);
+    }
+    assert forall|i: int| 0 <= i < t.len() && (#[trigger] t[i]) is Asked implies t[i]->Asked_padded by {
+        if i < d.len() {
+            assert(d[i] == t[i]);
         }
     }
 }

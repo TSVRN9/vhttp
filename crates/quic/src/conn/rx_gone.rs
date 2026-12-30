@@ -49,6 +49,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= if hs { c_disc() } else { 0 },
             final(self).lc == old(self).lc,
             final(self).paths == old(self).paths,
+            final(self).complete == old(self).complete,
             final(self).now == old(self).now,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept_g(*old(self), 0),
@@ -324,17 +325,10 @@ impl Connection {
             self.close_internal_may(c, may);
         }
         let had = self.live_i;
-        let ghost solo = *self;
         proof {
             if had {
                 reveal(parts::wf_parts);
-                reveal(parts::wf_solo);
-                assert(solo.wf_solo() && !solo.complete);
-                solo.paths.lemma_wf();
-                assert forall|q: PathId| #[trigger] solo.paths.has(q) implies q == solo.hs_path by {
-                    let k = choose|k: int| 0 <= k < solo.paths.ids().len() && solo.paths.ids()[k] == q;
-                    assert(solo.paths.ids()[k] == q);
-                }
+                assert(!self.complete);
             }
         }
         self.end_gated_b(hs, Tracked(bud), Ghost(o), Ghost(b), Ghost(m), Ghost(r), Ghost(p), Ghost(path), Ghost(len), Ghost(first), Ghost(e0), Ghost(e1), Ghost(cx), Ghost(i));
@@ -342,12 +336,6 @@ impl Connection {
         // amplification limit holds back no close for it. Where the Initial space was gone, an earlier one had done it.
         if hs && had && !matches!(self.lc.phase(), Phase::Closed) {
             let ghost d = *self;
-            proof {
-                assert forall|q: PathId| #[trigger] d.paths.has(q) implies q == solo.hs_path by {
-                    assert(solo.paths.has(path));
-                    assert(o.paths.has(q) || q == path);
-                }
-            }
             self.validate_closed_b();
             proof {
                 assert(o.live(PacketKind::Initial)) by {
@@ -441,6 +429,7 @@ impl Connection {
             m.amp_grew(o),
             m.crypto_kept_g(o, frames_crypto(p@.frames)),
         ensures
+            final(self).complete == old(self).complete,
             final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !hs),
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             final(self).streams == old(self).streams,
@@ -510,7 +499,7 @@ impl Connection {
             old(self).settled(),
             !(old(self).phase_spec() is Open),
             // Its path is the only one: the handshake was not complete as the packet came.
-            forall|q: PathId| #[trigger] old(self).paths.has(q) ==> q == old(self).hs_path,
+            !old(self).complete,
         ensures
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).wf(),
@@ -529,7 +518,13 @@ impl Connection {
             final(self).paths.path(old(self).hs_path).responses == old(self).paths.path(old(self).hs_path).responses,
             final(self).paths.path(old(self).hs_path).challenges_rcvd == old(self).paths.path(old(self).hs_path).challenges_rcvd,
     {
-        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_parts);
+            assert(self.wf_solo());
+            reveal(parts::wf_solo);
+            assert(self.paths.has(self.hs_path));
+            self.paths.lemma_lone_unasked(self.hs_path);
+        }
         let ghost s0 = *self;
         self.paths.set_validated(self.hs_path);
         proof {

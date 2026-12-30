@@ -3948,6 +3948,7 @@ impl Connection {
             self.wf_dcids(),
             self.wf_hist(),
             self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
+            self.complete == o.complete ==> self.wf_solo(),
     {
         reveal(parts::wf_dcids);
         self.lemma_active_set_rest(o, path);
@@ -3988,7 +3989,11 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_hist(),
             self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
+            self.complete == o.complete ==> self.wf_solo(),
     {
+        if self.complete == o.complete {
+            self.lemma_solo_kept(o);
+        }
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
         assert(super::hist::hist_kept(o.paths, self.paths));
         super::hist::lemma_proof_same(o.paths, self.paths, o.hs_path);
