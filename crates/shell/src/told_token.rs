@@ -18,14 +18,10 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use crate::compose::{ran, ran_part};
 use crate::exact::reset_now;
 use crate::fair::{Src, Turn};
-use crate::theorem::{conn_open, holds_addr, reset_on_path, sent_at, sent_ok, sends_chain, slot_step, unit_ok, unit_step, units_frame, Addr, SpecServer, SpecSlot, Unit};
+use crate::theorem::{conn_open, holds_addr, token_owner, reset_on_path, sent_at, sent_ok, sends_chain, slot_step, unit_ok, unit_step, units_frame, Addr, SpecServer, SpecSlot, Unit};
 
 verus! {
 
-/// The connection whose reset token `d` ends in. The one lookup: a table keyed by (address, token) replaces its body.
-pub open spec fn token_owner(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<ConnId> {
-    quic::route::reset_of(d, s.route)
-}
 
 /// The token that `d` ends in counts for slot `s` on the path that has `from` (RFC 9000 §10.3.1: the tokens of the IDs sent with on it).
 pub open spec fn counts_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {

@@ -84,3 +84,4 @@ tls::theorem_server_no_second_hrr	the only statement that the server never sends
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
+shell::lemma_tokens_given	what closed row aud-s5 rests on at every view of a run (the table refuses a token only where another connection gave it, RFC 9000 §10.3.1); the reset proofs ask the connections themselves since theorem::shell_route does, so no caller

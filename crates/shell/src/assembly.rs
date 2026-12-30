@@ -22,7 +22,6 @@ use crate::story::*;
 #[cfg(verus_keep_ghost)]
 use crate::own_reset::told_left;
 #[cfg(verus_keep_ghost)]
-use crate::reset_out::given_elsewhere;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -93,13 +92,13 @@ pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
 }
 
 /// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram: in the corners alone
-/// (`reset_corner`, by the lives `ys` without loss recovery's acts), and of those only where another life was given the token too, or where the
-/// datagram named another connection that kept it or could not take the unit (`own_reset::told_left`); for of every other datagram it is proved
+/// (`reset_corner`, by the lives `ys` without loss recovery's acts), and of those only where the named connection kept the datagram or the
+/// token's own could not take the unit (`own_reset::told_left`); for of every other datagram it is proved
 /// (`resets_left::lemma_reset_heard`, `lemma_behind_heard`).
 #[verifier::opaque]
 pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ls: Seq<Life>) -> bool {
     forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && reset_corner(h, cfg, ys, at, j)
-        && (given_elsewhere(h, ys, at, j) || told_left(run, units, at))
+        && told_left(run, units, at)
         ==> reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)
 }
 
@@ -227,18 +226,18 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(resets_all);
     assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies reset_seen(
         h, cfg, ms[j], in_turn(h, ms[j], at), at) || opened_by_one(ms, at) || given_to_another(h, ms, at, j) by {
-        if reset_corner(h, cfg, ys, at, j) && (given_elsewhere(h, ys, at, j) || told_left(run, units, at)) {
+        if reset_corner(h, cfg, ys, at, j) && told_left(run, units, at) {
             reveal(resets_answered);
         } else if reset_corner(h, cfg, ys, at, j) {
             lemma_not_first(h, ys, ms, at, j);
             reveal(both_lives);
             lemma_behind_heard(h, cfg, run, units, ys, ms, at, j);
-            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at));
+            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j));
         } else {
             lemma_not_first(h, ys, ms, at, j);
             reveal(both_lives);
             lemma_reset_heard(h, cfg, ys, ms, at, j);
-            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at));
+            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j));
         }
     }
 }
