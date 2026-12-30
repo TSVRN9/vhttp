@@ -63,6 +63,17 @@ estimate still the initial one, which `lemma_mild_any` shows of any address).
 road's to give, as `gone_paths::road_at` is, and `road_step` alone does not: `road_upto` speaks of open views, and the failure is inside
 the closing unit. Row cl-gonemoved-tls-road. The arm has no caller until it is there (`proof-callers`, already red at `MAX_UNCALLED`).
 
+### (3) and (4), not done: what was found
+
+- `cuts_told`: the round trips of the views come from `paths_run::lemma_paths_views`, under `dg_held` and `open_carried`, and every
+  lemma of that weave is of a unit after which the connection is open (`paths_heard::dg_case`, `open_led(run, units, i + 1, c)`).
+  `cut_seen` speaks of the unit that closes it, after the first `f` frames of the packet. It takes a closing-unit case of `paths_unit`,
+  over premises recpaths has not discharged. For a closing packet without an ACK, `tls_rtt::lemma_end_rtt_at` already keeps the
+  round trip; that is not enough for `cuts_told`, which is of every ending datagram.
+- `no_path`: the two cases of row cl-gonemoved-stranded are of the code, not only of the proof. `master::no_path` is not to be loosened,
+  so `rewrite_active` (crates/quic/src/conn/cids.rs) would have to take back an ID two paths share under which neither sent
+  (`take_held_back` does it for one holder only, `never_under`), and reuse one for `same_id` addresses.
+
 ## cl-gonemoved2
 
 **Retiring under a moved client.** A server bug: an ID reserved for a path nothing was sent to was taken for one in use, and the connection
