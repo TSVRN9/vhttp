@@ -152,10 +152,21 @@ pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     } else if exists|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
         Some(choose|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x))
     } else if exists|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
-        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x))
+        // Where one packet validated several addresses, the one of the last PATH_RESPONSE frame in it.
+        let last = |x: Addr|
+            forall|y: Addr, j: int| #[trigger] answer_frame(h, a, n, y, j) && validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
+                ==> exists|k: int| j <= k && #[trigger] answer_frame(h, a, n, x, k);
+        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) && ((exists|z: Addr|
+            #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z)) ==> last(x)))
     } else {
         last_valid(h, cfg, l, a, (n - 1) as nat)
     }
+}
+
+/// Frame `j` of the packet that act `n - 1` opened is a PATH_RESPONSE that answers a challenge to `x`.
+pub open spec fn answer_frame(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr, j: int) -> bool {
+    0 < n <= a.len() && (a[n - 1] matches Act::Opened { p, .. } && 0 <= j < p.frames.len() && (p.frames[j] matches SpecFrame::PathResponse(d)
+        && answer_counts(h, a.take(n - 1), x, d, false)))
 }
 
 /// Act `n - 1` opened the client's newest 1-RTT packet, no probe, which came from `x`, an address validated by then; and the connection went on there

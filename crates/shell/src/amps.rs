@@ -400,6 +400,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& addrs_apart(m)
     &&& sent_held(h, a, m)
     &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> m.contains_key(p)
+    // no path is forgotten
+    &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> c.paths.paths.has(p)
     &&& stash_path(q) matches Some(p) ==> m.contains_key(p)
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> path_counts(h, o, j, n, a, tr(c.paths.paths, p), m[p])
     &&& forall|k: int| 0 <= k < c.rx_log.len() ==> rx_at(h, a, #[trigger] c.rx_log[k], m)
@@ -443,6 +445,8 @@ proof fn lemma_valid_fed(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         acts_fed(h, a, a2, q, q2, m2),
         addrs_grew(m, m2),
         asks_told(h, a2, q2.h3s.conn, m2),
+        q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() ==> q2.h3s.conn.paths.paths.wf(),
+        forall|r: PathId| #[trigger] q2.h3s.conn.paths.paths.ever(r) ==> q2.h3s.conn.paths.paths.has(r),
     ensures
         forall|p: PathId| #[trigger] m2.contains_key(p) && validated_in(tr(q2.h3s.conn.paths.paths, p)) ==> validated(h, a2, m2[p]),
 {
@@ -457,10 +461,27 @@ proof fn lemma_valid_fed(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
             assert(validated(h, a, m[p]));
             lemma_valid_more(h, a, a2, m[p]);
         } else {
-            assert(asks_data(h, a2, m2[p]) == asked_data(tr(y, p))) by {
-                reveal(crate::asks::asks_told);
-            }
             lemma_fed_valid(h, a, a2, c, c2, p, len, path, m2);
+        }
+    }
+}
+
+/// No path is forgotten by what a connection is fed: the one new path, if any, is held.
+proof fn lemma_none_forgot(c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat)
+    requires
+        conn_fed(c, c2, path, len),
+        forall|r: PathId| #[trigger] c.paths.paths.ever(r) ==> c.paths.paths.has(r),
+    ensures
+        forall|r: PathId| #[trigger] c2.paths.paths.ever(r) ==> c2.paths.paths.has(r),
+{
+    let (x, y) = (c.paths.paths, c2.paths.paths);
+    reveal(conn_fed);
+    assert forall|r: PathId| #[trigger] y.ever(r) implies y.has(r) by {
+        if x.ever(r) {
+            assert(x.has(r));
+        } else {
+            assert(path == Some(r));
+            assert(quic::api_spec::path_by::path_held(x, y, r, c2.rx_log.len() > c.rx_log.len()));
         }
     }
 }
@@ -475,6 +496,9 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         0 <= n <= n2 <= h.len(),
         conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
         q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() ==> runs_may(q2.h3s.conn),
+        q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() ==> q2.h3s.conn.paths.paths.wf(),
+        forall|i: PathId, d: [u8; 8]| q2.h3s.conn.rx_log.len() > q.h3s.conn.rx_log.len() && #[trigger] quic::api_spec::echoes::asked_out(q.h3s.conn, i, d)
+            ==> q.h3s.conn.paths.paths.wf(),
         acts_fed(h, a, a2, q, q2, m2),
         crate::opened_from::fresh_from(h, a, a2, q.h3s.conn, q2.h3s.conn, path, m2),
         addrs_grew(m, m2),
@@ -509,6 +533,10 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::went::lemma_went_fed(h, a, a2, c, c2, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
+    assert(forall|r: PathId| #[trigger] x.ever(r) ==> x.has(r)) by {
+        reveal(amp_told);
+    }
+    lemma_none_forgot(c, c2, path, len);
     lemma_valid_fed(h, o, j, n, a, a2, q, q2, m, m2, path, len);
     assert forall|to: Addr| #[trigger] bytes_to(h, a2, to) == bytes_to(h, a, to) by {
         lemma_to_idle(h, a, a2, to);
@@ -776,7 +804,9 @@ proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2:
         validated_in(tr(c2.paths.paths, p)),
         !validated_in(tr(c.paths.paths, p)),
         m2.contains_key(p),
-        asks_data(h, a2, m2[p]) == asked_data(tr(c2.paths.paths, p)),
+        crate::asks::asks_told(h, a2, c2, m2),
+        c2.rx_log.len() > c.rx_log.len() ==> c2.paths.paths.wf(),
+        forall|r: PathId| #[trigger] c2.paths.paths.ever(r) ==> c2.paths.paths.has(r),
     ensures
         validated(h, a2, m2[p]),
 {
@@ -839,9 +869,30 @@ proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2:
         lemma_asked_same(t, e);
         let g = lemma_first_answer(u, i);
         let s = asks_sent_to(h, b, m2[p]);
+        assert(asks_data(h, a2, m2[p]) == asked_data(u)) by {
+            reveal(crate::asks::asks_told);
+        }
         assert(asks_data(h, b, m2[p]) == asked_data(e));
         assert(asks_data(h, b, m2[p])[g] == d@);
         assert(s[g].0 == d@);
+        assert(counted_at(h, b, m2[p], d@, false));
+        // the path took it alone: no other address counts it
+        let ps2 = c2.paths.paths;
+        assert(u[i] is Answered && !quic::path::sent_elsewhere(ps2, p, d));
+        assert(no_drop(b)) by {
+            assert forall|y: int| 0 <= y < b.len() implies !((#[trigger] b[y]) is Dropped) by {
+                assert(b[y] == a2[y]);
+            }
+        }
+        assert(crate::counted::claims_told(h, b, ps2, m2)) by {
+            crate::counted::lemma_held_claims(h, a2, c2, m2);
+            assert forall|x: Addr, e2: [u8; 8]| #[trigger] counted_at(h, b, x, e2@, false) implies exists|r: PathId| #[trigger] m2.contains_key(r) && m2[r] == x
+                && ps2.has(r) && quic::path::recent(ps2.path(r), e2) by {
+                lemma_asks_idle(h, b, a2, x);
+                assert(counted_at(h, a2, x, e2@, false));
+            }
+        }
+        crate::counted::lemma_sole_counts(h, b, ps2, m2, p, d);
         assert(answer_counts(h, b, m2[p], d@, false));
         reveal(answered_in);
         assert(answered_in(h, a2, m2[p], false));
@@ -1387,6 +1438,10 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
         reveal(quictls::api_spec::qs_step::both_kept);
     }
     lemma_fed_some(q.h3s.conn, m, None, 0);
+    assert(quic::api_spec::path_heard::claims_kept(x.paths.paths, y.paths.paths)) by {
+        reveal(paths_sent);
+        reveal(quic::api_spec::path_heard::tr_same);
+    }
     quic::api_spec::echoes::lemma_echoes_quiet(x, y);
     assert(y.v_phase_spec() is Open ==> quic::api_spec::conn_fed::takes_fed(x, y)) by {
         if y.v_phase_spec() is Open {
@@ -1578,6 +1633,8 @@ proof fn lemma_heard_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         acts_as(w2, heard_next(old, new, w, c, at, r)),
         conn_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, path, len),
         new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len() ==> runs_may(new.slots[c].q.h3s.conn),
+        new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len() ==> old.slots[c].q.h3s.conn.paths.paths.wf()
+            && new.slots[c].q.h3s.conn.paths.paths.wf(),
         rx_told(new.slots[c].q),
         old.slots[c].q.log.is_prefix_of(new.slots[c].q.log),
         addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
@@ -1659,6 +1716,11 @@ proof fn lemma_delivered_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     assert(runs_may(q2.h3s.conn)) by {
         reveal(quictls::api_spec::qs_step::receive_step);
         lemma_runs_lawful(q2.h3s.conn);
+    }
+    assert(q.h3s.conn.paths.paths.wf() && q2.h3s.conn.paths.paths.wf()) by {
+        reveal(quictls::api_spec::qs_step::receive_step);
+        reveal(amp_told);
+        reveal(trs_lawful);
     }
     lemma_feds_receive(q, d, path, now, rnd, q2, ev);
     lemma_stash_path(q, d, path, now, rnd, q2, ev);
@@ -1760,11 +1822,25 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     if q.stash is None {
         lemma_fed_silent(q.h3s.conn, q2.h3s.conn, 0);
     }
-    assert(runs_may(q2.h3s.conn)) by {
-        reveal(quictls::api_spec::qs_step::pump_step);
-        lemma_runs_lawful(q2.h3s.conn);
-    }
+    lemma_pumped_sound(h, w.owner, w.who[c], old.hist.len() as int, w.ls[w.who[c]].acts, q, old.slots[c].addrs, now, rnd, q2, ev, prog);
     lemma_heard_amp(h, cfg, old, u, new, w, w2, c, at, draw_ix(old.hist), stash_path(q), 0);
+}
+
+/// What a pump leaves of the paths' histories, for `lemma_heard_amp` (apart for the rlimit).
+proof fn lemma_pumped_sound(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64, rnd: SpecRand,
+    q2: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        amp_told(h, o, j, n, a, q, m),
+        quictls::api_spec::qs_step::pump_step(q, now, rnd, q2, ev, prog),
+    ensures
+        runs_may(q2.h3s.conn),
+        q.h3s.conn.paths.paths.wf(),
+        q2.h3s.conn.paths.paths.wf(),
+{
+    reveal(quictls::api_spec::qs_step::pump_step);
+    reveal(amp_told);
+    reveal(trs_lawful);
+    lemma_runs_lawful(q2.h3s.conn);
 }
 
 /// The datagram kept came from the address of its path.
@@ -1863,6 +1939,10 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     assert(runs_may(q.h3s.conn)) by {
         reveal(quictls::api_spec::qs_step::accepted_ok);
         lemma_runs_lawful(q.h3s.conn);
+    }
+    assert(q.h3s.conn.paths.paths.wf()) by {
+        reveal(quictls::api_spec::qs_step::accepted_ok);
+        reveal(trs_lawful);
     }
     lemma_fed_on(h, o, o, j, n, n + 1, e, l.acts, q0, q, m, m, Some(0), d.len());
 }

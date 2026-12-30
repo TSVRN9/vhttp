@@ -839,7 +839,8 @@ spec fn past_tail(v: PathVal, s: Seq<Seq<u8>>) -> bool {
     &&& v.past.len() <= PAST_CAP
     &&& v.past.len() <= r
     &&& cur ==> v.past.len() == if r < MAX_PAST { r } else { MAX_PAST as int }
-    &&& !cur ==> v.past.len() >= if r < MAX_PAST { r } else { MAX_PAST as int }
+    // none sent is out: one more is kept
+    &&& !cur ==> v.past.len() >= if r < PAST_CAP { r } else { PAST_CAP as int }
     &&& forall|k: int| 0 <= k < v.past.len() ==> (#[trigger] v.past[k]).0@ == s[r - v.past.len() + k]
 }
 
@@ -973,6 +974,36 @@ pub proof fn lemma_taken_newest(p: SpecPath, x: [u8; 8]) -> (k: int)
         let r = s.len() - if !v.owed && v.challenge is Some { 1int } else { 0int };
         assert(v.past[j].0@ == s[r - v.past.len() + j]);
         r - v.past.len() + j
+    }
+}
+
+/// The converse: a path that was never validated takes the data of the newest challenge sent on it and of each of the `MAX_PAST`
+/// before it (row mm-past-full).
+pub proof fn lemma_newest_taken(p: SpecPath, k: int) -> (x: [u8; 8])
+    requires
+        super::path_run::val_of(p) == val_run(p.amp_trace),
+        run_may(p.amp_trace),
+        !validated_in(p.amp_trace),
+        0 <= k < asked_data(p.amp_trace).len(),
+        asked_data(p.amp_trace).len() - 1 - MAX_PAST <= k,
+    ensures
+        x@ == asked_data(p.amp_trace)[k],
+        crate::path::takes(p, x),
+{
+    lemma_past_tail(p.amp_trace);
+    let (v, s) = (val_run(p.amp_trace), asked_data(p.amp_trace));
+    let cur = !v.owed && v.challenge is Some;
+    if cur && k == s.len() - 1 {
+        (v.challenge->0).0
+    } else {
+        let r = s.len() - if cur { 1int } else { 0int };
+        let j = k - r + v.past.len();
+        assert(0 <= j < v.past.len());
+        let e = v.past[j];
+        assert(e.0@ == s[r - v.past.len() + j]);
+        assert(v.past.contains(e));
+        assert(e == (e.0, e.1));
+        e.0
     }
 }
 

@@ -68,9 +68,11 @@ pub closed spec fn x_bstep() -> nat {
 /// from 0x42_0000 (2026-12-27) for the RTT bases each loss batch keeps, one a path of 16 (128 KiB); h3's cap and the glue's queue gave up what
 /// they did not need, so `mem_qs`, the server's share per connection, stays. Raised by 1280 bytes (2026-12-28) for the challenge
 /// data a path keeps (`path::Past`, 80 bytes a path of 16); the glue's queue (`H3S_PENDING_BYTES`) gave them up, so `mem_h3s` and
-/// `mem_qs` stay.
+/// `mem_qs` stay. Raised by 1280
+/// bytes (2026-12-30) for the data a path keeps of the challenges it sent (`path::Path::sent`, a second `Past` a path of 16), from the
+/// glue's queue again.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x43_AB00
+    0x43_B000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -153,7 +155,7 @@ pub proof fn lemma_conn_cost_values()
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
         x_bstep() == 0x15_0000,
-        conn_mem_cap() == 0x43_AB00,
+        conn_mem_cap() == 0x43_B000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,

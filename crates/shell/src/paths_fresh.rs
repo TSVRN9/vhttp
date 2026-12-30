@@ -486,7 +486,15 @@ pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Pat
         }
         if crate::counted::takes_counted(h, a, p, m0) && (forall|x: PathId| #[trigger] p.has(x) <==> m0.contains_key(x)) {
             reveal(crate::counted::takes_counted);
-            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && !validated(h, a, m[x]) && #[trigger] quic::path::takes(q.path(x), d) implies answer_counts(h, a, m[x],
+            assert forall|y: Addr, d: [u8; 8]| #[trigger] counted_at(h, a, y, d@, false) implies exists|x: PathId| #[trigger] m.contains_key(x) && m[x] == y
+                && q.has(x) && quic::path::recent(q.path(x), d) by {
+                let x = choose|x: PathId| #[trigger] m0.contains_key(x) && m0[x] == y && p.has(x) && quic::path::recent(p.path(x), d);
+                assert(x != path);
+                assert(m.contains_key(x) && m[x] == y);
+                assert(p.has(x) && q.has(x));
+                assert(quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs));
+            }
+            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && !validated(h, a, m[x]) && #[trigger] quic::path::takes(q.path(x), d) implies counted_at(h, a, m[x],
                 d@, false) by {
                 if x == path {
                     assert(q.has(path));

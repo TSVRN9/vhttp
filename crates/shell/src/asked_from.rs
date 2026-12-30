@@ -210,6 +210,80 @@ proof fn lemma_in_len(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
+/// A frame of a datagram's packets is a frame of one of them.
+proof fn lemma_frame_in(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, k: int) -> (j: int)
+    requires
+        0 <= k < frames_of(now, to, ps).len(),
+    ensures
+        0 <= j < ps.len(),
+        ps[j].frames.contains(frames_of(now, to, ps)[k].f),
+        frames_of(now, to, ps)[k].peer == to,
+    decreases ps.len(),
+{
+    let q = ps.drop_last();
+    if k < frames_of(now, to, q).len() {
+        let j = lemma_frame_in(now, to, q, k);
+        assert(q[j] == ps[j]);
+        j
+    } else {
+        let i = k - frames_of(now, to, q).len();
+        assert(ps.last().frames[i] == frames_of(now, to, ps)[k].f);
+        ps.len() - 1
+    }
+}
+
+/// A challenge among the frames sent to an address went with an act that was sent there.
+proof fn lemma_asked_act(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, x: Addr)
+    requires
+        asked_to(h, a, d, x),
+    ensures
+        exists|n: int| #[trigger] asks_at(h, a, n, d, x),
+    decreases a.len(),
+{
+    let f = frames_out(h, a);
+    let k = choose|k: int| 0 <= k < f.len() && (#[trigger] f[k]).peer == x && f[k].f == SpecFrame::PathChallenge(d);
+    let q = a.drop_last();
+    if k < frames_out(h, q).len() {
+        assert(frames_out(h, q)[k] == f[k]);
+        lemma_asked_act(h, q, d, x);
+        let n = choose|n: int| #[trigger] asks_at(h, q, n, d, x);
+        assert(q.is_prefix_of(a));
+        lemma_asks_more(h, q, a, n, d, x);
+    } else {
+        let (at, ps) = (a.last()->Sent_at, a.last()->Sent_ps);
+        let j = lemma_frame_in(ev_now(h[at]), ev_peer(h[at]), ps, k - frames_out(h, q).len());
+        assert(asks_at(h, a, a.len() - 1, d, x));
+    }
+}
+
+/// What a path of a connection sent among its newest, an act sent to its address (`asks::asks_told`).
+proof fn lemma_path_asked(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>, r: PathId, d: [u8; 8])
+    requires
+        crate::asks::asks_told(h, a, c, m),
+        c.paths.paths.wf(),
+        c.paths.paths.has(r),
+        quic::path::recent(c.paths.paths.path(r), d),
+    ensures
+        m.contains_key(r),
+        exists|n: int| #[trigger] asks_at(h, a, n, d@, m[r]),
+{
+    let ps = c.paths.paths;
+    ps.lemma_wf();
+    ps.lemma_val(r);
+    assert(ps.has(r) && ps.ever(r));
+    quic::path::lemma_recent_sent(ps.path(r), d);
+    assert(quic::api_spec::path_heard::tr(ps, r) == ps.path(r).amp_trace);
+    assert(quic::api_spec::chals_by::asked_data(quic::api_spec::path_heard::tr(ps, r)).len() > 0);
+    assert(m.contains_key(r)) by {
+        reveal(crate::asks::asks_told);
+    }
+    crate::counted::lemma_counted_path(h, a, c, m, r, d);
+    let s = asks_sent_to(h, a, m[r]);
+    let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == d@ && (false ==> s[k].1);
+    crate::counted::lemma_asks_frames(h, a, m[r], k);
+    lemma_asked_act(h, a, d@, m[r]);
+}
+
 /// An act that opens an answer has it in the log.
 proof fn lemma_answer_logged(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, l: Seq<RxPkt>, l2: Seq<RxPkt>, n: int, d: Seq<u8>) -> (i: int)
     requires
@@ -246,6 +320,8 @@ pub proof fn lemma_asks_none(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId
 pub proof fn lemma_asks_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
     requires
         asks_by(h, a, c, m),
+        crate::asks::asks_told(h, a, c, m),
+        forall|i: PathId, d: [u8; 8]| c2.rx_log.len() > c.rx_log.len() && #[trigger] asked_out(c, i, d) ==> c.paths.paths.wf(),
         conn_fed(c, c2, path, len),
         a.is_prefix_of(b),
         addrs_grew(m, m2),
@@ -272,14 +348,12 @@ pub proof fn lemma_asks_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2
                 let i = lemma_answer_logged(h, a, b, c.rx_log, c2.rx_log, n, d@);
                 assert(answers(c2.rx_log[i], d@));
                 assert(asked_too(c, p, d));
-                let r = choose|r: PathId| r != p && #[trigger] asked_out(c, r, d);
-                assert(m.contains_key(r) && waits_at(h, a, d@, m[r])) by {
-                    reveal(asks_by);
-                }
+                // another path sent the same data: it went to that path's address
+                let r = choose|r: PathId| r != p && #[trigger] c.paths.paths.has(r) && quic::path::recent(c.paths.paths.path(r), d);
+                lemma_path_asked(h, a, c, m, r, d);
                 assert(m2.contains_key(r) && m2[r] == m[r]);
                 assert(m[r] != m[p]);
-                reveal(waits_at);
-                let e = choose|e: int| #[trigger] asks_open(h, a, e, d@, m[r]);
+                let e = choose|e: int| #[trigger] asks_at(h, a, e, d@, m[r]);
                 lemma_asks_more(h, a, b, e, d@, m[r]);
                 assert(asks_else(h, b, d@, m[p]));
             }

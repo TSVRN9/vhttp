@@ -99,6 +99,14 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& n == 0 || !(path matches Some(p) && b.paths.paths.has(p)) ==> crate::conn::conn_owed_kept(a, b)
     // a Handshake packet came on the handshake's path, which stays (RFC 9000 §8.1, §9)
     &&& hs_fed(a, b)
+    // no challenge was sent: no path has sent data that it had not
+    &&& super::path_heard::claims_kept(a.paths.paths, b.paths.paths)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+    //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
+    //# so that it can associate the peer's response with the corresponding
+    //# PATH_CHALLENGE.
+    // an answer was taken only for data that no other path had sent
+    &&& super::path_heard::answers_alone(a.paths.paths, b.paths.paths)
     // RFC 9000 §8.2.3: what the PATH_RESPONSEs logged did to the challenges, of a connection still open
     &&& b.v_phase_spec() is Open ==> takes_fed(a, b)
 }
@@ -168,6 +176,11 @@ pub proof fn lemma_takes_unsent(a: SpecConn, b: SpecConn)
         assert(super::path_run::val_of(x.path(q)) == super::path_run::val_of(y.path(q))) by {
             reveal(super::path_run::path_ran);
         }
+        assert forall|d: [u8; 8]| #[trigger] crate::path::recent(y.path(q), d) <==> crate::path::recent(x.path(q), d) by {
+            crate::path::lemma_recent_sent(x.path(q), d);
+            crate::path::lemma_recent_sent(y.path(q), d);
+            assert(x.path(q).amp_trace == y.path(q).amp_trace);
+        }
     }
     lemma_takes_quiet(a, b);
 }
@@ -216,11 +229,11 @@ proof fn lemma_takes_trans(a: SpecConn, m: SpecConn, b: SpecConn)
             assert(got_resp(m, b, d));
             if !(z.state_spec(q) is Validated) {
                 assert(crate::conn::other_takes(y, q, d));
-                let r = choose|r: PathId| r != q && y.has(r) && #[trigger] crate::path::takes(y.path(r), d);
+                let r = choose|r: PathId| r != q && #[trigger] y.has(r) && (crate::path::takes(y.path(r), d) || crate::path::recent(y.path(r), d));
                 assert(crate::conn::chal_same(crate::conn::known_path(x, r), y.path(r)));
-                assert(crate::path::takes(crate::conn::known_path(x, r), d));
+                assert(crate::path::takes(crate::conn::known_path(x, r), d) || crate::path::recent(crate::conn::known_path(x, r), d));
                 assert(x.has(r));
-                assert(crate::path::takes(x.path(r), d));
+                assert(crate::path::takes(x.path(r), d) || crate::path::recent(x.path(r), d));
             }
         }
     }
@@ -588,6 +601,9 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
     ensures
         conn_fed(a, b, None, 0),
 {
+    assert(super::path_heard::claims_kept(a.paths.paths, b.paths.paths)) by {
+        reveal(paths_step);
+    }
     super::echoes::lemma_echoes_quiet(a, b);
     lemma_hs_still(a, b);
     assert forall|q: PathId| #[trigger] b.paths.paths.has(q) implies crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), b.paths.paths.path(q)) by {

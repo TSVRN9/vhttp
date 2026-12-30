@@ -3390,6 +3390,7 @@ impl Connection {
             final(self).pend@ == pend_empty(),
             final(self).out_log() == old(self).out_log(),
             final(self).paths.ids() == old(self).paths.ids(),
+            crate::api_spec::path_heard::claims_kept(old(self).paths, final(self).paths),
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept_g(*old(self), 0) && final(self).pns_same(*old(self)) && final(self).rx_log == old(self).rx_log,
             old(bud).n() - final(bud).n() <= c_disc(),
@@ -3435,6 +3436,8 @@ impl Connection {
             reveal(Connection::moved_discard);
             reveal(Connection::dgram_frame);
             assert(self.paths == s1.paths);
+            assert(s0.paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
+            crate::api_spec::path_heard::lemma_one_claims(s0.paths, self.paths, s0.hs_path, AmpEv::Validated);
             // The discard moves no round trip, and `pto_spec` has no backoff.
             s0.lemma_pto_spec_kept(*self);
             crate::cid::lemma_stay_same(s0.local_cids, self.local_cids);

@@ -938,6 +938,16 @@ pub proof fn lemma_blind_answered(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr
     assert(answered_by(b[n], d));
     lemma_blind_asks(h, a.take(i), to);
     lemma_blind_asks(h, b.take(n), to);
+    // nor does another address count it in `b`
+    reveal(counted_elsewhere);
+    assert forall|x: Addr| x != to implies !#[trigger] counted_at(h, since_drop(b.take(n), x), x, d, false) by {
+        lemma_blind_to(h, a.take(i), x);
+        lemma_blind_to(h, b.take(n), x);
+        lemma_blind_asks(h, since_drop(a.take(i), x), x);
+        lemma_blind_asks(h, since_drop(b.take(n), x), x);
+        assert(!counted_at(h, since_drop(a.take(i), x), x, d, false));
+    }
+    assert(answer_counts(h, b.take(n), to, d, full));
 }
 
 /// An address validated by `a` is by `b`.

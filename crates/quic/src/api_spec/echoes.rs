@@ -57,15 +57,20 @@ pub open spec fn asked_out(c: SpecConn, q: PathId, d: [u8; 8]) -> bool {
     c.paths.paths.has(q) && crate::path::answers(c.paths.paths.path(q), d)
 }
 
-/// One with the same data waits on another path: an answer may have been that one's.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
+//# so that it can associate the peer's response with the corresponding
+//# PATH_CHALLENGE.
+/// Another path sent the same data among its newest: an answer may have been to that one's.
 pub open spec fn asked_too(c: SpecConn, q: PathId, d: [u8; 8]) -> bool {
-    exists|r: PathId| r != q && #[trigger] asked_out(c, r, d)
+    crate::path::sent_elsewhere(c.paths.paths, q, d)
 }
 
 /// From `a` to `b` nothing was sent: a challenge that waits did so before, and no packet logged since answers it.
 #[verifier::opaque]
 pub open spec fn asks_fed(a: SpecConn, b: SpecConn) -> bool {
     &&& a.rx_log.is_prefix_of(b.rx_log)
+    &&& super::path_heard::claims_kept(a.paths.paths, b.paths.paths)
     &&& forall|q: PathId, d: [u8; 8]| #[trigger] asked_out(b, q, d) ==> asked_out(a, q, d)
     &&& forall|q: PathId, d: [u8; 8], k: int| #[trigger] asked_out(b, q, d) && a.rx_log.len() <= k < b.rx_log.len() && answers(#[trigger] b.rx_log[k], d@)
         ==> asked_too(a, q, d)
@@ -208,9 +213,13 @@ proof fn lemma_asks_trans(a: SpecConn, b: SpecConn, c: SpecConn)
         if k < lb.len() {
             assert(lb[k] == lc[k]);
         } else {
-            let r = choose|r: PathId| r != q && #[trigger] asked_out(b, r, d);
-            assert(asked_out(a, r, d));
+            let r = choose|r: PathId| r != q && #[trigger] b.paths.paths.has(r) && crate::path::recent(b.paths.paths.path(r), d);
+            assert(a.paths.paths.has(r) && crate::path::recent(a.paths.paths.path(r), d));
         }
+    }
+    assert forall|q: PathId, d: [u8; 8]| c.paths.paths.has(q) && #[trigger] crate::path::recent(c.paths.paths.path(q), d) implies a.paths.paths.has(q)
+        && crate::path::recent(a.paths.paths.path(q), d) by {
+        assert(b.paths.paths.has(q) && crate::path::recent(b.paths.paths.path(q), d));
     }
 }
 
@@ -220,6 +229,7 @@ pub proof fn lemma_echoes_quiet(a: SpecConn, b: SpecConn)
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
         b.rx_log == a.rx_log,
         echoes_out(a, b, None),
+        super::path_heard::claims_kept(a.paths.paths, b.paths.paths),
     ensures
         echoes_fed(a, b),
 {
@@ -488,8 +498,13 @@ proof fn lemma_asks_took(a: SpecConn, b: SpecConn, path: PathId, now: u64, sent:
         reveal(paths_took);
         reveal(out_unanswered);
         assert(y.has(q) && crate::path::answers(y.path(q), d));
-        let r = choose|r: PathId| r != q && #[trigger] x.has(r) && crate::path::answers(x.path(r), d);
-        assert(asked_out(a, r, d));
+    }
+    assert(super::path_heard::claims_kept(x, y)) by {
+        reveal(paths_took);
+        assert forall|q: PathId, d: [u8; 8]| y.has(q) && #[trigger] crate::path::recent(y.path(q), d) implies x.has(q) && crate::path::recent(x.path(q), d) by {
+            assert(crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)));
+            assert(crate::path::recent(crate::conn::known_path(x, q), d));
+        }
     }
     reveal(asks_fed);
 }

@@ -299,7 +299,7 @@ proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(0 <= j < w.ls.len() && strip(a) == strip(w.ls[j].acts)) by {
         reveal(wholes);
     }
-    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && !validated(h, a, m[p]) && #[trigger] quic::path::takes(ps.path(p), d) implies answer_counts(h, a, m[p], d@,
+    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && !validated(h, a, m[p]) && #[trigger] quic::path::takes(ps.path(p), d) implies counted_at(h, a, m[p], d@,
         false) by {
         assert(ps.has(p));
         assert(!validated(h, w.ls[j].acts, m[p])) by {
@@ -310,6 +310,16 @@ proof fn lemma_view_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         crate::counted::lemma_held_counts(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, q, m, p, d);
         crate::blind::lemma_blind_asks(h, w.ls[j].acts, m[p]);
         crate::blind::lemma_blind_asks(h, a, m[p]);
+    }
+    assert(crate::counted::claims_told(h, a, ps, m)) by {
+        reveal(amp_told);
+        crate::counted::lemma_held_claims(h, w.ls[j].acts, q.h3s.conn, m);
+        assert forall|x: Addr, d: [u8; 8]| #[trigger] counted_at(h, a, x, d@, false) implies exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == x && ps.has(p)
+            && quic::path::recent(ps.path(p), d) by {
+            crate::blind::lemma_blind_asks(h, w.ls[j].acts, x);
+            crate::blind::lemma_blind_asks(h, a, x);
+            assert(counted_at(h, w.ls[j].acts, x, d@, false));
+        }
     }
     reveal(crate::counted::takes_counted);
 }
@@ -581,6 +591,10 @@ proof fn lemma_quiet_agree(h: Seq<Ev>, a: Seq<Act>, pa: Paths, pb: Paths, hs: Pa
             assert(pa.has(p));
         }
         if forall|x: PathId| #[trigger] pa.has(x) <==> m.contains_key(x) {
+            assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && pa.has(p) && #[trigger] quic::path::recent(pa.path(p), d) implies pb.has(p)
+                && quic::path::recent(pb.path(p), d) by {
+                assert(chal_same(pa.path(p), pb.path(p)));
+            }
             crate::counted::lemma_counted_table(h, a, pa, pb, m);
         }
     }

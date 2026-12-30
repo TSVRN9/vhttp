@@ -18,7 +18,9 @@ use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
-use crate::path::{kept, Paths, SpecPath};
+use crate::path::{kept, recent, sent_elsewhere, Paths, SpecPath};
+#[cfg(verus_keep_ghost)]
+use super::chals_by::asked_data;
 #[cfg(verus_keep_ghost)]
 use crate::payload::PacketKind;
 
@@ -38,9 +40,126 @@ pub open spec fn tr_grew(a: Seq<AmpEv>, b: Seq<AmpEv>) -> bool {
     a.len() <= b.len() && forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i]
 }
 
+/// No path of `b` has sent data among its newest that it had not in `a`, where `a` held it: from `a` to `b` no
+/// challenge was sent.
+pub open spec fn claims_kept(a: Paths, b: Paths) -> bool {
+    forall|q: PathId, d: [u8; 8]| b.has(q) && #[trigger] recent(b.path(q), d) ==> a.has(q) && recent(a.path(q), d)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
+//# frame so that it can associate the peer's response with the
+//# corresponding PATH_CHALLENGE.
+/// Each answer that a history gained from `a` to `b` has data that no other path had sent among its newest (`sole_taker`).
+pub open spec fn answers_alone(a: Paths, b: Paths) -> bool {
+    forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && (#[trigger] tr(b, q)[n]) is Answered
+        ==> !crate::path::sent_elsewhere(b, q, tr(b, q)[n]->Answered_0)
+}
+
+/// Two stretches in which the answers were alone, the second sending nothing.
+pub proof fn lemma_alone_cat(a: Paths, b: Paths, c: Paths)
+    requires
+        answers_alone(a, b),
+        answers_alone(b, c),
+        claims_kept(b, c),
+        forall|r: PathId| tr_grew(tr(b, r), #[trigger] tr(c, r)),
+    ensures
+        answers_alone(a, c),
+{
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() && (#[trigger] tr(c, q)[n]) is Answered implies !sent_elsewhere(c, q,
+        tr(c, q)[n]->Answered_0) by {
+        assert(tr_grew(tr(b, q), tr(c, q)));
+        if n < tr(b, q).len() {
+            assert(tr(c, q)[n] == tr(b, q)[n]);
+            let d = tr(c, q)[n]->Answered_0;
+            if sent_elsewhere(c, q, d) {
+                let r = choose|r: PathId| r != q && #[trigger] c.has(r) && recent(c.path(r), d);
+                assert(b.has(r));
+                assert(sent_elsewhere(b, q, d));
+            }
+        }
+    }
+}
+
+/// Tables whose paths gained no challenge sent keep the claims: what a path sent is its history's.
+pub proof fn lemma_traced_claims(a: Paths, b: Paths)
+    requires
+        a.wf(),
+        b.wf(),
+        forall|q: PathId| #[trigger] b.has(q) ==> asked_data(b.amp_trace(q)).len() == 0 || a.has(q) && asked_data(b.amp_trace(q)) == asked_data(a.amp_trace(q)),
+    ensures
+        claims_kept(a, b),
+{
+    a.lemma_wf();
+    b.lemma_wf();
+    assert forall|q: PathId, d: [u8; 8]| b.has(q) && #[trigger] recent(b.path(q), d) implies a.has(q) && recent(a.path(q), d) by {
+        assert(crate::path::path_ok(b.path(q)));
+        crate::path::lemma_recent_sent(b.path(q), d);
+        assert(b.amp_trace(q) == b.path(q).amp_trace);
+        assert(a.has(q) && asked_data(b.amp_trace(q)) == asked_data(a.amp_trace(q)));
+        assert(crate::path::path_ok(a.path(q)));
+        assert(a.amp_trace(q) == a.path(q).amp_trace);
+        crate::path::lemma_recent_sent(a.path(q), d);
+    }
+}
+
+/// An event that is no challenge sent adds none.
+pub proof fn lemma_asked_skip(t: Seq<AmpEv>, e: AmpEv)
+    requires
+        !(e is Asked),
+    ensures
+        asked_data(t.push(e)) == asked_data(t),
+{
+    assert(t.push(e).drop_last() =~= t);
+    assert(asked_data(t) + Seq::<Seq<u8>>::empty() =~= asked_data(t));
+}
+
+/// One event that is no challenge sent, on a path held before or with none sent yet, keeps the claims.
+pub proof fn lemma_one_claims(a: Paths, b: Paths, id: PathId, e: AmpEv)
+    requires
+        a.wf(),
+        b.wf(),
+        !(e is Asked),
+        b.amp_trace(id) == a.amp_trace(id).push(e),
+        a.has(id) || asked_data(a.amp_trace(id)).len() == 0,
+        forall|q: PathId| q != id && #[trigger] b.has(q) ==> a.has(q) && b.path(q) == a.path(q),
+    ensures
+        claims_kept(a, b),
+{
+    lemma_asked_skip(a.amp_trace(id), e);
+    assert forall|q: PathId| #[trigger] b.has(q) implies asked_data(b.amp_trace(q)).len() == 0 || a.has(q) && asked_data(b.amp_trace(q)) == asked_data(
+        a.amp_trace(q)) by {
+        if q != id {
+            assert(b.path(q) == a.path(q));
+        }
+    }
+    lemma_traced_claims(a, b);
+}
+
+/// An edit of path `id` that sent nothing keeps the claims.
+pub proof fn lemma_edit_claims(a: Paths, b: Paths, id: PathId)
+    requires
+        a.wf(),
+        b.wf(),
+        kept(a, b, id),
+        asked_data(b.amp_trace(id)) == asked_data(a.amp_trace(id)),
+    ensures
+        claims_kept(a, b),
+{
+    assert forall|q: PathId| #[trigger] b.has(q) implies asked_data(b.amp_trace(q)).len() == 0 || a.has(q) && asked_data(b.amp_trace(q)) == asked_data(
+        a.amp_trace(q)) by {
+        assert(b.ids() == a.ids());
+        if q != id {
+            assert(b.path(q) == a.path(q));
+        }
+    }
+    lemma_traced_claims(a, b);
+}
+
 /// Nothing happened to any path.
 #[verifier::opaque]
 pub open spec fn tr_same(a: Paths, b: Paths) -> bool {
+    &&& claims_kept(a, b)
     &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
     &&& forall|q: PathId| #[trigger] tr(b, q) == tr(a, q)
 }
@@ -73,10 +192,13 @@ pub proof fn lemma_tr_edit(a: Paths, b: Paths, id: PathId)
     requires
         kept(a, b, id),
         b.amp_trace(id) == a.amp_trace(id),
+        a.wf(),
+        b.wf(),
     ensures
         tr_same(a, b),
 {
     reveal(tr_same);
+    lemma_edit_claims(a, b, id);
     assert forall|q: PathId| #[trigger] tr(b, q) == tr(a, q) by {
         if q != id {
             assert(b.path(q) == a.path(q));
@@ -87,6 +209,7 @@ pub proof fn lemma_tr_edit(a: Paths, b: Paths, id: PathId)
 /// The peer used our ID `x` on `path`, and nothing else happened to any path.
 #[verifier::opaque]
 pub open spec fn used_on(a: Paths, b: Paths, path: PathId, x: Seq<u8>) -> bool {
+    &&& claims_kept(a, b)
     &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
     &&& forall|q: PathId| #[trigger] tr(b, q) == if q == path { tr(a, q).push(AmpEv::Used(x)) } else { tr(a, q) }
 }
@@ -97,12 +220,16 @@ pub proof fn lemma_used_then(a: Paths, b: Paths, c: Paths, path: PathId, x: Seq<
         a.has(path),
         kept(a, b, path),
         b.amp_trace(path) == a.amp_trace(path).push(AmpEv::Used(x)),
+        a.wf(),
+        b.wf(),
         tr_same(b, c),
     ensures
         used_on(a, c, path, x),
 {
     reveal(tr_same);
     reveal(used_on);
+    lemma_asked_skip(a.amp_trace(path), AmpEv::Used(x));
+    lemma_edit_claims(a, b, path);
     assert forall|q: PathId| #[trigger] c.ever(q) == a.ever(q) by {
         assert(b.ever(q) == a.ever(q));
     }
@@ -124,6 +251,9 @@ pub proof fn lemma_tr_table(a: Paths, b: Paths)
         tr_same(a, b),
 {
     reveal(tr_same);
+    assert forall|q: PathId, d: [u8; 8]| b.has(q) && #[trigger] recent(b.path(q), d) implies a.has(q) && recent(a.path(q), d) by {
+        assert(b.path(q) == a.path(q));
+    }
     assert forall|q: PathId| #[trigger] tr(b, q) == tr(a, q) by {
         assert(b.path(q) == a.path(q));
     }
@@ -170,6 +300,8 @@ pub open spec fn paths_step(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> why_ok(w, #[trigger] tr(b, q)[n], now, rand)
     &&& w is Timer ==> chals_held(a, b)
+    &&& claims_kept(a, b)
+    &&& answers_alone(a, b)
 }
 
 pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<u8>)
@@ -191,12 +323,26 @@ pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy
         b.amp_trace(id) == a.amp_trace(id).push(e),
         why_ok(w, e, now, rand),
         w is Timer ==> crate::conn::chal_same(a.path(id), b.path(id)),
+        e matches AmpEv::Answered(x) ==> !sent_elsewhere(b, id, x),
+        !(e is Asked),
+        a.wf(),
+        b.wf(),
     ensures
         paths_step(a, b, w, now, rand),
 {
     reveal(paths_step);
     assert forall|q: PathId| q != id implies #[trigger] tr(b, q) == tr(a, q) by {
         assert(b.path(q) == a.path(q));
+    }
+    lemma_asked_skip(a.amp_trace(id), e);
+    lemma_edit_claims(a, b, id);
+    assert(answers_alone(a, b)) by {
+        assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && (#[trigger] tr(b, q)[n]) is Answered implies !sent_elsewhere(b, q,
+            tr(b, q)[n]->Answered_0) by {
+            assert(q == id);
+            assert(a.ever(id));
+            assert(tr(b, id) == tr(a, id).push(e));
+        }
     }
     if w is Timer {
         assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, q), crate::conn::known_path(b, q)) by {
@@ -233,6 +379,11 @@ pub proof fn lemma_step_trans(a: Paths, b: Paths, c: Paths, w1: PathWhy, w2: Pat
     assert forall|q: PathId| #[trigger] c.ever(q) == a.ever(q) by {
         assert(b.ever(q) == a.ever(q));
     }
+    assert forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] recent(c.path(q), d) implies a.has(q) && recent(a.path(q), d) by {
+        assert(b.has(q) && recent(b.path(q), d));
+    }
+    assert forall|q: PathId| tr_grew(tr(b, q), #[trigger] tr(c, q)) by {}
+    lemma_alone_cat(a, b, c);
     if w is Timer {
         assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, q), crate::conn::known_path(c, q)) by {
             assert(crate::conn::chal_same(crate::conn::known_path(a, q), crate::conn::known_path(b, q)));
@@ -401,6 +552,8 @@ pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, 
         0
     }
     &&& resets_answered(a, b, evs, cx.packets)
+    &&& claims_kept(a, b)
+    &&& answers_alone(a, b)
 }
 
 pub proof fn lemma_ev_chals_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, packets: Seq<SpecPlain>)
@@ -476,6 +629,12 @@ pub proof fn lemma_heard_same(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
     reveal(paths_heard);
     reveal(tr_same);
     lemma_ev_chals_none(evs, cx.packets);
+    assert(answers_alone(a, b)) by {
+        assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && (#[trigger] tr(b, q)[n]) is Answered implies !sent_elsewhere(b, q,
+            tr(b, q)[n]->Answered_0) by {
+            assert(tr(b, q) == tr(a, q));
+        }
+    }
     assert(chals(tr(a, cx.path)) + Seq::<Seq<u8>>::empty() =~= chals(tr(a, cx.path)));
 }
 
@@ -496,6 +655,13 @@ pub proof fn lemma_heard_used(a: Paths, b: Paths, hs: PathId, cx: RxCx, i: int)
     assert(u.drop_last() =~= t);
     assert(chals(t) + Seq::<Seq<u8>>::empty() =~= chals(t));
     assert forall|q: PathId| recv_sum(#[trigger] tr(b, q)) == recv_sum(tr(a, q)) by {}
+    assert(answers_alone(a, b)) by {
+        assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && (#[trigger] tr(b, q)[n]) is Answered implies !sent_elsewhere(b, q,
+            tr(b, q)[n]->Answered_0) by {
+            assert(q == cx.path);
+            assert(tr(b, q)[n] == e);
+        }
+    }
 }
 
 /// A step for a packet (`paths_step`) is the datagram's; for a PATH_RESPONSE, if it is one of its frames.
@@ -529,6 +695,8 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
         forall|q: PathId| q != id ==> #[trigger] b.ever(q) == a.ever(q),
         forall|q: PathId| q != id && b.ever(q) ==> #[trigger] b.path(q) == a.path(q),
         path_ev_ok(e, id, evs, hs, cx),
+        claims_kept(a, b),
+        e matches AmpEv::Answered(x) ==> !sent_elsewhere(b, id, x),
         e is Recv ==> first && a.has(id) || !a.ever(id),
         ev_chals(evs, cx.packets) == if e is Challenged {
             seq![e->Challenged_0@]
@@ -551,6 +719,13 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
     }
     assert(chals(u) == chals(t) + ev_chals(evs, cx.packets) || id != cx.path);
     assert(recv_sum(u) == recv_sum(t) + if e is Recv { e->Recv_0 } else { 0 });
+    assert(answers_alone(a, b)) by {
+        assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && (#[trigger] tr(b, q)[n]) is Answered implies !sent_elsewhere(b, q,
+            tr(b, q)[n]->Answered_0) by {
+            assert(q == id);
+            assert(tr(b, q)[n] == e);
+        }
+    }
 }
 
 /// A move of the connection is no frame of the paths: the events with it read as without.
@@ -600,6 +775,10 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
 {
     reveal(paths_heard);
     let e = e1 + e2;
+    assert forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] recent(c.path(q), d) implies a.has(q) && recent(a.path(q), d) by {
+        assert(b.has(q) && recent(b.path(q), d));
+    }
+    lemma_alone_cat(a, b, c);
     crate::conn::lemma_contains_cat(e1, e2);
     lemma_ev_chals_cat(e1, e2, cx.packets);
     assert forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(c, q)) by {
@@ -667,6 +846,8 @@ pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv
         forall|q: PathId| #[trigger] c.ever(q) == b.ever(q),
         forall|q: PathId| q != id ==> #[trigger] c.path(q) == b.path(q),
         path_ev_ok(e, id, evs, hs, cx),
+        claims_kept(b, c),
+        e matches AmpEv::Answered(x) ==> !sent_elsewhere(c, id, x),
         !(e is Recv) && !(e is Challenged),
     ensures
         paths_heard(a, c, evs, hs, cx, first),
@@ -678,6 +859,22 @@ pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv
         assert(c.path(q) == b.path(q));
     }
     assert(tr_grew(tr(a, id), t));
+    assert forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] recent(c.path(q), d) implies a.has(q) && recent(a.path(q), d) by {
+        assert(b.has(q) && recent(b.path(q), d));
+    }
+    assert(answers_alone(b, c)) by {
+        assert forall|q: PathId, n: int| tr(b, q).len() <= n < tr(c, q).len() && (#[trigger] tr(c, q)[n]) is Answered implies !sent_elsewhere(c, q,
+            tr(c, q)[n]->Answered_0) by {
+            assert(q == id);
+            assert(tr(c, q)[n] == e);
+        }
+    }
+    assert forall|q: PathId| tr_grew(tr(b, q), #[trigger] tr(c, q)) by {
+        if q != id {
+            assert(tr(c, q) == tr(b, q));
+        }
+    }
+    lemma_alone_cat(a, b, c);
     assert forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(c, q)) by {
         assert(tr_grew(tr(a, q), tr(b, q)));
     }

@@ -1152,16 +1152,21 @@ proof fn lemma_from_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 {
     hide(delivered);
     hide(initial_ok);
+    hide(admitted_ok);
+    hide(dispatch_ok);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, now, rnd, new));
     assert(route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)) by {
         reveal(hears);
+        reveal(dispatch_ok);
     }
     assert(shell_route(old, d, from) == SpecRoute::Existing(c));
     assert(old.slots.contains_key(c)) by {
         reveal(delivered);
     }
-    assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }));
+    assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })) by {
+        reveal(dispatch_ok);
+    }
     assert(h.take(new.hist.len() as int) == new.hist);
     assert(h[old.hist.len() as int] == new.hist[old.hist.len() as int]);
 }
@@ -1232,21 +1237,7 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_dg_of(h, cfg, ls, run, units, i, c);
     let g = dg_of(cfg, ls, run, units, h, i, c);
     let (old, u) = (run[i], units[i]);
-    if u is Pump {
-        lemma_unit_at(h, cfg, run, units, i);
-        assert(unit_ok(old, u, run[i + 1])) by {
-            reveal(unit_at);
-        }
-        lemma_pumped_is(old, u, run[i + 1]);
-        assert(crate::exact::pumped(old, u, run[i + 1]).0 == c) by {
-            reveal(hears);
-        }
-    } else {
-        lemma_heard_slot(old, u, run[i + 1], c);
-    }
-    assert(open_slot(old, c)) by {
-        reveal(open_slot);
-    }
+    lemma_dg_opened(h, cfg, run, units, i, c);
     lemma_view_near(h, cfg, run, units, i, c);
     let w = led_of(run, units, i).0;
     let j = w.who[c];
@@ -1284,6 +1275,36 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         lemma_dg_new_agree(h, cfg, ls, run, units, i, c);
     }
     lemma_all_held(g);
+}
+
+/// The connection of a delivered datagram was open before the unit (apart for the rlimit).
+proof fn lemma_dg_opened(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        dg_case(run, units, i, c),
+    ensures
+        run[i].slots.contains_key(c),
+        open_slot(run[i], c),
+{
+    hide(server_ok_run);
+    let (old, u) = (run[i], units[i]);
+    if u is Pump {
+        lemma_unit_at(h, cfg, run, units, i);
+        assert(unit_ok(old, u, run[i + 1])) by {
+            reveal(unit_at);
+        }
+        lemma_pumped_is(old, u, run[i + 1]);
+        assert(crate::exact::pumped(old, u, run[i + 1]).0 == c) by {
+            reveal(hears);
+        }
+    } else {
+        lemma_heard_slot(old, u, run[i + 1], c);
+    }
+    assert(open_slot(old, c)) by {
+        reveal(open_slot);
+    }
 }
 
 /// The table at the split of a datagram on a new path agrees with the acts before it as the old one did: nobody had validated the

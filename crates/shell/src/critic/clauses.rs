@@ -1076,7 +1076,7 @@ pub proof fn lemma_forgotten_answer_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act, to:
     }
 }
 
-/// And one of the newest, or of the `MAX_PAST` before it, counts.
+/// And one of the newest, or of the `MAX_PAST` before it, counts where no other address was sent its data (RFC 9000 §8.2.1).
 pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int)
     requires
         answered_by(x, d),
@@ -1084,6 +1084,7 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
         asks_sent_to(h, a, to)[k].0 == d,
         full ==> asks_sent_to(h, a, to)[k].1,
+        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(a, y), y, d, false),
     ensures
         answered_in(h, a.push(x), to, full),
 {
@@ -1091,6 +1092,9 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
     let b = a.push(x);
     assert(b.take(a.len() as int) =~= a);
     assert(answered_by(b[a.len() as int], d));
+    assert(answer_counts(h, a, to, d, full)) by {
+        reveal(counted_elsewhere);
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
