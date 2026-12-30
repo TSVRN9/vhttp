@@ -38,7 +38,9 @@ would have narrowed, as already happens in the Initial and Handshake spaces.
 
 ## Left, in order
 
-1. Per-path state across steps, from `phase-cl-recpaths7`: `slot_addr(m,q) == to`, epoch and first sample of path `q`.
+1. Per-path state across steps, from `phase-cl-recpaths7`: `slot_addr(m,q) == to`, and epoch and first sample of path `q`
+   across the steps that are no take. Across a take they are proved, on any path (`home_judged::lemma_pump_keeps`), and so is
+   that the take declares what its two packets show (`lemma_declares_on`).
 2. `home_judged`'s invariant on `q`: `shown_in`, `awaited`, `shown_before`, `told_front` and `lemma_ends_declared` take the
    path; off the first path `pc_before` leaves nothing to await.
 3. `home_judged_life`, `home_look` / `home_tidy` and `sent_persisted::lemma_counted_sent_end` of each address used, then

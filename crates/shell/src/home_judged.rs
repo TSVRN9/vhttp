@@ -1144,8 +1144,36 @@ proof fn lemma_one_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Ac
     (u, y1, z1)
 }
 
+/// A pump step keeps every path's epoch and first sample, however many paths the connection has.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_keeps(r: LdRun, i: int, q: PathId)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.steps[i].act is Pump,
+        r.at(i).v.cc.contains_key(q),
+        r.at(i).v.rtt.contains_key(q),
+    ensures
+        r.at(i + 1).v.cc[q].epoch == r.at(i).v.cc[q].epoch,
+        r.at(i + 1).v.rtt[q].first_sample_time == r.at(i).v.rtt[q].first_sample_time,
+{
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    let v = r.at(i).v;
+    if v.teardown == 0 && v.backlog.len() > 0 {
+        let x = v.backlog[0];
+        assert(x.next < x.records.len()) by {
+            reveal(rec_inv);
+        }
+        let z = x.records[x.next as int];
+        assert(v.cc.contains_key(z.path)) by {
+            reveal(rec_inv);
+        }
+    }
+}
+
 /// A take that judges path `q` declares what two packets taken show there, where the takes before it showed nothing: at every take, but
-/// on the first path of the 1-RTT space at the last. The path's state at the take is named (`path_kept`, the epoch and the sample).
+/// on the first path of the 1-RTT space at the last.
 #[verifier::spinoff_prover]
 proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, u: int, v: int)
     requires
@@ -1156,7 +1184,8 @@ proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, 
         v <= r.at(i).v.backlog[0].next,
         !declared_before(r.at(i), r.at(i).v.backlog[0], q) || r.at(i).v.backlog[0].space >= 2 && q == 0,
         shown_on(r.at(i).v.backlog[0], q, e, y, z, u, v),
-        path_kept(r, i, q, r.at(i).v.backlog[0]),
+        r.at(i).v.cc.contains_key(q),
+        r.at(i).v.rtt.contains_key(q),
         r.at(i + 1).v.cc[q].epoch == e,
         r.at(i + 1).v.rtt[q].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
     ensures
@@ -1171,6 +1200,9 @@ proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, 
             assert(pc_before(c, q) =~= Seq::<SpecRecord>::empty());
         } else if pc_declared(pc_before(c, q), q, w.cc[q], pc_rtt(w.rtt[q], c.floor), est_dur(c.est, q, c.mad)) {
             assert(c.lost);
+            assert(path_kept(r, i, q, c)) by {
+                lemma_pump_keeps(r, i, q);
+            }
             lemma_declared_back(r, i, q);
         }
     }
@@ -1198,7 +1230,8 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, u: int, v: int)
     lemma_unreset(r, 0, i);
     lemma_unreset(r, 0, i + 1);
     assert(r.at(i).v.backlog[0].lost);
-    lemma_first_path_kept(r, i);
+    lemma_homed(r, 0, i);
+    assert(r.at(i).v.cc.dom().contains(0) && r.at(i).v.rtt.dom().contains(0));
     lemma_declares_on(r, i, 0, 0, y, z, u, v);
 }
 
