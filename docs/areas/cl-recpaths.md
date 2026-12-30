@@ -432,6 +432,23 @@ Ruled (2026-12-30): data two paths would take validates neither (RFC 9000 §8.2.
 (3). `master::last_valid` takes the address of a packet's last PATH_RESPONSE (done). The rest is not: see the RCA
 (docs/rca/2026-12-30-one-answer-two-challenged-paths.md) for the answered data that a path must also keep.
 
+Design of the rest (read, not built; 2026-12-30):
+- **The server's second-taker test cannot use `takes`.** `takes` misses answered data of a current challenge (not in `past`), and
+  on a validated path holds entries older than the nine newest sent. The statement counts the nine newest data *sent* to an
+  address. So each path keeps those (a ring of nine, pushed by `take_challenge`, tied in `path_wf` to `chals_by::asked_data` of
+  its history): `W` = the paths whose ring has the data. Two or more: nobody. One: that path, if it `takes` it, else nobody. None:
+  the lowest taker, as now. The ring grows `Path` past `PATH_BYTES` (232), which the memory bound reads. Nothing answered is added
+  to `past`, so a repeated answer still validates nothing.
+- **`response_data` is restated, not only extended:** "some path takes ⇒ one is validated" holds only for a taker no other ring
+  has; the converse ("validated by this ⇒ takes, and no other ring has it") is added. `on_response`'s `None` arm likewise.
+- **The statement** keeps `answer_counts`'s signature: the old body becomes `counted_at`, and `answer_counts` adds
+  `forall|to2| to2 != to ==> !counted_at(h, since_drop(a, to2), to2, d, false)`. `takes_counted` concludes `counted_at`;
+  `frame_agree` gains "a path's ring has `d` iff `d` is `counted_at` its address"; `frame_kept` asks no ring instead of
+  `!other_takes`.
+- **`amps::lemma_fed_valid`** concludes `validated` from one path's history, which no longer suffices: `conn_fed`'s `backed` must
+  say, of an `Answered` that validates, that no other path's ring had the data (rings do not change in a receive step).
+- The server change alone breaks `frame_kept`'s proofs, so server and statement land in one push.
+
 ## `dg_left` item 2: why nothing of it is handed over yet (2026-12-30)
 
 - **The deadline bound is no run invariant of its own.** A challenge's stored deadline is `now + 3·max(rtt_base(active),
