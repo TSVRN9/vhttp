@@ -473,27 +473,54 @@ pub proof fn lemma_slot_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         home_is(run[k], c, ev_peer(h[born(ls[j])])),
 {
+    reveal(home_is);
+    lemma_home_view(h, cfg, run, units, k, c);
+    lemma_born_view(h, cfg, run, units, ls, k, j, c);
+}
+
+/// A view's slot is at home.
+#[verifier::spinoff_prover]
+proof fn lemma_home_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        home_at(h, run[k], led_of(run, units, k).0, c),
+{
     hide(server_ok_run);
     hide(run_ok);
-    reveal(home_is);
+    lemma_homes(h, cfg, run, units, k);
+    reveal(homes);
+}
+
+/// The life of a view's slot began where it did at the end of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_born_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k <= units.len(),
+        0 <= j < ls.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k).0.who[c] == j,
+    ensures
+        born(led_of(run, units, k).0.ls[j]) == born(ls[j]),
+{
+    hide(server_ok_run);
     let (s, w) = (run[k], led_of(run, units, k).0);
     lemma_led_heard(h, cfg, run, units, k);
-    lemma_homes(h, cfg, run, units, k);
     crate::named::lemma_later(h, cfg, run, units, k, units.len() as int);
     reveal(lives_are);
-    assert(home_at(h, s, w, c)) by {
-        reveal(homes);
+    assert(life_told(s.hist, s.cfg, w.ls[j]) && 0 <= j < w.ls.len()) by {
+        reveal(heard_ok);
     }
-    assert(born(w.ls[j]) == born(ls[j])) by {
-        assert(life_told(s.hist, s.cfg, w.ls[j])) by {
-            reveal(heard_ok);
-        }
-        crate::once::lemma_born_of(s.hist, s.cfg, w.ls[j]);
-        assert(life_grows(w.ls[j], ls[j])) by {
-            reveal(crate::named::later);
-        }
-        assert(ls[j].acts.take(w.ls[j].acts.len() as int)[0] == w.ls[j].acts[0]);
+    crate::once::lemma_born_of(s.hist, s.cfg, w.ls[j]);
+    assert(life_grows(w.ls[j], ls[j])) by {
+        reveal(crate::named::later);
     }
+    assert(ls[j].acts.take(w.ls[j].acts.len() as int)[0] == w.ls[j].acts[0]);
 }
 
 /// The owners after a unit are those of its acts.
