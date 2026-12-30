@@ -431,3 +431,18 @@ Left:
 Ruling asked and not yet acted on (docs/rca/2026-12-30-one-answer-two-challenged-paths.md): RFC 9000 §8.2.3 has an answer
 validate every path whose challenge had its data. The server validates the first. The fix restates the one-path `ensures`
 from `on_response` to `shell` `paths_resp`; avoiding the draw instead needs a wider excuse.
+
+## `dg_left` item 2: why nothing of it is handed over yet (2026-12-30)
+
+- **The deadline bound is no run invariant of its own.** A challenge's stored deadline is `now + 3·max(rtt_base(active),
+  rtt_base(q))` (`chal_pto_spec`); `waits_until` is the same maximum over the acts' round trips to the address and to
+  `current_path`. They agree where the road holds at the view the datagram was sent from and the round trips are told
+  (`rtt_view`). In `road_view`'s second arm the server's active path is one the acts hold failed, and its round trip is in the
+  server's maximum and not in the acts': there the bound rests on the server having served that timer. So the bound goes into the
+  joint induction (`rtts_step`, `road_upto`) beside the road, and needs the road step of a timer that fails a path, which no
+  branch has yet (recpaths5 84d5a0901 and recpaths6 2c3f3551b: `road_units::lemma_road_said` asks the road unchanged).
+- **`unit_turn` of a datagram and a pump.** `run_ok` is proved by the server's loop (`compose::lemma_run_push_run`, `step_ok`), so a
+  clause there is an obligation of the server and no premise. It has to say that the slot worked for is not `slot_due` (or the clock
+  is at its end), and be carried as a `requires` from `server::unit_ahead` (and the first half's served slot) through `work_one`
+  to the units' `datagram` and `pump`. Not started.
+- Order: the timer's road step, then the bound in the induction and the `unit_turn` clause, then the two path-failed arms.
