@@ -1720,21 +1720,38 @@ impl Connection {
             }
         }
         let ghost e0 = error;
+        let ghost now0 = now;
         self.on_arrived_b(path, datagram_len, packets, error, now, rand, first, Tracked(bud));
         let ghost m = *self;
         let now = self.now;
         self.arm_redraw(now);
         proof {
             let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), at: old(self).paths.active_spec(), len: datagram_len as nat, rand: rand@ };
-            Connection::lemma_armed(*old(self), m, *self, cx, crate::protect::error_view(e0), packets_frames(pv), first);
+            Connection::lemma_armed(*old(self), m, *self, cx, crate::protect::error_view(e0), packets_frames(pv), first, e0, now0);
         }
     }
 
     /// What the datagram's processing left holds with the redraw armed: none of it reads `redraw_at`.
-    proof fn lemma_armed(o: Connection, m: Connection, c: Connection, cx: RxCx, e: Option<(u64, SpecPlain)>, src: ISet<SpecFrame>, first: bool)
+    proof fn lemma_armed(o: Connection, m: Connection, c: Connection, cx: RxCx, e: Option<(u64, SpecPlain)>, src: ISet<SpecFrame>, first: bool, er: Option<(u64, PlainPacket)>, at: u64)
         requires
             c == (Connection { redraw_at: c.redraw_at, ..m }),
         ensures
+            m.wf() ==> c.wf(),
+            m.settled() ==> c.settled(),
+            c.open_ask() == m.open_ask(),
+            c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec() && c.now == m.now && c.out_log() == m.out_log(),
+            c.amp_trace(cx.path) == m.amp_trace(cx.path),
+            Connection::paths_within(o, m, cx.path) ==> Connection::paths_within(o, c, cx.path),
+            Connection::shut_after(o, m) ==> Connection::shut_after(o, c),
+            m.crypto_kept_g(o, plains_crypto(cx.packets)) ==> c.crypto_kept_g(o, plains_crypto(cx.packets)),
+            m.crypto_kept(o) ==> c.crypto_kept(o),
+            Connection::ev_load(o, c) == Connection::ev_load(o, m),
+            Connection::probes_kept(o, m) ==> Connection::probes_kept(o, c),
+            Connection::dgram_out(o, m) ==> Connection::dgram_out(o, c),
+            Connection::moved_asked(o, m) ==> Connection::moved_asked(o, c),
+            m.error_ends(cx.path, cx.len as usize, cx.packets, er) ==> c.error_ends(cx.path, cx.len as usize, cx.packets, er),
+            Connection::n9_in(o, m, cx.rand, first) ==> Connection::n9_in(o, c, cx.rand, first),
+            m.mid(cx.path, at) ==> c.mid(cx.path, at),
             m.took_all(o, cx.path, cx.len as usize, cx.packets, e) ==> c.took_all(o, cx.path, cx.len as usize, cx.packets, e),
             Connection::rs_left(o, m) ==> Connection::rs_left(o, c),
             Connection::streams_rx(o, m, src) ==> Connection::streams_rx(o, c, src),
@@ -1742,6 +1759,37 @@ impl Connection {
             m.crypto_came(o, cx.packets) ==> c.crypto_came(o, cx.packets),
             conn_frames_judged(o.view_spec(), m.view_spec(), cx.path, cx.len as usize, cx.packets, e)
                 ==> conn_frames_judged(o.view_spec(), c.view_spec(), cx.path, cx.len as usize, cx.packets, e),
+    {
+        let (path, len, pv) = (cx.path, cx.len as usize, cx.packets);
+        assert forall|k: PacketKind| #![trigger c.sent(k)] #![trigger m.sent(k)] c.sent(k) == m.sent(k) by {}
+        assert forall|k: PacketKind| #![trigger c.live(k)] #![trigger m.live(k)] c.live(k) == m.live(k) by {}
+        assert forall|k: PacketKind| #![trigger c.recv(k)] #![trigger m.recv(k)] c.recv(k) == m.recv(k) by {}
+        assert forall|k: PacketKind| #![trigger c.crypto_frames(k)] #![trigger m.crypto_frames(k)] c.crypto_frames(k) == m.crypto_frames(k) by {}
+        assert(c.rx_rec_req(o, path).recorded =~= m.rx_rec_req(o, path).recorded);
+        assert(c.rx_rec_req(o, path).validated =~= m.rx_rec_req(o, path).validated);
+        assert(c.rx_rec_req(o, path) == m.rx_rec_req(o, path));
+        assert(c.stranded() == m.stranded());
+        assert(c.pto_spec() == m.pto_spec() && c.lc == m.lc && c.now == m.now);
+        assert(Connection::shut_on(o, m) == Connection::shut_on(o, c));
+        assert(c.rx_measure() == m.rx_measure() && c.crypto_backlog() == m.crypto_backlog() && c.rec_w() == m.rec_w());
+        assert forall|k: PacketKind| #![trigger c.crypto_held(k)] #![trigger m.crypto_held(k)] c.crypto_held(k) == m.crypto_held(k) by {}
+        assert(c.closed_retired() == m.closed_retired());
+        assert(Connection::ended_less(o, m) == Connection::ended_less(o, c));
+        assert(c.closes() == m.closes() && c.close_spec() == m.close_spec() && c.phase_spec() == m.phase_spec());
+        let (vm, vc) = (m.view_spec(), c.view_spec());
+        assert(vc == SpecConn { redraw_at: c.redraw_at, ..vm });
+        if conn_frames_judged(o.view_spec(), vm, path, len, pv, e) {
+            lemma_frames_redraw(o.view_spec(), path, len, pv, vm, vc, e);
+        }
+        Connection::lemma_armed_took(o, m, c, cx, e);
+    }
+
+    /// `lemma_armed`'s half for the frames taken.
+    proof fn lemma_armed_took(o: Connection, m: Connection, c: Connection, cx: RxCx, e: Option<(u64, SpecPlain)>)
+        requires
+            c == (Connection { redraw_at: c.redraw_at, ..m }),
+        ensures
+            m.took_all(o, cx.path, cx.len as usize, cx.packets, e) ==> c.took_all(o, cx.path, cx.len as usize, cx.packets, e),
     {
         let (path, len, pv) = (cx.path, cx.len as usize, cx.packets);
         assert forall|k: PacketKind| #![trigger c.sent(k)] #![trigger m.sent(k)] c.sent(k) == m.sent(k) by {}
