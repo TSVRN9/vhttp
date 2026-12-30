@@ -595,6 +595,10 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         end_told(h, a, at),
         !retire_end(c) ==> end_kept(h, a, at),
         retire_end(c) && first_scid(a) == c.hs.ids@.client_scid ==> told_retire_again(a) || end_kept(h, a, at),
+        // what a close of ours, one of the client's or a token shows is no number
+        closed_sent(c) || peer_end(c) || token_came(h, a, at) ==> closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || token_came(h, a, at),
+        retire_end(c) && first_scid(a) == c.hs.ids@.client_scid ==> told_retire_again(a) || closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some
+            || token_came(h, a, at),
 {
     reveal(logs_as);
     reveal(end_told);
@@ -652,6 +656,7 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
     ensures
         end_told(h, b, at2),
         end_kept(h, b, at2),
+        closed_by_us(h, b) is Some || last_close(frames_in(h, b)) is Some || token_came(h, b, at2),
 {
     lemma_in_quiet(h, a, b);
     reveal(logs_as);

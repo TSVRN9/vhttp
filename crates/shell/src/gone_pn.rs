@@ -196,6 +196,8 @@ proof fn lemma_dry_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<
     ensures
         dry_told(h, cfg, l, a, at) ==> dry_told(h, cfg, l, b, at2),
         shut_said(h, cfg, l, a) ==> shut_said(h, cfg, l, b),
+        told_end(h, a, at) ==> told_end(h, b, at2),
+        spent(h, cfg, l, a) ==> spent(h, cfg, l, b),
 {
     hide(close_known);
     lemma_quietly(h, cfg, l, a, b);
@@ -1602,6 +1604,146 @@ proof fn lemma_dry_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_who_back(h, cfg, run, units, i, i, c);
     lemma_unretired_at(run, c, i, i);
     lemma_view_logs(h, cfg, run, units, ls, i, c);
+}
+
+/// The connection of slot `c` is closing at view `m`.
+pub open spec fn closing_at(run: Seq<SpecServer>, c: ConnId, m: int) -> bool {
+    run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing
+}
+
+/// The logs of view `i`, or `master::spent`, say why slot `c` is closed.
+#[verifier::opaque]
+pub open spec fn logs_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId) -> bool {
+    let w = led_of(run, units, i).0;
+    let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
+    told_end(h, a, run[i].hist.len() as int) || spent(h, cfg, l, a)
+}
+
+/// Why slot `c` is closed for good at view `i`, no timer of its own having run out and no packet having had us retire IDs: its logs say so, or
+/// `master::spent` does, or it was closing before, with all that says of it.
+#[verifier::opaque]
+pub open spec fn closed_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId) -> bool {
+    ||| logs_why(h, cfg, run, units, ls, i, c)
+    ||| exists|m: int| 0 <= m <= i && stays(run, c, m, i) && #[trigger] closing_at(run, c, m)
+}
+
+/// So it is, at every such view.
+#[verifier::spinoff_prover]
+pub proof fn lemma_count_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= i <= units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        !timed_since(run, units, i, c),
+        unretired(run, c, i),
+    ensures
+        led_of(run, units, i).0.who.contains_key(c),
+        closed_why(h, cfg, run, units, ls, i, c),
+    decreases i,
+{
+    lemma_dry_facts(h, cfg, run, units, ls, i, c);
+    let q = run[i].slots[c].q.h3s.conn;
+    if closed_sent(q) || peer_end(q) || tok_since(run, units, i, c) {
+        assert(closed_why(h, cfg, run, units, ls, i, c)) by {
+            reveal(closed_why);
+            reveal(logs_why);
+        }
+        return;
+    }
+    lemma_dry_prior(h, cfg, run, units, i, c);
+    let m = i - 1;
+    assert(m + 1 == i);
+    lemma_stays_two(run, c, m);
+    lemma_unretired_at(run, c, m, i);
+    let p = run[m].slots[c].q.h3s.conn;
+    if p.v_phase_spec() is Closed {
+        lemma_unretired_before(run, c, m, i);
+        lemma_since_next(run, units, m, c);
+        lemma_count_why(h, cfg, run, units, ls, m, c);
+        lemma_count_on(h, cfg, run, units, ls, m, c);
+        reveal(closed_why);
+        if exists|n: int| 0 <= n <= m && stays(run, c, n, m) && #[trigger] closing_at(run, c, n) {
+            let n = choose|n: int| 0 <= n <= m && stays(run, c, n, m) && #[trigger] closing_at(run, c, n);
+            assert(stays(run, c, n, i)) by {
+                assert forall|y: int| n <= y <= i implies (#[trigger] run[y]).slots.contains_key(c) by {
+                    if y <= m {
+                        assert(stays(run, c, n, m));
+                    }
+                }
+            }
+        }
+    } else if p.v_phase_spec() is Closing {
+        assert(closed_why(h, cfg, run, units, ls, i, c)) by {
+            reveal(closed_why);
+            reveal(closing_at);
+            assert(stays(run, c, m, i) && closing_at(run, c, m));
+        }
+    } else if p.v_phase_spec() is Draining {
+        lemma_count_drained(h, cfg, run, units, ls, m, c);
+    } else {
+        lemma_dry_open(h, cfg, run, units, ls, m, c);
+        assert(closed_why(h, cfg, run, units, ls, i, c)) by {
+            reveal(closed_why);
+            reveal(logs_why);
+        }
+    }
+}
+
+/// What the logs said of a connection closed for good they say a view later.
+#[verifier::spinoff_prover]
+proof fn lemma_count_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c),
+        run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+    ensures
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, m + 1).0.who.contains_key(c),
+        logs_why(h, cfg, run, units, ls, m, c) ==> logs_why(h, cfg, run, units, ls, m + 1, c),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_shut_on(h, cfg, run, units, ls, m, c);
+    let j = led_of(run, units, m).0.who[c];
+    lemma_run_at(h, cfg, run, units, m);
+    crate::taken::lemma_unit_adds(run[m], units[m], run[m + 1]);
+    lemma_dry_on(h, cfg, ls[j], led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m].hist.len() as int, run[m + 1].hist.len() as int);
+    reveal(logs_why);
+}
+
+/// One that was draining the view before: its logs said why then, and say so still.
+#[verifier::spinoff_prover]
+proof fn lemma_count_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c),
+        run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        !retire_end(run[m].slots[c].q.h3s.conn),
+    ensures
+        closed_why(h, cfg, run, units, ls, m + 1, c),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_shut_on(h, cfg, run, units, ls, m, c);
+    let j = led_of(run, units, m).0.who[c];
+    lemma_view_logs(h, cfg, run, units, ls, m, c);
+    crate::over_why::lemma_state(h, cfg, run, units, ls, m, c);
+    assert(run.len() == units.len() + 1) by {
+        reveal(run_ok);
+    }
+    crate::over_why::lemma_hist_on(h, cfg, run, units, m, m + 1);
+    lemma_dry_on(h, cfg, ls[j], led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m].hist.len() as int, run[m + 1].hist.len() as int);
+    reveal(closed_why);
+    reveal(logs_why);
 }
 
 /// The logs telling why, at a view.

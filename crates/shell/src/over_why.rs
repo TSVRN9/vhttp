@@ -519,6 +519,7 @@ pub proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     ensures
         end_told(h, b, run[k].hist.len() as int),
         crate::gone_told::end_kept(h, b, run[k].hist.len() as int),
+        closed_by_us(h, b) is Some || last_close(frames_in(h, b)) is Some || token_came(h, b, run[k].hist.len() as int),
 {
     hide(server_ok_run);
     let (s, w) = (run[m], led_of(run, units, m).0);
