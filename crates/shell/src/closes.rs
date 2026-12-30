@@ -193,11 +193,18 @@ pub open spec fn close_kept(old: SpecServer, new: SpecServer, c: ConnId) -> bool
 //# in the closing state sends a packet containing a CONNECTION_CLOSE
 //# frame in response to any incoming packet that it attributes to the
 //# connection.
+/// No unit unwrites what TLS wrote: keys that have shown stay shown.
+pub open spec fn shown_kept(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    old.slots.contains_key(c) && new.slots.contains_key(c) && quic::conn::keys_shown(old.slots[c].q.h3s.conn)
+        ==> quic::conn::keys_shown(new.slots[c].q.h3s.conn)
+}
+
 /// T4 over the run: for every slot and unit, the close recorded is kept and (in a transmit) is all that is sent; a
 /// packet in error ends its connection.
 #[verifier::opaque]
 pub open spec fn closes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& forall|i: int, c: ConnId| 0 <= i < units.len() ==> #[trigger] close_kept(run[i], run[i + 1], c)
+    &&& forall|i: int, c: ConnId| 0 <= i < units.len() ==> #[trigger] shown_kept(run[i], run[i + 1], c)
     &&& forall|i: int| 0 <= i < units.len() ==> unit_closes(run[i], #[trigger] units[i], run[i + 1])
     // and it closes for no other reason (D1)
     &&& forall|i: int| 0 <= i < units.len() ==> closes_said(run[i], #[trigger] units[i], run[i + 1])
@@ -209,6 +216,7 @@ pub proof fn lemma_moved_close(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQu
         conn_moved(names, a, b),
     ensures
         conn_close_kept(a.v_conn_spec(), b.v_conn_spec()),
+        quic::conn::keys_shown(a.h3s.conn) ==> quic::conn::keys_shown(b.h3s.conn),
 {
     lemma_close_kept(a, b);
 }
@@ -454,6 +462,13 @@ pub proof fn lemma_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 {
     reveal(closes_ok);
     assert forall|i: int, c: ConnId| 0 <= i < units.len() implies #[trigger] close_kept(run[i], run[i + 1], c) by {
+        assert(conn_ok(run, c));
+        reveal(conn_ok);
+        if run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) {
+            lemma_moved_close(cert_names(run[i].cfg), run[i].slots[c].q, run[i + 1].slots[c].q);
+        }
+    }
+    assert forall|i: int, c: ConnId| 0 <= i < units.len() implies #[trigger] shown_kept(run[i], run[i + 1], c) by {
         assert(conn_ok(run, c));
         reveal(conn_ok);
         if run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) {

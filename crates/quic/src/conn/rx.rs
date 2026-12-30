@@ -1290,6 +1290,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            final(self).amp_grew(*old(self)),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
             // 0x1000 of the cap is left to the caller (`pipeline::receive_b`: the reset tokens compared).
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + 0x1000 <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
@@ -1628,6 +1629,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            final(self).amp_grew(*old(self)),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + 0x1000 <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
@@ -2047,6 +2049,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            final(self).amp_grew(*old(self)),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
@@ -2146,6 +2149,8 @@ impl Connection {
                 Connection::lemma_arrived_moved(*old(self), sc, *self, path, datagram_len as nat);
                 Connection::lemma_work_pass(sc, *self, cx);
             }
+            assert(sc.amp_grew(*old(self)));
+            self.lemma_grew_trans(sc, *old(self));
             Connection::lemma_work_stays(sc, *self, cx);
         }
     }
@@ -3065,6 +3070,7 @@ impl Connection {
             c.took_one(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, Some(true)),
     {
+        reveal(Connection::recv_moved);
         Connection::lemma_one_from(o, c, e, cx, i);
         Connection::lemma_in_pre(o, b, c, p@, true);
         Connection::lemma_admit_took(o, b, c, path, p@, true);
@@ -3074,6 +3080,14 @@ impl Connection {
         assert(Connection::cut_one(o, c, p@, true)) by { Connection::lemma_dgram_frame_keys(o, c); }
         Connection::lemma_one_taken(o, b, c, c, path, len, first, p, r, Some(true));
         Connection::lemma_one(o, c, path, len, first, p@, true);
+        // The packet is recorded.
+        if p.kind is Handshake {
+            assert(c.recv(p.kind).grew_by(b.recv(p.kind), p.pn, b.now));
+            assert(c.recv(p.kind).received_pns() == b.recv(p.kind).received_pns().insert(p.pn));
+            assert(b.recv(p.kind).received_pns().insert(p.pn).contains(p.pn));
+            assert(c.recv(PacketKind::Handshake).received_pns().contains(p.pn));
+            assert(c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty());
+        }
     }
 
     /// A packet's refusal, from `o` to `b`, then the close it makes (`close_internal`, from `b` to `c`): what `on_gated_one_b`
@@ -3155,7 +3169,7 @@ impl Connection {
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
         ensures
-            c.took_one(o, path, len, first, p@),
+            c.took_mid(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
     {
         reveal(Connection::initial_gone);
@@ -3190,7 +3204,7 @@ impl Connection {
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
         ensures
-            c.took_one(o, path, len, first, p@),
+            c.took_mid(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
             !(c.phase_spec() is Open) && !(c.phase_spec() is Closing),
     {
@@ -3436,6 +3450,11 @@ impl Connection {
         if r.is_err() || !matches!(self.lc.phase(), Phase::Open) {
             let ghost b3 = *self;
             let ghost a3 = bud.asked();
+            proof {
+                if hs && !old(self).live(PacketKind::Initial) {
+                    Connection::lemma_hs_before(*old(self));
+                }
+            }
             self.shut_gated_b(r, may, hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
             proof { Connection::lemma_asks_ended(*old(self), old(bud).asked(), b2, a2, b3, a3, *self, bud.asked(), p0@); }
             return None;

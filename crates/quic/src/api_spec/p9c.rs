@@ -75,6 +75,8 @@ pub open spec fn close_carries_at(li: bool, lh: bool, l1: bool, c: (bool, u64, S
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
             == close_frame_spec(c.0, c.1, c.2, d.packets[i].kind)
     &&& exists|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind == top_live(li, lh, l1)
+    // RFC 9000 §10.2.3: and until the handshake is complete the Initial space has one too, while it is in use.
+    &&& li && !l1 ==> exists|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind is Initial
 }
 
 /// `close_carries_at` on a connection's view `v` (the state the datagram was built from) and its recorded close: the levels are

@@ -314,6 +314,8 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
     ensures
         end_told(h, a, at),
+        // but for a token, what ends it is in the acts whatever came in a datagram
+        closed_sent(c) || peer_end(c) || retire_end(c) || spent_all(c.out_log) ==> told_logs(h, a),
 {
     reveal(logs_as);
     reveal(end_told);
@@ -322,18 +324,27 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         lemma_closed_told(h, a, c);
     } else if peer_end(c) {
         lemma_peer_told(h, a, c);
-    } else if token_end(h.take(at), c) {
-        lemma_token_told(h, a, at, c);
     } else if retire_end(c) {
         let n = lemma_last_took(h, a, rx);
         let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
         assert(a[n]->Opened_p.frames[i] is NewConnectionId);
         assert(retires_at(a, n));
         assert(told_retire(a));
-    } else {
+    } else if spent_all(c.out_log) {
         lemma_unfold_v_out_log(c);
         lemma_spent_acts(h, a, c.out_log);
+    } else {
+        lemma_token_told(h, a, at, c);
     }
+}
+
+/// `end_told` by the acts alone, but for a PATH_CHALLENGE unanswered: an end closed it, or it had nothing to send with, or its numbers
+/// are used up.
+pub open spec fn told_logs(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    ||| closed_by_us(h, a) is Some
+    ||| last_close(frames_in(h, a)) is Some
+    ||| told_retire(a)
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
 }
 
 /// Acts that open nothing bring no frame.
@@ -368,6 +379,7 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
         peer_end(c) || token_end(h.take(at), c),
     ensures
         end_told(h, b, at2),
+        peer_end(c) ==> last_close(frames_in(h, b)) is Some,
 {
     lemma_in_quiet(h, a, b);
     reveal(logs_as);

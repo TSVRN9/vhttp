@@ -26,7 +26,7 @@ verus! {
 
 /// The life that was `j` at view `i` grew into `ls[j]`.
 #[verifier::spinoff_prover]
-proof fn lemma_grew_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int)
+pub(crate) proof fn lemma_grew_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),

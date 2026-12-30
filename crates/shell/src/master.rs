@@ -187,7 +187,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
         Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
-        Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
+        Act::Reset { at } => this_turns(h, a, at) && (reset_ok(h, a, at) || reset_shut_ok(h, cfg, l, a, at)),
         Act::Gone { at } => gone_in(h, a, at) && gone_ok(h, cfg, l, a),
     }
 }
@@ -1355,7 +1355,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_spun(#[trigger] ls[j])

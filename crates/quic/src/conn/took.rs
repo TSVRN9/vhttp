@@ -251,6 +251,10 @@ impl Connection {
             || o.phase_spec() is Open && took_pn(ps, took, k, pn)
         // The Initial space ends with the first Handshake packet processed, whatever became of the connection, and with nothing else.
         &&& self.live(PacketKind::Initial) == (o.live(PacketKind::Initial) && !took_hs(ps, took))
+        // One Handshake packet processed is recorded, or the one that closed the connection validated the handshake's path.
+        &&& took_hs(ps, took) && self.phase_spec() is Open ==> self.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+        &&& took_hs(ps, took) && self.phase_spec() is Closing ==> self.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+            || self.paths.state_spec(self.hs_path) is Validated
         // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
         &&& forall|k: PacketKind, pn: u64| o.recv(k).received_pns().contains(pn) ==> #[trigger] self.recv(k).received_pns().contains(pn)
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.recv(ps[i].kind).received_pns().contains(ps[i].pn)
@@ -393,7 +397,7 @@ impl Connection {
 
     /// One packet: processed exactly if the gate passed it and its path is held or was added.
     #[verifier::opaque]
-    pub(super) open(super) spec fn took_one(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
+    pub(super) open(super) spec fn took_mid(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
         exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && Connection::cut_one(o, *self, p, t) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, t) && crate::api_spec::chals_by::chals_by(o.paths, self.paths, path, seq![p], seq![t]) && (self.phase_spec() is Open ==> Connection::packet_took(
             o,
             *self,
@@ -401,6 +405,21 @@ impl Connection {
             p,
             t,
         )) && t == Connection::marks_one(o, *self, path, len, first, p)
+    }
+
+    /// RFC 9000 §8.1: where a Handshake packet processed left the connection: the packet is recorded, or, if it closed the
+    /// connection, the handshake's path is validated.
+    pub(super) open(super) spec fn hs_ok(c: Connection) -> bool {
+        &&& c.phase_spec() is Open ==> c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+        &&& c.phase_spec() is Closing ==> c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty() || c.paths.state_spec(
+            c.hs_path,
+        ) is Validated
+    }
+
+    /// `took_mid`, and what a Handshake packet processed leaves.
+    pub(super) open(super) spec fn took_one(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
+        &&& self.took_mid(o, path, len, first, p)
+        &&& p.kind is Handshake && Connection::marks_one(o, *self, path, len, first, p) ==> Connection::hs_ok(*self)
     }
 
     pub(super) open(super) spec fn marks_one(o: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
@@ -418,9 +437,9 @@ impl Connection {
             c.phase_spec() is Open ==> Connection::packet_took(o, c, path, p, t),
             t == Connection::marks_one(o, c, path, len, first, p),
         ensures
-            c.took_one(o, path, len, first, p),
+            c.took_mid(o, path, len, first, p),
     {
-        reveal(Connection::took_one);
+        reveal(Connection::took_mid);
         // A Handshake packet passes the gate on the handshake's path alone.
         if t && p.kind is Handshake {
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_gate_spec(o.view_spec(), path, len, p);
@@ -625,7 +644,7 @@ impl Connection {
             r is None ==> c.took_all(o, path, len, ps, None),
     {
         reveal(Connection::took_n);
-        reveal(Connection::took_one);
+        reveal(Connection::took_mid);
         let took = choose|took: Seq<bool>| #[trigger] b.took_by(o, path, ps, None, took) && took.len() == n
             && marks_run(o.view_spec(), path, len, first, ps.take(n as int), took, b.view_spec());
         let p = ps[n as int];
@@ -999,6 +1018,7 @@ impl Connection {
             b.phase_spec() is Open,
             took.len() < ps.len(),
             Connection::packet_in(b, c, ps[took.len() as int], t),
+            t && ps[took.len() as int].kind is Handshake ==> Connection::hs_ok(c),
             forall|k: PacketKind| #[trigger] b.live(k) ==> o.live(k),
             b.odcid_spec() == o.odcid_spec() && b.client_scid_spec() == o.client_scid_spec(),
             issued_from(b.issued_g@, c.issued_g@, ks),
@@ -1067,6 +1087,18 @@ impl Connection {
         }
         if c.phase_spec() is Closing {
             assert(took2[n] && packet_refused(o.out_log(), ps[n], (c.close_spec()->0).1));
+        }
+        // One taken before is recorded in `b`, and stays so; this one is as `hs_ok` says.
+        if took_hs(ps, took) {
+            let r = b.recv(PacketKind::Handshake).received_pns();
+            assert(r != Set::<u64>::empty());
+            assert(exists|q: u64| r.contains(q)) by {
+                if forall|q: u64| !r.contains(q) {
+                    assert(r =~= Set::<u64>::empty());
+                }
+            }
+            let q = choose|q: u64| r.contains(q);
+            assert(c.recv(PacketKind::Handshake).received_pns().contains(q));
         }
         if c.phase_spec() is Open {
             reveal(Connection::got);

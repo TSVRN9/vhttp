@@ -51,7 +51,7 @@ pub open spec fn went_at(run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int,
         ||| m < k && !no_more(run[m].slots[c].q) && times_out(run[m], units[m], run[m + 1], c)
         ||| m < k && run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing
         ||| drained_unsaid(run[m].hist, run[m].slots[c].q.h3s.conn)
-        ||| retire_end(run[m].slots[c].q.h3s.conn)
+        ||| retire_end(run[m].slots[c].q.h3s.conn) && !(run[m].slots[c].q.h3s.conn.v_phase_spec() is Open)
         ||| m < k && run[m].slots[c].q.h3s.conn.v_phase_spec() is Open && run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(
             run[m + 1].slots[c].q.h3s.conn)
     })
