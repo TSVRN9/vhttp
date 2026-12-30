@@ -2,7 +2,7 @@
 
 RFC 9000 §10.3.1; docs/rca/2026-12-28-reset-token-behind-another-connections-id.md ("Without diverting"). The statement does not change.
 
-**State: wired and proved ("Step 4" below). Open: the completeness conjunct and narrowing `reset_corner`.**
+**State: wired, proved both ways, and joined to `reset_seen` ("Step 5" below). Open: the residuals listed there.**
 
 ## Design
 
@@ -124,3 +124,24 @@ Open: the run says that each `Told` follows its datagram (`told_token::all_follo
 `resets_left::reset_corner` is as wide as before and `assembly::resets_answered` stays a premise. The missing proof has to meet each
 condition of `tell_due` and of `owner_to_tell` or name it in `reset_corner`; `j`'s empty events and queue need an invariant between
 turns. A datagram that `b` keeps and opens later has no act to say so yet. `Act::Refused` stays in the corner by name.
+
+## Step 5: the run says both ways, and the premise narrows (cl-toldrun)
+
+Run: `told_token::all_told`: each datagram unit that leaves a connection due (`left_due`) is followed, with only `Slot` units between, by its
+`Told` (`told_follows_at`, which also says that the `Told` reset the connection). The server carries it through the units, the turn and the
+run (`Server`'s invariant). `left_due` is `tell_due` without `qs_inv`/`conn_inv` of the datagram's connection after its unit, which the run
+says of no view; the exec has them.
+
+Join: `own_reset::all_behind_heard` (in `story::accounted_by`): a reset-token datagram that names another connection than the token's
+own is heard by that connection (`own_heard`) unless `own_reset::told_left`. So `assembly::resets_answered` asks only where the token was
+given to another life too (`given_elsewhere`, the client's fault, §10.3.1) or `told_left` holds. The premise is strictly weaker than before.
+
+What `told_left` leaves out (`own_reset::left_at`), each a case where the server does not tell the token's connection:
+- the named connection processed or refused a packet of the datagram, began to drain or close (`took_none` fails), or is gone after its unit;
+- it keeps the datagram for later (D13's stash), so a later `Pump` may open it;
+- the token's connection has not started HTTP/3 and has stream events waiting.
+
+RFC 9000 §10.3.1 lets an endpoint skip the check when a packet of the datagram was processed; quinn and ngtcp2 check the token after the
+datagram fails to decrypt, so the first item is what they do too. The other two are deferrals a lawful client does not reach: it sends a
+reset for one connection, behind another's ID only by copying.
+
