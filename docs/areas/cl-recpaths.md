@@ -421,6 +421,10 @@ Of a client with several addresses, where the run's paths are held:
 - the road at a view after a timer that moves the server's path (recpaths5), or after a datagram of a path the acts hold failed;
 - `dg_left`: no answer to a challenge lost, and of each packet of a datagram what `rtts_step::entry_left` names.
 
+A window's growth also asks `paths_met_run::uncut` of its life: no datagram ended the connection with acts of recovery from the packets in
+front of the one that did (`ending_heard::cuts_here`, from phase-srv-int). What those packets acknowledged may grow a window; the walk over
+them for several paths is not done. A client's CONNECTION_CLOSE behind an ACK is such a datagram.
+
 Not joined: `Acked`, `Lost`, `Pto`, `Persist`, the order of the acts and `to == current_path` of a datagram. No lemma gives them of a run.
 
 ### Lemmas taken out

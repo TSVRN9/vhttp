@@ -21,6 +21,7 @@ use crate::paths_home::{burst_fits, counts_right, lost_counted};
 use crate::paths_fits::path_fits;
 use crate::paths_fits_run::data_fits;
 use crate::paths_join::paths_held;
+use crate::paths_met_run::uncut;
 #[allow(unused_imports)]
 use crate::outs::all_fresh;
 #[allow(unused_imports)]
@@ -142,12 +143,12 @@ pub open spec fn window_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// What stays open of act `n` of life `l`, of a client with several addresses, where the run's paths are as `paths_join::paths_held`
-/// says: a window's growth nothing (`grows_met`), a datagram sent `window_held` of its window.
-pub open spec fn act_left_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+/// says: a window's growth nothing, if `uncut` (`paths_met_run::uncut`), a datagram sent `window_held` of its window.
+pub open spec fn act_left_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bool) -> bool {
     &&& 0 < n
     &&& !stays(h, l)
     &&& match l.acts[n] {
-        Act::Counted { .. } => true,
+        Act::Counted { .. } => uncut,
         Act::Sent { at, ps, gens } => order_left(h, cfg, l, n) && window_held(h, cfg, l, l.acts.take(n), at, ps),
         _ => false,
     }
@@ -2088,13 +2089,13 @@ pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// `life_ok`, but for what is left of its acts (`act_left`) and for how long the server slept (`asleep_ok`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, held: bool)
+pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, held: bool, uncut: bool)
     requires
         life_had(h, cfg, l),
         off_road(h, l.acts),
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
-        held ==> data_fits(h, cfg, l) && grows_met(h, cfg, l),
-        forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n) || held && act_left_held(h, cfg, l, n),
+        held ==> data_fits(h, cfg, l) && (uncut ==> grows_met(h, cfg, l)),
+        forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n) || held && act_left_held(h, cfg, l, n, uncut),
         slept_well(h, cfg, l),
     ensures
         life_ok(h, cfg, l),
@@ -2107,7 +2108,7 @@ pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, held: bool)
         if !act_fine(h, cfg, l, n) {
             if !act_left(h, cfg, l, n) {
                 if l.acts[n] is Sent {
-                    lemma_held_sent(h, cfg, l, n);
+                    lemma_held_sent(h, cfg, l, n, uncut);
                 } else {
                     lemma_held_counted(h, cfg, l, n);
                 }
@@ -2298,12 +2299,12 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
 }
 
 /// What of `act_ok` is not proved, of every act: it holds, or what its arm names as open does (`act_left`), or, where the run's paths are
-/// `held`, what is then still open does (`act_left_held`). It asks no more than `act_ok` of every act does; a premise of the master theorem
+/// `held`, what is then still open does (`act_left_held`; `uncut` says of which lives the windows' growth is proved). It asks no more than `act_ok` of every act does; a premise of the master theorem
 /// (`assembly::unproved`, carryover cl-final).
 #[verifier::opaque]
-pub open spec fn acts_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, held: bool) -> bool {
+pub open spec fn acts_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, held: bool, uncut: spec_fn(int) -> bool) -> bool {
     forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() ==> act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n) || held
-        && act_left_held(h, cfg, ls[j], n)
+        && act_left_held(h, cfg, ls[j], n, uncut(j))
 }
 
 /// A window that grew of a client with several addresses grew where it was used.
@@ -2333,10 +2334,10 @@ proof fn lemma_held_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// What a datagram sent has of `window_left` where it fit its path's window.
 #[verifier::spinoff_prover]
-proof fn lemma_held_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+proof fn lemma_held_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bool)
     requires
         data_fits(h, cfg, l),
-        act_left_held(h, cfg, l, n),
+        act_left_held(h, cfg, l, n, uncut),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
     ensures
@@ -2388,7 +2389,7 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
         accounted_by(h, cfg, y),
         one_clock(h),
         crate::tp_ids::params_plain(cfg),
-        acts_left(h, cfg, y.whole(), paths_held(h, cfg, y)),
+        acts_left(h, cfg, y.whole(), paths_held(h, cfg, y), |j: int| uncut(y.run, y.units, j)),
         forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
     ensures
         forall|j: int| 0 <= j < y.whole().len() ==> life_ok(h, cfg, #[trigger] y.whole()[j]),
@@ -2407,11 +2408,12 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
         if held {
             crate::paths_join::lemma_paths_join(h, cfg, y, j);
         }
+        let whole_uncut = uncut(y.run, y.units, j);
         assert forall|n: int| 0 <= n < y.whole()[j].acts.len() implies act_fine(h, cfg, y.whole()[j], n) || #[trigger] act_left(h, cfg, y.whole()[j], n) || held
-            && act_left_held(h, cfg, y.whole()[j], n) by {
+            && act_left_held(h, cfg, y.whole()[j], n, whole_uncut) by {
             reveal(acts_left);
         }
-        lemma_life_ok(h, cfg, y.whole()[j], held);
+        lemma_life_ok(h, cfg, y.whole()[j], held, whole_uncut);
     }
 }
 

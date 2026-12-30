@@ -1,6 +1,8 @@
 //! The window grows only where it was used (`master::grows_met`; RFC 9002 §7.8), of every life of a run, however many paths its client
 //! has used (row mm-rec-paths): `paths_met::lemma_unit_grows` along the run. It takes what `paths_fits_run` takes, `told_views`: the window loss recovery keeps of each path is the one the acts have (`paths_fits::windows_told`).
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::cuts_here;
 use vstd::prelude::*;
 
 use crate::decided::*;
@@ -51,6 +53,16 @@ use quic::route::ConnId;
 use quictls::qsg::went::{lemma_went_marked, one_marked};
 
 verus! {
+
+/// No datagram of the run ended the connection of life `j` with recovery's acts of the packets before the one that did (`cuts_here`):
+/// of such a unit the growth is not proved (carryover mm-rec-paths).
+pub open spec fn uncut(run: Seq<SpecServer>, units: Seq<Unit>, j: int) -> bool {
+    forall|i: int| 0 <= i < units.len() ==> !#[trigger] cuts_at(run, units, i, j)
+}
+
+pub open spec fn cuts_at(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> bool {
+    cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j)
+}
 
 /// What the run is asked: and each life's packets are numbered apart.
 pub open spec fn grow_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
@@ -648,6 +660,7 @@ proof fn lemma_grown_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             let w2 = led_of(run, units, i + 1).0;
             !(led(w2, j) && run[i + 1].slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open)
         }),
+        uncut(run, units, j),
     ensures
         all_grown(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
 {
@@ -674,6 +687,7 @@ proof fn lemma_grown_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         }
         lemma_grown_ended(h, cfg, ls, run, units, i, c);
     } else {
+        assert(!cuts_at(run, units, i, j));
         lemma_put_shape(old, u, new, w, w2, fs, j);
         lemma_put_grown(h, cfg, ls[j], b, xs);
     }
@@ -870,6 +884,7 @@ pub proof fn lemma_grown_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         0 <= j < led_of(run, units, k).0.ls.len(),
+        uncut(run, units, j),
     ensures
         view_grown(h, cfg, ls, run, units, k, j),
     decreases k,
@@ -906,6 +921,7 @@ pub proof fn lemma_paths_grows_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
         tps_as(led_of(run, units, units.len() as int).0, ls),
         0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        uncut(run, units, j),
     ensures
         grows_met(h, cfg, ls[j]),
 {

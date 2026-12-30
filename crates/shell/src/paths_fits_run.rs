@@ -4,6 +4,10 @@
 use vstd::prelude::*;
 
 use crate::decided::*;
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
+#[cfg(verus_keep_ghost)]
+use crate::woven::cut_ld;
 use crate::exact::*;
 use crate::fits_run::{lemma_open_any, lemma_open_polled, lemma_owed_upto, lemma_unit_unsent};
 use crate::home::*;
@@ -262,6 +266,11 @@ proof fn lemma_quiet_next(
         let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
         lemma_next_pathed(h, old, u, new, w, w2, fs, c);
         lemma_fit_quiet(h, cfg, l, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.hist, road(old, c), road(new, c));
+    } else if cuts_here(old, u, new, w2, j) {
+        let c = leader(w2, j);
+        lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+        lemma_fit_quiet(h, cfg, l, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs,
+            arbitrary(), arbitrary(), arbitrary());
     } else {
         lemma_put_shape(old, u, new, w, w2, fs, j);
         lemma_fit_quiet(h, cfg, l, arbitrary(), arbitrary(), false, 0, b, xs, arbitrary(), arbitrary(), arbitrary());

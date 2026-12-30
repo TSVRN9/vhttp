@@ -184,14 +184,39 @@ pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     reveal(failed_by);
 }
 
-pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
-    requires
-        failed_by(h, cfg, l, a, n, x),
-    ensures
-        path_failed(h, cfg, l, a, x),
-{
-    reveal(failed_by);
-    assert(challenged(h, a, n, x, false));
+pub(crate) use failed_to::lemma_failed_to;
+
+/// Alone in its module: in `road_upto`'s the unfolding of `path_failed` runs out of the limit.
+pub mod failed_to {
+    use vstd::prelude::*;
+
+    use super::failed_by;
+    use crate::lives::*;
+    use crate::master::*;
+    use crate::theorem::*;
+    use quic::codes::MIN_INITIAL_DATAGRAM;
+
+    verus! {
+
+    #[verifier::spinoff_prover]
+    pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+        requires
+            failed_by(h, cfg, l, a, n, x),
+        ensures
+            path_failed(h, cfg, l, a, x),
+    {
+        // the parts are atoms: only the witness `n` is wanted
+        hide(challenged);
+        hide(came_from);
+        hide(waits_until);
+        hide(validated);
+        hide(carried_full);
+        hide(time_of);
+        reveal(failed_by);
+        assert(challenged(h, a, n, x, false));
+    }
+
+    } // verus!
 }
 
 /// ... and goes by it a tick later.
