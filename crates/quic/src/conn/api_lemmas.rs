@@ -113,6 +113,9 @@ proof fn lemma_polled_closes(a: SpecConn, b: SpecConn, now: u64, r: Option<crate
         crate::api_spec::held::has_close(b.out_log) ==> crate::api_spec::held::has_close(a.out_log)
             || crate::api_spec::held::initial_closed(b.out_log) || a.live.complete || a.v_phase_spec() is Closing && !a.live.live_i,
         crate::api_spec::held::handshake_closed(a.out_log) ==> crate::api_spec::held::handshake_closed(b.out_log),
+        crate::api_spec::held::onertt_closed(a.out_log) ==> crate::api_spec::held::onertt_closed(b.out_log),
+        crate::api_spec::held::has_close(b.out_log) && !crate::api_spec::held::has_close(a.out_log) && b.live.complete
+            ==> crate::api_spec::held::onertt_closed(b.out_log),
         crate::api_spec::held::has_close(b.out_log) ==> crate::api_spec::held::has_close(a.out_log) || a.v_phase_spec() is Closing && (
             crate::api_spec::held::handshake_closed(b.out_log) || a.live.complete || !crate::conn::keys_shown(a)
             && !crate::api_spec::held::handshake_sent(b.out_log)),
@@ -167,6 +170,13 @@ proof fn lemma_polled_closes(a: SpecConn, b: SpecConn, now: u64, r: Option<crate
         assert(y[n] == x[n]);
         assert(y[n].packets[j].frames[m] is ConnectionClose);
     }
+    if crate::api_spec::held::onertt_closed(x) {
+        let (n, j, m) = choose|n: int, j: int, m: int| #![trigger x[n].packets[j].frames[m]]
+            0 <= n < x.len() && 0 <= j < x[n].packets.len() && x[n].packets[j].kind is OneRtt && 0 <= m < x[n].packets[j].frames.len()
+                && x[n].packets[j].frames[m] is ConnectionClose;
+        assert(y[n] == x[n]);
+        assert(y[n].packets[j].frames[m] is ConnectionClose);
+    }
     if has_close(y) && !has_close(x) {
         let (n, j, m) = choose|n: int, j: int, m: int| #![trigger y[n].packets[j].frames[m]]
             0 <= n < y.len() && 0 <= j < y[n].packets.len() && 0 <= m < y[n].packets[j].frames.len() && y[n].packets[j].frames[m] is ConnectionClose;
@@ -184,6 +194,19 @@ proof fn lemma_polled_closes(a: SpecConn, b: SpecConn, now: u64, r: Option<crate
         assert(a.v_phase_spec() is Closing);
         assert(crate::api_spec::held::hs_sent(a)) by {
             reveal(crate::api_spec::held::hs_logged);
+        }
+        // RFC 9000 §10.2.3: once complete, in a 1-RTT packet.
+        if b.live.complete {
+            assert(a.live.complete);
+            assert(a.v_live(PacketKind::OneRtt));
+            assert(crate::api_spec::p9c::close_carries(a, d));
+            let c = a.v_close_spec()->0;
+            let i = choose|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind == crate::api_spec::p9c::top_live(
+                a.v_live(PacketKind::Initial), a.v_hs_keyed(), a.v_live(PacketKind::OneRtt));
+            assert(d.packets[i].kind is OneRtt);
+            assert(d.packets[i].frames.len() > 0);
+            assert(d.packets[i].frames[0] == crate::api_spec::p9c::close_frame_spec(c.0, c.1, c.2, d.packets[i].kind));
+            assert(y[n].packets[i].frames[0] is ConnectionClose);
         }
         if a.live.live_i && !a.live.complete {
             assert(crate::api_spec::p9c::close_carries(a, d));

@@ -10,8 +10,8 @@ use crate::master::*;
 use crate::shut_owes::closed_in;
 use crate::theorem::*;
 use crate::turn_lives::{clock_next, leads};
-use crate::uses_held::{lemma_held_view, space_out};
-use quic::api_spec::held::{close_first, has_close, initial_closed};
+use crate::uses_held::{lemma_held_view, space_out, tls_done};
+use quic::api_spec::held::{close_first, has_close, hs_logged, initial_closed};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
@@ -137,6 +137,65 @@ proof fn lemma_among_got(log: Seq<TlsCall>, t: int)
         let m = choose|m: int| 0 <= m < log.drop_last().len() && #[trigger] log.drop_last()[m] is Got && log.drop_last()[m]->Got_p == p[t];
         assert(log[m] == log.drop_last()[m]);
     }
+}
+
+/// A connection that sent a close, and whose handshake TLS has said complete, sent one in a 1-RTT packet (RFC 9000 §10.2.3).
+#[verifier::spinoff_prover]
+proof fn lemma_onertt_sent(q: SpecQuicServer)
+    requires
+        crate::dropped::slot_sound(q),
+        has_close(q.h3s.conn.out_log),
+        !space_out(q, PacketKind::OneRtt),
+    ensures
+        closed_in(q.h3s.conn, PacketKind::OneRtt),
+{
+    let v = q.h3s.conn;
+    assert(tls_done(q)) by {
+        reveal(space_out);
+    }
+    assert(quic::api::conn::conn_inv(v)) by {
+        reveal(crate::dropped::slot_sound);
+    }
+    assert(v.v_live(PacketKind::OneRtt)) by {
+        reveal(crate::dropped::slot_sound);
+        reveal(quictls::api_spec::qs_tls::done_stays);
+    }
+    assert(quic::api_spec::held::close_done(v)) by {
+        reveal(hs_logged);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    let (n, x, m) = choose|n: int, x: int, m: int| #![trigger v.out_log[n].packets[x].frames[m]]
+        0 <= n < v.out_log.len() && 0 <= x < v.out_log[n].packets.len() && v.out_log[n].packets[x].kind is OneRtt && 0 <= m
+            < v.out_log[n].packets[x].frames.len() && v.out_log[n].packets[x].frames[m] is ConnectionClose;
+    assert(v.v_out_log()[n].packets[x].frames[m] is ConnectionClose);
+}
+
+/// At a clock read, a connection that sent a close, TLS done with its handshake, owes none in a 1-RTT packet that it has not sent.
+#[verifier::spinoff_prover]
+pub proof fn lemma_onertt_closed(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        reads_at(t.r, k),
+        0 <= j < ms.len(),
+        leads(t.run, t.units, t.at[k], c, j),
+        has_close(t.r.views[k].slots[c].q.h3s.conn.out_log),
+        !space_out(t.r.views[k].slots[c].q, PacketKind::OneRtt),
+    ensures
+        closed_in(t.r.views[k].slots[c].q.h3s.conn, PacketKind::OneRtt),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(life_timed);
+    hide(closed_in);
+    hide(space_out);
+    hide(has_close);
+    hide(reads_at);
+    hide(leads);
+    lemma_held_view(t, h, cfg, ls, ms, j, c, k);
+    crate::uses_initial::lemma_view_sound(h, cfg, t.run, t.units, t.at[k], c);
+    lemma_onertt_sent(t.r.views[k].slots[c].q);
 }
 
 } // verus!

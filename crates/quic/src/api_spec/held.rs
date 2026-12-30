@@ -44,6 +44,22 @@ pub open spec fn handshake_closed(l: Seq<SpecOutDatagram>) -> bool {
             && l[n].packets[j].frames[m] is ConnectionClose
 }
 
+/// One went in a 1-RTT packet.
+pub open spec fn onertt_closed(l: Seq<SpecOutDatagram>) -> bool {
+    exists|n: int, j: int, m: int| #![trigger l[n].packets[j].frames[m]]
+        0 <= n < l.len() && 0 <= j < l[n].packets.len() && l[n].packets[j].kind is OneRtt && 0 <= m < l[n].packets[j].frames.len()
+            && l[n].packets[j].frames[m] is ConnectionClose
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# Section 4.1.2 of [QUIC-TLS]), an endpoint MUST send any
+//# CONNECTION_CLOSE frames in a 1-RTT packet.
+/// Once the handshake is complete a connection that sent a close sent it in a 1-RTT packet: the handshake is completed only while
+/// the connection is open, and no close has gone then.
+pub open spec fn close_done(v: SpecConn) -> bool {
+    has_close(v.out_log) && v.live.complete ==> onertt_closed(v.out_log)
+}
+
 /// A Handshake packet came: one is among those received, the last of which may not be recorded.
 pub open spec fn hs_came(v: SpecConn) -> bool {
     exists|j: int| 0 <= j < v.rx_log.len() && (#[trigger] v.rx_log[j]).p.kind is Handshake
@@ -89,6 +105,7 @@ pub open spec fn hs_sent(v: SpecConn) -> bool {
 pub open spec fn hs_logged(v: SpecConn) -> bool {
     &&& close_first(v)
     &&& close_hs(v)
+    &&& close_done(v)
     &&& hs_sent(v)
     &&& v.v_phase_spec() is Closing && !v.live.complete && !v.live.live_i ==> hs_came(v)
     &&& v.v_phase_spec() is Closing ==> {
@@ -147,6 +164,9 @@ pub proof fn lemma_hs_kept(o: SpecConn, n: SpecConn)
         handshake_closed(o.out_log) ==> handshake_closed(n.out_log),
         has_close(n.out_log) ==> has_close(o.out_log) || !(o.v_phase_spec() is Open) && !(n.v_phase_spec() is Open) && (handshake_closed(
             n.out_log) || o.live.complete || !keys_shown(o) && !handshake_sent(n.out_log)),
+        !(o.v_phase_spec() is Open) ==> (n.live.complete ==> o.live.complete),
+        onertt_closed(o.out_log) ==> onertt_closed(n.out_log),
+        has_close(n.out_log) && !has_close(o.out_log) && n.live.complete ==> onertt_closed(n.out_log),
         n.v_phase_spec() is Closing ==> crate::api_spec::crypto_log::hs_proved(n),
         n.v_phase_spec() is Closing && o.v_phase_spec() is Closing && o.paths.paths.state_spec(o.hs.hs_path) is Validated
             ==> n.paths.paths.state_spec(n.hs.hs_path) is Validated,
@@ -285,6 +305,7 @@ pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
         !(o.v_phase_spec() is Open) ==> !(n.v_phase_spec() is Open) && (keys_shown(n) ==> keys_shown(o)),
         keys_shown(o) ==> keys_shown(n),
         !o.live.live_i ==> !n.live.live_i,
+        !(o.v_phase_spec() is Open) ==> (n.live.complete ==> o.live.complete),
         n.v_phase_spec() is Closing ==> crate::api_spec::crypto_log::hs_proved(n),
         n.v_phase_spec() is Closing && o.v_phase_spec() is Closing && o.paths.paths.state_spec(o.hs.hs_path) is Validated
             ==> n.paths.paths.state_spec(n.hs.hs_path) is Validated,
