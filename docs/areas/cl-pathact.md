@@ -195,3 +195,6 @@ for `proof-callers` as above. Not run here: whole `shell` (the coordinator runs 
 Not done: the direction "the server gives a path up only where `given_up` holds". It waits on `chal_told` over the run
 (cl-recpaths10) and the road step of a failing timer.
 
+
+`qsg::paths::lemma_begun_first` (7.72M) is split: `lemma_begun_rx` takes the states `pipe_receive_rx` has between. Module
+`quictls/qsg::paths` passes on seeds 0-4 at cec029bd6 (29 verified; the two at 71k and 240k).
