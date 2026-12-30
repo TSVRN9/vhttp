@@ -1084,7 +1084,7 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
         asks_sent_to(h, a, to)[k].0 == d,
         full ==> asks_sent_to(h, a, to)[k].1,
-        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(a, y), y, d, false),
+        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(h, a, y), y, d, false),
     ensures
         answered_in(h, a.push(x), to, full),
 {

@@ -491,8 +491,8 @@ pub proof fn lemma_agree_opened(h: Seq<Ev>, q: Seq<Act>, o: Act, pa: Paths, hs: 
     assert(frames_out(h, x) =~= frames_out(h, q));
     assert(frames_in(h, x) =~= frames_in(h, q));
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) by {
-        crate::amps::lemma_since_all(q, to);
-        crate::amps::lemma_since_all(x, to);
+        crate::amps::lemma_since_all(h, q, to);
+        crate::amps::lemma_since_all(h, x, to);
         crate::counted::lemma_answered_push(h, q, cut_to(o, 0), to, false);
         assert forall|d: Seq<u8>| !#[trigger] answered_by(cut_to(o, 0), d) by {}
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
@@ -605,8 +605,8 @@ pub proof fn lemma_same_flat(h: Seq<Ev>, q: Seq<Act>, y: Act)
     assert(frames_out(h, x) =~= frames_out(h, q));
     assert(frames_in(h, x) =~= frames_in(h, q));
     assert forall|to: Addr| #[trigger] validated(h, x, to) == validated(h, q, to) by {
-        crate::amps::lemma_since_all(q, to);
-        crate::amps::lemma_since_all(x, to);
+        crate::amps::lemma_since_all(h, q, to);
+        crate::amps::lemma_since_all(h, x, to);
         crate::counted::lemma_answered_push(h, q, y, to, false);
         assert forall|d: Seq<u8>| !#[trigger] answered_by(y, d) by {}
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
@@ -764,8 +764,8 @@ proof fn lemma_begun(h: Seq<Ev>, q: Seq<Act>, o: Act)
     assert(frames_out(h, x) =~= frames_out(h, q));
     assert(frames_in(h, x) =~= frames_in(h, q));
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) || (o->Opened_p.kind is Handshake && ev_peer(h[o->Opened_at]) == to) by {
-        crate::amps::lemma_since_all(q, to);
-        crate::amps::lemma_since_all(x, to);
+        crate::amps::lemma_since_all(h, q, to);
+        crate::amps::lemma_since_all(h, x, to);
         crate::counted::lemma_answered_push(h, q, cut_to(o, 0), to, false);
         assert forall|d: Seq<u8>| !#[trigger] answered_by(cut_to(o, 0), d) by {}
         let hsq = exists|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);

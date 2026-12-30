@@ -102,18 +102,51 @@ proof fn lemma_frames_when(t: u64, to: Addr, ps: Seq<SpecOutPacket>)
     }
 }
 
+/// Without what went to `x`, the frames received are as many.
+proof fn lemma_unsent_heard(h: Seq<Ev>, b: Seq<Act>, x: Addr, f: SpecFrame)
+    ensures
+        times_in(frames_in(h, unsent_to(h, b, x)), f) == times_in(frames_in(h, b), f),
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        let (p, s) = (b.drop_last(), unsent_to(h, b.drop_last(), x));
+        lemma_unsent_heard(h, p, x, f);
+        let c = s.push(b.last());
+        assert(c.drop_last() =~= s);
+        match b.last() {
+            Act::Sent { at, ps, .. } => {
+                assert(frames_in(h, b) =~= frames_in(h, p));
+                assert(frames_in(h, c) =~= frames_in(h, s));
+            },
+            Act::Opened { at, p: pkt, .. } => {
+                let (t, u) = (time_of(h, c), time_of(h, b));
+                lemma_times_add(frames_in(h, s), frs(pkt.kind, pkt.pn, t, ev_peer(h[at]), pkt.frames), f);
+                lemma_times_add(frames_in(h, p), frs(pkt.kind, pkt.pn, u, ev_peer(h[at]), pkt.frames), f);
+                lemma_times_when(pkt.kind, pkt.pn, t, u, ev_peer(h[at]), pkt.frames, f);
+            },
+            _ => {
+                assert(frames_in(h, c) =~= frames_in(h, s));
+                assert(frames_in(h, b) =~= frames_in(h, p));
+            },
+        }
+    }
+}
+
 /// What came since `x` was forgotten came.
 proof fn lemma_since_heard(h: Seq<Ev>, b: Seq<Act>, x: Addr, f: SpecFrame)
     requires
-        times_in(frames_in(h, since_drop(b, x)), f) > 0,
+        times_in(frames_in(h, since_drop(h, b, x)), f) > 0,
     ensures
         times_in(frames_in(h, b), f) > 0,
     decreases b.len(),
 {
-    if b.len() > 0 && b.last() != (Act::Dropped { to: x }) {
-        let (p, s) = (b.drop_last(), since_drop(b.drop_last(), x));
+    if b.len() > 0 && b.last() == (Act::Dropped { to: x }) {
+        lemma_unsent_heard(h, b.drop_last(), x, f);
+        assert(frames_in(h, b) =~= frames_in(h, b.drop_last()));
+    } else if b.len() > 0 {
+        let (p, s) = (b.drop_last(), since_drop(h, b.drop_last(), x));
         let c = s.push(b.last());
-        assert(since_drop(b, x) == c);
+        assert(since_drop(h, b, x) == c);
         assert(c.drop_last() =~= s);
         match b.last() {
             Act::Opened { at, p: pkt, .. } => {
@@ -140,15 +173,15 @@ proof fn lemma_quiet_frames(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
         !(e is Dropped),
     ensures
         frames_in(h, b.push(e)) == frames_in(h, b),
-        since_drop(b.push(e), x) == since_drop(b, x).push(e),
-        frames_in(h, since_drop(b, x).push(e)) == frames_in(h, since_drop(b, x)),
-        frames_out(h, since_drop(b, x).push(e)) == frames_out(h, since_drop(b, x)) + match e {
+        since_drop(h, b.push(e), x) == since_drop(h, b, x).push(e),
+        frames_in(h, since_drop(h, b, x).push(e)) == frames_in(h, since_drop(h, b, x)),
+        frames_out(h, since_drop(h, b, x).push(e)) == frames_out(h, since_drop(h, b, x)) + match e {
             Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
             _ => Seq::<Fr>::empty(),
         },
 {
     let a = b.push(e);
-    let s = since_drop(b, x);
+    let s = since_drop(h, b, x);
     assert(a.drop_last() =~= b);
     assert(s.push(e).drop_last() =~= s);
     assert(frames_in(h, a) =~= frames_in(h, b));
@@ -163,9 +196,9 @@ proof fn lemma_quiet_frames(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
 proof fn lemma_quiet_answered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, full: bool)
     requires
         quiet(h, b, e, x),
-        answered_in(h, since_drop(b.push(e), x), x, full),
+        answered_in(h, since_drop(h, b.push(e), x), x, full),
     ensures
-        answered_in(h, since_drop(b, x), x, full),
+        answered_in(h, since_drop(h, b, x), x, full),
 {
     lemma_quiet_frames(h, b, e, x);
     let a = b.push(e);
@@ -178,7 +211,7 @@ proof fn lemma_quiet_answered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, full: bo
             assert(frames_in(h, a).len() == frames_in(h, b).len() + p.frames.len());
         }
     }
-    crate::counted::lemma_answered_push(h, since_drop(b, x), e, x, full);
+    crate::counted::lemma_answered_push(h, since_drop(h, b, x), e, x, full);
 }
 
 proof fn lemma_frames_peer(t: u64, to: Addr, ps: Seq<SpecOutPacket>)
@@ -217,7 +250,7 @@ proof fn lemma_quiet_valid(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] a[i] == b[i] by {}
     assert(a[b.len() as int] == e);
     if validated(h, a, x) {
-        if answered_in(h, since_drop(a, x), x, false) {
+        if answered_in(h, since_drop(h, a, x), x, false) {
             lemma_quiet_answered(h, b, e, x, false);
         } else {
             let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
@@ -226,7 +259,7 @@ proof fn lemma_quiet_valid(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
         }
     }
     if carried_full(h, a, x) {
-        if answered_in(h, since_drop(a, x), x, true) {
+        if answered_in(h, since_drop(h, a, x), x, true) {
             lemma_quiet_answered(h, b, e, x, true);
         } else {
             let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake

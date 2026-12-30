@@ -87,8 +87,8 @@ proof fn lemma_validated_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
             assert(a[i] == b[i]);
         }
     }
-    lemma_since_all(a, to);
-    lemma_since_all(b, to);
+    lemma_since_all(h, a, to);
+    lemma_since_all(h, b, to);
     if answered_in(h, a, to, false) {
         crate::counted::lemma_answered_more(h, a, b, to, false);
     } else {
@@ -704,7 +704,7 @@ proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
     assert(no_drop(la) && asks_told(h, la, b, m) && crate::opened_from::heard_from(h, la, b, m)) by {
         reveal(amp_told);
     }
-    lemma_since_all(la, to);
+    lemma_since_all(h, la, to);
     crate::roads::lemma_plains_told(h, cfg, new, w, fs, c);
     crate::roads::lemma_plains_strip(fs[j]);
     crate::roads::lemma_plains_strip(la);
@@ -1058,7 +1058,7 @@ proof fn lemma_answer_new(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, p: SpecConn, to:
         answer_counts(h, x, to, r.1, false),
         p.paths.paths.wf(),
 {
-    crate::amps::lemma_since_all(y, to);
+    crate::amps::lemma_since_all(h, y, to);
     assert(answered_in(h, y, to, false));
     reveal(answered_in);
     let (z, d) = choose|z: int, d: Seq<u8>| #![trigger answered_by(y[z], d)] 0 <= z < y.len() && answered_by(y[z], d) && answer_counts(h, y.take(z), to, d, false);
@@ -1078,7 +1078,7 @@ proof fn lemma_answer_new(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, p: SpecConn, to:
         }
         assert(answered_by(x[z], d) && answer_counts(h, x.take(z), to, d, false));
         assert(answered_in(h, x, to, false));
-        crate::amps::lemma_since_all(x, to);
+        crate::amps::lemma_since_all(h, x, to);
         assert(validated(h, x, to));
     }
     assert(y[z] is Opened);
@@ -1098,11 +1098,11 @@ proof fn lemma_answer_new(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, p: SpecConn, to:
     }
     assert(!counted_elsewhere(h, x, to, d)) by {
         if counted_elsewhere(h, x, to, d) {
-            let t = choose|t: Addr| t != to && #[trigger] counted_at(h, since_drop(x, t), t, d, false);
-            crate::amps::lemma_since_all(x, t);
-            crate::amps::lemma_since_all(w, t);
+            let t = choose|t: Addr| t != to && #[trigger] counted_at(h, since_drop(h, x, t), t, d, false);
+            crate::amps::lemma_since_all(h, x, t);
+            crate::amps::lemma_since_all(h, w, t);
             assert(asks_sent_to(h, w, t) == asks_sent_to(h, x, t));
-            assert(counted_at(h, since_drop(w, t), t, d, false));
+            assert(counted_at(h, since_drop(h, w, t), t, d, false));
             assert(counted_elsewhere(h, w, to, d));
         }
     }
@@ -1155,8 +1155,8 @@ proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, A
         assert(m.contains_key(r));
         assert(counted_at(h, a, m[r], d@, false));
         assert(m[r] != to);
-        crate::amps::lemma_since_all(a, m[r]);
-        assert(counted_at(h, since_drop(a, m[r]), m[r], d@, false));
+        crate::amps::lemma_since_all(h, a, m[r]);
+        assert(counted_at(h, since_drop(h, a, m[r]), m[r], d@, false));
         reveal(counted_elsewhere);
         assert(counted_elsewhere(h, a, to, d@));
     }

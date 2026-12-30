@@ -130,11 +130,11 @@ pub open spec fn no_drop(a: Seq<Act>) -> bool {
     forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped)
 }
 
-pub proof fn lemma_since_all(a: Seq<Act>, to: Addr)
+pub proof fn lemma_since_all(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     requires
         no_drop(a),
     ensures
-        since_drop(a, to) == a,
+        since_drop(h, a, to) == a,
     decreases a.len(),
 {
     if a.len() > 0 {
@@ -145,10 +145,10 @@ pub proof fn lemma_since_all(a: Seq<Act>, to: Addr)
                 assert(a[i] == q[i]);
             }
         }
-        lemma_since_all(q, to);
+        lemma_since_all(h, q, to);
         assert(q.push(a.last()) =~= a);
     } else {
-        assert(since_drop(a, to) =~= a);
+        assert(since_drop(h, a, to) =~= a);
     }
 }
 
@@ -661,8 +661,8 @@ proof fn lemma_valid_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
         validated(h, b, to),
 {
     reveal(answered_in);
-    lemma_since_all(a, to);
-    lemma_since_all(b, to);
+    lemma_since_all(h, a, to);
+    lemma_since_all(h, b, to);
     if answered_in(h, a, to, false) {
         let (i, d) = choose|i: int, d: Seq<u8>| 0 <= i < a.len() && #[trigger] answered_by(a[i], d) && answer_counts(h, a.take(i), to, d, false);
         assert(b[i] == a[i]);
@@ -825,7 +825,7 @@ proof fn lemma_fed_valid(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, c2:
         }
     }
     assert(quic::api_spec::path_run::run_may(u));
-    lemma_since_all(a2, m2[p]);
+    lemma_since_all(h, a2, m2[p]);
     if u[i] is Validated {
         let k = choose|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], p);
         assert(l[k] == c2.rx_log[c.rx_log.len() + k]);

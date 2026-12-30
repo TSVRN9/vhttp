@@ -99,7 +99,7 @@ proof fn lemma_tick_frames(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     ensures
         frames_in(h, b.push(Act::Tick { at })) == frames_in(h, b),
         frames_out(h, b.push(Act::Tick { at })) == frames_out(h, b),
-        since_drop(b.push(Act::Tick { at }), x) == since_drop(b, x).push(Act::Tick { at }),
+        since_drop(h, b.push(Act::Tick { at }), x) == since_drop(h, b, x).push(Act::Tick { at }),
 {
     let a = b.push(Act::Tick { at });
     assert(a.drop_last() =~= b);
@@ -114,7 +114,7 @@ proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
         carried_full(h, b.push(Act::Tick { at }), x) ==> carried_full(h, b, x),
 {
     let a = b.push(Act::Tick { at });
-    let (p, q) = (since_drop(b, x), since_drop(a, x));
+    let (p, q) = (since_drop(h, b, x), since_drop(h, a, x));
     assert(a.drop_last() =~= b);
     assert(q == p.push(Act::Tick { at }));
     crate::counted::lemma_answered_push(h, p, Act::Tick { at }, x, false);
