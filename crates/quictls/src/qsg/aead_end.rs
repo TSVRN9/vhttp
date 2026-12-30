@@ -19,6 +19,7 @@ use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_taken::{closed_told, rx_logged};
 use crate::api_spec::qs_tls::tls_fold;
 use crate::api_spec::qs_view::*;
+use quic::api_spec::h3s_compose::h3s_step_transmit;
 use crate::api_spec::tls_broke::*;
 use crate::glue::TlsCall;
 use tls::flight::Level;
@@ -32,7 +33,7 @@ use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp};
 use quic::api_spec::ld_frames::*;
 use quic::api_spec::ld_run::{clamped, LdRun};
 use quic::codes::*;
-use quic::datagram::PathId;
+use quic::datagram::{PathId, SpecOutDatagram};
 use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
@@ -417,6 +418,33 @@ proof fn lemma_open_fold(o: SpecQuicServer)
     reveal(tls_broke);
     if let Some(e) = tls_fold(o.tls.cfg, o.tls.tp, o.log).2 {
         assert(tls_broke(o.tls.cfg, o.tls.tp, o.log, o.h3s.conn.v_client_scid_spec(), v_report_code(e)));
+    }
+}
+
+/// A `transmit` on a connection that had ended, which leaves it closing or sends a CONNECTION_CLOSE, found it closing.
+pub proof fn lemma_shut_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+        !(old.h3s.conn.v_phase_spec() is Open),
+        new.h3s.conn.v_phase_spec() is Closing || p is Some && !quic::conn::no_close(new.h3s.conn.v_out_log().last()),
+    ensures
+        old.h3s.conn.v_phase_spec() is Closing,
+{
+    crate::closing::lemma_close_kept(old, new);
+    crate::closing_why::lemma_transmit_why(old, now, new, p, o);
+    if !(new.h3s.conn.v_phase_spec() is Closing) {
+        reveal(transmit_step);
+        let i = qs_updated(old, now, p is Some);
+        let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+        reveal(qs_tx_kp);
+        let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (
+        dg matches Some(x) ==> p == Some(x.path));
+        reveal(h3s_step_transmit);
+        let d = dg->0;
+        let (c, n) = (m.h3s.conn, new.h3s.conn);
+        assert(n.v_out_log().last() == d);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(c, n, d);
+        assert(c.v_phase_spec() is Closing);
     }
 }
 

@@ -320,6 +320,8 @@ pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
 pub mod gone_app;
 #[cfg(verus_keep_ghost)]
+pub mod gone_aead;
+#[cfg(verus_keep_ghost)]
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls;
