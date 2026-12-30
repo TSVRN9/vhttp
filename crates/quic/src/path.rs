@@ -8,6 +8,8 @@ use byteq::budget::{tick, Budget};
 use byteq::capvec::{CapVec, SlotType};
 
 use crate::smallq::SmallQ;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::chals_by::asked_data;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::{first_evictable, first_unproved};
 #[cfg(verus_keep_ghost)]
@@ -260,6 +262,9 @@ pub struct Path {
     chals: Ghost<Seq<(int, Seq<u8>)>>,
     /// Challenges sent and no longer waited for (RFC 9000 §8.2.3: an answer to any validates).
     past: Past,
+    /// The data of the newest `PAST_CAP` challenges sent, answered or not, each with whether its datagram reached 1200
+    /// bytes (`sent_ok`): data another path sent too validates neither (§8.2.1).
+    sent: Past,
 }
 
 impl Path {
@@ -282,6 +287,7 @@ impl Path {
             peer_dcids: _,
             chals: _,
             past: _,
+            sent: _,
         } = *self;
         amp.drop_work()
         // `responses`: `Copy` elements.
@@ -495,6 +501,35 @@ pub open spec fn takes(p: SpecPath, data: [u8; 8]) -> bool {
     answers(p, data) || past_has(p.past, data)
 }
 
+/// `data` is of one of the newest `PAST_CAP` challenges sent on the path, answered or not: what an answer may count for
+/// (`master::answer_counts`, RFC 9000 §8.2.4).
+pub open spec fn recent(p: SpecPath, data: [u8; 8]) -> bool {
+    let s = asked_data(p.amp_trace);
+    exists|k: int| 0 <= k < s.len() && s.len() - 1 - MAX_PAST <= k && #[trigger] s[k] == data@
+}
+
+/// A path other than `q` sent `data` among its newest.
+pub open spec fn sent_elsewhere(o: Paths, q: PathId, data: [u8; 8]) -> bool {
+    exists|r: PathId| r != q && #[trigger] o.has(r) && recent(o.path(r), data)
+}
+
+/// A path other than `q` takes `data`.
+pub open spec fn taken_elsewhere(o: Paths, q: PathId, data: [u8; 8]) -> bool {
+    exists|r: PathId| r != q && #[trigger] o.has(r) && takes(o.path(r), data)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
+//# frame so that it can associate the peer's response with the
+//# corresponding PATH_CHALLENGE.
+/// An answer `data` can be associated with a challenge of `q`'s: `q` takes it, no other path sent it among its newest,
+/// and none but `q` takes it, unless `q` itself sent it among its newest (another's is then older than any that counts).
+pub open spec fn sole_taker(o: Paths, q: PathId, data: [u8; 8]) -> bool {
+    &&& takes(o.path(q), data)
+    &&& !sent_elsewhere(o, q, data)
+    &&& recent(o.path(q), data) || !taken_elsewhere(o, q, data)
+}
+
 /// The path once `data`, which it `takes`, came back (`budget` aside). A kept challenge's answer does what one in time does;
 /// the challenge out stays, except one sent in less than 1200 bytes on a path whose MTU is then unconfirmed: it is kept
 /// too, so that a padded probe can go (§8.2.3) and the small one's end says nothing of the MTU.
@@ -541,25 +576,17 @@ pub open spec fn challenge_taken(o: SpecPath, c: SpecPath, y: Seq<u8>) -> bool {
 //# This requirement MUST NOT be enforced by the endpoint that initiates
 //# path validation, as that would enable an attack on migration; see
 //# Section 9.3.3.
-/// A PATH_RESPONSE with data `y` taken, on whatever path it came: a path becomes validated only if its sent challenge
-/// has that data, and one whose sent challenge does is validated.
+/// A PATH_RESPONSE with data `y` taken, on whatever path it came: a path becomes validated only if it is the sole
+/// taker of that data (`sole_taker`), and the sole taker is validated.
 pub open spec fn response_taken(o: Paths, c: Paths, y: Seq<u8>) -> bool {
     exists|a: [u8; 8]| a@ == y && #[trigger] response_data(o, c, a)
 }
 
 pub open spec fn response_data(o: Paths, c: Paths, a: [u8; 8]) -> bool {
-    &&& forall|q: PathId| #[trigger] o.has(q) && !(o.state_spec(q) is Validated) && c.state_spec(q) is Validated ==> takes(o.path(q), a)
-    &&& (exists|q: PathId| #[trigger] o.has(q) && takes(o.path(q), a)) ==> exists|q: PathId| #[trigger] o.has(q)
-        && takes(o.path(q), a) && c.state_spec(q) is Validated
-    &&& (exists|q: PathId| #[trigger] o.has(q) && answers(o.path(q), a)) ==> exists|q: PathId| #[trigger] o.has(q)
-        && answers(o.path(q), a) && c.state_spec(q) is Validated
-    // a challenge with that data is out no more, but where another path's had it too and was the one answered
-    &&& forall|q: PathId| #[trigger] c.has(q) && answers(c.path(q), a) ==> out_too(o, q, a)
-}
-
-/// A path other than `q` has a challenge out with the data `a`: the same draw twice, which nothing but chance rules out.
-pub open spec fn out_too(o: Paths, q: PathId, a: [u8; 8]) -> bool {
-    exists|r: PathId| r != q && #[trigger] o.has(r) && answers(o.path(r), a)
+    &&& forall|q: PathId| #[trigger] o.has(q) && !(o.state_spec(q) is Validated) && c.state_spec(q) is Validated ==> sole_taker(o, q, a)
+    &&& forall|q: PathId| #[trigger] o.has(q) && sole_taker(o, q, a) ==> c.state_spec(q) is Validated
+    // a challenge with that data is out no more, but where another path had sent it too and it was nobody's
+    &&& forall|q: PathId| #[trigger] c.has(q) && answers(c.path(q), a) ==> sent_elsewhere(o, q, a)
 }
 
 pub open spec fn path_ok(p: SpecPath) -> bool {
@@ -635,8 +662,80 @@ proof fn lemma_unasked(t: Seq<AmpEv>)
     }
 }
 
+/// The newest `PAST_CAP` of `s`.
+spec fn newest(s: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
+    if s.len() <= PAST_CAP {
+        s
+    } else {
+        s.skip(s.len() - PAST_CAP)
+    }
+}
+
+/// The data of a ring's entries.
+spec fn ring_data(s: Seq<([u8; 8], bool)>) -> Seq<Seq<u8>> {
+    s.map_values(|e: ([u8; 8], bool)| e.0@)
+}
+
 spec fn path_wf(p: Path) -> bool {
-    p.amp.wf() && p.past.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
+    &&& p.amp.wf() && p.past.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
+    // the ring of what was sent is its history's
+    &&& p.sent.wf() && ring_data(p.sent.view()) == newest(asked_data(p@.amp_trace))
+}
+
+/// A challenge sent, put in the ring.
+proof fn lemma_ring_push(r: Seq<([u8; 8], bool)>, s: Seq<Seq<u8>>, x: ([u8; 8], bool))
+    requires
+        ring_data(r) == newest(s),
+    ensures
+        ring_data(past_push(r, x)) == newest(s.push(x.0@)),
+{
+    assert(ring_data(r).len() == r.len());
+    assert forall|k: int| 0 <= k < r.len() implies #[trigger] r[k].0@ == newest(s)[k] by {
+        assert(ring_data(r)[k] == r[k].0@);
+    }
+    assert(ring_data(past_push(r, x)) =~= newest(s.push(x.0@)));
+}
+
+/// The ring has a data iff the path sent it among its newest.
+proof fn lemma_ring_has(p: Path, d: [u8; 8])
+    requires
+        path_wf(p),
+    ensures
+        past_has(p.sent.view(), d) <==> recent(p@, d),
+{
+    let (r, s) = (p.sent.view(), asked_data(p@.amp_trace));
+    let n = newest(s);
+    assert(ring_data(r) == n);
+    assert(ring_data(r).len() == r.len());
+    if past_has(r, d) {
+        let e = if r.contains((d, true)) { (d, true) } else { (d, false) };
+        let j = choose|j: int| 0 <= j < r.len() && r[j] == e;
+        assert(ring_data(r)[j] == d@);
+        let k = j + s.len() - n.len();
+        assert(s[k] == d@);
+    }
+    if recent(p@, d) {
+        let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - MAX_PAST <= k && #[trigger] s[k] == d@;
+        let j = k - (s.len() - n.len());
+        assert(n[j] == d@);
+        assert(ring_data(r)[j] == r[j].0@);
+        assert(r[j].0 =~= d);
+        assert(r.contains(r[j]));
+        assert(r[j] == (d, r[j].1));
+    }
+}
+
+/// The challenge out and sent is the newest sent.
+pub proof fn lemma_answers_recent(p: SpecPath, data: [u8; 8])
+    requires
+        path_ok(p),
+        answers(p, data),
+    ensures
+        recent(p, data),
+{
+    crate::api_spec::path_run::lemma_out_sent(p);
+    let s = asked_data(p.amp_trace);
+    assert(s[s.len() - 1] == data@);
 }
 
 spec fn tcount(s: Seq<Path>) -> nat
@@ -766,7 +865,7 @@ pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
 }
 
 /// T7: a `Path`'s slot in the vector (rustc checks it, at the end of this file).
-pub const PATH_BYTES: usize = 232;
+pub const PATH_BYTES: usize = 312;
 
 /// T7: a path's bytes past its slot: its PATH_RESPONSE ring (MAX_RESPONSES slots of 16 bytes, allocated at once) and its two CIDs.
 pub open spec fn path_heap(p: SpecPath) -> nat {
@@ -1514,8 +1613,10 @@ impl Paths {
             peer_dcids: Ghost(Seq::empty()),
             chals: Ghost(Seq::empty()),
             past: Past::new(),
+            sent: Past::new(),
         };
         proof {
+            assert(ring_data(p.sent.view()) =~= newest(asked_data(p@.amp_trace)));
             let f = Seq::<int>::empty();
             assert(subseq_at(Seq::<[u8; 8]>::empty() + Seq::<[u8; 8]>::empty(), Seq::empty(), f));
             assert(p@.amp_trace.len() == 0);
@@ -2408,6 +2509,10 @@ impl Paths {
                 self.paths.at_mut(i).challenge = Some((d, sat_add(now, sat3(pto_us)), padded));
                 self.paths.at_mut(i).challenge_owed = false;
                 self.paths.at_mut(i).past.trim();
+                self.paths.at_mut(i).sent.push((d, padded));
+                proof {
+                    lemma_ring_push(a.paths@[i as int].sent.view(), asked_data(a.paths@[i as int]@.amp_trace), (d, padded));
+                }
                 self.paths.at_mut(i).amp.note(Ghost(AmpEv::Asked { data: d, padded, now, pto_us }));
                 proof {
                     lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Asked { data: d, padded, now, pto_us });
@@ -2422,10 +2527,9 @@ impl Paths {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
     //# Path validation succeeds when a PATH_RESPONSE frame is received that
     //# contains the data that was sent in a previous PATH_CHALLENGE frame.
-    /// A PATH_RESPONSE with `data` arrived, on whatever path: it validates the path whose sent
-    /// challenge it answers (the lowest such entry), and that path's MTU when the challenge's
-    /// datagram reached 1200 bytes. With none out that has the data, the lowest path that keeps it
-    /// (`past`: given up, or replaced) is validated the same way.
+    /// A PATH_RESPONSE with `data` arrived, on whatever path: it validates the path whose challenge it can be associated
+    /// with (`sole_taker`: the one out, or a kept one, `past`), and that path's MTU when the challenge's datagram
+    /// reached 1200 bytes. Data two paths would take is nobody's (§8.2.1).
     #[verifier::spinoff_prover]
     pub fn on_response(&mut self, data: [u8; 8]) -> (r: Option<PathId>)
         requires
@@ -2435,6 +2539,7 @@ impl Paths {
             r matches Some(q) ==> {
                 &&& old(self).has(q)
                 &&& takes(old(self).path(q), data)
+                &&& sole_taker(*old(self), q, data)
                 &&& !answers(old(self).path(q), data) ==> forall|q2: PathId| #[trigger] old(self).has(q2) ==> !answers(old(self).path(q2), data)
                 &&& kept(*old(self), *final(self), q)
                 &&& final(self).hist_spec() == hist_after(old(self).hist_spec(), q, final(self).path(q).mtu_failed)
@@ -2443,64 +2548,202 @@ impl Paths {
                     ..answered_path(old(self).path(q), data)
                 })
             },
-            r is None ==> (forall|q: PathId| #[trigger] old(self).has(q) ==> !takes(
-                old(self).path(q),
-                data,
-            )) && *final(self) == *old(self),
+            r is None ==> (forall|q: PathId| #[trigger] old(self).has(q) ==> !sole_taker(*old(self), q, data))
+                && *final(self) == *old(self),
     {
+        // The first two that sent it among their newest, and the first two that take it.
+        let (mut s1, mut s2, mut t1, mut t2): (Option<usize>, bool, Option<(usize, bool)>, bool) = (None, false, None, false);
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
                 self.wf(),
                 *self == *old(self),
                 i <= self.paths@.len(),
-                forall|k: int| 0 <= k < i ==> !answers(#[trigger] self.paths@[k]@, data),
+                s1 matches Some(a) ==> a < i && recent(self.paths@[a as int]@, data),
+                s1 is None ==> !s2 && forall|k: int| 0 <= k < i ==> !recent(#[trigger] self.paths@[k]@, data),
+                !s2 ==> forall|k: int| 0 <= k < i && s1 != Some(k as usize) ==> !recent(#[trigger] self.paths@[k]@, data),
+                s2 ==> exists|k: int| 0 <= k < i && s1 != Some(k as usize) && recent(#[trigger] self.paths@[k]@, data),
+                t1 matches Some(a) ==> a.0 < i && takes(self.paths@[a.0 as int]@, data) && (!answers(self.paths@[a.0 as int]@, data)
+                    ==> a.1 == past_wide(self.paths@[a.0 as int]@.past, data)),
+                t1 is None ==> !t2 && forall|k: int| 0 <= k < i ==> !takes(#[trigger] self.paths@[k]@, data),
+                !t2 ==> forall|k: int| 0 <= k < i && (t1 matches Some(a) ==> a.0 != k) ==> !takes(#[trigger] self.paths@[k]@, data),
+                t2 ==> t1 is Some && exists|k: int| 0 <= k < i && t1.unwrap().0 != k && takes(#[trigger] self.paths@[k]@, data),
             decreases self.paths@.len() - i,
         {
-            if !self.paths.index(i).challenge_owed {
-                if let Some((d, _, _)) = self.paths.index(i).challenge {
-                    if d == data {
-                        proof {
-                            assert(d =~= data);
-                        }
-                        return Some(self.answer_at(i, data, false));
-                    }
+            let (sent, take) = self.claim(i, data);
+            if sent {
+                if s1.is_none() {
+                    s1 = Some(i);
+                } else {
+                    s2 = true;
+                    assert(recent(self.paths@[i as int]@, data));
+                }
+            }
+            if let Some(wide) = take {
+                if t1.is_none() {
+                    t1 = Some((i, wide));
+                } else {
+                    t2 = true;
+                    assert(takes(self.paths@[i as int]@, data));
                 }
             }
             i += 1;
         }
+        let pick = if s2 {
+            None
+        } else {
+            match (s1, t1) {
+                (Some(a), _) => match self.claim(a, data).1 {
+                    Some(wide) => Some((a, wide)),
+                    None => None,
+                },
+                (None, Some(b)) => if t2 {
+                    None
+                } else {
+                    Some(b)
+                },
+                (None, None) => None,
+            }
+        };
         proof {
-            assert forall|q: PathId| #[trigger] self.has(q) implies !answers(self.path(q), data) by {
-                let j = self.lemma_has(q);
-                assert(!answers(self.paths@[j]@, data));
-            }
+            self.lemma_pick(data, s1, s2, t1, t2, pick);
         }
-        let mut i: usize = 0;
-        while i < self.paths.len()
-            invariant
-                self.wf(),
-                *self == *old(self),
-                i <= self.paths@.len(),
-                forall|k: int| 0 <= k < self.paths@.len() ==> !answers(#[trigger] self.paths@[k]@, data),
-                forall|q: PathId| #[trigger] self.has(q) ==> !answers(self.path(q), data),
-                forall|k: int| 0 <= k < i ==> !past_has((#[trigger] self.paths@[k])@.past, data),
-            decreases self.paths@.len() - i,
-        {
-            proof {
-                assert(path_wf(self.paths@[i as int]));
-            }
-            if let Some(wide) = self.paths.index(i).past.find(data) {
-                return Some(self.answer_at(i, data, wide));
-            }
-            i += 1;
+        match pick {
+            Some((a, wide)) => {
+                proof {
+                    assert(self.paths@[a as int]@ == self.path(self.paths@[a as int].id)) by {
+                        self.lemma_index(a as int);
+                    }
+                    assert forall|q2: PathId| !answers(self.paths@[a as int]@, data) && #[trigger] self.has(q2) implies !answers(self.path(q2), data) by {
+                        if answers(self.path(q2), data) {
+                            let k = self.lemma_has(q2);
+                            assert(path_wf(self.paths@[k]));
+                            lemma_answers_recent(self.path(q2), data);
+                        }
+                    }
+                }
+                Some(self.answer_at(a, data, wide))
+            },
+            None => None,
         }
+    }
+
+    /// Whether entry `i` sent `data` among its newest, and whether it takes it: then with its kept challenge's `wide`, for when
+    /// none out has the data.
+    #[verifier::spinoff_prover]
+    fn claim(&self, i: usize, data: [u8; 8]) -> (r: (bool, Option<bool>))
+        requires
+            self.wf(),
+            i < self.paths@.len(),
+        ensures
+            r.0 == recent(self.paths@[i as int]@, data),
+            r.1 is Some <==> takes(self.paths@[i as int]@, data),
+            r.1 is Some && !answers(self.paths@[i as int]@, data) ==> r.1.unwrap() == past_wide(self.paths@[i as int]@.past, data),
+    {
         proof {
-            assert forall|q: PathId| #[trigger] self.has(q) implies !takes(self.path(q), data) by {
-                let j = self.lemma_has(q);
-                assert(!past_has(self.paths@[j]@.past, data));
+            assert(path_wf(self.paths@[i as int]));
+            lemma_ring_has(self.paths@[i as int], data);
+        }
+        let sent = self.paths.index(i).sent.find(data).is_some();
+        let cur = !self.paths.index(i).challenge_owed && match self.paths.index(i).challenge {
+            Some((d, _, _)) => {
+                let eq = d == data;
+                proof {
+                    if eq {
+                        assert(d =~= data);
+                    }
+                }
+                eq
+            },
+            None => false,
+        };
+        let past = self.paths.index(i).past.find(data);
+        proof {
+            assert(cur == answers(self.paths@[i as int]@, data));
+        }
+        let take = match past {
+            Some(w) => Some(w),
+            None => if cur {
+                Some(false)
+            } else {
+                None
+            },
+        };
+        (sent, take)
+    }
+
+    /// `on_response`'s choice is the sole taker, if there is one (split from it for the rlimit).
+    proof fn lemma_pick(&self, data: [u8; 8], s1: Option<usize>, s2: bool, t1: Option<(usize, bool)>, t2: bool, pick: Option<(usize, bool)>)
+        requires
+            self.wf(),
+            s1 matches Some(a) ==> a < self.paths@.len() && recent(self.paths@[a as int]@, data),
+            s1 is None ==> !s2 && forall|k: int| 0 <= k < self.paths@.len() ==> !recent(#[trigger] self.paths@[k]@, data),
+            !s2 ==> forall|k: int| 0 <= k < self.paths@.len() && s1 != Some(k as usize) ==> !recent(#[trigger] self.paths@[k]@, data),
+            s2 ==> exists|k: int| 0 <= k < self.paths@.len() && s1 != Some(k as usize) && recent(#[trigger] self.paths@[k]@, data),
+            t1 matches Some(a) ==> a.0 < self.paths@.len() && takes(self.paths@[a.0 as int]@, data) && (!answers(self.paths@[a.0 as int]@, data)
+                ==> a.1 == past_wide(self.paths@[a.0 as int]@.past, data)),
+            t1 is None ==> !t2 && forall|k: int| 0 <= k < self.paths@.len() ==> !takes(#[trigger] self.paths@[k]@, data),
+            !t2 ==> forall|k: int| 0 <= k < self.paths@.len() && (t1 matches Some(a) ==> a.0 != k) ==> !takes(#[trigger] self.paths@[k]@, data),
+            t2 ==> t1 is Some && exists|k: int| 0 <= k < self.paths@.len() && t1.unwrap().0 != k && takes(#[trigger] self.paths@[k]@, data),
+            s2 ==> pick is None,
+            !s2 && s1 is Some ==> (pick is Some <==> takes(self.paths@[s1.unwrap() as int]@, data)),
+            !s2 && s1 is Some && pick is Some ==> pick.unwrap().0 == s1.unwrap() && (!answers(self.paths@[s1.unwrap() as int]@, data)
+                ==> pick.unwrap().1 == past_wide(self.paths@[s1.unwrap() as int]@.past, data)),
+            !s2 && s1 is None ==> pick == if t2 { None } else { t1 },
+        ensures
+            pick matches Some(a) ==> a.0 < self.paths@.len() && takes(self.paths@[a.0 as int]@, data) && sole_taker(*self, self.paths@[a.0 as int].id, data)
+                && (!answers(self.paths@[a.0 as int]@, data) ==> a.1 == past_wide(self.paths@[a.0 as int]@.past, data)),
+            pick is None ==> forall|q: PathId| #[trigger] self.has(q) ==> !sole_taker(*self, q, data),
+    {
+        if let Some(a) = pick {
+            let k = a.0 as int;
+            assert(s1 is Some ==> a.0 == s1.unwrap());
+            assert(s1 is None ==> pick == t1 && !t2);
+            let q = self.paths@[k].id;
+            self.lemma_index(k);
+            assert(!sent_elsewhere(*self, q, data)) by {
+                if sent_elsewhere(*self, q, data) {
+                    let r = choose|r: PathId| r != q && #[trigger] self.has(r) && recent(self.path(r), data);
+                    let j = self.lemma_has(r);
+                    assert(recent(self.paths@[j]@, data));
+                }
+            }
+            assert(recent(self.path(q), data) || !taken_elsewhere(*self, q, data)) by {
+                if s1 is None && taken_elsewhere(*self, q, data) {
+                    let r = choose|r: PathId| r != q && #[trigger] self.has(r) && takes(self.path(r), data);
+                    let j = self.lemma_has(r);
+                    assert(takes(self.paths@[j]@, data));
+                }
+            }
+        } else {
+            assert forall|q: PathId| #[trigger] self.has(q) implies !sole_taker(*self, q, data) by {
+                let k = self.lemma_has(q);
+                if sole_taker(*self, q, data) {
+                    assert(takes(self.paths@[k]@, data));
+                    if s1 is Some {
+                        let w = if s2 {
+                            choose|w: int| 0 <= w < self.paths@.len() && s1 != Some(w as usize) && recent(#[trigger] self.paths@[w]@, data)
+                        } else {
+                            s1.unwrap() as int
+                        };
+                        let w2 = if w != k { w } else { s1.unwrap() as int };
+                        if w2 != k {
+                            self.lemma_index(w2);
+                            assert(self.has(self.paths@[w2].id));
+                            assert(sent_elsewhere(*self, q, data));
+                        }
+                    } else {
+                        assert(t2);
+                        let w = choose|w: int| 0 <= w < self.paths@.len() && t1.unwrap().0 != w && takes(#[trigger] self.paths@[w]@, data);
+                        let w2 = if w != k { w } else { t1.unwrap().0 as int };
+                        self.lemma_index(w2);
+                        assert(self.has(self.paths@[w2].id));
+                        assert(taken_elsewhere(*self, q, data));
+                        assert(!recent(self.paths@[k]@, data));
+                    }
+                }
             }
         }
-        None
     }
 
     /// `answer_at`'s writes to entry `i` (split for the rlimit): `answered_path`, the history aside.
