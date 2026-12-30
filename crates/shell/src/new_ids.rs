@@ -136,6 +136,7 @@ proof fn lemma_timer_of_pool(h: Seq<Ev>, g: Seq<Ev>, u: Unit, q: int, x: Seq<u8>
 }
 
 /// The unit that opened the slot: the turn's datagram, where the history before it has the turn's draw.
+#[verifier::spinoff_prover]
 proof fn lemma_ids_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, q: int, top: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1080,16 +1081,8 @@ pub proof fn lemma_same_told(g: Seq<Ev>, cfg: SpecConfig, b: Seq<Act>, a: Seq<Ac
     ensures
         id_draw_repeated(g, cfg, a),
 {
+    hide(crate::master::repeated_since);
     reveal(id_draw_repeated);
-    let at = last_heard(b)->0;
-    let (q, c, p, y) = choose|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
-        tick_of(g, at) <= q < g.len() && g[q] is Rand && (p == crate::io::first_of(g[q]->Rand_bytes) || p == crate::io::second_of(g[q]->Rand_bytes))
-            && 0 <= c < n_cands() && (#[trigger] was_drawn(g, tick_of(g, q), Use::Id, y) || exists|c2: int|
-            0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2)) && rfc_reset_token(cfg.reset_key, y)
-            == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c));
-    assert(last_heard(a) == Some(at));
-    assert((was_drawn(g, tick_of(g, q), Use::Id, y) || exists|c2: int| 0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2))
-        && rfc_reset_token(cfg.reset_key, y) == rfc_reset_token(cfg.reset_key, cand(p, c)));
 }
 
 } // verus!

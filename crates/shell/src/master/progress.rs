@@ -474,7 +474,12 @@ pub open spec fn last_heard(a: Seq<Act>) -> Option<int>
 /// again before it hears from the client.
 #[verifier::opaque]
 pub open spec fn id_draw_repeated(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
-    last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
+    last_heard(a) matches Some(at) && repeated_since(h, cfg, at)
+}
+
+/// A turn's draw since the one of `h[at]` repeated an ID or a token.
+pub open spec fn repeated_since(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
+    exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
         tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
             && 0 <= c < n_cands() && (#[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) || exists|c2: int|
             0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2)) && rfc_reset_token(cfg.reset_key, y)
