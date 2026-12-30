@@ -351,13 +351,20 @@ pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
     &&& r.2@.last() == new
 }
 
+/// The server answers `d` from `from` with Version Negotiation: the table gives it so, and no owner takes it as a Stateless
+/// Reset (`theorem::shell_route`). Opaque: the units pass it on.
+#[verifier::opaque]
+pub open spec fn answers_only(old: SpecServer, d: Seq<u8>, from: Addr) -> bool {
+    crate::theorem::shell_route(old, d, from) is VersionNegotiation
+}
+
 /// What the unit of a datagram that the table gives to Version Negotiation may ask: the answer's packet, or, where one of its
 /// owners takes it as a Stateless Reset (RFC 9000 §10.3.1), a call on that connection.
 pub open spec fn m_answered(old: SpecServer, d: Seq<u8>, from: Addr) -> nat {
-    if crate::theorem::shell_route(old, d, from) is VersionNegotiation {
+    if answers_only(old, d, from) {
         quic::api_spec::mem_ask::m_vn()
     } else {
-        quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
+        quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
     }
 }
 
@@ -570,7 +577,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             // no connection but the one the route names is touched; Version Negotiation touches none
             forall|c: ConnId| #[trigger] old(self).view().slots.contains_key(c) && route_spec(old(self).view().route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            crate::theorem::shell_route(old(self).view(), d@, from) is VersionNegotiation ==> r.0.0 is None,
+            route_spec(old(self).view().route, d@) is VersionNegotiation && answers_only(old(self).view(), d@, from) ==> r.0.0 is None,
             Self::capped() && route_spec(old(self).view().route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
                 + m_answered(old(self).view(), d@, from),
             // what it leaves of its share pays for the connection told (`on_told`), if one is

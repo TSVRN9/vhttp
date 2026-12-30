@@ -5188,7 +5188,7 @@ proof fn lemma_work_room(n0: nat, np: nat, n3: nat, b0: nat, b1: nat, b3: nat, d
 proof fn lemma_looked_asked(din: nat)
     ensures
         2 * quic::api_spec::mem_ask::m_vn() <= m_middle(din),
-        quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(din) + crate::mem_ask::m_tail() <= m_middle(din),
+        2 * quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(din) + crate::mem_ask::m_tail() <= m_middle(din),
         m_middle(0) <= m_middle(din),
 {
     quictls::api_spec::mem_ask::lemma_m_values();

@@ -1261,7 +1261,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation ==> r.0.0 is None,
+            route_spec(old(self).v@.route, d@) is VersionNegotiation && crate::units::answers_only(old(self).v@, d@, from) ==> r.0.0 is None,
             calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
                 + crate::units::m_answered(old(self).v@, d@, from),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
@@ -1308,7 +1308,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation ==> r.0.0 is None,
+            route_spec(old(self).v@.route, d@) is VersionNegotiation && crate::units::answers_only(old(self).v@, d@, from) ==> r.0.0 is None,
             calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
                 + crate::units::m_answered(old(self).v@, d@, from),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
@@ -1319,6 +1319,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost v0 = self.v@;
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
         let ghost b0 = b.n();
+        let ghost n0 = b.n();
+        let ghost asked0 = b.asked();
         proof {
             lemma_drawn_refl(rnd@);
             lemma_unit_covers(d@.len() as nat, v0.size);
@@ -1339,10 +1341,59 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 self.existing_routed(c as usize, d, from, now, rnd, Tracked(b))
             },
             _ => {
-                let r = self.other_route(rt, d, from, now, rnd, io, Tracked(b));
-                (r, None)
+                self.unnamed_routed(rt, d, from, now, rnd, io, Ghost(n0), Ghost(asked0), Tracked(b))
             },
         }
+    }
+
+    /// `routed`, where the table names no connection that stands: what `other_route` says, of the budget before the lookup.
+    #[verifier::spinoff_prover]
+    fn unnamed_routed<I: Io>(&mut self, rt: Route, d: &[u8], from: Addr, now: u64, rnd: &mut Pool, io: &mut I, Ghost(n0): Ghost<nat>, Ghost(asked0): Ghost<nat>, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        UnitOut,
+        Option<(usize, usize)>,
+    ))
+        requires
+            old(self).inv(),
+            rt matches Route::Existing(c) ==> c >= MAX_CONNS || old(self).slots@[c as int] is None,
+            route_spec(old(self).v@.route, d@) == rt@,
+            d@.len() <= MAX_RECV,
+            old(b).n() + x_rt() >= x_datagram(d@.len() as nat, old(self).v@.size),
+            n0 - old(b).n() <= x_rt(),
+            calls_capped::<S, R>() ==> old(b).asked() <= asked0 + (if rt is VersionNegotiation { quic::api_spec::mem_ask::m_vn() } else { 0 }),
+        ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+                final(self).v@.hist,
+            ),
+            final(self).inv(),
+            dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
+            // RFC 9000 §10.3.1: who is to be told of a token behind another connection's ID (`Unit::Told`)
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) ==> told_note(old(self).v@, d@, from, r.0.2@[0], r.1, final(self).v@, r.0.0),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]) || unit_ok(
+                old(self).v@,
+                Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
+                r.0.2@[0],
+            ),
+            admitted_ok(old(self).v@, r.0.2@[0]),
+            unit_end(old(self).v@, r.0, final(self).v@),
+            timer_left(old(self).v@, now, r.0, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            forall|c: ConnId| #[trigger] old(self).v@.slots.contains_key(c) && route_spec(old(self).v@.route, d@)
+                == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
+            route_spec(old(self).v@.route, d@) is VersionNegotiation && crate::units::answers_only(old(self).v@, d@, from) ==> r.0.0 is None,
+            calls_capped::<S, R>() && route_spec(old(self).v@.route, d@) is VersionNegotiation ==> final(b).asked() <= asked0
+                + crate::units::m_answered(old(self).v@, d@, from),
+            n0 - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).v@.size),
+            calls_capped::<S, R>() ==> final(b).asked() <= asked0 + m_datagram(d@.len()),
+            r.1 is Some ==> dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
+            r.1 is Some && calls_capped::<S, R>() ==> final(b).asked() + crate::mem_ask::m_told_all() <= asked0 + m_datagram(d@.len()),
+    {
+        proof {
+            lemma_m_vn_room(d@.len());
+        }
+        let r = self.other_route(rt, d, from, now, rnd, io, Tracked(b));
+        (r, None)
     }
 
     /// `routed`, where the table names slot `c`, which holds a connection.
@@ -1411,10 +1462,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             timer_left(old(self).v@, now, r, final(self).v@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() + x_rt() <= x_datagram(d@.len() as nat, old(self).v@.size),
-            crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation ==> r.0 is None,
+            rt is VersionNegotiation && crate::units::answers_only(old(self).v@, d@, from) ==> r.0 is None,
             // a Version Negotiation's bytes are the lookup's: only a reset that an owner of the token takes asks then
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + (if rt is VersionNegotiation {
-                if crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation { 0nat } else { m_receive(d@.len()) + m_tail() } } else {
+                if crate::units::answers_only(old(self).v@, d@, from) { 0nat } else { m_receive(d@.len()) + m_tail() } } else {
                 m_datagram(d@.len()) }),
     {
         let ghost v0 = self.v@;
@@ -1580,12 +1631,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= OWNER_LOOKUP + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+            past is VersionNegotiation && crate::units::answers_only(old(self).v@, d@, from) ==> r.0 is None,
             // a Version Negotiation's bytes are the lookup's: only a reset that an owner of the token takes asks then
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + (if past is VersionNegotiation {
-                if crate::theorem::shell_route(old(self).v@, d@, from) is VersionNegotiation { 0nat } else { m_receive(d@.len()) + m_tail() } } else {
+                if crate::units::answers_only(old(self).v@, d@, from) { 0nat } else { m_receive(d@.len()) + m_tail() } } else {
                 m_datagram(d@.len()) }),
     {
         hide(route_spec);
+        proof {
+            reveal(crate::units::answers_only);
+        }
         let ghost v0 = self.v@;
         proof {
             lemma_drawn_refl(rnd@);
