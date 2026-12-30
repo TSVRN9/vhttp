@@ -253,3 +253,7 @@ Checked for the first case (`e5663c30e`): quick.sh on `moved_ids`, `id_quiet`, `
 Split for the rlimit (`server`): `datagram_unit` (99.3% of the limit) hands its reasoning after the datagram to `lemma_datagram_done`,
 `tell_sweep` (98.1%) to `lemma_sweep_done` with a narrower tally lemma (`wire::lemma_tally_quiet`), and `part_work` (8.79M on the base) wraps its
 two calls (`unit_atom`, `sent_atom`, each returning one opaque predicate) with the rest in `lemma_part_whole`.
+
+Checked for the second case and the splits (`6c3428cc5`): quick.sh, seeds 0-4, on `quic/api_spec::conn_paths`,
+`conn_vocab::sat`, `conn::{api_impl,bridge,rx,tls}`, `quictls/{redraw,cids}`, `quictls/qsg::{apply,feed,keychg,kp,ops,pump}`,
+`shell/{dropped,fair,marks,moves,new_ids,redue,server,units,units_g::impl_units,uses_rest,wake,wire}`.
