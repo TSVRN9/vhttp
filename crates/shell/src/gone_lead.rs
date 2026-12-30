@@ -555,32 +555,27 @@ pub open spec fn led_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
     p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
 }
 
-/// The round trip after the packets before the closing one is the one that the packet with ACK frames, `zs[tau]`, leaves.
+/// The packet with ACK frames, after packets without them, leaves the estimate that it leaves after the acts before them.
 #[verifier::spinoff_prover]
-proof fn lemma_before_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, zs: Seq<Act>, tau: int, x: Addr)
+proof fn lemma_before_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, a: Seq<Act>, y: Act, x: Addr)
     requires
         q.len() > 0 && (q[0] is Opened || q[0] is Refused),
         homebody(h, q, x),
-        0 <= tau < zs.len(),
-        forall|t: int| 0 <= t < zs.len() ==> (#[trigger] zs[t]) is Opened && home_act(h, zs[t], x),
-        forall|t: int| 0 <= t < zs.len() && t != tau ==> ackless_act(#[trigger] zs[t]),
+        y is Opened && home_act(h, y, x),
+        forall|t: int| 0 <= t < a.len() ==> ackless_act(#[trigger] a[t]) && a[t] is Opened && home_act(h, a[t], x),
     ensures
-        rtt(h, cfg, l, put_all(q, zs), x) == rtt_acked(h, cfg, l, q, moved(q, zs[tau]), zs[tau]->Opened_p.frames.len() as int, x),
+        ({
+            let q4 = put_all(q, a.push(y));
+            &&& rtt(h, cfg, l, q4, x) == rtt_acked(h, cfg, l, q, moved(q, y), y->Opened_p.frames.len() as int, x)
+            &&& q4.len() > 0 && q4[0] == q[0]
+            &&& homebody(h, q4, x)
+        }),
 {
-    let (a, b) = (zs.take(tau), zs.skip(tau + 1));
-    let y = zs[tau];
     let c = y->Opened_p.frames.len() as int;
-    assert forall|t: int| 0 <= t < a.len() implies ackless_act(#[trigger] a[t]) && home_act(h, a[t], x) by {
-        assert(a[t] == zs[t]);
-    }
-    assert forall|t: int| 0 <= t < a.len() implies (#[trigger] a[t]) is Opened && home_act(h, a[t], x) by {
-        assert(a[t] == zs[t]);
-    }
     lemma_quiet_run(h, cfg, l, q, a, x);
     lemma_opened_only(h, cfg, l, q, a, x);
     let q3 = put_all(q, a);
     let (o1, o2) = (moved(q, y), moved(q3, y));
-    assert(y is Opened && home_act(h, y, x));
     assert(o1->Opened_p == y->Opened_p && o2->Opened_p == y->Opened_p);
     let k = y->Opened_p.kind;
     assert(top_named(frames_in(h, q3), k) == top_named(frames_in(h, q), k));
@@ -593,14 +588,40 @@ proof fn lemma_before_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, z
     lemma_home_path(h, cfg, l, q3, x);
     assert(q4.drop_last() =~= q3 && q4.last() == o2);
     assert(rtt(h, cfg, l, q4, x) == rtt_acked(h, cfg, l, q3, o2, c, x));
-    assert forall|t: int| 0 <= t < b.len() implies ackless_act(#[trigger] b[t]) && home_act(h, b[t], x) by {
-        assert(b[t] == zs[tau + 1 + t]);
-    }
     assert(q4[0] == q3[0]);
-    lemma_quiet_run(h, cfg, l, q4, b, x);
     let d = a.push(y);
     assert(d.drop_last() =~= a && d.last() == y);
     assert(put_all(q, d) == q4);
+}
+
+/// The round trip after the packets before the closing one is the one that the packet with ACK frames, `zs[tau]`, leaves.
+#[verifier::spinoff_prover]
+proof fn lemma_before_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, zs: Seq<Act>, tau: int, x: Addr)
+    requires
+        q.len() > 0 && (q[0] is Opened || q[0] is Refused),
+        homebody(h, q, x),
+        0 <= tau < zs.len(),
+        forall|t: int| 0 <= t < zs.len() ==> (#[trigger] zs[t]) is Opened && home_act(h, zs[t], x),
+        forall|t: int| 0 <= t < zs.len() && t != tau ==> ackless_act(#[trigger] zs[t]),
+    ensures
+        rtt(h, cfg, l, put_all(q, zs), x) == rtt_acked(h, cfg, l, q, moved(q, zs[tau]), zs[tau]->Opened_p.frames.len() as int, x),
+{
+    hide(put_all);
+    hide(moved);
+    hide(rtt);
+    hide(rtt_acked);
+    let (a, b) = (zs.take(tau), zs.skip(tau + 1));
+    let y = zs[tau];
+    assert forall|t: int| 0 <= t < a.len() implies ackless_act(#[trigger] a[t]) && a[t] is Opened && home_act(h, a[t], x) by {
+        assert(a[t] == zs[t]);
+    }
+    lemma_before_ack(h, cfg, l, q, a, y, x);
+    let d = a.push(y);
+    let q4 = put_all(q, d);
+    assert forall|t: int| 0 <= t < b.len() implies ackless_act(#[trigger] b[t]) && home_act(h, b[t], x) by {
+        assert(b[t] == zs[tau + 1 + t]);
+    }
+    lemma_quiet_run(h, cfg, l, q4, b, x);
     lemma_put_split(q, d, b);
     assert(d + b =~= zs);
 }
