@@ -17,6 +17,7 @@ pub mod hdr;
 pub mod seqs;
 pub mod inv;
 pub mod table;
+pub mod owners;
 
 verus! {
 

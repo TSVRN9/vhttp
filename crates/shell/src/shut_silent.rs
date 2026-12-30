@@ -105,9 +105,9 @@ proof fn lemma_unit_readless(old: SpecServer, u: Unit, new: SpecServer, w: World
     if !(u is Transmit || u is Observe) {
         assert(led(v, j));
         assert(leader(v, j) == c);
-        let xs = said_acts(conn_in(old, c), new.slots[c].q, v.ls[j].acts, taken_up(old, new));
+        let xs = said_acts(conn_in(old, c), new.slots[c].q, v.ls[j].acts, taken_up(old, u, new));
         assert(forall|i: int| 0 <= i < xs.len() ==> !(#[trigger] xs[i] is Read));
-        let b = said_next(old, new, v).ls[j].acts;
+        let b = said_next(old, u, new, v).ls[j].acts;
         assert(b == v.ls[j].acts + xs);
         assert forall|i: int| a.len() <= i < b.len() implies !((#[trigger] b[i]) is Read) by {
             if i < v.ls[j].acts.len() {

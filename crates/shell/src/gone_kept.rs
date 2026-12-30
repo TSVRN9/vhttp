@@ -285,6 +285,15 @@ pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, 
         Unit::Datagram { d, from, now, rnd } => {
             lemma_datagram_ended(old, d, from, now, rnd, new, c);
         },
+        Unit::Told { c: e, d, from, now } => {
+            assert(e == c);
+            let t = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+            lemma_over_reset(p, t, now, q, ev);
+            lemma_log_reset(p, t, now, q, ev);
+            assert(call_at(p, q, now));
+            lemma_call_ended(p, q, now, Some(t), false);
+        },
         Unit::Timer { now, rnd } => lemma_timer_ended(old, u, new, c),
         Unit::Pump { now, rnd } => {
             lemma_pumped_is(old, u, new);

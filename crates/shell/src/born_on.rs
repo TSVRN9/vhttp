@@ -62,6 +62,11 @@ proof fn lemma_stop_unit(old: SpecServer, u: Unit, new: SpecServer, i: int)
             crate::taken::lemma_transmit_adds(old, slot, now, new);
         },
         Unit::Observe { .. } | Unit::Dropped { .. } => lemma_stop_one(old, u, new, i),
+        Unit::Told { .. } => {
+            assert(new.hist == old.hist) by {
+                reveal(unit_step);
+            }
+        },
         _ => crate::taken::lemma_quiet_unit(old, u, new),
     }
 }

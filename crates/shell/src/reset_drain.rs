@@ -41,7 +41,7 @@ pub proof fn lemma_unit_received(p: SpecQuicServer, d: Seq<u8>, path: PathId, no
 /// Where the unit took a datagram, each connection it found has its own invariant.
 #[verifier::opaque]
 pub open spec fn conns_fine(s: SpecServer, u: Unit) -> bool {
-    u is Datagram ==> forall|x: ConnId| #[trigger] s.slots.contains_key(x) ==> quic::api::conn::conn_inv(s.slots[x].q.h3s.conn)
+    u is Datagram || u is Told ==> forall|x: ConnId| #[trigger] s.slots.contains_key(x) ==> quic::api::conn::conn_inv(s.slots[x].q.h3s.conn)
 }
 
 /// A datagram's unit of a run finds them so.
@@ -56,7 +56,7 @@ pub proof fn lemma_conns_inv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     reveal(conns_fine);
     let (old, u) = (run[k], units[k]);
     assert(unit_turn(old, u));
-    if u is Datagram {
+    if u is Datagram || u is Told {
         assert(crate::dropped::slots_sound(old));
         assert forall|x: ConnId| #[trigger] old.slots.contains_key(x) implies quic::api::conn::conn_inv(old.slots[x].q.h3s.conn) by {
             assert(crate::dropped::slot_sound(old.slots[x].q)) by {

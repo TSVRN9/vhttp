@@ -574,6 +574,17 @@ impl Lifecycle {
         self.phase
     }
 
+    /// We closed for the AEAD limit (RFC 9001 §6.6).
+    pub fn closed_for_aead(&self) -> (r: bool)
+        ensures
+            r == crate::taken_mark::closed_for_aead(self.close_spec()),
+    {
+        match &self.close {
+            Some((app, code, _)) => !*app && *code == crate::codes::AEAD_LIMIT_REACHED,
+            None => false,
+        }
+    }
+
     pub fn deadline(&self) -> (r: Option<u64>)
         ensures
             r == self.deadline_spec(),

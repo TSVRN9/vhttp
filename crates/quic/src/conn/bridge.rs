@@ -2221,8 +2221,9 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
 {
     lemma_bridge_out_log();
     lemma_bridge_now_spec();
-    lemma_bridge_reset_matches();
     lemma_bridge_phase_spec();
+    lemma_bridge_timers_later();
+    lemma_bridge_reset_matches();
     lemma_bridge_close_spec();
     lemma_bridge_closes();
     lemma_bridge_amp_trace();

@@ -376,6 +376,11 @@ pub proof fn lemma_unit_started(old: SpecServer, u: Unit, new: SpecServer, at: i
             lemma_only(old, new, c, false, none, at);
             (None, none)
         },
+        Unit::Told { c, .. } => {
+            lemma_started_never(old.slots[c].q, new.slots[c].q);
+            lemma_only(old, new, c, false, none, at);
+            (None, none)
+        },
         Unit::Pump { now, rnd } => {
             let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
                 old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(

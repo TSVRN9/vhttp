@@ -502,6 +502,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
+            crate::conn::v_has_records(final(self).view().conn) == crate::conn::v_has_records(old(self).view().conn),
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
             old(self).live() ==> final(self).live(),
@@ -692,6 +693,51 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.started
     }
 
+    pub fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == (self.view().conn.v_events_spec().len() > 0),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.events_waiting(Tracked(b))
+    }
+
+    pub fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_reset_matches_on(tail@, path),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.reset_matches_on(tail, path, Tracked(b))
+    }
+
+    pub fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::taken_mark::TakenMark)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == crate::taken_mark::taken_mark_of(self.view().conn),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.taken_mark(Tracked(b))
+    }
+
     pub fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
         requires
             self.wf(),
@@ -721,6 +767,33 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(0, self.mem_len());
         }
         self.conn.path_state(q, Tracked(b)).is_some()
+    }
+
+    /// The connection's tokens with the paths they count on (`ConnApi::token_marks`).
+    pub fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: crate::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::conn::X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().conn.v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] crate::cid::marked_at(r@, i, t, q),
+    {
+        self.conn.token_marks(Tracked(b))
+    }
+
+    /// Whether `tail` is a Stateless Reset for the connection on path `q` (`ConnApi::takes_reset`).
+    pub fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= crate::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= crate::api::conn::X_TAKES,
+            r == self.view().conn.v_reset_matches_on(tail@, q),
+    {
+        self.conn.takes_reset(tail, q, Tracked(b))
     }
 
     pub fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)

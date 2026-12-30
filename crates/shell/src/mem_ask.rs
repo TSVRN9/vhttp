@@ -91,6 +91,28 @@ pub open spec fn m_datagram(d: nat) -> nat {
     0x1_0000 + 4 * d + m_accept(d) + m_tail()
 }
 
+/// A transmit that sends nothing: one poll, then the CID updates and their routes.
+#[verifier::opaque]
+pub open spec fn m_silent_sweep() -> nat {
+    m_transmit() + m_cids() + 34 * m_route_op()
+}
+
+/// What telling a connection of a datagram's token and sweeping it asks (`Unit::Told`, then a transmit that sends nothing).
+#[verifier::opaque]
+pub open spec fn m_told_all() -> nat {
+    quictls::api_spec::mem_ask::m_reset_quiet() + m_silent_sweep()
+}
+
+/// A datagram routed to a connection leaves that much of the unit's share, which `accept` alone can take.
+pub proof fn lemma_m_told_room(d: nat)
+    ensures
+        m_receive(d) + m_tail() + m_told_all() <= m_datagram(d),
+{
+    quictls::api_spec::mem_ask::lemma_m_values();
+    reveal(m_told_all);
+    reveal(m_silent_sweep);
+}
+
 /// A timer's unit.
 pub open spec fn m_timer() -> nat {
     m_timeout() + m_tail()

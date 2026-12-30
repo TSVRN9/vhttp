@@ -1189,6 +1189,7 @@ impl Connection {
             old(self).wf(),
             old(self).pend@ == pend_empty(),
             !old(self).recv(k).is_duplicate_spec(pn),
+            !old(self).recv(k).received_pns().contains(pn),
             pn <= PN_MAX,
             // RFC 9001 §4.9.1: a Handshake packet is recorded once the Initial space is discarded.
             k is Handshake ==> !old(self).live(PacketKind::Initial),
