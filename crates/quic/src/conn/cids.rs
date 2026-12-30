@@ -3221,16 +3221,57 @@ impl Connection {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
         }
-        // Nor is it given up for an ID held by a path that nothing was sent to under it (RFC 9000 §9.5 binds it to no address).
-        if let Some(q) = self.lone_holder(a, cur.as_slice(), Tracked(bud)) {
+        self.give_up(a, cur.as_slice(), Tracked(bud));
+        a
+    }
+
+    /// `rewrite_active` with no DCID of its own and no home left: the active path `a` takes `cur` back from a path that nothing was sent to under
+    /// it, else the connection closes silently (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn give_up(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= 2 * c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            old(self).stranded(),
+            cur@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), cur@),
+            forall|i: int|
+                0 <= i < old(self).peer_cids.entries().len() && !(#[trigger] old(self).peer_cids.entries()[i]).3
+                    ==> old(self).peer_cids.entries()[i].1@ != cur@,
+        ensures
+            final(bud).asked() <= old(bud).asked() + m_cid(),
+            old(bud).n() - final(bud).n() <= 2 * c_path_walk(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == a,
+            final(self).not_stale(a),
+            final(self).paths.ids() == old(self).paths.ids(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+        }
+        // An ID held by a path that nothing was sent to under it is not given up for (RFC 9000 §9.5 binds it to no address).
+        if let Some(q) = self.lone_holder(a, cur, Tracked(bud)) {
             // The handshake's path keeps the client's first ID in its history.
-            if !self.is_closed() && cur.len() > 0 && !(q == self.hs_path && crate::cid::eq_bytes(cur.as_slice(), self.ids.client_scid())) {
-                self.take_held_back(a, q, cur.as_slice());
-                return a;
+            if !self.is_closed() && cur.len() > 0 && !(q == self.hs_path && crate::cid::eq_bytes(cur, self.ids.client_scid())) {
+                self.take_held_back(a, q, cur);
+                return;
             }
         }
-        self.strand_active(a, cur.as_slice(), Tracked(bud));
-        a
+        self.strand_active(a, cur, Tracked(bud));
     }
 
     /// A path other than the active `a`: if it holds a retired CID it takes `a`'s when the peer
