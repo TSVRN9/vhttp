@@ -602,3 +602,17 @@ Checked: the modules changed, seed 0. The whole crates and seeds 1-4 are the int
 
 Left for the join: `gone_tls::lemma_newborn_tls` and `units_g::dgram` `datagram` are over the cap here; main's splits have them.
 proof-callers was not run on this head.
+
+## cl-recpaths8: the datagram's road step, but for a path left behind (`road_late`)
+
+`open_carried` was proved already (`paths_cases::lemma_open_carried`), and `paths_held` does not ask it.
+
+`road_left` asked of every datagram of a connection whose path the acts hold failed. It now asks only of one after which the server
+stayed there, the acts no longer hold it failed, and they are elsewhere (`road_late::left_behind`). The rest is proved: where the server
+moved, the acts move with it whatever they were on before; where it stayed and the path is failed still, `road_view` allows it.
+
+What is left is not only unproved (row mm-late-answer): the server can be there, since one turn runs one due timer. The mend is in the
+server (the overdue timer of a connection run before its datagram and its sends), which quinn and ngtcp2 get from their drive loops as
+far as I know (not read for this). It is not built here: it also gives `sends_settled` (recpaths10) and touches the turn's proofs.
+
+Seen on the way: `left_behind` is opaque, without it `lemma_road_late` costs 60M.
