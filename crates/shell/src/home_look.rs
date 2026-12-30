@@ -329,6 +329,7 @@ pub proof fn lemma_pass_sweeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 
 /// The same of the step of a loss pass in recovery's history: where the acts say what recovery has after it (`stands`, `sync`), at the
 /// time and on the path of the pass, what it left of its space is not due.
+#[verifier::spinoff_prover]
 pub proof fn lemma_lost_step_sweeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, k: PacketKind,
     now: u64, n: int, mad: u64)
     requires
@@ -1148,7 +1149,7 @@ proof fn lemma_pump_no_loss(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: M
 {
     if controller_takes(v) is Some {
         let b = v.backlog[0];
-        lemma_persist_no_loss(w, b, addrs, b.records.len() as int);
+        lemma_persist_no_loss(w, b, addrs, b.next + 1int);
     }
 }
 
