@@ -3087,6 +3087,8 @@ impl Connection {
                 == old(self).paths.path(q).mtu_failed && (crate::path::timed(final(self).paths.path(q)) ==> final(self).paths.path(q)
                 == old(self).paths.path(q)),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, old(self).now, rand@),
+            // §8.2.1: the challenge drawn here is owed, not sent
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
             crate::conn::chals_from(old(self).paths, final(self).paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] final(self).paths.chals(q) != old(self).paths.chals(q) ==> q == final(self).paths.active_spec() && q != before,
     {

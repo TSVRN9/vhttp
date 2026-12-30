@@ -163,9 +163,9 @@ proof fn lemma_cut_more(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
             assert(a[i] == q[i] && b[i] == q[i]);
         }
     }
-    let (c, d) = (since_drop(a, to), since_drop(b, to));
-    assert(c == since_drop(q, to).push(cut_to(o, n)) && d == since_drop(q, to).push(cut_to(o, n + 1)));
-    let e = since_drop(q, to);
+    let (c, d) = (since_drop(h, a, to), since_drop(h, b, to));
+    assert(c == since_drop(h, q, to).push(cut_to(o, n)) && d == since_drop(h, q, to).push(cut_to(o, n + 1)));
+    let e = since_drop(h, q, to);
     assert(c.drop_last() =~= e && d.drop_last() =~= e);
     assert(frames_out(h, c) =~= frames_out(h, e) && frames_out(h, d) =~= frames_out(h, e));
     let p = o->Opened_p;

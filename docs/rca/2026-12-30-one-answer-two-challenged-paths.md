@@ -47,9 +47,20 @@
   `rebound_client` had two paths challenged with the same data by its seventh address. It now draws mixed bytes, as a real
   source does. With a source that repeats, a path stays unvalidated until data no other path had is drawn: RFC 9000 §8.2.1
   asks for unpredictable data.
-- **Open, seen on the way** (neither one the server's to reach, or both as rare as the collision):
-  - `answer_counts` asks another address over `since_drop(a, x)`, the answered one over `a` cut the same way for itself: data
-    a second address got before the answered address was last forgotten is not seen. This server forgets no path
-    (`amps::amp_told`), so it cannot meet it.
-  - `master::validated_by`'s "validated once more" reads the raw responses, so where two validated addresses share data the
-    statement has both validated once more and the server notes neither. Both stay validated; only which was last differs.
+- **Two edge gaps of the statement, closed after** (both seen on the way, neither one the server reaches, or as rare as the
+  collision):
+  - The answered address's last forgetting cut every other address's challenges too: `answer_counts` was asked over
+    `since_drop(a, x)`, so data a second address got before then was not seen. `master::since_drop` now takes out only what
+    went to the forgotten address (`unsent_to`): each other address's challenges are cut at its own last forgetting. An answer
+    counts in fewer runs, those with an `Act::Dropped` and a collision; this server forgets no path (`amps::amp_told`).
+  - `master::validated_by`'s "validated once more" read the raw responses (`challenged(.., true)`), so where two validated
+    addresses share data the statement had both validated once more, and the server notes neither (`Path::sent`,
+    `sole_taker`). It now asks `answered_at`: the act brought an answer that counts (`counted_here`, `answer_counts`) to a
+    challenge sent there, the first that counts since it went. So an answer that did not count (ambiguous) does not stop a
+    later one, which the server takes, from counting. `critic::cut_short::lemma_shared_answer_rejects` has the near case; test
+    `an_answer_to_shared_data_leaves_the_last_validated`. The server needed no change.
+- **Open**: `path_failed`, `out_of_time` and `small_at` still read `challenged`, raw: a response whose data two addresses
+  were sent marks both challenges answered, so the statement has neither validation failed, while the server's timer fails the
+  path whose answer it did not take. Takes the same collision (one in 2^64).
+- **Class**: a fold over the run that reads the bytes of a response where only `answer_counts` says whom it answers. Closed for
+  `validated`, `carried_full` and `last_valid`; the three readers in the open line above are what is left of it.

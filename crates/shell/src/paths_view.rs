@@ -48,7 +48,7 @@ pub proof fn lemma_confirms_start(h: Seq<Ev>, a: Seq<Act>, o: Act, to: Addr)
             assert(i < a.len());
             assert(c[i] == a[i]);
         } else {
-            let (d, e) = (since_drop(c, to), since_drop(a, to));
+            let (d, e) = (since_drop(h, c, to), since_drop(h, a, to));
             assert(d == e.push(cut_to(o, 0)));
             assert(d.drop_last() =~= e);
             assert(frames_out(h, d) =~= frames_out(h, e));

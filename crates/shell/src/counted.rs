@@ -208,8 +208,8 @@ pub proof fn lemma_valid_push(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr)
             }
         }
     }
-    crate::amps::lemma_since_all(a, to);
-    crate::amps::lemma_since_all(b, to);
+    crate::amps::lemma_since_all(h, a, to);
+    crate::amps::lemma_since_all(h, b, to);
     assert(a.is_prefix_of(b));
     if answered_in(h, a, to, false) {
         lemma_answered_more(h, a, b, to, false);
@@ -425,8 +425,8 @@ pub proof fn lemma_sole_counts(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId
 {
     reveal(counted_elsewhere);
     if counted_elsewhere(h, a, m[p], d@) {
-        let x = choose|x: Addr| x != m[p] && #[trigger] counted_at(h, since_drop(a, x), x, d@, false);
-        crate::amps::lemma_since_all(a, x);
+        let x = choose|x: Addr| x != m[p] && #[trigger] counted_at(h, since_drop(h, a, x), x, d@, false);
+        crate::amps::lemma_since_all(h, a, x);
         let r = choose|r: PathId| #[trigger] m.contains_key(r) && m[r] == x && pa.has(r) && recent(pa.path(r), d);
         assert(sent_elsewhere(pa, p, d));
     }

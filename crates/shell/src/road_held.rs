@@ -355,7 +355,7 @@ proof fn lemma_one_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
             assert(from_one(h, a[i], x));
         }
     }
-    crate::amps::lemma_since_all(a, y);
+    crate::amps::lemma_since_all(h, a, y);
     assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) is Sent) by {
         assert(from_one(h, a[i], x));
     }

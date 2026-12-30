@@ -320,6 +320,8 @@ pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq
 pub proof fn lemma_step_timed(a: Paths, b: Paths, pto_us: u64, now: u64, rand: Seq<u8>, rand2: Seq<u8>)
     requires
         paths_step(a, b, PathWhy::Packet, now, rand),
+        // a challenge drawn now is owed, not sent: no path answers for data that it did not
+        chals_held(a, b),
     ensures
         paths_step(a, b, PathWhy::Timer(pto_us), now, rand2),
 {

@@ -3494,6 +3494,8 @@ impl Connection {
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
+            // §8.2.1: the challenge drawn here is owed, not sent
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
             Connection::crx_kept(*old(self), *final(self)),
             *final(self) == (Connection { paths: final(self).paths, chal_used: final(self).chal_used, ..*old(self) }),
             crate::path::kept(old(self).paths, final(self).paths, q),
@@ -3519,6 +3521,18 @@ impl Connection {
                 assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
                 crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
                 assert(o.paths.wf()) by { reveal(parts::wf_parts); }
+                assert forall|r: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(o.paths, r), crate::conn::known_path(self.paths, r)) by {
+                    if r == q {
+                        let (x, y) = (o.paths.path(q), self.paths.path(q));
+                        assert(y.owed && y.sent == x.sent && y.state is Validated == x.state is Validated);
+                        assert forall|d: [u8; 8]| #[trigger] crate::path::takes(y, d) implies crate::path::takes(x, d) by {
+                            assert(crate::path::past_has(y.past, d));
+                        }
+                    } else {
+                        assert(self.paths.path(r) == o.paths.path(r));
+                        assert(self.paths.has(r) == o.paths.has(r));
+                    }
+                }
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 Connection::lemma_probes_step(o, *self, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             }
@@ -3527,6 +3541,7 @@ impl Connection {
                 assert(crate::api_spec::conn_paths::homes_stand(self.paths, o.paths)) by { reveal(crate::api_spec::conn_paths::homes_stand); }
                 crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
                 assert(o.paths.wf()) by { reveal(parts::wf_parts); }
+                assert(self.paths == o.paths);
                 Connection::lemma_probes_same(o, *self);
             }
         }

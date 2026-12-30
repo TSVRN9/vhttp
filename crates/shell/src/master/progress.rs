@@ -133,7 +133,7 @@ pub open spec fn too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
 /// forgotten since (`answered_in`: the answer counted when it came).
 pub open spec fn carried_full(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x)
-    ||| answered_in(h, since_drop(a, x), x, true)
+    ||| answered_in(h, since_drop(h, a, x), x, true)
 }
 
 pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
@@ -190,6 +190,28 @@ pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     &&& validated(h, a.take(n as int), x)
 }
 
+/// Act `m` brought an answer with the data `d` that counted for `x` then.
+pub open spec fn counted_here(h: Seq<Ev>, a: Seq<Act>, m: int, x: Addr, d: Seq<u8>) -> bool {
+    0 <= m < a.len() && answered_by(a[m], d) && answer_counts(h, since_drop(h, a.take(m), x), x, d, false)
+}
+
+/// Act `i` sent `x` a PATH_CHALLENGE with the data `d`.
+pub open spec fn sends_ask(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, d: Seq<u8>) -> bool {
+    a[i] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|k: int| 0 <= k < frames_of(0, x, ps).len() && (#[trigger] frames_of(
+        0,
+        x,
+        ps,
+    )[k]).f == SpecFrame::PathChallenge(d)
+}
+
+/// Act `n - 1` answered the challenge that act `i` sent `x`, for the first time since. An answer whose data another address was
+/// sent too answers no challenge (RFC 9000 §8.2.1, `answer_counts`).
+pub open spec fn answered_at(h: Seq<Ev>, a: Seq<Act>, n: nat, i: int, x: Addr, d: Seq<u8>) -> bool {
+    &&& 0 <= i < n - 1 && sends_ask(h, a, i, x, d)
+    &&& counted_here(h, a, n - 1, x, d)
+    &&& forall|m: int| i < m < n - 1 ==> !#[trigger] counted_here(h, a, m, x, d)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
 //# Path validation succeeds when a PATH_RESPONSE frame is received that
 //# contains the data that was sent in a previous PATH_CHALLENGE frame.
@@ -197,8 +219,7 @@ pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
 #[verifier::opaque]
 pub open spec fn validated_by(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     ||| newly_valid(h, a, n, x)
-    ||| 0 < n <= a.len() && validated(h, a.take(n as int), x) && exists|i: int| 0 <= i < n - 1 && #[trigger] challenged(h, a.take(n as int), i, x, true)
-        && challenged(h, a.take(n - 1), i, x, false)
+    ||| 0 < n <= a.len() && validated(h, a.take(n as int), x) && exists|i: int, d: Seq<u8>| #[trigger] answered_at(h, a, n, i, x, d)
 }
 
 /// Act `n - 1` validated `x`, which was not.

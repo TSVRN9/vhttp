@@ -60,8 +60,8 @@ proof fn lemma_calm_grows(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
         carried_full(h, b, x) ==> carried_full(h, a, x),
 {
     lemma_calm_frames(h, b, a);
-    lemma_since_more(b, a, x);
-    let (sb, sa) = (since_drop(b, x), since_drop(a, x));
+    lemma_since_more(h, b, a, x);
+    let (sb, sa) = (since_drop(h, b, x), since_drop(h, a, x));
     if answered_in(h, sb, x, false) {
         crate::counted::lemma_answered_more(h, sb, sa, x, false);
     }
@@ -92,12 +92,12 @@ proof fn lemma_times_prefix(a: Seq<Fr>, b: Seq<Fr>, f: SpecFrame)
 }
 
 /// The acts since `x` was last forgotten only grow, where no path is forgotten.
-proof fn lemma_since_more(b: Seq<Act>, a: Seq<Act>, x: Addr)
+proof fn lemma_since_more(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
     requires
         b.is_prefix_of(a),
         forall|i: int| b.len() <= i < a.len() ==> !((#[trigger] a[i]) is Dropped),
     ensures
-        since_drop(b, x).is_prefix_of(since_drop(a, x)),
+        since_drop(h, b, x).is_prefix_of(since_drop(h, a, x)),
     decreases a.len(),
 {
     if a.len() == b.len() {
@@ -110,10 +110,10 @@ proof fn lemma_since_more(b: Seq<Act>, a: Seq<Act>, x: Addr)
         assert forall|i: int| b.len() <= i < q.len() implies !((#[trigger] q[i]) is Dropped) by {
             assert(q[i] == a[i]);
         }
-        lemma_since_more(b, q, x);
+        lemma_since_more(h, b, q, x);
         assert(!(a[a.len() - 1] is Dropped));
-        assert(since_drop(a, x) == since_drop(q, x).push(a.last()));
-        assert(since_drop(q, x).push(a.last()).take(since_drop(b, x).len() as int) =~= since_drop(q, x).take(since_drop(b, x).len() as int));
+        assert(since_drop(h, a, x) == since_drop(h, q, x).push(a.last()));
+        assert(since_drop(h, q, x).push(a.last()).take(since_drop(h, b, x).len() as int) =~= since_drop(h, q, x).take(since_drop(h, b, x).len() as int));
     }
 }
 

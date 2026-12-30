@@ -870,18 +870,34 @@ proof fn lemma_blind_retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms:
 
 // B6.
 
+proof fn lemma_blind_unsent(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    ensures
+        unsent_to(h, strip(a), to) == strip(unsent_to(h, a, to)),
+    decreases a.len(),
+{
+    reveal_with_fuel(unsent_to, 2);
+    if a.len() > 0 {
+        let b = strip(a.drop_last());
+        lemma_blind_unsent(h, a.drop_last(), to);
+        assert(b.push(blank(a.last())).drop_last() =~= b);
+        let s = unsent_to(h, a.drop_last(), to);
+        assert(s.push(a.last()).drop_last() =~= s);
+    }
+}
+
 pub proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
         bytes_to(h, strip(a), to) == bytes_to(h, a, to),
-        since_drop(strip(a), to) == strip(since_drop(a, to)),
+        since_drop(h, strip(a), to) == strip(since_drop(h, a, to)),
     decreases a.len(),
 {
     if a.len() > 0 {
         let b = strip(a.drop_last());
         lemma_blind_to(h, a.drop_last(), to);
         assert(b.push(blank(a.last())).drop_last() =~= b);
-        let s = since_drop(a.drop_last(), to);
+        let s = since_drop(h, a.drop_last(), to);
         assert(s.push(a.last()).drop_last() =~= s);
+        lemma_blind_unsent(h, a.drop_last(), to);
     }
 }
 
@@ -940,12 +956,12 @@ pub proof fn lemma_blind_answered(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr
     lemma_blind_asks(h, b.take(n), to);
     // nor does another address count it in `b`
     reveal(counted_elsewhere);
-    assert forall|x: Addr| x != to implies !#[trigger] counted_at(h, since_drop(b.take(n), x), x, d, false) by {
+    assert forall|x: Addr| x != to implies !#[trigger] counted_at(h, since_drop(h, b.take(n), x), x, d, false) by {
         lemma_blind_to(h, a.take(i), x);
         lemma_blind_to(h, b.take(n), x);
-        lemma_blind_asks(h, since_drop(a.take(i), x), x);
-        lemma_blind_asks(h, since_drop(b.take(n), x), x);
-        assert(!counted_at(h, since_drop(a.take(i), x), x, d, false));
+        lemma_blind_asks(h, since_drop(h, a.take(i), x), x);
+        lemma_blind_asks(h, since_drop(h, b.take(n), x), x);
+        assert(!counted_at(h, since_drop(h, a.take(i), x), x, d, false));
     }
     assert(answer_counts(h, b.take(n), to, d, full));
 }
@@ -965,7 +981,7 @@ pub proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     } else {
         lemma_blind_to(h, a, to);
         lemma_blind_to(h, b, to);
-        lemma_blind_answered(h, since_drop(a, to), since_drop(b, to), to, false);
+        lemma_blind_answered(h, since_drop(h, a, to), since_drop(h, b, to), to, false);
     }
 }
 

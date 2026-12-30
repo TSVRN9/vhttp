@@ -100,8 +100,8 @@ pub proof fn lemma_frame_is_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map
             assert(counted_at(h, x, m[r], a@, false));
             assert(m[r] != m[p]);
             crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), m[r]);
-            crate::amps::lemma_since_all(q, m[r]);
-            assert(counted_at(h, since_drop(q, m[r]), m[r], a@, false));
+            crate::amps::lemma_since_all(h, q, m[r]);
+            assert(counted_at(h, since_drop(h, q, m[r]), m[r], a@, false));
             reveal(counted_elsewhere);
             assert(counted_elsewhere(h, q, m[p], a@));
         }
@@ -157,8 +157,8 @@ pub(crate) proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to:
             }
         }
     }
-    crate::amps::lemma_since_all(x, to);
-    crate::amps::lemma_since_all(z, to);
+    crate::amps::lemma_since_all(h, x, to);
+    crate::amps::lemma_since_all(h, z, to);
     let f = o->Opened_p.frames[n];
     let fs = o->Opened_p.frames.take(n);
     assert(o->Opened_p.frames.take(n + 1) =~= fs.push(f));
@@ -269,9 +269,9 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
                 }
                 // counted before the frame, so before the packet: no act between sent a challenge or forgot a path
                 reveal(counted_elsewhere);
-                assert forall|y: Addr| #[trigger] counted_at(h, since_drop(q, y), y, a@, false) == counted_at(h, since_drop(x, y), y, a@, false) by {
-                    crate::amps::lemma_since_all(q, y);
-                    crate::amps::lemma_since_all(x, y);
+                assert forall|y: Addr| #[trigger] counted_at(h, since_drop(h, q, y), y, a@, false) == counted_at(h, since_drop(h, x, y), y, a@, false) by {
+                    crate::amps::lemma_since_all(h, q, y);
+                    crate::amps::lemma_since_all(h, x, y);
                     crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), y);
                 }
                 crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), m[p]);

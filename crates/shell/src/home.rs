@@ -108,7 +108,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     requires
         homebody(h, a, x),
     ensures
-        since_drop(a, y) == a,
+        since_drop(h, a, y) == a,
         forall|i: int| 0 <= i < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[i]).f is PathResponse),
     decreases a.len(),
 {
@@ -126,7 +126,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
             }
         }
     } else {
-        assert(since_drop(a, y) =~= a);
+        assert(since_drop(h, a, y) =~= a);
     }
 }
 
