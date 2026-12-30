@@ -1420,6 +1420,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
     requires
         !(old.v_phase_spec() is Open) || ps.len() == 0,
         !(old.v_phase_spec() is Open && new.v_phase_spec() is Closing),
+        new.v_phase_spec() is Open && ps.len() == 0 ==> new.paths.paths.active_spec() == old.paths.paths.active_spec(),
         new.rx_log == old.rx_log,
         new.ld == old.ld,
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, ISet::empty()),

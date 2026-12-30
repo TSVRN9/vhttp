@@ -353,9 +353,12 @@ not hold it failed. No converse of `followed::rx_followed` is needed: only the l
 (`paths_heard::lemma_dg_short`), so only it can move the connection, and where it does not say where the server went `pathed` puts a `Path`
 act after it. The rest is `calm_road` before that packet and `road_units::lemma_calm_road` after it.
 
-Still asked of the caller, so not closed:
-- a datagram that changes the server's path opens some packet (no lemma says it yet);
-- the view before where the acts hold the path failed (`road_view`'s second arm) is not covered: it goes with `dg_left`.
+A datagram that changes the server's path opens a packet: `quic`'s `rx_followed` now also says that a step that processes no packet
+leaves the active path (`road_dgram::lemma_road_opens`; no server code changed).
+
+Not covered, so not closed: the view before where the acts hold the path failed (`road_view`'s second arm). It goes with `dg_left`, and the
+revert past a path with no ID (docs/rca/2026-12-30-timer-revert-past-validated.md on phase-cl-recpaths5, the statement's owner to rule) is
+such a view that no later unit leaves.
 
 ## Open: a close held back after a packet that has us retire IDs, several addresses (row mm-rec-paths)
 
@@ -371,7 +374,7 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | Open | Where it is asked | Who |
 |---|---|---|
 | `road_step` of timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
-| `road_step` of datagrams: the two points above | `road_dgram` | recpaths6 |
+| `road_step` of datagrams where the acts hold the path failed | `road_dgram` | recpaths6 |
 | `open_carried`: a pump of a slot not known sound (above); a datagram outside `heard_case` and `new_case` | `rtts_step`, `paths_all` | recpaths6 |
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |

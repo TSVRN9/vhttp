@@ -424,6 +424,7 @@ proof fn lemma_passed_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     ensures
         passed(o.h3s.conn, n.h3s.conn, path),
         came_along(o.h3s.conn, n.h3s.conn, path),
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
 {
     hide(conn_step_pass);
     hide(rx_of_kp);

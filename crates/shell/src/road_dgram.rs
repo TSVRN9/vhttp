@@ -21,7 +21,13 @@ use crate::lives::led;
 use crate::wrote::leader;
 use crate::road_upto::{lemma_active_address, road_view};
 use crate::road_held::{all_hold, holds_active, lemma_hold_upto};
-use crate::roads::{lemma_road_facts, road_facts};
+use crate::roads::{lemma_plains_told, lemma_road_facts, plains, road_facts};
+use quic::h3s_event::AppEvent;
+use quictls::api_spec::qs_link::rx_pkts;
+use quictls::api_spec::qs_step::receive_step;
+use crate::amps::amps_told;
+use quic::api_spec::followed::rx_followed;
+use quictls::followed::lemma_followed_receive;
 use crate::strip::is_rec;
 use crate::why_run::{all_led, lemma_led_known};
 use crate::woven::*;
@@ -613,8 +619,12 @@ proof fn lemma_unit_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
             &&& unit_at(h, old, u, new, w, w2)
             &&& acts_as(w2, acts_next(old, u, new, w))
-            &&& heard_ok(new, w2)
+            &&& heard_ok(old, w) && heard_ok(new, w2)
             &&& all_led(new, w2)
+            &&& amps_told(h, old, w) && amps_told(h, new, w2)
+            &&& world_ok(old, w) && world_ok(new, w2)
+            &&& wholes(w.ls, whole_of(run, units, k))
+            &&& wholes(w2.ls, whole_next(old, u, new, w, w2, whole_of(run, units, k)))
         }),
 {
     hide(server_ok_run);
@@ -623,6 +633,70 @@ proof fn lemma_unit_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_road_facts(h, cfg, run, units, k);
     reveal(road_facts);
     lemma_led_known(h, cfg, run, units, k + 1);
+    assert(world_ok(run[k], led_of(run, units, k).0) && world_ok(run[k + 1], led_of(run, units, k + 1).0)) by {
+        reveal(unit_at);
+    }
+}
+
+/// No packet opened, no packet more.
+proof fn lemma_plains_none(g: Seq<Act>, n: int)
+    requires
+        0 <= n <= g.len(),
+        forall|i: int| n <= i < g.len() ==> !((#[trigger] g[i]) is Opened),
+    ensures
+        plains(g) == plains(g.take(n)),
+    decreases g.len(),
+{
+    if n == g.len() {
+        assert(g.take(n) =~= g);
+    } else {
+        let c = g.drop_last();
+        assert(g[g.len() - 1] == g.last());
+        assert forall|i: int| n <= i < c.len() implies !((#[trigger] c[i]) is Opened) by {
+            assert(c[i] == g[i]);
+        }
+        lemma_plains_none(c, n);
+        assert(c.take(n) =~= g.take(n));
+    }
+}
+
+/// A datagram that opened nothing left the server's path (`rx_followed`), and the address it has for it.
+#[verifier::spinoff_prover]
+proof fn lemma_road_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, gs: Seq<Seq<Act>>,
+    c: ConnId, n: int)
+    requires
+        u is Datagram,
+        hears(old, u, new, c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        world_ok(old, w) && world_ok(new, w2),
+        heard_ok(old, w) && heard_ok(new, w2),
+        amps_told(h, old, w) && amps_told(h, new, w2),
+        wholes(w.ls, fs),
+        wholes(w2.ls, gs),
+        0 <= n <= gs[w2.who[c]].len(),
+        gs[w2.who[c]].take(n) == fs[w.who[c]],
+        old.slots[c].addrs.contains_key(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
+    ensures
+        road(new, c) == road(old, c) && new.slots[c].q.h3s.conn.paths.paths.active_spec() == old.slots[c].q.h3s.conn.paths.paths.active_spec()
+            || exists|i: int| n <= i < gs[w2.who[c]].len() && (#[trigger] gs[w2.who[c]][i]) is Opened,
+{
+    let g = gs[w2.who[c]];
+    if !(exists|i: int| n <= i < g.len() && (#[trigger] g[i]) is Opened) {
+        lemma_plains_told(h, cfg, old, w, fs, c);
+        lemma_plains_told(h, cfg, new, w2, gs, c);
+        lemma_plains_none(g, n);
+        let (s, t) = (old.slots[c], new.slots[c]);
+        assert(rx_pkts(s.q.h3s.conn).len() == s.q.h3s.conn.rx_log.len() && rx_pkts(t.q.h3s.conn).len() == t.q.h3s.conn.rx_log.len());
+        let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+        assert(delivered(old, c, d, from, now, rnd, new)) by {
+            reveal(hears);
+        }
+        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, t) && #[trigger] receive_step(s.q, d, path, now, rnd, t.q, ev);
+        lemma_followed_receive(s.q, d, path, now, rnd, t.q, ev);
+        assert(rx_followed(s.q.h3s.conn, t.q.h3s.conn, path));
+        reveal(rx_followed);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -640,9 +714,56 @@ proof fn lemma_hears_grows(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
     reveal(hears);
 }
 
+/// What a datagram unit makes of the acts `b`: its own `a` after them, and `g`, those with the `Path` act where they need one.
+#[verifier::opaque]
+pub open spec fn unit_made(hn: Seq<Ev>, h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, from: Addr, to: Addr, g: Seq<Act>) -> bool {
+    &&& heard_acts(b, a)
+    &&& forall|i: int| b.len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> 0 <= a[i]->Opened_at < hn.len()
+    &&& hn.is_prefix_of(h)
+    &&& g == pathed(hn, a, b.len() as int, from, to)
+    &&& moved_by_packet(g, b.len() as int, from, to)
+}
+
+/// `unit_made`, for some acts of the unit's own, of the unit `k` of a run.
+#[verifier::opaque]
+pub open spec fn unit_done(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    let j = led_of(run, units, k).0.who[c];
+    exists|a: Seq<Act>|
+        #[trigger] unit_made(run[k + 1].hist, h, whole_of(run, units, k)[j], a, road(run[k], c), road(run[k + 1], c), whole_of(run, units, k + 1)[j])
+}
+
+/// The road step's end: the acts after the unit, on the server's path or holding it failed.
+#[verifier::spinoff_prover]
+proof fn lemma_done_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        unit_done(h, run, units, k, c),
+        ({
+            let b = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+            &&& b.len() > 0
+            &&& road(run[k], c) == current_path(h, cfg, l, b)
+            &&& !path_failed(h, cfg, l, b, road(run[k], c))
+        }),
+    ensures
+        ({
+            let g = whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]];
+            road(run[k + 1], c) == current_path(h, cfg, l, g) || path_failed(h, cfg, l, g, road(run[k + 1], c))
+        }),
+{
+    hide(led_of);
+    hide(whole_of);
+    hide(current_path);
+    hide(path_failed);
+    reveal(unit_done);
+    let j = led_of(run, units, k).0.who[c];
+    let (b, g) = (whole_of(run, units, k)[j], whole_of(run, units, k + 1)[j]);
+    let (from, to) = (road(run[k], c), road(run[k + 1], c));
+    let a = choose|a: Seq<Act>| #[trigger] unit_made(run[k + 1].hist, h, b, a, from, to, g);
+    lemma_pathed_on(run[k + 1].hist, h, cfg, l, b, a, from, to, g);
+}
+
 /// The whole acts of the connection a datagram unit reaches: its own `heard_acts`, with the `Path` act where they need one.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> (a: Seq<Act>)
+proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -653,18 +774,13 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         open_one(run, units, k + 1, c),
         whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len() > 0,
         run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
-        all_hold(run[k + 1]),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
-            let b = whole_of(run, units, k)[j];
-            &&& heard_acts(b, a)
-            &&& forall|i: int| b.len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> 0 <= a[i]->Opened_at < run[k + 1].hist.len()
-            &&& run[k + 1].hist.is_prefix_of(h)
             &&& led_of(run, units, k + 1).0.who[c] == j
             &&& run[k + 1].slots.contains_key(c)
             &&& run[k + 1].slots[c].addrs.contains_key(run[k + 1].slots[c].q.h3s.conn.paths.paths.active_spec())
-            &&& whole_of(run, units, k + 1)[j] == pathed(run[k + 1].hist, a, b.len() as int, road(run[k], c), road(run[k + 1], c))
+            &&& unit_done(h, run, units, k, c)
         }),
 {
     hide(server_ok_run);
@@ -684,6 +800,10 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         reveal(run_ok);
     }
     assert(run[k + 1].slots.contains_key(c));
+    assert(run.len() == units.len() + 1) by {
+        reveal(run_ok);
+    }
+    lemma_hold_upto(h, cfg, run, units, k + 1);
     assert(holds_active(run[k + 1].slots[c].q)) by {
         reveal(all_hold);
     }
@@ -696,7 +816,68 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_unit_heard(old, u, new, w, w2, c, b);
     lemma_hist_at(h, cfg, run, units, k + 1);
     lemma_hears_grows(h, old, u, new, w, w2, c);
-    a
+    let gs = whole_next(old, u, new, w, w2, fs);
+    assert(whole_of(run, units, k + 1) == gs) by {
+        lemma_whole_step(run, units, k);
+    }
+    lemma_unit_opens(h, cfg, old, u, new, w, w2, fs, gs, c, a);
+    assert(unit_made(new.hist, h, b, a, road(old, c), road(new, c), whole_of(run, units, k + 1)[j])) by {
+        reveal(unit_made);
+    }
+    assert(unit_done(h, run, units, k, c)) by {
+        reveal(unit_done);
+    }
+}
+
+/// The path stayed, or the acts `g` hold a packet opened from the `n`th on.
+#[verifier::opaque]
+pub open spec fn moved_by_packet(g: Seq<Act>, n: int, from: Addr, to: Addr) -> bool {
+    to == from || exists|i: int| n <= i < g.len() && (#[trigger] g[i]) is Opened
+}
+
+/// A datagram unit that changes the server's path puts an opened packet into the acts.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, gs: Seq<Seq<Act>>,
+    c: ConnId, a: Seq<Act>)
+    requires
+        u is Datagram,
+        hears(old, u, new, c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        world_ok(old, w) && world_ok(new, w2),
+        heard_ok(old, w) && heard_ok(new, w2),
+        amps_told(h, old, w) && amps_told(h, new, w2),
+        wholes(w.ls, fs),
+        wholes(w2.ls, gs),
+        old.slots[c].addrs.contains_key(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
+        heard_acts(fs[w.who[c]], a),
+        gs[w.who[c]] == pathed(new.hist, a, fs[w.who[c]].len() as int, road(old, c), road(new, c)),
+    ensures
+        moved_by_packet(gs[w.who[c]], fs[w.who[c]].len() as int, road(old, c), road(new, c)),
+{
+    let j = w.who[c];
+    let b = fs[j];
+    let n = b.len() as int;
+    let g = gs[j];
+    assert(a.take(n) =~= b);
+    assert(n <= g.len() && g.take(n) =~= b) by {
+        reveal(pathed);
+        lemma_last_opened(a, n);
+    }
+    lemma_road_opens(h, cfg, old, u, new, w, w2, fs, gs, c, n);
+    assert(moved_by_packet(g, n, road(old, c), road(new, c))) by {
+        reveal(moved_by_packet);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        0 <= k,
+    ensures
+        whole_of(run, units, k + 1) == whole_next(run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, whole_of(run, units, k)),
+{
+    reveal(whole_of);
 }
 
 /// The road step of a datagram that found the connection on the path where the acts had it, that path not failed by them: of a
@@ -719,13 +900,6 @@ pub proof fn lemma_road_datagram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
             &&& road(run[k], c) == current_path(h, cfg, ls[j], b)
             &&& !path_failed(h, cfg, ls[j], b, road(run[k], c))
         }),
-        // a datagram that opened nothing left the connection where it was
-        ({
-            let j = led_of(run, units, k).0.who[c];
-            let n = whole_of(run, units, k)[j].len() as int;
-            road(run[k + 1], c) == road(run[k], c) || exists|i: int|
-                n <= i < whole_of(run, units, k + 1)[j].len() && (#[trigger] whole_of(run, units, k + 1)[j][i]) is Opened
-        }),
     ensures
         road_view(h, cfg, ls, run, units, k + 1, c),
 {
@@ -735,19 +909,14 @@ pub proof fn lemma_road_datagram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     hide(whole_of);
     hide(current_path);
     hide(path_failed);
-    hide(heard_acts);
     hide(road_view);
     let j = led_of(run, units, k).0.who[c];
     let b = whole_of(run, units, k)[j];
     let (from, to) = (road(run[k], c), road(run[k + 1], c));
     lemma_view_address(h, cfg, ls, run, units, k, c);
-    assert(run.len() == units.len() + 1) by {
-        reveal(run_ok);
-    }
-    lemma_hold_upto(h, cfg, run, units, k + 1);
-    let a = lemma_unit_pathed(h, cfg, run, units, k, c);
+    lemma_unit_pathed(h, cfg, run, units, k, c);
+    lemma_done_road(h, cfg, ls[j], run, units, k, c);
     let g = whole_of(run, units, k + 1)[j];
-    lemma_pathed_on(run[k + 1].hist, h, cfg, ls[j], b, a, from, to, g);
     lemma_view_made(h, cfg, ls, run, units, k + 1, c, j, g);
 }
 
@@ -781,21 +950,20 @@ proof fn lemma_view_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 proof fn lemma_pathed_on(hn: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Seq<Act>, from: Addr, to: Addr, g: Seq<Act>)
     requires
         b.len() > 0,
-        heard_acts(b, a),
         from == current_path(h, cfg, l, b),
         !path_failed(h, cfg, l, b, from),
-        hn.is_prefix_of(h),
-        forall|i: int| b.len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> 0 <= a[i]->Opened_at < hn.len(),
-        g == pathed(hn, a, b.len() as int, from, to),
-        to == from || exists|i: int| b.len() <= i < g.len() && (#[trigger] g[i]) is Opened,
+        unit_made(hn, h, b, a, from, to, g),
     ensures
         to == current_path(h, cfg, l, g) || path_failed(h, cfg, l, g, to),
 {
     hide(current_path);
     hide(path_failed);
-    hide(heard_acts);
+    reveal(unit_made);
     assert(b.len() <= a.len()) by {
-        reveal(heard_acts);
+        assert(heard_acts(b, a));
+    }
+    assert(to == from || exists|i: int| b.len() <= i < g.len() && (#[trigger] g[i]) is Opened) by {
+        reveal(moved_by_packet);
     }
     lemma_pathed_road(hn, h, a, b.len() as int, from, to, g);
     lemma_heard_road(h, cfg, l, b, a, from, to);
