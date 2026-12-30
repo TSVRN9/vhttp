@@ -91,3 +91,13 @@ asks less.
   `quic`'s modules that the merge changed were not run again here.
 - `cargo test -p quic -p shell`, textgate and duvet pass. Red: proof-callers (`lemma_counted_upto`, until `persists_counted` leaves; the
   list is over `MAX_UNCALLED`, left to the merge). check-quotes and carryovers fail in files this branch does not touch.
+
+## Checked (after the two cl-lotfloor merges and the join, at ca9cc02a1)
+- Seeds 0-4: `shell` `sent_persisted`, `act_ok`, `home_tidy`, `home_fired`, `home_end`, `home_look`, `home_log`, `rooms`, `home_rtt`,
+  `decided`, `ruling`, `assembly`; `quic` `conn::{rec_room,tx_build,tx_probe,half_rtt,timers}`, `api_spec::{ld_run,ld_told,ld_acked,conn_vocab::sat}`;
+  `quictls/qsg::went`. `home_fired` had two lemmas over the cap on seeds 2 and 3; both split, statements unchanged, and rechecked.
+- Seed 0 only: the other direct users of what changed (`home_run`, `home_unit`, `units`, `critic`, `home_judged_life`, `paths_kept`,
+  `home_fits`, `home_excepted`), and `quic/api_spec::{one_due,one_lot}` (a comment changed).
+- `cargo test -p quic -p quictls -p shell`: 596 passed. Gates pass but proof-callers: `tools/proof-uncalled.txt` has 85 lines, over
+  `MAX_UNCALLED` = 84 (the merged branches' lines together; left to the merge).
+
