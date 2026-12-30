@@ -300,7 +300,16 @@ impl Connection {
             assert(self.sent(k) == o.sent(k));
         }
         assert(self.nums_left() == o.nums_left()) by {
-            assert forall|k: PacketKind| #[trigger] self.live(k) == o.live(k) by {}
+            if self.nums_left() {
+                assert forall|k: PacketKind| #[trigger] o.no_pn(k) implies !o.live(k) && !(k is OneRtt) by {
+                    assert(self.no_pn(k) && self.live(k) == o.live(k));
+                }
+            }
+            if o.nums_left() {
+                assert forall|k: PacketKind| #[trigger] self.no_pn(k) implies !self.live(k) && !(k is OneRtt) by {
+                    assert(o.no_pn(k) && self.live(k) == o.live(k));
+                }
+            }
         }
     }
 

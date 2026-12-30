@@ -3932,6 +3932,7 @@ impl Connection {
             }
         }
         let ghost c = *self;
+        proof { Connection::lemma_clock_due(o, c); }
         let r = self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud));
         proof { Connection::lemma_poll_from(o, c, *self); }
         r

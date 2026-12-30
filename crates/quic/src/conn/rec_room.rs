@@ -601,7 +601,18 @@ impl Connection {
             assert(c.sent(k) == o.sent(k));
         }
         assert forall|k: PacketKind| #[trigger] c.live(k) == o.live(k) by {}
-        assert(c.nums_left() == o.nums_left());
+        assert(c.nums_left() == o.nums_left()) by {
+            if c.nums_left() {
+                assert forall|k: PacketKind| #[trigger] o.no_pn(k) implies !o.live(k) && !(k is OneRtt) by {
+                    assert(c.no_pn(k) && c.live(k) == o.live(k));
+                }
+            }
+            if o.nums_left() {
+                assert forall|k: PacketKind| #[trigger] c.no_pn(k) implies !c.live(k) && !(k is OneRtt) by {
+                    assert(o.no_pn(k) && c.live(k) == o.live(k));
+                }
+            }
+        }
         assert(c.rs.view().probes_owed == o.rs.view().probes_owed);
         assert forall|k: PacketKind| #[trigger] c.probe_goes(k) == o.probe_goes(k) by {
             assert(c.header_bytes_spec(k) == o.header_bytes_spec(k));
