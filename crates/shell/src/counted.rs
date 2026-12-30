@@ -509,45 +509,4 @@ pub open spec fn datas_apart(pa: Paths) -> bool {
         ==> !#[trigger] quic::path::takes(pa.path(r), d)
 }
 
-/// The converse of `takes_counted`: what counts for an address the acts have not validated, the path there takes.
-#[verifier::opaque]
-pub open spec fn counted_taken(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>) -> bool {
-    forall|p: PathId, y: Seq<u8>| m.contains_key(p) && !validated(h, a, m[p]) && #[trigger] answer_counts(h, a, m[p], y, false)
-        ==> exists|d: [u8; 8]| d@ == y && #[trigger] quic::path::takes(pa.path(p), d)
-}
-
-/// ... as it does at each view (`asks::asks_told`: the path's challenges are the sends to its address, in order).
-pub proof fn lemma_held_takes(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, y: Seq<u8>) -> (d: [u8; 8])
-    requires
-        amp_told(h, o, j, n, a, q, m),
-        q.h3s.conn.paths.paths.wf(),
-        q.h3s.conn.paths.paths.has(p),
-        m.contains_key(p),
-        !validated(h, a, m[p]),
-        !quic::amp::validated_in(tr(q.h3s.conn.paths.paths, p)),
-        answer_counts(h, a, m[p], y, false),
-    ensures
-        d@ == y,
-        quic::path::takes(q.h3s.conn.paths.paths.path(p), d),
-{
-    reveal(amp_told);
-    let ps = q.h3s.conn.paths.paths;
-    ps.lemma_wf();
-    ps.lemma_val(p);
-    let x = ps.path(p);
-    assert(ps.has(p) && ps.ever(p));
-    assert(quic::path::path_ok(x));
-    reveal(path_ran);
-    let t = x.amp_trace;
-    assert(tr(ps, p) == t);
-    let s = asks_sent_to(h, a, m[p]);
-    let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == y;
-    assert(crate::asks::asks_data(h, a, m[p]) == quic::api_spec::chals_by::asked_data(t)) by {
-        reveal(crate::asks::asks_told);
-    }
-    assert(crate::asks::asks_data(h, a, m[p]).len() == s.len());
-    assert(crate::asks::asks_data(h, a, m[p])[k] == s[k].0);
-    lemma_newest_taken(x, k)
-}
-
 } // verus!
