@@ -109,8 +109,6 @@ proof fn lemma_addrs_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     ensures
         u->Datagram_from == x,
 {
-    hide(unit_ok);
-    hide(world_ok);
     lemma_heard_own(old, u, new, w, c);
     reveal(stayed);
     let n = old.hist.len() as int;
@@ -188,10 +186,6 @@ pub proof fn lemma_addrs_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         all_at(run[k].slots[c], x),
     decreases k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(unit_ok);
-    hide(world_ok);
     if k == 0 {
         lemma_addrs_start(h, cfg, run, units, c);
     } else {

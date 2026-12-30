@@ -539,4 +539,153 @@ pub proof fn theorem_amp_rfc9000_8_1(t: Seq<AmpEv>, n: int)
     assert(!validated_in(u));
 }
 
+// ---- What showed a path to carry 1200 bytes (row mm-path-act: the acts' `carried_full`).
+
+/// A challenge with the data `x` went in a datagram of at least 1200 bytes.
+pub open spec fn asked_wide(t: Seq<AmpEv>, x: [u8; 8]) -> bool {
+    exists|j: int| 0 <= j < t.len() && (#[trigger] t[j] matches AmpEv::Asked { data, padded, .. } && data == x && padded)
+}
+
+/// Event `i` showed that the path carries 1200 bytes: the handshake, or the answer to a challenge that went before it in a datagram of
+/// that size (RFC 9000 §8.2.3).
+pub open spec fn widened_at(t: Seq<AmpEv>, i: int) -> bool {
+    t[i] is Validated || (t[i] matches AmpEv::Answered(x) && asked_wide(t.take(i), x))
+}
+
+pub open spec fn shown_wide(t: Seq<AmpEv>) -> bool {
+    exists|i: int| 0 <= i < t.len() && #[trigger] widened_at(t, i)
+}
+
+/// What the fold keeps of a padded challenge, the one out or a kept one, the history has.
+spec fn wide_kept(t: Seq<AmpEv>) -> bool {
+    let v = val_run(t);
+    &&& (v.challenge matches Some(c) && !v.owed && c.2) ==> asked_wide(t, (v.challenge->0).0)
+    &&& forall|x: [u8; 8]| #[trigger] past_wide(v.past, x) ==> asked_wide(t, x)
+    &&& v.mtu_ok ==> shown_wide(t)
+}
+
+proof fn lemma_asked_on(t: Seq<AmpEv>, x: [u8; 8])
+    requires
+        t.len() > 0,
+        asked_wide(t.drop_last(), x),
+    ensures
+        asked_wide(t, x),
+{
+    let j = choose|j: int| 0 <= j < t.drop_last().len() && (#[trigger] t.drop_last()[j] matches AmpEv::Asked { data, padded, .. } && data == x && padded);
+    assert(t[j] == t.drop_last()[j]);
+}
+
+proof fn lemma_shown_on(t: Seq<AmpEv>)
+    requires
+        t.len() > 0,
+        shown_wide(t.drop_last()),
+    ensures
+        shown_wide(t),
+{
+    let d = t.drop_last();
+    let i = choose|i: int| 0 <= i < d.len() && #[trigger] widened_at(d, i);
+    assert(t[i] == d[i]);
+    assert(t.take(i) =~= d.take(i));
+    assert(widened_at(t, i));
+}
+
+proof fn lemma_pushed(s: Seq<([u8; 8], bool)>, e: ([u8; 8], bool), x: [u8; 8])
+    requires
+        past_wide(past_push(s, e), x),
+    ensures
+        past_wide(s, x) || e == (x, true),
+{
+    let f = past_push(s, e);
+    let n = choose|n: int| 0 <= n < f.len() && f[n] == (x, true);
+    if n < f.len() - 1 {
+        if s.len() < MAX_PAST {
+            assert(s[n] == f[n]);
+        } else {
+            assert(s[n + 1] == f[n]);
+        }
+    }
+}
+
+proof fn lemma_wide_kept(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+    ensures
+        wide_kept(t),
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        assert(val_run(t) == val0());
+        return;
+    }
+    let d = t.drop_last();
+    lemma_wide_kept(d);
+    let (v, e, w) = (val_run(d), t.last(), val_run(t));
+    assert(w == val_step(v, e) && val_may(v, e));
+    assert forall|x: [u8; 8]| asked_wide(d, x) implies #[trigger] asked_wide(t, x) by {
+        lemma_asked_on(t, x);
+    }
+    if shown_wide(d) {
+        lemma_shown_on(t);
+    }
+    assert((w.challenge matches Some(c) && !w.owed && c.2) ==> asked_wide(t, (w.challenge->0).0)) by {
+        if let AmpEv::Asked { data, padded, .. } = e {
+            if padded {
+                assert(t[t.len() - 1] == e);
+            }
+        }
+    }
+    assert forall|x: [u8; 8]| #[trigger] past_wide(w.past, x) implies asked_wide(t, x) by {
+        match e {
+            AmpEv::Started { .. } => {
+                if v.challenge is Some && !v.owed {
+                    let c = v.challenge->0;
+                    lemma_pushed(v.past, (c.0, c.2), x);
+                }
+            },
+            AmpEv::Expired { .. } => {
+                let c = v.challenge->0;
+                lemma_pushed(v.past, (c.0, c.2), x);
+            },
+            AmpEv::Answered(_) => {
+                if w.past != v.past {
+                    lemma_pushed(v.past, ((v.challenge->0).0, false), x);
+                }
+            },
+            _ => {},
+        }
+    }
+    if w.mtu_ok && !v.mtu_ok {
+        assert(t.take(t.len() - 1) =~= d);
+        assert(t[t.len() - 1] == e);
+        assert(widened_at(t, t.len() - 1));
+    }
+}
+
+/// A path the fold holds to carry 1200 bytes was shown to.
+pub proof fn lemma_wide_shown(p: SpecPath)
+    requires
+        path_ran(p),
+        p.mtu_ok,
+    ensures
+        shown_wide(p.amp_trace),
+{
+    reveal(path_ran);
+    lemma_wide_kept(p.amp_trace);
+    assert(val_of(p).mtu_ok == p.mtu_ok);
+}
+
+/// ... and the padded challenge it waits on went out.
+pub proof fn lemma_wide_asked(p: SpecPath)
+    requires
+        path_ran(p),
+        p.challenge matches Some(c) && c.2,
+        !p.owed,
+    ensures
+        asked_wide(p.amp_trace, (p.challenge->0).0),
+{
+    reveal(path_ran);
+    lemma_wide_kept(p.amp_trace);
+    assert(val_of(p).challenge == p.challenge && val_of(p).owed == p.owed);
+}
+
 } // verus!
