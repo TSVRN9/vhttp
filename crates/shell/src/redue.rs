@@ -53,6 +53,35 @@ pub open spec fn accounted(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Co
     v_due(run[k].slots[c].q.h3s.conn) || exists|j: int| #[trigger] unheard_since(run, units, j, k, c)
 }
 
+/// Views `k` and `k + 2` are a turn's before and after it read the clock and drew: the draw is `h[q]` of view `j`'s history, the latest.
+pub open spec fn turn_from(run: Seq<SpecServer>, units: Seq<Unit>, k: int, q: int) -> bool {
+    &&& 0 <= k && k + 2 < units.len()
+    &&& units[k] is Observe && units[k + 1] is Observe
+    &&& q == run[k].hist.len() + 1
+    &&& run[k + 2].hist.len() == q + 1
+}
+
+/// No timer's unit issued from view `a` to view `b`, and no slot was opened.
+#[verifier::opaque]
+pub open spec fn no_issue(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int) -> bool {
+    forall|i: int|
+        a <= i < b ==> !(#[trigger] units[i] is Timer) && forall|d: ConnId| #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d)
+}
+
+/// The redraw of slot `c` was left due in the turn that began at view `k0`: unit `j` recorded the turn's first pool, which holds a bad
+/// candidate for the table as it is, no ID having been issued in the turn; and no packet of `c`'s has been logged in a later turn.
+pub open spec fn left_by(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int, c: ConnId) -> bool {
+    let q = run[k0].hist.len() + 1int;
+    &&& turn_from(run, units, k0, q)
+    &&& k0 + 2 <= j < k && j < units.len()
+    &&& turn_draw(run[j].hist, q)
+    &&& units[j] == (Unit::Deferred { pool: crate::io::first_of(run[j].hist[q]->Rand_bytes) })
+    &&& exists|x: int| 0 <= x < n_cands() && #[trigger] bad_cand(crate::io::first_of(run[j].hist[q]->Rand_bytes), run[j].route, None, x)
+    &&& no_issue(run, units, k0, j)
+    &&& forall|i: int| k0 <= i <= k ==> (#[trigger] run[i]).slots.contains_key(c)
+    &&& forall|i: int| j < i < k ==> #[trigger] heard(run[i], run[i + 1], c) ==> turn_draw(run[i + 1].hist, q)
+}
+
 proof fn lemma_dgram_due(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
     requires
         dispatch_ok(old, d, from, now, rnd, new),

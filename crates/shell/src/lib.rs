@@ -618,6 +618,9 @@ pub mod redue;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod new_ids;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod left_id;
 #[cfg(verus_keep_ghost)]
 pub mod id_quiet;
 #[cfg(verus_keep_ghost)]

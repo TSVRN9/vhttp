@@ -312,7 +312,7 @@ proof fn lemma_no_more_work(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// The histories of a run's views only grow.
-proof fn lemma_views_grow(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+pub(crate) proof fn lemma_views_grow(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= i <= j < run.len(),
@@ -427,7 +427,7 @@ pub proof fn lemma_ids_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// `repeats` by the ID `y`.
-proof fn lemma_repeats(h: Seq<Ev>, cfg: SpecConfig, q: int, a: int, y: Seq<u8>)
+pub(crate) proof fn lemma_repeats(h: Seq<Ev>, cfg: SpecConfig, q: int, a: int, y: Seq<u8>)
     requires
         was_drawn(h, q - 1, Use::Id, y) || exists|b: int| 0 <= b < n_cands() && b != a && y == #[trigger] cand(crate::io::first_of(h[q]->Rand_bytes), b),
         rfc_reset_token(cfg.reset_key, y) == rfc_reset_token(cfg.reset_key, cand(crate::io::first_of(h[q]->Rand_bytes), a)),
@@ -645,7 +645,7 @@ proof fn lemma_token_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// A slot that stays keeps its life, which only grows.
-proof fn lemma_life_along(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_life_along(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= j <= k <= units.len(),
@@ -656,6 +656,7 @@ proof fn lemma_life_along(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             &&& a.who.contains_key(c) && b.who.contains_key(c) && b.who[c] == a.who[c]
             &&& 0 <= a.who[c] < a.ls.len() && a.ls.len() <= b.ls.len()
             &&& a.ls[a.who[c]].acts.is_prefix_of(b.ls[a.who[c]].acts)
+            &&& a.ls[a.who[c]].odcid == b.ls[a.who[c]].odcid
         }),
     decreases k - j,
 {
@@ -682,7 +683,7 @@ proof fn lemma_life_along(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// No packet of the connection's was taken between these views.
-proof fn lemma_no_rx(run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_no_rx(run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: ConnId)
     requires
         0 <= j < k < run.len(),
         forall|i: int| j < i < k ==> !#[trigger] crate::redue::heard(run[i], run[i + 1], c),
@@ -698,7 +699,7 @@ proof fn lemma_no_rx(run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, c: 
 }
 
 /// The packets a life took are those its connection's log has.
-proof fn lemma_opened_rx(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_opened_rx(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -730,7 +731,7 @@ proof fn lemma_opened_rx(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// A list of acts that took no more packets than a prefix of it has the same last one.
-proof fn lemma_same_heard(a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_same_heard(a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         packets_opened(b) <= packets_opened(a),
@@ -765,7 +766,7 @@ proof fn lemma_opened_grows(a: Seq<Act>, b: Seq<Act>)
 }
 
 /// A life that took a packet has a last one, an act of its.
-proof fn lemma_heard_act(a: Seq<Act>) -> (i: int)
+pub(crate) proof fn lemma_heard_act(a: Seq<Act>) -> (i: int)
     requires
         packets_opened(a) > 0,
     ensures
@@ -781,7 +782,7 @@ proof fn lemma_heard_act(a: Seq<Act>) -> (i: int)
     }
 }
 
-proof fn lemma_tick_low(h: Seq<Ev>, at: int)
+pub(crate) proof fn lemma_tick_low(h: Seq<Ev>, at: int)
     requires
         0 <= at,
     ensures
@@ -794,7 +795,7 @@ proof fn lemma_tick_low(h: Seq<Ev>, at: int)
 }
 
 /// From the clock read `h[p]` on, the latest is that one.
-proof fn lemma_tick_from(h: Seq<Ev>, p: int, at: int)
+pub(crate) proof fn lemma_tick_from(h: Seq<Ev>, p: int, at: int)
     requires
         0 <= p <= at < h.len(),
         h[p] is Clock,
@@ -878,7 +879,7 @@ pub proof fn lemma_unheard_repeats(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
 }
 
 /// The turn's draw `h[q]` of a history, seen from a longer one, after the last packet of `a`.
-proof fn lemma_draw_told(h: Seq<Ev>, g: Seq<Ev>, o: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, q: int, ai: int)
+pub(crate) proof fn lemma_draw_told(h: Seq<Ev>, g: Seq<Ev>, o: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, q: int, ai: int)
     requires
         g.len() <= h.len(),
         g == h.take(g.len() as int),
@@ -965,7 +966,7 @@ proof fn lemma_drawn_repeat(g: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, q
 }
 
 /// A connection past its handshake has taken a packet.
-proof fn lemma_past_opened(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_past_opened(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
