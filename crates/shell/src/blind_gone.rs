@@ -263,6 +263,7 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     lemma_blind(h, b);
     lemma_blind_closed(h, a);
     lemma_blind_closed(h, b);
+    crate::gone_told::lemma_token_blind(h, a, b, at);
     reveal(end_told);
     if told_retire(a) {
         lemma_retire_blind(a, b);

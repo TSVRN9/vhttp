@@ -587,7 +587,7 @@ pub proof fn lemma_over_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         lemma_closing_end(h, cfg, run, units, ls, k, c);
         assert(a.take(a.len() as int) =~= a);
         assert(over_still(h, cfg, l, a, a.len() as int));
-    } else if closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
+    } else if closed_sent(v) || peer_end(v) || tok_since(run, units, k, c) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
         lemma_logs_told(h, cfg, run, units, k, c);
         if retire_end(v) {
             assert(lives_told(h, cfg, ls)) by {
@@ -799,7 +799,7 @@ proof fn lemma_logs_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         led_of(run, units, k).0.who.contains_key(c),
         ({
             let v = run[k].slots[c].q.h3s.conn;
-            closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log)
+            closed_sent(v) || peer_end(v) || tok_since(run, units, k, c) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log)
         }),
     ensures
         ({
@@ -814,6 +814,7 @@ proof fn lemma_logs_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::taken::lemma_prefix(h, cfg, run, units, k);
     crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
     lemma_logs_as(h, s, l, q);
+    crate::gone_told::lemma_tok_came(h, cfg, run, units, k, c);
     lemma_logs_gone(h, l.acts, s.hist.len() as int, q.h3s.conn);
 }
 

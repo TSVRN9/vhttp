@@ -85,12 +85,14 @@ pub open spec fn token_end(h: Seq<Ev>, c: SpecConn) -> bool {
 /// limit of RFC 9000 §8.1; `timed`, its idle timeout, its handshake's deadline or a failed path; or the clock is at its end. With `till`
 /// the connection ended before, and is kept until then (RFC 9000 §10.2). With `mute` it drained, or was over, before, with so many datagrams
 /// sent, and sends no more (§10.2.2). With `drains` it has been draining since it was open, so what it is kept until no datagram moves.
+/// With `tok` a datagram ended in a reset token that the connection had then been given (`tok_unit`).
 pub struct Else {
     pub held: bool,
     pub timed: bool,
     pub till: Option<int>,
     pub mute: Option<nat>,
     pub drains: bool,
+    pub tok: bool,
 }
 
 /// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more or its path failed (`x.timed`). A reset token of
@@ -110,7 +112,7 @@ pub open spec fn state_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool 
     &&& close_logged(c)
     &&& !(ph is Closed) ==> c.now <= now
     &&& ph is Closing && !closed_sent(c) ==> x.held || (c.lc.lc.deadline_spec() matches Some(t) && (now < t || t == u64::MAX))
-    &&& ph is Draining ==> peer_end(c) || token_end(h, c)
+    &&& ph is Draining ==> peer_end(c) || x.tok
     &&& ph is Closed ==> over_told(h, now, x, c)
     &&& x.till matches Some(d) ==> kept_till(h, now, x, c, d)
     &&& x.mute matches Some(n) ==> !(ph is Open) && !(ph is Closing) && c.out_log.len() == n
@@ -120,7 +122,7 @@ pub open spec fn state_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool 
 pub open spec fn over_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool {
     ||| closed_sent(c)
     ||| peer_end(c)
-    ||| token_end(h, c)
+    ||| x.tok
     ||| retire_end(c)
     ||| spent_all(c.out_log)
     ||| x.held
@@ -149,6 +151,34 @@ pub(crate) proof fn lemma_held_same(a: SpecQuicServer, b: SpecQuicServer)
     }
 }
 
+/// The call was given the last 16 bytes of its datagram, `t`, and they are a reset token the connection has been given.
+pub open spec fn tok_taken(t: Option<Seq<u8>>, b: SpecConn) -> bool {
+    t matches Some(y) && token_told(b.rx_log, y)
+}
+
+/// Unit `u` took up a datagram that ends in a reset token that slot `c`'s connection has been given by its end.
+#[verifier::opaque]
+pub open spec fn tok_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    &&& u is Datagram
+    &&& new.slots.contains_key(c)
+    // The datagram is all the unit added to the history.
+    &&& new.hist.len() == old.hist.len() + 1
+    &&& exists|x: Seq<u8>| #[trigger] ends_with(new.hist[old.hist.len() as int], x) && token_told(new.slots[c].q.h3s.conn.rx_log, x)
+}
+
+/// The call's token is the unit's.
+proof fn lemma_tok_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, t: Option<Seq<u8>>)
+    requires
+        u is Datagram,
+        new.slots.contains_key(c),
+        new.hist.len() == old.hist.len() + 1,
+        t matches Some(y) ==> ends_with(new.hist[old.hist.len() as int], y),
+    ensures
+        tok_taken(t, new.slots[c].q.h3s.conn) ==> tok_unit(old, u, new, c),
+{
+    reveal(tok_unit);
+}
+
 /// Over one call.
 pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, at: int, timer: bool)
     requires
@@ -159,7 +189,11 @@ pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: Spe
         timer && b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> timer_over(a, now),
         a.v_phase_spec() is Closed ==> paths_held(a, b),
     ensures
-        state_told(h, now, Else { timed: x.timed || timer && timer_alone(a, now) && b.v_phase_spec() is Closed, ..x }, b),
+        state_told(h, now, Else {
+            timed: x.timed || timer && timer_alone(a, now) && b.v_phase_spec() is Closed,
+            tok: x.tok || tok_taken(t, b),
+            ..x
+        }, b),
 {
     reveal(state_told);
     reveal(call_over);
@@ -176,7 +210,6 @@ pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: Spe
     }
     if let Some(d) = x.till {
         assert(b.rx_log == a.rx_log);
-        assert(token_end(h, a) ==> token_end(h, b));
         assert(!peer_closed(a, b) && !last_retires(a, b));
     }
     if a.v_phase_spec() is Closed && retire_end(a) {
@@ -192,12 +225,6 @@ pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: Spe
         assert(pkt_retires(b.rx_log[b.rx_log.len() - 1]));
         assert(retire_end(b));
     }
-    if let Some(y) = t {
-        if token_told(b.rx_log, y) {
-            assert(ends_with(h[at], y));
-            assert(token_end(h, b));
-        }
-    }
 }
 
 /// The history grows, the clock goes on, and what `x` says is said still; a closing period that ends in between has its close held back.
@@ -212,15 +239,11 @@ pub proof fn lemma_state_later(h: Seq<Ev>, now: u64, x: Else, h2: Seq<Ev>, now2:
         x2.till == x.till || x2.till is None,
         x2.mute == x.mute || x2.mute is None,
         x2.drains == x.drains || x2.till is None,
+        x.tok ==> x2.tok,
     ensures
         state_told(h2, now2, x2, c),
 {
     reveal(state_told);
-    if token_end(h, c) {
-        let (n, y) = choose|n: int, y: Seq<u8>| 0 <= n < h.len() && #[trigger] ends_with(h[n], y) && #[trigger] token_told(c.rx_log, y);
-        assert(h2[n] == h2.take(h.len() as int)[n]);
-        assert(ends_with(h2[n], y));
-    }
 }
 
 /// `accept`: `c0`, open and new, tells its state.
@@ -341,7 +364,7 @@ proof fn lemma_state_still(h: Seq<Ev>, now: u64, x: Else, p: SpecQuicServer, q: 
 
 /// A datagram for slot `c`.
 #[verifier::spinoff_prover]
-proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId, x: Else)
+proof fn lemma_state_taken(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId, x: Else)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
         now == old.last_now,
@@ -350,7 +373,10 @@ proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
         old.hist.is_prefix_of(new.hist),
     ensures
         new.slots.contains_key(c),
-        state_told(new.hist, now, x, new.slots[c].q.h3s.conn),
+        new.slots[c].q == old.slots[c].q ==> state_told(new.hist, now, x, new.slots[c].q.h3s.conn),
+        new.slots[c].q != old.slots[c].q ==> state_told(new.hist, now, Else { tok: x.tok || tok_taken(tail_of(d), new.slots[c].q.h3s.conn), ..x },
+            new.slots[c].q.h3s.conn) && new.hist.len() == old.hist.len() + 1,
+        new.hist.len() == old.hist.len() + 1 ==> (tail_of(d) matches Some(y) ==> ends_with(new.hist[old.hist.len() as int], y)),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_state_later(old.hist, now, x, new.hist, now, x, p.h3s.conn);
@@ -393,6 +419,34 @@ proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
             assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
         },
         _ => {},
+    }
+    if new.slots[c].q == p {
+        lemma_state_later(old.hist, now, x, new.hist, now, x, p.h3s.conn);
+    }
+}
+
+/// A datagram for slot `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId, x: Else)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        now == old.last_now,
+        old.slots.contains_key(c),
+        state_told(old.hist, now, x, old.slots[c].q.h3s.conn),
+        old.hist.is_prefix_of(new.hist),
+    ensures
+        new.slots.contains_key(c),
+        state_told(new.hist, now, Else { tok: x.tok || tok_unit(old, Unit::Datagram { d, from, now, rnd }, new, c), ..x }, new.slots[c].q.h3s.conn),
+{
+    let u = Unit::Datagram { d, from, now, rnd };
+    let z = Else { tok: x.tok || tok_unit(old, u, new, c), ..x };
+    lemma_state_taken(old, d, from, now, rnd, new, c, x);
+    let q = new.slots[c].q.h3s.conn;
+    if new.slots[c].q == old.slots[c].q {
+        lemma_state_later(new.hist, now, x, new.hist, now, z, q);
+    } else {
+        lemma_tok_unit(old, u, new, c, tail_of(d));
+        lemma_state_later(new.hist, now, Else { tok: x.tok || tok_taken(tail_of(d), q), ..x }, new.hist, now, z, q);
     }
 }
 
@@ -439,10 +493,11 @@ pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
         stash_on_path(old.slots[c].q),
     ensures
-        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains }, new.slots[c].q.h3s.conn),
+        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains, tok: x.tok || tok_unit(old, u, new, c) }, new.slots[c].q.h3s.conn),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let y = Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains };
+    let y = Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains,
+        tok: x.tok || tok_unit(old, u, new, c) };
     let now = old.last_now;
     match u {
         Unit::Observe { e } => {
@@ -452,10 +507,45 @@ pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: Conn
             }
             lemma_state_later(old.hist, now, x, new.hist, new.last_now, y, p.h3s.conn);
         },
+        Unit::Datagram { .. } => lemma_state_unit_datagram(old, u, new, c, x),
         _ => {
+            assert(!tok_unit(old, u, new, c)) by {
+                reveal(tok_unit);
+            }
             lemma_state_later(old.hist, now, x, old.hist, now, y, p.h3s.conn);
             lemma_state_other(old, u, new, c, x, y);
         },
+    }
+}
+
+/// The unit of a datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_state_unit_datagram(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else)
+    requires
+        u is Datagram,
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.is_prefix_of(new.hist),
+        old.slots.contains_key(c),
+        state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
+    ensures
+        new.slots.contains_key(c),
+        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains, tok: x.tok || tok_unit(old, u, new, c) }, new.slots[c].q.h3s.conn),
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new) && now == old.last_now && new.last_now == old.last_now);
+            lemma_state_datagram(old, d, from, now, rnd, new, c, x);
+            lemma_state_later(new.hist, now, Else { tok: x.tok || tok_unit(old, u, new, c), ..x }, new.hist, new.last_now, Else {
+                held: x.held || holds_back(old, u, c),
+                timed: x.timed || times_out(old, u, new, c),
+                till: x.till,
+                mute: x.mute,
+                drains: x.drains,
+                tok: x.tok || tok_unit(old, u, new, c),
+            }, new.slots[c].q.h3s.conn);
+        },
+        _ => {},
     }
 }
 
@@ -471,7 +561,7 @@ proof fn lemma_state_timer(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
         state_told(new.hist, old.last_now, y, old.slots[c].q.h3s.conn),
-        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains }),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains, tok: x.tok }),
     ensures
         state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
 {
@@ -526,12 +616,13 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         unit_ok(old, u, new),
         unit_turn(old, u),
         !(u is Observe),
+        !(u is Datagram),
         old.hist.is_prefix_of(new.hist),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
         state_told(old.hist, old.last_now, y, old.slots[c].q.h3s.conn),
-        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains }),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains, tok: x.tok }),
         stash_on_path(old.slots[c].q),
     ensures
         state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
@@ -539,7 +630,6 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_state_later(old.hist, old.last_now, y, new.hist, old.last_now, y, p.h3s.conn);
     match u {
-        Unit::Datagram { d, from, now, rnd } => lemma_state_datagram(old, d, from, now, rnd, new, c, y),
         Unit::Timer { now, rnd } => {
             lemma_state_timer(old, u, new, c, x, y);
         },
@@ -587,8 +677,14 @@ pub open spec fn timed_since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: 
     exists|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] times_out(run[i], units[i], run[i + 1], c)
 }
 
+/// Or a datagram it took up ended in a token it had been given.
+#[verifier::opaque]
+pub open spec fn tok_since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    exists|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] tok_unit(run[i], units[i], run[i + 1], c)
+}
+
 pub open spec fn since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> Else {
-    Else { held: held_since(run, units, k, c), timed: timed_since(run, units, k, c), till: None, mute: None, drains: false }
+    Else { held: held_since(run, units, k, c), timed: timed_since(run, units, k, c), till: None, mute: None, drains: false, tok: tok_since(run, units, k, c) }
 }
 
 /// At view `k` slot `c`'s connection has the reasons for its state.
@@ -605,7 +701,13 @@ pub proof fn lemma_since_next(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c:
     ensures
         held_since(run, units, k, c) || holds_back(run[k], units[k], c) ==> held_since(run, units, k + 1, c),
         timed_since(run, units, k, c) || times_out(run[k], units[k], run[k + 1], c) ==> timed_since(run, units, k + 1, c),
+        tok_since(run, units, k, c) || tok_unit(run[k], units[k], run[k + 1], c) ==> tok_since(run, units, k + 1, c),
 {
+    reveal(tok_since);
+    if tok_since(run, units, k, c) {
+        let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] tok_unit(run[i], units[i], run[i + 1], c);
+        assert(stays(run, c, i, k + 1));
+    }
     if held_since(run, units, k, c) {
         let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] holds_back(run[i], units[i], c);
         assert(stays(run, c, i, k + 1));
@@ -647,7 +749,8 @@ proof fn lemma_over_next(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
     let (y, x) = (since(run, units, i, c), since(run, units, i + 1, c));
     lemma_state_unit(old, u, new, c, y);
     lemma_since_next(run, units, i, c);
-    lemma_state_later(new.hist, new.last_now, Else { held: y.held || holds_back(old, u, c), timed: y.timed || times_out(old, u, new, c), till: None, mute: None, drains: false },
+    lemma_state_later(new.hist, new.last_now, Else { held: y.held || holds_back(old, u, c), timed: y.timed || times_out(old, u, new, c), till: None, mute: None, drains: false,
+        tok: y.tok || tok_unit(old, u, new, c) },
         new.hist, new.last_now, x, new.slots[c].q.h3s.conn);
 }
 
@@ -721,7 +824,7 @@ pub proof fn lemma_over_untold_rejects(h: Seq<Ev>, now: u64, c: SpecConn)
         h.len() == 0,
         now < u64::MAX,
     ensures
-        !state_told(h, now, Else { held: false, timed: false, till: None, mute: None, drains: false }, c),
+        !state_told(h, now, Else { held: false, timed: false, till: None, mute: None, drains: false, tok: false }, c),
 {
     reveal(state_told);
 }

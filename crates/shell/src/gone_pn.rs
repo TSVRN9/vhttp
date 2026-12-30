@@ -199,16 +199,7 @@ proof fn lemma_dry_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<
 {
     hide(close_known);
     lemma_quietly(h, cfg, l, a, b);
-    if token_came(h, a, at) {
-        let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
-            0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
-                reset_token,
-                ..
-            } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token);
-        assert(frames_in(h, b)[i] == frames_in(h, a)[i]);
-        assert(h[n] is Recv);
-        assert(token_came(h, b, at2));
-    }
+    lemma_token_later(h, a, b, at, at2);
     if shut_said(h, cfg, l, a) {
         let n = choose|n: int| #[trigger] shut_from(h, cfg, l, a, n);
         assert(b.take(n) =~= a.take(n));
@@ -1078,7 +1069,7 @@ proof fn lemma_logs_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     requires
         logs_as(h, a, c),
         0 <= at <= h.len(),
-        closed_sent(c) || peer_end(c) || token_end(h.take(at), c),
+        closed_sent(c) || peer_end(c) || token_came(h, a, at),
         !retire_end(c),
     ensures
         told_end(h, a, at),
@@ -1087,8 +1078,6 @@ proof fn lemma_logs_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         lemma_closed_told(h, a, c);
     } else if peer_end(c) {
         lemma_peer_told(h, a, c);
-    } else {
-        lemma_token_told(h, a, at, c);
     }
 }
 
@@ -1104,7 +1093,7 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
             let q = run[i].slots[c].q.h3s.conn;
             &&& logs_as(h, a, q)
-            &&& (closed_sent(q) || peer_end(q) || token_end(run[i].hist, q)) && !retire_end(q) ==> told_end(h, a, run[i].hist.len() as int)
+            &&& (closed_sent(q) || peer_end(q) || tok_since(run, units, i, c)) && !retire_end(q) ==> told_end(h, a, run[i].hist.len() as int)
         }),
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
@@ -1117,7 +1106,8 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_view_told(h, cfg, run, units, i, c);
     lemma_logs_as(h, s, l, q);
     let v = q.h3s.conn;
-    if (closed_sent(v) || peer_end(v) || token_end(s.hist, v)) && !retire_end(v) {
+    crate::gone_told::lemma_tok_came(h, cfg, run, units, i, c);
+    if (closed_sent(v) || peer_end(v) || tok_since(run, units, i, c)) && !retire_end(v) {
         assert(s.hist =~= h.take(s.hist.len() as int));
         lemma_logs_told(h, l.acts, s.hist.len() as int, v);
     }
@@ -1311,7 +1301,7 @@ proof fn lemma_dry_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         !timed_since(run, units, i, c),
         !closed_sent(run[i].slots[c].q.h3s.conn),
         !peer_end(run[i].slots[c].q.h3s.conn),
-        !token_end(run[i].hist, run[i].slots[c].q.h3s.conn),
+        !tok_since(run, units, i, c),
         !retire_end(run[i].slots[c].q.h3s.conn),
     ensures
         numbers_out(h, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
@@ -1491,7 +1481,7 @@ proof fn lemma_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
 {
     let q = run[i].slots[c].q.h3s.conn;
     if i > 0 && run[i - 1].slots.contains_key(c) && run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(q) && !peer_end(q)
-        && !token_end(run[i].hist, q) {
+        && !tok_since(run, units, i, c) {
         lemma_dry_before(run, units, c, i);
         lemma_dry(h, cfg, run, units, ls, i - 1, c);
     }
@@ -1599,7 +1589,7 @@ proof fn lemma_dry_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run_ok(h, cfg, run, units),
         !retire_end(run[i].slots[c].q.h3s.conn),
         led_of(run, units, i).0.who.contains_key(c),
-        (closed_sent(run[i].slots[c].q.h3s.conn) || peer_end(run[i].slots[c].q.h3s.conn) || token_end(run[i].hist, run[i].slots[c].q.h3s.conn))
+        (closed_sent(run[i].slots[c].q.h3s.conn) || peer_end(run[i].slots[c].q.h3s.conn) || tok_since(run, units, i, c))
             ==> told_end(h, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, run[i].hist.len() as int),
 {
     hide(server_ok_run);
@@ -1640,7 +1630,7 @@ proof fn lemma_dry_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         unretired(run, c, i),
         i > 0 && run[i - 1].slots.contains_key(c) && run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(
             run[i].slots[c].q.h3s.conn,
-        ) && !peer_end(run[i].slots[c].q.h3s.conn) && !token_end(run[i].hist, run[i].slots[c].q.h3s.conn) ==> dry_at(
+        ) && !peer_end(run[i].slots[c].q.h3s.conn) && !tok_since(run, units, i, c) ==> dry_at(
             h,
             cfg,
             run,
@@ -1658,7 +1648,7 @@ proof fn lemma_dry_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(timed_since);
     lemma_dry_facts(h, cfg, run, units, ls, i, c);
     let q = run[i].slots[c].q.h3s.conn;
-    if !(closed_sent(q) || peer_end(q) || token_end(run[i].hist, q)) {
+    if !(closed_sent(q) || peer_end(q) || tok_since(run, units, i, c)) {
         lemma_dry_late(h, cfg, run, units, ls, i, c);
     } else {
         lemma_dry_logs(h, cfg, run, units, ls, i, c);
@@ -1679,7 +1669,7 @@ proof fn lemma_dry_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         unretired(run, c, i),
         i > 0 && run[i - 1].slots.contains_key(c) && run[i - 1].slots[c].q.h3s.conn.v_phase_spec() is Closed && !closed_sent(
             run[i].slots[c].q.h3s.conn,
-        ) && !peer_end(run[i].slots[c].q.h3s.conn) && !token_end(run[i].hist, run[i].slots[c].q.h3s.conn) ==> dry_at(
+        ) && !peer_end(run[i].slots[c].q.h3s.conn) && !tok_since(run, units, i, c) ==> dry_at(
             h,
             cfg,
             run,
@@ -1690,7 +1680,7 @@ proof fn lemma_dry_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ),
         !closed_sent(run[i].slots[c].q.h3s.conn),
         !peer_end(run[i].slots[c].q.h3s.conn),
-        !token_end(run[i].hist, run[i].slots[c].q.h3s.conn),
+        !tok_since(run, units, i, c),
         led_of(run, units, i).0.who.contains_key(c),
     ensures
         dry_at(h, cfg, run, units, ls, i, c),
@@ -1800,7 +1790,7 @@ pub proof fn lemma_gone_how_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_view_logs(h, cfg, run, units, ls, i, c);
     assert(stays(run, c, i, i));
     lemma_unretired_at(run, c, i, i);
-    if closed_sent(q) || peer_end(q) || token_end(s.hist, q) {
+    if closed_sent(q) || peer_end(q) || tok_since(run, units, i, c) {
         return;
     }
     let x = since(run, units, i, c);
@@ -1890,16 +1880,7 @@ proof fn lemma_told_after(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: in
 {
     lemma_in_quiet(h, a, b);
     lemma_kept_on(h, a, b);
-    if token_came(h, a, at) {
-        let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
-            0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
-                reset_token,
-                ..
-            } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token);
-        assert(frames_in(h, b)[i] == frames_in(h, a)[i]);
-        assert(h[n] is Recv);
-        assert(token_came(h, b, at2));
-    }
+    lemma_token_later(h, a, b, at, at2);
 }
 
 /// Of those, a close of ours and a reset stay as acts are added that open nothing.
@@ -1947,6 +1928,7 @@ pub proof fn lemma_rest_dry(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
     lemma_blind(h, a);
     lemma_blind(h, b);
     assert(pkts(h, a) == pkts(h, b));
+    lemma_token_blind(h, a, b, at);
     if told_why(h, a, at) {
         lemma_blind_closed(h, a);
         lemma_blind_closed(h, b);

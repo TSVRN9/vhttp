@@ -38,17 +38,23 @@ pub open spec fn timed_out_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     0 <= n <= a.len() && !works_on(a, n) && times_up(h, cfg, l, a.take(n))
 }
 
+/// Act `k` of `a`, of a datagram that came no later than `h[n]`, opened a packet in which the client gave the reset token that `h[n]` ends
+/// in. (Of `h[n]` itself too: we compare after its packets are read, and a client may give a token and use it in one datagram.)
+pub open spec fn token_given_by(h: Seq<Ev>, a: Seq<Act>, k: int, n: int) -> bool {
+    0 <= k < a.len() && (a[k] matches Act::Opened { at, p, .. } && at <= n && exists|f: int| 0 <= f < p.frames.len() && ((#[trigger] p.frames[f])
+        matches SpecFrame::NewConnectionId { reset_token, .. } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(
+        ev_data(h[n]).len() - 16,
+        ev_data(h[n]).len() as int,
+    ) == reset_token))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# If the last 16 bytes of the datagram are identical in value to a
 //# stateless reset token, the endpoint MUST enter the draining period
 //# and not send any further packets on this connection.
-/// Before `h[at]` a datagram came that ends in a reset token the client gave.
+/// Before `h[at]` a datagram came that ends in a reset token the client had given by then.
 pub open spec fn token_came(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
-    exists|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
-        0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
-            reset_token,
-            ..
-        } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
+    exists|n: int, k: int| 0 <= n < at && n < h.len() && h[n] is Recv && #[trigger] token_given_by(h, a, k, n)
 }
 
 /// Act `n` opened a packet that has us retire connection IDs the client had given.
@@ -69,9 +75,6 @@ pub open spec fn given_at(a: Seq<Act>, m: int, i: int, s: u64, c: Seq<u8>) -> bo
     a[m] matches Act::Opened { p, .. } && 0 <= i < p.frames.len() && (p.frames[i] matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == s || cid == c))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
-//# As a trivial example, this means the same connection ID
-//# MUST NOT be issued more than once on the same connection.
 /// Frame `i` of the packet act `m` opened has us retire the connection IDs below `r` or more.
 pub open spec fn asked_below(a: Seq<Act>, m: int, i: int, r: u64) -> bool {
     a[m] matches Act::Opened { p, .. } && 0 <= i < p.frames.len() && (p.frames[i] matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to >= r)
@@ -86,6 +89,9 @@ pub open spec fn none_asked(a: Seq<Act>, n: int, j: int, r: u64) -> bool {
     forall|m: int, i: int| 0 <= m && (m < n || m == n && i < j) ==> !#[trigger] asked_below(a, m, i, r)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
 /// Frame `j` of the packet act `n` opened has us retire connection IDs, more than was asked before, and gives nothing new: its number or its ID is one the client had
 /// given before it (its first, of number 0, or that of an earlier frame). Only such a frame can leave a server without an ID to send with
 /// when it has one path: a new one comes with it.

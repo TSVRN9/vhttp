@@ -183,6 +183,7 @@ pub proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
 {
     lemma_blind(h, a);
     lemma_blind(h, g);
+    crate::gone_told::lemma_token_blind(h, a, g, at);
     lemma_strip_reset(a);
     lemma_strip_reset(g);
 }
