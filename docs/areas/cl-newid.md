@@ -209,7 +209,13 @@ Still asked of `NewId`, each a gap (open):
   (`stayed_till`), as `rested_duty`, `queued_duty` and `again_owed` do for every other duty: the history's loss recovery is followed on one
   path (`home_*`). To drop it: quic holds that every ID issued is waiting, in flight or acknowledged (as `ld_set::waits_held` has of
   RETIRE_CONNECTION_ID), with no word of the path.
-- **A connection no longer open**: untouched; by its acts it may show no end (`shut_silent::unshown`), and then `master` reads it as up.
+- **A connection no longer open** that shows none of its end, is not `done_for` and is `shut_silent::unshown`: of the others only `Wake`
+  and `Close` are asked since batch 13.
+
+Merged batch 13 (`163c3f857`): `redrawn.rs` stays gone (`redue` has its place). Batch 13's `Unit::Told` issues no ID and leaves its
+connection not open: `redue::lemma_unit_due`, `lemma_unit_issued` and `marks::lemma_aside_unit` take it, `server::datagram_step` says it
+issues nothing (`others_hushed` in place of `flushed::others_kept` for `marks::lemma_half_noted`, since the told connection changes too).
+`quictls::redraw::lemma_armed_reset` says a reset opens no connection again.
 
 Changed on the way, for the budget or a seed: `gone::lemma_over` (its one unit split off), `server::work_rest` (`work_sent`),
 `left_id` (the view of a redraw left due), `id_draw_repeated` (now `last_heard` and `repeated_since`, the same text).
