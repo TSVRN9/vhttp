@@ -173,7 +173,8 @@ proof fn lemma_lone_ran_ok(a: SpecQuicServer, d: Seq<u8>, now: u64, rnd: SpecRan
 
 /// What the slot before the call says of the acts before it.
 #[verifier::opaque]
-pub closed spec fn old_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr) -> bool {
+#[verifier::opaque]
+pub(crate) open spec fn old_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr) -> bool {
     let e = s.q.h3s.conn.ld;
     &&& home_slot(h, cfg, l, s, q, now, x)
     &&& sents(e.steps).len() == flights(h, q).len()
@@ -185,7 +186,7 @@ pub closed spec fn old_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_lone_old(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+pub(crate) proof fn lemma_lone_old(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
     requires
         counts_seen(h, cfg, l, q, s, now, x),
         s.q.h3s.conn.v_phase_spec() is Open,
