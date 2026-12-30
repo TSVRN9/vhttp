@@ -293,6 +293,9 @@ impl Connection {
             Connection::rw_kept(o, *old(self)),
             old(self).amp_grew(o),
             old(self).crypto_kept_g(o, frames_crypto(p@.frames)),
+            // §8.1: where the Initial space was gone, an earlier Handshake packet had validated the path.
+            o.wf(),
+            hs && !o.live(PacketKind::Initial) ==> o.paths.state_spec(o.hs_path) is Validated,
         ensures
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             final(self).streams == old(self).streams || final(self).streams is None,
@@ -381,6 +384,17 @@ impl Connection {
                 Connection::lemma_gated_valid(o, d, *self, path, len, first, cx, i, p);
             }
         }
+        proof {
+            if hs && !had {
+                assert(!o.live(PacketKind::Initial));
+                Connection::lemma_dgram_frame_keys(o, *self);
+                assert(self.hs_path == o.hs_path) by {
+                    reveal(Connection::dgram_frame);
+                }
+                Connection::lemma_proved_on(o, *self);
+            }
+            assert(self.took_mid(o, path, len, first, p@));
+        }
     }
 
     /// `on_gated_one_b`'s end when the packet ended the connection: its frames gave `r` and left `m`, from `b`, now closed for `r`'s error;
@@ -433,7 +447,7 @@ impl Connection {
             final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !hs),
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             final(self).streams == old(self).streams,
-            final(self).took_one(o, path, len, first, p@),
+            final(self).took_mid(o, path, len, first, p@),
             final(self).wf(),
             final(self).settled(),
             !(final(self).phase_spec() is Open),
@@ -552,7 +566,8 @@ impl Connection {
             forall|q: PathId| q != d.hs_path ==> #[trigger] f.paths.path(q) == d.paths.path(q),
             f.amp_grew(d),
             d.amp_grew(o),
-            d.took_one(o, path, len, first, p@),
+            d.took_mid(o, path, len, first, p@),
+            f.paths.state_spec(d.hs_path) is Validated,
             Connection::paths_within(o, d, path),
             Connection::dgram_frame(o, d),
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(o, d, e, cx, i),
@@ -567,7 +582,7 @@ impl Connection {
     {
         reveal(Connection::rx_one_work);
         reveal(Connection::rx_work);
-        reveal(Connection::took_one);
+        reveal(Connection::took_mid);
         let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(o, d, e, cx, i);
         f.lemma_grew_trans(d, o);
         assert(f.live(PacketKind::Initial) == d.live(PacketKind::Initial));
@@ -643,7 +658,7 @@ impl Connection {
             assert(f.view_spec().v_close_spec() == d.view_spec().v_close_spec());
         }
         // The packet was taken, so what validated the path is it.
-        assert(d.took_one(o, path, len, first, p@));
+        assert(d.took_mid(o, path, len, first, p@));
         let t = choose|t: bool| #[trigger] Connection::packet_in(o, d, p@, t) && crate::api_spec::ld_from::ld_from(o.ld_run(), d.ld_run(), crate::api_spec::ld_from::took_if(p@, t)) && Connection::cut_one(o, d, p@, t) && crate::api_spec::path_by::paths_by(o.paths, d.paths, path, crate::api_spec::path_by::one_if(p@, t)) && crate::api_spec::path_by::path_held(o.paths, d.paths, path, t) && crate::api_spec::chals_by::chals_by(o.paths, d.paths, path, seq![p@], seq![t]) && (d.phase_spec() is Open ==> Connection::packet_took(o, d, path, p@, t)) && t == Connection::marks_one(o, d, path, len, first, p@);
         assert(t);
         assert(path == d.hs_path);
@@ -673,7 +688,8 @@ impl Connection {
         assert(crate::api_spec::path_by::path_held(o.paths, f.paths, path, true));
         assert(Connection::cut_one(o, f, p@, true));
         assert(t == Connection::marks_one(o, f, path, len, first, p@));
-        assert(f.took_one(o, path, len, first, p@));
+        assert(f.took_mid(o, path, len, first, p@));
+        assert(Connection::hs_ok(f));
     }
 }
 

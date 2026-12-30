@@ -186,12 +186,19 @@ pub proof fn lemma_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         alike(l, m, a, b),
-        reset_ok(h, a, at),
     ensures
         this_turns(h, a, at) ==> this_turns(h, b, at),
-        reset_ok(h, b, at),
+        reset_ok(h, a, at) ==> reset_ok(h, b, at),
 {
     lemma_folds(h, cfg, l, m, a, b);
+    if last_tick(b) is None && this_turns(h, a, at) && b.len() > 0 {
+        lemma_strip_len(a);
+        lemma_strip_len(b);
+        assert(blank(a[0]) == blank(b[0]));
+    }
+    if !reset_ok(h, a, at) {
+        return;
+    }
     let d = ev_data(h[at]);
     let to = choose|to: Addr| #[trigger] is_reset_to(h, a, d, to);
     let g = frames_in(h, a);
@@ -203,27 +210,55 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     let k = lemma_act_in(a, b, n);
     assert(sent_with(h, b[k], cid, to));
     assert(is_reset_to(h, b, d, to));
-    if last_tick(b) is None && this_turns(h, a, at) && b.len() > 0 {
-        lemma_strip_len(a);
-        lemma_strip_len(b);
-        assert(blank(a[0]) == blank(b[0]));
+}
+
+/// So it is of one by a connection that had ended.
+#[verifier::spinoff_prover]
+pub proof fn lemma_reset_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        alike(l, m, a, b),
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        l.acts.len() > 0,
+        reset_shut_ok(h, cfg, l, a, at),
+    ensures
+        reset_shut_ok(h, cfg, m, b, at),
+{
+    let d = ev_data(h[at]);
+    assert(held_to(h, a, d));
+    lemma_held(h, cfg, l, m, a, b, d);
+    let n = choose|n: int| #[trigger] shut_from(h, cfg, l, a, n);
+    let k = crate::blind_rest::lemma_cut(a, b, n);
+    if works_on(b, k) {
+        crate::blind_gone::lemma_blind_works(a, b, n, k);
     }
+    crate::blind_gone::lemma_starts_take(a, n);
+    crate::blind_gone::lemma_starts_take(b, k);
+    let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), s, app, c);
+    crate::blind_rest::lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
+    assert(shut_from(h, cfg, m, b, k));
 }
 
 pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
-        acts_reset(h, l),
+        life_timed(h, l),
+        life_timed(h, m),
+        acts_reset(h, cfg, l),
     ensures
-        acts_reset(h, m),
+        acts_reset(h, cfg, m),
 {
     reveal(acts_reset);
     assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Reset { at } ==> this_turns(h, m.acts.take(i), at)
-        && reset_ok(h, m.acts.take(i), at)) by {
+        && (reset_ok(h, m.acts.take(i), at) || reset_shut_ok(h, cfg, m, m.acts.take(i), at))) by {
         if let Act::Reset { at } = m.acts[i] {
             let n = lemma_at(l, m, i);
             assert(l.acts[n] == m.acts[i]);
             lemma_reset(h, cfg, l, m, l.acts.take(n), m.acts.take(i), at);
+            if reset_shut_ok(h, cfg, l, l.acts.take(n), at) {
+                lemma_reset_shut(h, cfg, l, m, l.acts.take(n), m.acts.take(i), at);
+            }
         }
     }
 }

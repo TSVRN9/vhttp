@@ -91,6 +91,7 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         !closed_by_them(h, a),
         !spent(h, cfg, l, a),
         may_answer(h, cfg, l, a),
+        k is Handshake ==> hs_offered(h, cfg, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

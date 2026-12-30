@@ -558,6 +558,10 @@ impl SpecConn {
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
         // The Initial space ends with the first Handshake packet processed, whatever became of the connection, and with nothing else.
         &&& self.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
+        // One Handshake packet processed is recorded, or the one that closed the connection validated the handshake's path.
+        &&& took_hs(ps, took) && self.v_phase_spec() is Open ==> self.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+        &&& took_hs(ps, took) && self.v_phase_spec() is Closing ==> self.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+            || self.paths.paths.state_spec(self.hs.hs_path) is Validated
         // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
         &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] self.v_recv(k).received_pns().contains(pn)
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)

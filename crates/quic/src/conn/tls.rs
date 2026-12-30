@@ -1017,6 +1017,7 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_handshake_complete(old(self).view_spec(), final(self).view_spec()),
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
+            !(old(self).phase_spec() is Open) ==> final(self).view_spec().live.complete == old(self).view_spec().live.complete,
             !old(self).view_spec().live.complete ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
@@ -2066,6 +2067,7 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
             final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             old(self).now <= final(self).now <= crate::api_spec::ld_run::clamped(now, old(self).now),
+            !(old(self).phase_spec() is Open) ==> final(self).complete == old(self).complete,
             // The frame (G2): `complete_checked_b`'s.
             *final(self) == (Connection {
                 now: final(self).now,

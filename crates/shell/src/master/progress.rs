@@ -1408,11 +1408,29 @@ pub open spec fn lapsed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a) && !works_on(l.acts, a.len() as int)
 }
 
-/// A close is due in packets of `k`, and has not gone in one: the client has the keys, or gets them from the handshake bytes sent.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# A client will always know whether the server has Handshake keys
+//# (see Section 17.2.2.1), but it is possible that a server does not
+//# know whether the client has Handshake keys.  Under these
+//# circumstances, a server SHOULD send a CONNECTION_CLOSE frame in
+//# both Handshake and Initial packets to ensure that at least one of
+//# them is processable by the client.
+/// The client may have the Handshake keys: a Handshake packet went to it, or an Initial packet with CRYPTO bytes once TLS had given
+/// those keys, which carries the ServerHello. (A HelloRetryRequest goes before there are keys.) Before either it cannot have them,
+/// and the server knows it: a close in a Handshake packet could be read by nobody.
+pub open spec fn hs_offered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
+        0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && (a[i]->Sent_ps[j].kind is Handshake || a[i]->Sent_ps[j].kind is Initial
+            && tls_messages(tls(h, cfg, l, a.take(i)).1, Level::Handshake).len() > 0 && exists|m: int|
+            0 <= m < a[i]->Sent_ps[j].frames.len() && #[trigger] a[i]->Sent_ps[j].frames[m] is Crypto)
+}
+
+/// A close is due in packets of `k`, and has not gone in one: the client has the keys (`hs_offered`, for Handshake packets).
 pub open spec fn close_wanted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
     &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k)
     &&& keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k)
     &&& k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a)
+    &&& k is Handshake ==> hs_offered(h, cfg, l, a)
 }
 
 /// Request `id` has a response to come, not yet given, and nothing took the stream away.

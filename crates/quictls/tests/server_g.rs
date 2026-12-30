@@ -383,6 +383,25 @@ fn trailing_bytes_before_bad_tp_pv() {
     assert_eq!(close_code(&mut s), 0x0a);
 }
 
+/// Transport parameters we refuse (a duplicate active_connection_id_limit, 0x08), after TLS derived the Handshake secrets in the
+/// same call: no ServerHello goes, we install no Handshake keys, and the close is one Initial packet (`open_pkts` refuses any
+/// other). RFC 9000 §10.2.3 asks for a Handshake one only where the client may have those keys; it cannot here. The master
+/// statement still counts one as owed (`close_wanted`; docs/areas/cl-asleep4.md).
+#[test]
+fn bad_tp_closes_in_initial_only() {
+    let ch = h3ch(|e| {
+        for (t, d) in e.iter_mut() {
+            if *t == 0x39 {
+                *d = qc::hex("0f08c1c1c1c1c1c1c1c1 0e0104 0e0104");
+            }
+        }
+    });
+    let mut s = accept(&ini(&qc::S1, 0, || vec![cr(0, &ch)]));
+    assert_eq!(key_slots(&s), [true, false, false]);
+    assert_eq!(close_code(&mut s), 0x08);
+    assert!(tx(&mut s, 20).is_none());
+}
+
 /// The ClientHello and, in the same datagram, an out-of-order Initial CRYPTO frame past it: at the
 /// key change TLS has not consumed it (RFC 9001 §4.1.3).
 #[test]

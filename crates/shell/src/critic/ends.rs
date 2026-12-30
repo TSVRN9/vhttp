@@ -10,6 +10,8 @@ use crate::theorem::*;
 use quic::datagram::SpecOutPacket;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use tls::flight::Level;
 
 verus! {
 
@@ -51,6 +53,45 @@ pub proof fn lemma_close_unreadable_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 {
     crate::critic::debt::lemma_close_debt(h, cfg, l, b, until, q);
     crate::critic::debt::lemma_debt(h, cfg, l, b, until, Duty::Close(q));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# Under these
+//# circumstances, a server SHOULD send a CONNECTION_CLOSE frame in
+//# both Handshake and Initial packets to ensure that at least one of
+//# them is processable by the client.
+/// The near case of the clause `hs_offered`: act `i` sent the ServerHello (CRYPTO bytes in an Initial packet, TLS having written its Handshake flight), so
+/// the client may have those keys, and a server that closes in Initial packets alone is refused.
+pub proof fn lemma_close_initial_alone_after_hello_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int, j: int, m: int)
+    requires
+        0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len(),
+        a[i]->Sent_ps[j].kind is Initial && 0 <= m < a[i]->Sent_ps[j].frames.len() && a[i]->Sent_ps[j].frames[m] is Crypto,
+        tls_messages(tls(h, cfg, l, a.take(i)).1, Level::Handshake).len() > 0,
+        must_close(h, cfg, l, a),
+        !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
+        !close_in(a, PacketKind::Handshake),
+        keys_of(h, cfg, l, a, PacketKind::Handshake, 0) is Some && !space_done(h, cfg, l, a, PacketKind::Handshake),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    assert(hs_offered(h, cfg, l, a));
+    crate::critic::debt::lemma_close_debt(h, cfg, l, a, until, PacketKind::Handshake);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Close(PacketKind::Handshake));
+}
+
+/// And one that refused the ClientHello, so that neither a ServerHello nor a Handshake packet ever went: it still owes its close in an
+/// Initial packet.
+pub proof fn lemma_refused_hello_silent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        !hs_offered(h, cfg, l, a),
+        must_close(h, cfg, l, a),
+        !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
+        !close_in(a, PacketKind::Initial) && !space_done(h, cfg, l, a, PacketKind::Initial),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    crate::critic::debt::lemma_close_debt(h, cfg, l, a, until, PacketKind::Initial);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Close(PacketKind::Initial));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1

@@ -252,8 +252,15 @@ pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.local_tp == old.hs.local_tp && new.hs.ids@.client_scid == old.hs.ids@.client_scid
     &&& new.hs.hs_path == old.hs.hs_path
     &&& !(old.v_phase_spec() is Open) ==> new.rx_log == old.rx_log
+    &&& keys_shown(old) ==> keys_shown(new)
     // RFC 9000 §7.4: and it takes no transport parameters of the client's any more
     &&& !(old.v_phase_spec() is Open) ==> new.hs.peer_tp == old.hs.peer_tp
+}
+
+/// TLS wrote its Handshake flight, so the Handshake keys have shown (`SpecConn::v_hs_keyed` while the space is in use). It stays
+/// so, as the bytes written stay.
+pub open spec fn keys_shown(c: SpecConn) -> bool {
+    c.tls_out.h.len() > 0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10

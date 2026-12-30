@@ -189,6 +189,7 @@ pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         may_answer(h, cfg, l, a),
         !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k),
         k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a),
+        k is Handshake ==> hs_offered(h, cfg, l, a),
     ensures
         owing(h, cfg, l, a, until, Duty::Close(k)),
 {

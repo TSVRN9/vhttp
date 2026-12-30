@@ -622,6 +622,9 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
                 || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
             &&& this.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
+            &&& took_hs(ps, took) && this.v_phase_spec() is Open ==> this.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+            &&& took_hs(ps, took) && this.v_phase_spec() is Closing ==> this.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+                || this.paths.paths.state_spec(this.hs.hs_path) is Validated
             &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] this.v_recv(k).received_pns().contains(pn)
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> this.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
         }),

@@ -30,7 +30,9 @@ use crate::tp_ids::ids_told;
 use crate::why_run::*;
 use crate::wrote::*;
 use quic::api_spec::p9c::close_frame_spec;
+use quic::ack::ack_contains;
 use quic::codes::*;
+use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_link::pkts_told;
@@ -444,6 +446,168 @@ pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let w = led_of(run, units, k).0;
     lemma_slot_said(h, cfg, run, units, ls, k, c);
     lemma_view_closing(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], run[k].slots[c].q);
+}
+
+/// The acts before the Reset that a life ends with tell what its connection logged.
+proof fn lemma_before_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer, a: Seq<Act>, at: int, c: u64)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+        l.acts == a.push(Act::Reset { at }),
+        !(q.h3s.conn.v_phase_spec() is Open),
+        reasoned_by(false, q),
+        q.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == c,
+    ensures
+        close_known(h, cfg, ls[j], a, PacketKind::OneRtt, false, c),
+{
+    let (b, z, k) = (l.acts, ls[j], PacketKind::OneRtt);
+    let why = q.h3s.conn.v_close_spec()->Some_0.2;
+    lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
+    reveal(slot_said);
+    assert(b.drop_last() =~= a);
+    assert(b[0] == a[0] || a.len() == 0);
+    assert(a.len() > 0);
+    assert(raw(h, a) =~= raw(h, b).drop_last());
+    assert(norm(raw(h, a)) == norm(raw(h, b)));
+    assert(frames_in(h, b) =~= frames_in(h, a));
+    assert(frames_out(h, b) =~= frames_out(h, a));
+    assert(sents(b) =~= sents(a));
+    assert(placed(a, q.h3s.conn.rx_log)) by {
+        reveal(ground);
+        reveal(placed);
+        assert(packets_opened(b) == packets_opened(a));
+        assert forall|n: int| 0 <= n < a.len() implies #[trigger] placed_at(a, q.h3s.conn.rx_log, n) by {
+            assert(placed_at(b, q.h3s.conn.rx_log, n));
+            assert(a.take(n) =~= b.take(n));
+        }
+    }
+    assert(ground(h, cfg.chains, z.tp, a, Seq::empty(), q)) by {
+        reveal(ground);
+        reveal(ended_so);
+        assert forall|i: int| 0 <= i < a.len() implies !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR) by {
+            assert(a[i] == b[i]);
+        }
+    }
+    if c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
+        lemma_told_idle(h1, h, cfg.chains, l, l, q.log);
+        assert(told_by(h, cfg.chains, Life { acts: a, ..l }, q.log)) by {
+            reveal(told_by);
+            reveal(acts_in);
+            assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] && a.take(i) =~= b.take(i) by {}
+        }
+        assert(time_of(h, a) == time_of(h, b));
+        assert forall|i: int| 0 <= i < h1.len() && (#[trigger] h[i]) is Recv implies ev_now(h[i]) <= time_of(h, a) by {
+            crate::gens::lemma_came_by(h1, h, cfg, l, b, i);
+        }
+        assert(early_in(h1, a, q.log)) by {
+            reveal(early_told);
+            let (i, g, pn) = choose|i: int, g: nat, pn: u64| #[trigger] early_at(h1, b, q.log, i, g, pn);
+            assert forall|n: nat, x: int| acked_before(a, n, x) implies acked_before(b, n, x) by {
+                let (i2, j2, m2, r2) = choose|i2: int, j2: int, m2: int, r2: int| #![trigger a[i2]->Sent_ps[j2].frames[m2], a[r2]->Opened_p]
+                    0 <= i2 < a.len() && a[i2] is Sent && a[i2]->Sent_at < x && 0 <= j2 < a[i2]->Sent_ps.len() && a[i2]->Sent_ps[j2].kind is OneRtt
+                        && a[i2]->Sent_gens[j2] == n && 0 <= m2 < a[i2]->Sent_ps[j2].frames.len() && 0 <= r2 < i2 && a[r2] is Opened && a[r2]->Opened_p.kind is OneRtt
+                        && a[r2]->Opened_gen == n && (a[i2]->Sent_ps[j2].frames[m2] matches SpecFrame::Ack(f) && ack_contains(f, a[r2]->Opened_p.pn));
+                assert(b[i2] == a[i2] && b[r2] == a[r2]);
+                assert(b[i2]->Sent_ps[j2].frames[m2] == a[i2]->Sent_ps[j2].frames[m2] && b[r2]->Opened_p == a[r2]->Opened_p);
+            }
+            assert(early_at(h1, a, q.log, i, g, pn));
+        }
+        lemma_early_acts(h1, h, cfg, l, a, q.log);
+        lemma_early_life(h, cfg, l, z, a);
+    } else {
+        assert(exists|od: Seq<u8>, x: int| #[trigger] ids_told(h, cfg, z.tp, od, x));
+        lemma_reason_judged(h, cfg, z, a, Seq::empty(), q, c);
+    }
+    lemma_known_so(h, cfg, z, a, k, false, c, Seq::empty());
+    lemma_so_known(h, cfg, z, a, k, false, c, Seq::empty());
+}
+
+/// A connection that the unit reset: the acts before the `Reset` show the reason it had closed for, then or before.
+pub proof fn lemma_drained_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts == a.push(Act::Reset { at }),
+        !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        reasoned_by(false, run[k].slots[c].q),
+        run[k].slots[c].q.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app,
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            shut_from(h, cfg, ls[j], a, a.len() as int)
+        }),
+{
+    let w = led_of(run, units, k).0;
+    let q = run[k].slots[c].q;
+    let x = q.h3s.conn.v_close_spec()->Some_0.1;
+    lemma_slot_said(h, cfg, run, units, ls, k, c);
+    lemma_before_reset(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], q, a, at, x);
+    assert(a.take(a.len() as int) =~= a);
+}
+
+/// Acts that open no packet more and send nothing more are of no open connection.
+proof fn lemma_no_more(v: Seq<Act>, b: Seq<Act>, i: int)
+    requires
+        v.is_prefix_of(b),
+        v.len() <= i < b.len(),
+        packets_opened(v) == packets_opened(b),
+        sents(v) == sents(b),
+    ensures
+        !live_act(b[i]),
+{
+    let u = b.take(i + 1);
+    assert(u.drop_last() =~= b.take(i) && u.last() == b[i]);
+    assert(b.take(i).take(v.len() as int) =~= v);
+    crate::why_run::lemma_counts(b.take(i), v.len() as int);
+    crate::why_run::lemma_counts(b, i + 1);
+}
+
+/// A closing connection that the unit reset: the acts before the `Reset` have the close it had sent or held back, and nothing of an open one
+/// since.
+pub proof fn lemma_closing_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k < units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts.is_prefix_of(a),
+        led_of(run, units, k + 1).0.ls[led_of(run, units, k).0.who[c]].acts == a.push(Act::Reset { at }),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[k + 1].slots[c].q.h3s.conn.rx_log == run[k].slots[c].q.h3s.conn.rx_log,
+        sent_log(run[k + 1].slots[c].q) == sent_log(run[k].slots[c].q),
+    ensures
+        exists|m: int| #[trigger] shut_from(h, cfg, ls[led_of(run, units, k).0.who[c]], a, m),
+{
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let j = w.who[c];
+    let (v, b, p, q) = (w.ls[j].acts, w2.ls[j].acts, run[k].slots[c].q, run[k + 1].slots[c].q);
+    lemma_closing_end(h, cfg, run, units, ls, k, c);
+    lemma_slot_said(h, cfg, run, units, ls, k, c);
+    lemma_slot_said(h, cfg, run, units, ls, k + 1, c);
+    lemma_view_ground(h, cfg, ls, w.owner, j, run[k].hist, w.ls[j], p);
+    lemma_view_ground(h, cfg, ls, w2.owner, j, run[k + 1].hist, w2.ls[j], q);
+    assert(packets_opened(v) == p.h3s.conn.rx_log.len() && packets_opened(b) == q.h3s.conn.rx_log.len()) by {
+        reveal(ground);
+        reveal(placed);
+    }
+    assert(sents(v) == sent_log(p) && sents(b) == sent_log(q)) by {
+        reveal(slot_said);
+    }
+    assert(b.drop_last() =~= a);
+    assert(a.take(v.len() as int) =~= v);
+    assert(!works_on(a, v.len() as int)) by {
+        assert forall|i: int| v.len() <= i < a.len() implies !#[trigger] live_act(a[i]) by {
+            assert(v.is_prefix_of(b)) by {
+                assert(b.take(v.len() as int) =~= v);
+            }
+            assert(b[i] == a[i]);
+            lemma_no_more(v, b, i);
+        }
+    }
+    assert(shut_from(h, cfg, ls[j], a, v.len() as int));
 }
 
 /// ... and so a close held back was for a reason that the acts show, then and later (`shut_from`).
