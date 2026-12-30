@@ -837,6 +837,8 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   `hide(close_fits)` gave "Resource limit exceeded" that went away without them. `hide(server_ok_run)` alone has been safe.
 - A missing precondition of a call reads as a rlimit, not as "precondition not satisfied". Put `assert(<each require>); assume(false);` before
   the call in a scratch copy and run `--verify-function` with `--output-json --time-expanded`: the one that costs 12000000 is missing.
+- The same holds of a helper lemma you have just split out: if it costs 12000000 while the lines it took were cheap, compare its `requires`
+  with those of every lemma it calls before bisecting further (here `tps_as` and the acts' equality, which `lemma_viewed` asks).
 - An `assume(false)` inside an `assert .. by` block does not cut off what follows the block; put it at statement level.
 - A big spec fn's unfolding in an `ensures` is paid for by every caller: state the bound through a small opaque spec fn
   (`later_room::close_within`).

@@ -54,7 +54,8 @@ weaker than before. A path evicted after `MAX_PATHS` needs no excuse: the server
 ### The TLS arm (done, over its road premise)
 
 `gone_tls::lemma_moved_tls`: a connection that a failed handshake ended meets `master::gone_ok`, whatever addresses the client used, both
-when it was there before the unit that failed and when its first datagram made and closed it. It asks `rtts_told`, `tls_road` and
+when it was there before the unit that failed and when its first datagram made and closed it. Its lemmas are under 8M rlimit on seeds 0-4
+(`gone_tls`, highest 7.5M). It asks `rtts_told`, `tls_road` and
 `moved_about ==> never_held`. No premise of one address is left (`lemma_newborn_tls`, `lemma_born_mild` needed it only to show the
 estimate still the initial one, which `lemma_mild_any` shows of any address).
 
