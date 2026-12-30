@@ -228,6 +228,7 @@ Whole `shell`, seeds 0-4: every proof passes. `quic/api_spec::path_heard`, `quic
 ## The failing timer's road step, first half (`shell/chal_expired.rs`)
 
 `lemma_expired_failed`: where `chal_wait::chal_told` holds, a server path whose timed challenge has run out by the acts' time is
-`path_failed` in them, given `chal_expired::unmet` of its data. No caller yet. Owed: `chal_told` (recpaths10's induction), `unmet` from a
+`path_failed` in them, given `chal_expired::unmet` of its data. No caller yet. `road_upto::lemma_road_strayed`: the arm where
+`woven::strays` holds keeps `road_view` (the `Act::Path` is last); the arm that goes to `last_validated` needs that to be `last_valid`. Owed: `chal_told` (recpaths10's induction), `unmet` from a
 run (no counted answer while the path still times the challenge; nothing since that keeps the address from failing), and the second half
 (the server falls back where `last_valid` does).
