@@ -229,7 +229,7 @@ pub proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
 }
 
 /// Loss recovery's acts are no reset.
-proof fn lemma_strip_reset(a: Seq<Act>)
+pub(crate) proof fn lemma_strip_reset(a: Seq<Act>)
     ensures
         was_reset(strip(a)) == was_reset(a),
     decreases a.len(),

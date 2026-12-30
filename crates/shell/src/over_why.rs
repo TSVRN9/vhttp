@@ -682,6 +682,7 @@ pub proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         }),
     ensures
         end_told(h, b, run[k].hist.len() as int),
+        peer_end(run[m].slots[c].q.h3s.conn) ==> last_close(frames_in(h, b)) is Some,
 {
     hide(server_ok_run);
     let (s, w) = (run[m], led_of(run, units, m).0);
