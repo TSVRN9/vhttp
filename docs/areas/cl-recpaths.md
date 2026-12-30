@@ -693,3 +693,14 @@ validates a path only (`chals_by::lemma_first_answer`, which asks `!validated_in
 then take an answer to one more than `MAX_PAST + 1` sends old. Whether a run reaches that where it matters (a path not yet
 confirmed for 1200 bytes, whose later challenges all go in 1200 and confirm it when answered) is not shown either way. It is the
 next thing to settle for `dg_left`'s failed arms, as a lemma of `quic`'s history or as a fix.
+
+## The lead settled: an answer older than the newest sends was taken (cl-recpaths11, phase-cl-recpaths11)
+
+The run exists (`crates/quic/tests/path.rs`, `an_answer_older_than_the_newest_sends_is_not_taken`), so no lemma of the history
+could say otherwise: fixed in the server, RCA docs/rca/2026-12-30-a-kept-challenge-older-than-the-newest.md. `path::sole_taker`
+asks `recent` of the taking path, and `path_run::answers_new` (in `path_ran`) says of each `Answered(d)` of a path's history that
+`d` was among its newest `MAX_PAST + 1` sent by then. The statement did not change. That no other address was sent `d`
+(`master::counted_elsewhere`) is still to be shown where the history's answer is used.
+
+The merge of recpaths10 and recpaths5 into pathact: `chal_expired::unmet` did not verify (pathact's `taken_for` takes the act's
+index); it asks it of each send now.
