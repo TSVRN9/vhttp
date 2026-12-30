@@ -299,7 +299,7 @@ pub open spec fn end_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -
 /// A validation that the timer failed took the server somewhere else than to the path validated last, which it has no ID for
 /// (`master::reverts_past`): the act that says where.
 pub open spec fn strays(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
-    &&& u is Timer && road(new, c) != road(old, c)
+    &&& u is Timer && on_road(old, new, c) && road(new, c) != road(old, c)
     &&& old.slots[c].q.h3s.conn.paths.paths.last_validated_spec() != Some(new.slots[c].q.h3s.conn.paths.paths.active_spec())
 }
 

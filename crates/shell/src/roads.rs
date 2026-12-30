@@ -814,6 +814,7 @@ pub proof fn lemma_plain_new(a: Seq<Act>, b: Seq<Act>, i: int) -> (x: int)
 {
     let d = b.drop_last();
     if i == b.len() - 1 {
+        assert(d.take(a.len() as int) =~= b.take(a.len() as int));
         lemma_plains_grew(a, d);
         plains(d).len() as int
     } else {
