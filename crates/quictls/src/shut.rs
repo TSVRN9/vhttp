@@ -705,6 +705,7 @@ proof fn lemma_polled_restarts(b: SpecConn, c: SpecConn, now: u64, d: SpecOutDat
 {
     lemma_unfold_v_now_spec(c);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_close_sent(c, b, quic::datagram::out_datagram_len(d));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_close_restarted(c, b);
 }
 
 /// What a poll says of a closing connection.
