@@ -68,3 +68,10 @@ Its one ground was `shut_ticks::went_silent`: the datagram that has the server c
 stateless reset. It is recorded as `Act::Reset` now, so `drain_told` refutes the view (`shut_ticks::lemma_view_unsaid`).
 `went_silent` is gone and `order_left` asks only of a client that does not stay (mm-rec-paths). Tightening only.
 
+
+## Checked (at 6e6128d94)
+
+After the merge of main: seed 0 on the changed modules and their direct users in `quic`, `quictls` and `shell`; seeds 1-4 on
+the modules changed since (`shut_silent`, `gone_told`, `over_why`, `gone_lift`, `shut_why`, `client_reset`, `drain_told`,
+`uses_rest`, `lifted`); `cargo test`; the cheap gates but `carryovers`, which fails on e8b4df42b's subject, as on the base
+(cl-asleep9). No crate was run whole, and `verify.sh` was not run.
