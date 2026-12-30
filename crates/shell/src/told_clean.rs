@@ -858,7 +858,7 @@ proof fn lemma_apart_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
 
 /// Filling the lives in moves none of their acts, nor who leads which.
 #[verifier::spinoff_prover]
-proof fn lemma_led_same(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+pub(crate) proof fn lemma_led_same(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     ensures
         ({
             let (z, w2) = (acts_next(old, u, new, r.0), led_next(old, u, new, p, r).0);
