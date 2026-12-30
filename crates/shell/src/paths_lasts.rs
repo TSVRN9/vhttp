@@ -2225,6 +2225,9 @@ proof fn lemma_unit_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }
         p
     } else {
+        assert(acts_as(w2, acts_next(old, u, new, w))) by {
+            reveal(led_next);
+        }
         lemma_calm_other(h, old, u, new, w, w2, c, mad);
         r.steps.len() as int
     }
