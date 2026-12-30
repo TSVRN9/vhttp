@@ -977,6 +977,7 @@ proof fn lemma_pump_refed_steps(v0: SpecQuicServer, vf: SpecQuicServer, va: Spec
         pump_refeed_post(was, v0, now, r, s2b, vf, va),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     let v1 = SpecQuicServer { stash: None, ..v0 };
     reveal(refeed_post);
     lemma_unstashed_logged(v0, v1, s2b, d);
@@ -1243,6 +1244,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         proof {
             reveal(quic::api_spec::conn_paths::v_armed);
+            reveal(quic::api_spec::conn_paths::v_due);
         }
         let ghost v0 = self.view();
         proof {

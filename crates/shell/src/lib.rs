@@ -636,9 +636,20 @@ pub mod pathed_probe;
 pub mod roads;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
-pub mod redrawn;
+pub mod redue;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod new_ids;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod left_id;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod marks;
 #[cfg(verus_keep_ghost)]
 pub mod id_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod moved_ids;
 #[cfg(verus_keep_ghost)]
 pub mod unreplied;
 pub mod woven;

@@ -319,14 +319,26 @@ pub open spec fn life_timed(h: Seq<Ev>, l: Life) -> bool {
 /// each of them the wait it ended was allowed, and no packet in error was taken once something had ended the connection
 /// (`refused_live`: `still_up`, which `act_ok` asks, lets by a frame earlier in the packet's datagram).
 pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& life_acted(h, cfg, l)
+    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
+        matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until)))
+}
+
+/// The same of one connection among all of them, `ls`, whose first choices a draw may have matched (`asleep_ok_in`).
+pub open spec fn life_ok_in(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life) -> bool {
+    &&& life_acted(h, cfg, l)
+    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
+        matches Some(a) ==> asleep_ok_in(h.take(at), cfg, ls, l, a, until)))
+}
+
+/// What `life_ok` asks of the acts and the clock reads, waits apart.
+pub open spec fn life_acted(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& refused_live(h, cfg, l)
     &&& life_timed(h, l)
     &&& tokens_ok(h, cfg, l)
     &&& ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
     &&& forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
-    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
-        matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until)))
 }
 
 /// The position of the datagram that began the connection.
@@ -585,7 +597,12 @@ pub open spec fn chances(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: 
         0
     } else {
         let c = clocks(h);
-        chances(h, cfg, ls, j, m, n - 1, d) + if owes_at(h, cfg, ls[j], c[n - 1], d) && forall|q: int| c[n - 1] <= q < c[n] ==> !#[trigger] unlucky(
+        chances(h, cfg, ls, j, m, n - 1, d) + if owes_at(h, cfg, ls[j], c[n - 1], d) && !(until_tick(ls[j], c[n - 1]) matches Some(a) && may_leave(
+            h.take(c[n - 1]),
+            ls,
+            a,
+            d,
+        )) && forall|q: int| c[n - 1] <= q < c[n] ==> !#[trigger] unlucky(
             h,
             ls,
             q,
@@ -1411,7 +1428,7 @@ pub open spec fn born_with(h: Seq<Ev>, l: Life, at: int) -> bool {
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
     &&& recovery_proved(h, cfg, ls)
-    &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_ok_in(h, cfg, ls, #[trigger] ls[j])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
     &&& born_turns(h, cfg, ls)

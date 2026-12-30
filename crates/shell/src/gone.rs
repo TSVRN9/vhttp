@@ -728,6 +728,35 @@ proof fn lemma_over_born(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
     }
 }
 
+/// Over one unit of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_over_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        over_ok(run, units, i, c),
+    ensures
+        over_ok(run, units, i + 1, c),
+{
+    hide(unit_ok);
+    hide(unit_turn);
+    hide(over_ok);
+    assert(run.len() == units.len() + 1) by {
+        reveal(run_ok);
+    }
+    lemma_unit_of(h, cfg, run, units, i);
+    if !run[i].slots.contains_key(c) {
+        lemma_over_born(run, units, i, c);
+    } else if run[i + 1].slots.contains_key(c) {
+        lemma_stash(h, cfg, run, units, i, c);
+        lemma_over_next(run, units, i, c);
+    } else {
+        assert(over_ok(run, units, i + 1, c)) by {
+            reveal(over_ok);
+        }
+    }
+}
+
 /// At every view.
 #[verifier::spinoff_prover]
 pub proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -738,19 +767,19 @@ pub proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         over_ok(run, units, k, c),
     decreases k,
 {
-    hide(unit_ok);
-    hide(unit_turn);
-    assert(run.len() == units.len() + 1 && run[0].slots =~= Map::empty());
-    if k > 0 && run[k].slots.contains_key(c) {
-        let i = k - 1;
-        lemma_over(h, cfg, run, units, i, c);
-        lemma_unit_of(h, cfg, run, units, i);
-        if run[i].slots.contains_key(c) {
-            lemma_stash(h, cfg, run, units, i, c);
-            lemma_over_next(run, units, i, c);
-        } else {
-            lemma_over_born(run, units, i, c);
+    hide(run_ok);
+    hide(over_ok);
+    if k == 0 {
+        reveal(over_ok);
+        assert(run[0].slots =~= Map::empty()) by {
+            reveal(run_ok);
         }
+    } else {
+        assert(run.len() == units.len() + 1) by {
+            reveal(run_ok);
+        }
+        lemma_over(h, cfg, run, units, k - 1, c);
+        lemma_over_step(h, cfg, run, units, k - 1, c);
     }
 }
 

@@ -375,6 +375,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         proof {
             reveal(quic::api_spec::conn_paths::v_armed);
+            reveal(quic::api_spec::conn_paths::v_due);
         }
         let ghost v0 = self.view();
         proof {
@@ -459,6 +460,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         proof {
             reveal(quic::api_spec::conn_paths::v_armed);
+            reveal(quic::api_spec::conn_paths::v_due);
         }
         let ghost v0 = self.view();
         proof {
@@ -546,6 +548,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         proof {
             reveal(quic::api_spec::conn_paths::v_armed);
+            reveal(quic::api_spec::conn_paths::v_due);
         }
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -570,6 +573,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     // TLS has not completed (`WaitFinished`), so no ID is owed yet.
                     reveal(quic::api_spec::conn_paths::v_armed);
+                    reveal(quic::api_spec::conn_paths::v_due);
                     lemma_unfold_v_live(c0, PacketKind::OneRtt);
                     lemma_unfold_v_live(self.view().h3s.conn, PacketKind::OneRtt);
                     assert(!c0.live.complete);

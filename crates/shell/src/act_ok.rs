@@ -1905,17 +1905,17 @@ pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
 }
 
-/// `life_ok`, but for what is left of its acts (`act_left`) and for how long the server slept (`asleep_ok`).
+/// `life_ok_in`, but for what is left of its acts (`act_left`) and for how long the server slept (`asleep_ok_in`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life)
     requires
         life_had(h, cfg, l),
         off_road(h, l.acts),
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
         forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n),
-        slept_well(h, cfg, l),
+        slept_well(h, cfg, ls, l),
     ensures
-        life_ok(h, cfg, l),
+        life_ok_in(h, cfg, ls, l),
 {
     assert(life_timed(h, l) && refused_live(h, cfg, l)) by {
         reveal(life_had);
@@ -1926,25 +1926,25 @@ pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
             lemma_act_ok(h, cfg, l, n);
         }
     }
-    lemma_life_join(h, cfg, l);
+    lemma_life_join(h, cfg, ls, l);
 }
 
 /// At each clock read of the life the wait it ended was allowed.
 #[verifier::opaque]
-pub open spec fn slept_well(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+pub open spec fn slept_well(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life) -> bool {
     forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at) matches Some(a)
-        ==> asleep_ok(h.take(at), cfg, l, a, until)))
+        ==> asleep_ok_in(h.take(at), cfg, ls, l, a, until)))
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_life_join(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+proof fn lemma_life_join(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life)
     requires
         life_timed(h, l) && tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
         refused_live(h, cfg, l),
         forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n),
-        slept_well(h, cfg, l),
+        slept_well(h, cfg, ls, l),
     ensures
-        life_ok(h, cfg, l),
+        life_ok_in(h, cfg, ls, l),
 {
     reveal(slept_well);
     assert forall|n: int| 0 <= n < l.acts.len() implies act_ok(h, cfg, l, l.acts.take(n), #[trigger] l.acts[n]) by {
@@ -2135,16 +2135,16 @@ proof fn lemma_off_lives(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     }
 }
 
-/// `life_ok` of every life, but for what is left (`act_left`, `slept_well`).
+/// `life_ok_in` of every life, but for what is left (`act_left`, `slept_well`).
 pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),
         one_clock(h),
         crate::tp_ids::params_plain(cfg),
         acts_left(h, cfg, y.whole()),
-        forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
+        forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, y.whole(), #[trigger] y.whole()[j]),
     ensures
-        forall|j: int| 0 <= j < y.whole().len() ==> life_ok(h, cfg, #[trigger] y.whole()[j]),
+        forall|j: int| 0 <= j < y.whole().len() ==> life_ok_in(h, cfg, y.whole(), #[trigger] y.whole()[j]),
         // and no life has `Dropped`, for each connection still has every path it ever had
         paths_kept(y.run.last()),
 {
@@ -2153,13 +2153,13 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
         lemma_paths_kept(h, cfg, y.run, y.units, y.units.len() as int);
     }
     lemma_off_lives(h, cfg, y);
-    assert forall|j: int| 0 <= j < y.whole().len() implies life_ok(h, cfg, #[trigger] y.whole()[j]) by {
+    assert forall|j: int| 0 <= j < y.whole().len() implies life_ok_in(h, cfg, y.whole(), #[trigger] y.whole()[j]) by {
         lemma_life_had(h, cfg, y, j);
         assert(off_road(h, y.whole()[j].acts));
         assert forall|n: int| 0 <= n < y.whole()[j].acts.len() implies act_fine(h, cfg, y.whole()[j], n) || #[trigger] act_left(h, cfg, y.whole()[j], n) by {
             reveal(acts_left);
         }
-        lemma_life_ok(h, cfg, y.whole()[j]);
+        lemma_life_ok(h, cfg, y.whole(), y.whole()[j]);
     }
 }
 

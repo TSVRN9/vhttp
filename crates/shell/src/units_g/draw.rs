@@ -295,6 +295,9 @@ pub proof fn lemma_drawn_refl(p: Seq<u8>)
     assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] spared(p, j, cand(p, j)) by {
         assert(cand(p, j) == cand(p, j));
     }
+    assert forall|j: int, c: int| 0 <= j < c < N_RANGES && #[trigger] cand(p, j) == #[trigger] cand(p, c) implies pool_repeats(p, cand(p, j)) by {
+        assert(0 <= j < n_cands() && 0 <= c < n_cands());
+    }
 }
 
 /// The spares lie past every range, so a pool that keeps every byte outside the ranges keeps its spares.
@@ -333,11 +336,17 @@ proof fn lemma_drawn(p: Seq<u8>, p0: Seq<u8>, pick: Seq<int>, s: int)
         forall|jj: int|
             0 <= jj < N_RANGES ==> #[trigger] cand(p, jj) == cand(p0, pick[jj]) && (pick[jj] == jj || N_RANGES <= pick[jj]
                 < N_RANGES + s),
+        forall|x: int, y: int| 0 <= x < N_RANGES && 0 <= y < N_RANGES && x != y ==> pick[x] != pick[y],
     ensures
         drawn_pool(p, p0),
 {
     assert forall|jj: int| 0 <= jj < N_RANGES implies #[trigger] spared(p0, jj, cand(p, jj)) by {
         assert(cand(p, jj) == cand(p0, pick[jj]));
+    }
+    assert forall|j: int, c: int| 0 <= j < c < N_RANGES && #[trigger] cand(p, j) == #[trigger] cand(p, c) implies pool_repeats(p0, cand(p, j)) by {
+        let (a, b) = (pick[j], pick[c]);
+        assert(a != b);
+        assert(cand(p0, a) == cand(p, j) && cand(p0, b) == cand(p, j));
     }
 }
 
@@ -417,6 +426,7 @@ proof fn lemma_dinv_drawn(p: Seq<u8>, p0: Seq<u8>, t: SpecTable, o: Option<Seq<u
         drawn_pool(p, p0),
 {
     reveal(dinv);
+    assert forall|x: int, y: int| 0 <= x < N_RANGES && 0 <= y < N_RANGES && x != y implies pick[x] != pick[y] by {}
     lemma_drawn(p, p0, pick, s);
 }
 

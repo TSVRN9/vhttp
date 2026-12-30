@@ -392,11 +392,16 @@ CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
 # RFC 9000 §5.1.1 (api_spec/conn_paths.rs): an ID still short after a datagram (its draw refused, or never made) is drawn
 # again at once (`Connection::arm_redraw`).
-REDRAW_STEP = {'on_datagram': ['new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)']}
-REDRAW_STEP['on_timeout'] = ['crate::api_spec::conn_paths::v_armed_kept(old, new)']
+REDRAW_STEP = {'on_datagram': ['new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)',
+                              'new.cids.issued_g == old.cids.issued_g']}
+REDRAW_STEP['on_timeout'] = ['crate::api_spec::conn_paths::v_armed_kept(old, new)',
+                             'new.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old, new, rand)',
+                             # N9: the ghost record of the IDs issued is the connection's own.
+                             'new.cids.local_cids.issued() == new.cids.issued_g']
 # Only the completing call draws; an ID it leaves short is drawn again at once (`arm_redraw`).
 REDRAW_STEP['on_handshake_complete'] = ['!old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now',
-                                        'crate::api_spec::conn_paths::v_armed_kept(old, new)']
+                                        'crate::api_spec::conn_paths::v_armed_kept(old, new)',
+                                        'crate::api_spec::conn_paths::v_due_kept(old, new)']
 # conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
 # above; the rest of the ops whose frame leaves a send context or the log open state it alone.
 for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):

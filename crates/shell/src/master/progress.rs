@@ -474,11 +474,43 @@ pub open spec fn last_heard(a: Seq<Act>) -> Option<int>
 /// again before it hears from the client.
 #[verifier::opaque]
 pub open spec fn id_draw_repeated(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
-    last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
+    last_heard(a) matches Some(at) && repeated_since(h, cfg, at)
+}
+
+/// A turn's draw since the one of `h[at]` repeated an ID or a token.
+pub open spec fn repeated_since(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
+    exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
         tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
             && 0 <= c < n_cands() && (#[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) || exists|c2: int|
             0 <= c2 < n_cands() && c2 != c && y == #[trigger] cand(p, c2)) && rfc_reset_token(cfg.reset_key, y)
             == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// Since the turn of the last packet opened, a turn's draw held the connection ID that the client of a connection alive at that draw
+/// (`alive`) chose first, this one's included. The server routes by that ID while the connection lasts, so it may not issue it as its own,
+/// and need not draw again before it hears from the client.
+#[verifier::opaque]
+pub open spec fn client_id_drawn(h: Seq<Ev>, ls: Seq<Life>, a: Seq<Act>) -> bool {
+    last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, j: int|
+        #![trigger alive(h, ls, q).contains(j), cand(p, c)]
+        tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
+            && 0 <= c < n_cands() && alive(h, ls, q).contains(j) && ls[j].odcid == cand(p, c)
+}
+
+/// The one duty that may be left for that: a new connection ID.
+pub open spec fn may_leave(h: Seq<Ev>, ls: Seq<Life>, a: Seq<Act>, d: Duty) -> bool {
+    d is NewId && client_id_drawn(h, ls, a)
+}
+
+/// `asleep_ok` of one connection among all of them, `ls`: all it asks, but for what `may_leave` allows.
+pub open spec fn asleep_ok_in(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    forall|d: Duty| #[trigger] owes(h, cfg, l, a, until, d) ==> may_leave(h, ls, a, d)
 }
 
 /// Act `n` opened a packet that challenges the address it came from with `x`, and no answer went there since.

@@ -227,7 +227,7 @@ proof fn lemma_their_tp(q: SpecQuicServer)
 }
 
 /// ... and those the acts of the life tell.
-proof fn lemma_slot_theirs(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, l: Life, c: ConnId, x: Addr)
+pub(crate) proof fn lemma_slot_theirs(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, l: Life, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),
@@ -237,16 +237,12 @@ proof fn lemma_slot_theirs(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
         l.tp == w.ls[w.who[c]].tp,
         crate::dropped::slot_sound(s.slots[c].q),
         s.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, w, w.who[c], x),
     ensures
         theirs(s.slots[c].q.h3s.conn, tls(h, cfg, l, fs[w.who[c]]).1),
 {
     let j = w.who[c];
     let q = s.slots[c].q;
-    assert(homebody(h, w.ls[j].acts, x)) by {
-        reveal(stayed);
-    }
-    lemma_before_unit(h, cfg, l, s, w, fs, c, x);
+    crate::home_unit::lemma_told_log(h, cfg, l, s, w, fs, c);
     assert(slot_told(s.hist, s.cfg, w.ls[j], q)) by {
         reveal(heard_ok);
     }
@@ -270,7 +266,7 @@ pub(crate) proof fn lemma_view_theirs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
     lemma_read_seen(h, cfg, run, units, k);
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     assert(ls[j].tp == w.ls[j].tp);
-    lemma_slot_theirs(h, cfg, run[k], w, whole_of(run, units, k), ls[j], c, x);
+    lemma_slot_theirs(h, cfg, run[k], w, whole_of(run, units, k), ls[j], c);
 }
 
 /// Every frame recovery holds or that was acknowledged is in the log.

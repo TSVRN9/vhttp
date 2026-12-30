@@ -404,6 +404,7 @@ pub proof fn lemma_aead_close_kept(o: SpecQuicServer, n: SpecQuicServer, now: u6
         n.keys == o.keys,
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     if qs_close_due(o, now) && o.h3s.conn.v_phase_spec() is Open {
         super::apply::lemma_close_step(o.h3s.conn, n.h3s.conn, AEAD_LIMIT_REACHED, now);
         quic::api_spec::conn_vocab::trans::lemma_keeps_later_crypto_kept(n.h3s.conn, o.h3s.conn);
@@ -1170,6 +1171,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         proof {
             reveal(quic::api_spec::conn_paths::v_armed);
+            reveal(quic::api_spec::conn_paths::v_due);
         }
         let ghost v0 = self.view();
         proof {

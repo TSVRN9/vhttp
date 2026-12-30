@@ -81,7 +81,10 @@ verus! {
 /// Every timer later than `t` before is later than `t` after (RFC 9002 §6.2: a record processed arms no timer).
 #[verifier::opaque]
 pub open spec fn ready_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    forall|t: u64| #[trigger] ready(a, t) ==> ready(b, t)
+    &&& forall|t: u64| #[trigger] ready(a, t) ==> ready(b, t)
+    // nor is the wait after a refused draw moved (RFC 9000 §5.1.1), or a closed connection opened
+    &&& b.h3s.conn.redraw_at == a.h3s.conn.redraw_at
+    &&& b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open
 }
 
 /// What a counted record keeps of a slot's connection `a` as it is in `b`.

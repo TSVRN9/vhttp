@@ -1335,6 +1335,8 @@ impl Connection {
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             // Nothing is sent, a NEW_CONNECTION_ID neither.
             final(self).view_spec().cids.local_cids.sent_spec() == old(self).view_spec().cids.local_cids.sent_spec(),
+            // No connection ID is issued: only the timer draws (RFC 9000 §5.1.1).
+            final(self).view_spec().cids.issued_g == old(self).view_spec().cids.issued_g,
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             crate::rfc_conn::conn_rx_logged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
