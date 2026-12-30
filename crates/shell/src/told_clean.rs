@@ -803,6 +803,19 @@ proof fn lemma_apart_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     }
 }
 
+/// Filling the lives in moves none of their acts, nor who leads which.
+#[verifier::spinoff_prover]
+proof fn lemma_led_same(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    ensures
+        ({
+            let (z, w2) = (acts_next(old, u, new, r.0), led_next(old, u, new, p, r).0);
+            &&& z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner
+            &&& forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts == w2.ls[y].acts
+        }),
+{
+    reveal(led_next);
+}
+
 /// What a unit leaves of who leads which life, and of whose each datagram was: the new one is the life's of the slot that may keep it.
 #[verifier::spinoff_prover]
 proof fn lemma_apart_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId)
@@ -833,10 +846,7 @@ proof fn lemma_apart_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
     let n = old.hist.len() as int;
     let z = acts_next(old, u, new, w);
-    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
-        == w2.ls[y].acts) by {
-        reveal(led_next);
-    }
+    lemma_led_same(old, u, new, p, r);
     lemma_moved(old, u, new, w);
     lemma_apart_moved(old, u, new, w, w2, c);
     assert forall|e: int| w.owner.contains_key(e) implies w2.owner.contains_key(e) && w2.owner[e] == #[trigger] w.owner[e] by {
