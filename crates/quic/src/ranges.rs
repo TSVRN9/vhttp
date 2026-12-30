@@ -1191,6 +1191,9 @@ impl RangeSet {
             }
         }
         if k == e - s {
+            proof {
+                lemma_take_first_cost(ht(t), ht(rest), c1, 0);
+            }
             self.t = rest;
             self.n = self.n - 1;
             Ghost(work)
@@ -1202,6 +1205,8 @@ impl RangeSet {
             let (j, Ghost(c2)) = join(None, s + k, e, rest);
             proof {
                 work = work + c2;
+                assert(vstd::math::abs(ht(None::<Box<Node<u64>>>) - ht(rest)) == ht(rest));
+                lemma_take_first_cost(ht(t), ht(rest), c1, c2);
                 let p = ((s + k) as u64, e);
                 lemma_join3(Seq::empty(), p, seq(rest), true);
                 assert(seq(j) =~= Seq::<(u64, u64)>::empty() + seq![p] + seq(rest));
@@ -1318,6 +1323,48 @@ proof fn lemma_drop_mid(a: Seq<(u64, u64)>, p: (u64, u64), b: Seq<(u64, u64)>)
             assert(d[i] == c[if i < n { i } else { i + 1 }]);
         }
     }
+}
+
+/// `take_piece`'s cost: a split, a look at the right part's first entry, a pop and a join, each on a tree no taller.
+proof fn lemma_take_piece_cost(h: nat, hr: nat, m: nat, c1: nat, c2: nat, c3: nat, c4: nat)
+    requires
+        hr <= h,
+        m <= h,
+        c1 <= c_split6() * (h + 1),
+        c2 <= c_first() * (hr + 1),
+        c3 <= c_pop() * (hr + 1),
+        c4 <= c_join2() * (m + 1),
+    ensures
+        c1 + c2 + c3 + c4 <= c_rs() * (h + 1),
+{
+    assert(c_split6() == 37 && c_first() == 1 && c_pop() == 6 && c_join2() == 13 && c_rs() == 100);
+    assert(c1 + c2 + c3 + c4 <= 100 * (h + 1)) by (nonlinear_arith)
+        requires
+            hr <= h,
+            m <= h,
+            c1 <= 37 * (h + 1),
+            c2 <= 1 * (hr + 1),
+            c3 <= 6 * (hr + 1),
+            c4 <= 13 * (m + 1),
+    ;
+}
+
+/// `take_first`'s cost: a pop, and a join of the popped entry's rest onto the empty tree.
+proof fn lemma_take_first_cost(h: nat, hr: nat, c1: nat, c2: nat)
+    requires
+        hr <= h,
+        c1 <= c_pop() * (h + 1),
+        c2 <= c_join() * (hr + 1),
+    ensures
+        c1 + c2 <= c_rs() * (h + 1),
+{
+    assert(c_pop() == 6 && c_join() == 6 && c_rs() == 100);
+    assert(c1 + c2 <= 100 * (h + 1)) by (nonlinear_arith)
+        requires
+            hr <= h,
+            c1 <= 6 * (h + 1),
+            c2 <= 6 * (hr + 1),
+    ;
 }
 
 impl PieceSet {
@@ -1540,6 +1587,7 @@ impl PieceSet {
             let (j, Ghost(c4)) = cut_out(l, r2, Ghost(t0), Ghost(s), Ghost(e));
             proof {
                 work = work + c4;
+                lemma_take_piece_cost(ht(t), ht(r), vstd::math::max(ht(l) as int, ht(r2) as int) as nat, c1, c2, c3, c4);
                 assert(t0.contains((s, e)));
                 lemma_key_unique(t0, seq(l).len() as int, (s, e));
                 lemma_covers_remove(t0, seq(l).len() as int);
@@ -1556,6 +1604,7 @@ impl PieceSet {
             let (j, Ghost(c3)) = join2(l, r);
             proof {
                 work = work + c3;
+                lemma_take_piece_cost(ht(t), ht(r), vstd::math::max(ht(l) as int, ht(r) as int) as nat, c1, c2, 0, c3);
             }
             self.t = j;
             (false, Ghost(work))

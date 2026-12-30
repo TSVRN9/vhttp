@@ -553,6 +553,7 @@ pub fn serialize_frame_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<
 }
 
 /// `serialize_payload` into `out`'s free slots: at most 8 units per byte.
+#[verifier::spinoff_prover]
 pub fn serialize_payload_c(frames: &[Frame], k: PacketKind, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         frames.len() >= 1,
