@@ -25,6 +25,16 @@ Takes over from cl-asleep8 (`docs/areas/cl-asleep8.md`), at its tip 6358d63b9. p
   the connection (`gone::{tok_unit, tok_since}`, `Else::tok`), and `gone_told::{lemma_token_told, lemma_tok_came}` puts it in the
   acts. No server bug, no change in quic.
 
+- **The loose 2^31 count: only for a client that moved.** `unshown`'s count arm now also asks `!stayed_till`, as the
+  `told_retire_again` arm does. For a client that stayed, a connection that used up its numbers is `master::spent`, or was closing
+  already, which `over_still` handles (`gone_pn::{closed_why, lemma_count_why}`, by induction over the views it was Closed;
+  `gone_home::lemma_stayed_unretired`; `shut_silent::lemma_numbers_spent`). cl-asleep8 expected the close to have to be for
+  `conn_pn_spent`, with "no ACK names a number over `largest_acked`" kept in quic; that was not needed, since
+  `gone_pn::lemma_dry_open` already had `spent` at the view where the connection closed. No server bug, no change in quic.
+  What is left in the arm: a client that changed its address. There the proof would need that no retiring of IDs ended the
+  connection at an earlier view, and a path dropped since then hides whether it had two.
+  A note for whoever writes proofs here: the new lemmas ran out of rlimit until their `hide`s were removed.
+
 ## Checks (items 1 and 2, at fb5246365)
 
 Module runs, seeds 0 to 4, all pass: `quic` `conn::{frame_stop, rx_frames, rx, rx_ev, cids, rec_ack}`, `rfc_conn`, `rfc_tokens`,
@@ -43,3 +53,13 @@ Seeds 0 to 4, all pass: `shell` `gone`, `gone_told`, `gone_held`, `gone_kept`, `
 `shut_silent`, `master::gone` and their direct users. `uses_held::lemma_held_run` was over the cap on the base already
 (8.26M); it is split in three, at most 7.73M on the five seeds. `cargo test` of quic, quictls, shell and os passes. The same
 three gates are red as on the base. No crate was run whole. `gone::lemma_state_unit`'s datagram arm has its own lemma now.
+
+## Checks (item 4, at 71b7ff542)
+
+Seeds 0 to 4, all pass: the changed `shell` modules `shut_silent`, `gone_pn`, `gone_told`, `gone_home`, `over_why`, their
+users, and `uses_rest`. `cargo test` of quic, quictls, shell and os passes. proof-callers, rfc-quantity and mutants are red
+as on the base. No crate was run whole.
+
+For the reviewer: `shut_silent::unshown`'s count arm has `!stayed_till`; `gone_pn::{logs_why, closed_why}` are new specs.
+The statement is stronger.
+
