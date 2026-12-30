@@ -402,6 +402,35 @@ proof fn lemma_timer_unheard(old: SpecServer, u: Unit, new: SpecServer, w: World
     lemma_skip_unheard(w.ls[j].acts, w2.ls[j].acts);
 }
 
+/// ... what the step's lemmas say of it, in a query of its own (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_timer_stepped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        times_out(run[i], units[i], run[i + 1], c),
+    ensures
+        world_ok(run[i], led_of(run, units, i).0),
+        unit_ok(run[i], units[i], run[i + 1]),
+        !crate::home_unit::hears(run[i], units[i], run[i + 1], c),
+        acts_as(led_of(run, units, i + 1).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0)),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    // (rlimit) only these of what the step's lemmas say.
+    assert(world_ok(old, w) && unit_ok(old, u, new)) by {
+        lemma_led_heard(h, cfg, run, units, i);
+        lemma_led_step(h, cfg, run, units, i);
+    }
+    assert(!crate::home_unit::hears(old, u, new, c)) by {
+        reveal(crate::home_unit::hears);
+    }
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+}
+
 /// The timer's unit.
 #[verifier::spinoff_prover]
 proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, j: int)
@@ -419,17 +448,7 @@ proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    // (rlimit) only these of what the step's lemmas say.
-    assert(world_ok(old, w) && unit_ok(old, u, new)) by {
-        lemma_led_heard(h, cfg, run, units, i);
-        lemma_led_step(h, cfg, run, units, i);
-    }
-    assert(!crate::home_unit::hears(old, u, new, c)) by {
-        reveal(crate::home_unit::hears);
-    }
-    assert(acts_as(w2, acts_next(old, u, new, w))) by {
-        reveal(led_next);
-    }
+    lemma_timer_stepped(h, cfg, run, units, i, c);
     lemma_timer_unheard(old, u, new, w, w2, c);
     let (a, b) = (w.ls[w.who[c]].acts, w2.ls[w.who[c]].acts);
     assert forall|v: int| a.len() <= v < b.len() implies !is_rx(#[trigger] b[v]) by {}

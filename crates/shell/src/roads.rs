@@ -1151,6 +1151,31 @@ proof fn lemma_off_all(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     }
 }
 
+/// What `lemma_off_all` asks of unit `i` of a run, in a query of its own (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_off_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        whole_of(run, units, i + 1) == whole_next(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i)),
+        road_facts(h, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i)),
+        whole_of(run, units, i).len() == led_of(run, units, i).0.ls.len(),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(whole_of);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_road_facts(h, cfg, run, units, i);
+    assert(whole_of(run, units, i).len() == led_of(run, units, i).0.ls.len()) by {
+        reveal(road_facts);
+        reveal(wholes);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_off_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
@@ -1161,21 +1186,11 @@ proof fn lemma_off_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         forall|j: int| 0 <= j < whole_of(run, units, i + 1).len() ==> off_road(h, #[trigger] whole_of(run, units, i + 1)[j]),
 {
     hide(server_ok_run);
-    hide(run_ok);
     hide(led_of);
     hide(whole_of);
+    lemma_off_facts(h, cfg, run, units, i);
     let k = i + 1;
-    assert(run_ok(h, cfg, run, units)) by {
-        reveal(server_ok_run);
-    }
-    lemma_road_facts(h, cfg, run, units, i);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
-    let fs = whole_of(run, units, i);
-    assert(fs.len() == w.ls.len()) by {
-        reveal(road_facts);
-        reveal(wholes);
-    }
-    lemma_off_all(h, run[i], units[i], run[k], w, w2, fs);
+    lemma_off_all(h, run[i], units[i], run[k], led_of(run, units, i).0, led_of(run, units, k).0, whole_of(run, units, i));
 }
 
 } // verus!
