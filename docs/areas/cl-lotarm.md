@@ -65,14 +65,20 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
 - **At each datagram** (`home_tidy::lemma_seen_sent`): every pair persistent congestion saw in the acts in front of datagram `n` of a
   transmit is `home_judged::seen_in_run` there, the form `paths_kept::lemma_persisted_sent` (branch phase-cl-lotfloor) answers for.
 
+## The join with cl-lotfloor (037ea11bc merged in)
+- The datagram that ends a connection keeps the life tidy too (`home_tidy::lemma_tidy_cut`): recovery's acts up to the packet that
+  ended it (`home_end::lemma_cut_own`), the rest put behind them.
+- lotfloor's eviction (the lot after the oldest) and its `Persist` at each take merged into `home_fired::lemma_looked_lot` and
+  `lemma_pump_controls`.
+
 ## Left
-`persists_counted` is still in `act_ok::window_left` and row mm-persist-all is open. The second arm and eviction are had; what is
-missing is cl-lotfloor's (docs/areas/cl-lotfloor.md, "Left" 1), and needs its branch merged with this one:
-- the run-level lemma over `paths_kept::lemma_persisted_sent`, which composes with `home_tidy::lemma_seen_sent` here;
-- datagrams that take of the records kept for probes (PATH_CHALLENGE, HANDSHAKE_DONE);
-- that no datagram goes after the 1-RTT space is given up;
-- then take `persists_counted` out of `window_left` (both branches of `stays`), and `home_excepted::lemma_counted_upto` gets its
-  caller or goes. `critic::rtt` names `persists_counted`.
+`persists_counted` is still in `act_ok::window_left` and row mm-persist-all is open. The second arm and eviction are had here. What is
+missing is docs/areas/cl-lotfloor.md, "Left" 1 (cl-lotfloor's, going on there):
+- the run-level lemma over `paths_kept::lemma_persisted_sent`;
+- that no datagram goes after the 1-RTT space is given up.
+Then the join: at datagram `n` of a transmit `home_tidy::lemma_seen_sent` turns each `persistent_seen` pair into
+`home_judged::seen_in_run`, which that lemma shows persisted; `persists_counted` leaves `window_left` (both branches of `stays`),
+`home_excepted::lemma_counted_upto` gets its caller or goes, and `critic::rtt`, which names `persists_counted`, follows.
 
 ## Checked (8b514da77, then at 7ee5bec05 (with shell/home_log and shell/home_ack) `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - At 8a430cdb9, seeds 0-4: `quictls/qsg::went`, `shell/home_unit`, `home_look`, `home_log`, `home_run`, `home_rtt`, `home_fired`, `home_tidy`.
