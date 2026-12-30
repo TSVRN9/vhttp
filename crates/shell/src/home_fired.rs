@@ -1728,6 +1728,61 @@ proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: M
     lemma_steps_looked(h, cfg, l, c0, r, m, fs, x, i0, j, j);
 }
 
+/// RFC 9002 §6.2.4, §7.6: the acts stay looked at every datagram of a transmit of a connection that recovery agrees with,
+/// over whatever it gives up.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_sent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>, e: LdRun, r: LdRun, m: Map<PathId, Addr>, x: Addr, n: int)
+    requires
+        sync(h, cfg, l, b, e.now_state(), 0, x),
+        all_judged(h, b),
+        crate::home_look::tidy(h, cfg, l, b),
+        b.len() > 0,
+        b[0] is Opened || b[0] is Refused,
+        r.grew(e),
+        starts_at(h, r, true, e.steps.len() as int, b, xs, m),
+        sents(e.steps).len() == flights(h, b).len(),
+        forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent,
+        lots_between(r, e.steps.len() as int, xs),
+        forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto),
+        homebody(h, woven(r, m, true, e.steps.len() as int, b, xs), x),
+        apart_all(pkts(h, woven(r, m, true, e.steps.len() as int, b, xs))),
+        0 <= n <= xs.len(),
+    ensures
+        ({
+            let a = weave(r, m, true, e.steps.len() as int, b, xs, n);
+            &&& crate::home_look::looked(h, cfg, l, a)
+            &&& over(h, cfg, l, a)
+            &&& frames_in(h, a) == frames_in(h, b)
+            &&& a.len() > 0 && a[0] == b[0]
+            &&& n == xs.len() ==> crate::home_look::swept(h, cfg, l, a)
+        }),
+{
+    let o = e.steps.len() as int;
+    let len = r.steps.len() as int;
+    assert(ld_ok(r) && 0 <= o <= len) by {
+        reveal(starts_at);
+    }
+    assert(crate::home_look::looked(h, cfg, l, b) && crate::home_look::swept(h, cfg, l, b)) by {
+        reveal(crate::home_look::tidy);
+    }
+    assert(over(h, cfg, l, b)) by {
+        reveal(sync);
+    }
+    crate::home_rtt::lemma_risen(h, cfg, l, e, r, true, b, xs, m, x);
+    assert forall|v: int| o <= v < len && (#[trigger] r.steps[v]).act is Evicted && r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None implies top_named(
+        frames_in(h, b), r.steps[v].act->Evicted_k) is None by {
+        let k = r.steps[v].act->Evicted_k;
+        assert(r.at(o) == e.now_state()) by {
+            reveal(LdRun::grew);
+        }
+        quic::api_spec::ld_acked::lemma_la_on(r, k, o, v);
+        assert(e.now_state().la[sp(k)] == top_named(frames_in(h, b), k)) by {
+            reveal(sync);
+        }
+    }
+    lemma_weave_looked(h, cfg, l, r, m, o, b, xs, x, n);
+}
+
 /// RFC 9002 §6.2.4, §7.6: so what a run carries of a life's acts, `tidy`, goes through a transmit of a connection that recovery
 /// agrees with, over whatever it gives up.
 #[verifier::spinoff_prover]
@@ -1759,25 +1814,7 @@ pub(crate) proof fn lemma_sent_tidy(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq
     assert(ld_ok(r) && 0 <= o <= len) by {
         reveal(starts_at);
     }
-    assert(crate::home_look::looked(h, cfg, l, b) && crate::home_look::swept(h, cfg, l, b)) by {
-        reveal(crate::home_look::tidy);
-    }
-    assert(over(h, cfg, l, b)) by {
-        reveal(sync);
-    }
-    crate::home_rtt::lemma_risen(h, cfg, l, e, r, true, b, xs, m, x);
-    assert forall|v: int| o <= v < len && (#[trigger] r.steps[v]).act is Evicted && r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None implies top_named(
-        frames_in(h, b), r.steps[v].act->Evicted_k) is None by {
-        let k = r.steps[v].act->Evicted_k;
-        assert(r.at(o) == e.now_state()) by {
-            reveal(LdRun::grew);
-        }
-        quic::api_spec::ld_acked::lemma_la_on(r, k, o, v);
-        assert(e.now_state().la[sp(k)] == top_named(frames_in(h, b), k)) by {
-            reveal(sync);
-        }
-    }
-    lemma_weave_looked(h, cfg, l, r, m, o, b, xs, x, n);
+    lemma_sent_looked(h, cfg, l, b, xs, e, r, m, x, n);
     // the steps after the last datagram give nothing up
     lemma_far(h, r, true, o, b, xs, m, n);
     lemma_starts_flights(h, r, true, o, b, xs, m, n);
