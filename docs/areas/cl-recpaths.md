@@ -586,3 +586,16 @@ wait at the send, and only of a datagram with a challenge.
 fn strips the idle ones, so it read 8.9% where the module read 150%.
 
 Left: items (2) to (4) above. (3) waits on the failing timer's road step.
+
+### Items (2): `chal_told` at every view (`shell/chal_run.rs`)
+
+`lemma_chals_upto`: `chal_told` at every view of a run, from `road_upto`, `rtts_upto` and the open `sends_settled`. Per unit it is
+`lemma_chals_step` (takes `road_upto`, `rtts_upto`, `chals_upto` and `sends_settled_at` of the one view), so a joint induction with
+the road step can call it. A unit that sends nothing keeps it (`chal_kept`), a connection born in a unit has no challenge, a
+transmit keeps it (`chal_unit`). No premise added, no ensures weakened; no caller yet.
+
+Open, what `sends_settled` and `dg_left`'s two failed arms need:
+- at a view where the acts hold the current path failed, the server's timer has not yet failed it. `wake::worked_run` covers a
+  datagram's and a backlog's unit, not a transmit's;
+- the other direction of `chal_told`: each challenge the acts wait on is one the server still times (`Asked` in the path's history,
+  unanswered), so that a failed one is a deadline passed; with recpaths5's road step for where the server then goes.

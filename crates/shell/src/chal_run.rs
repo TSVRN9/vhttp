@@ -39,14 +39,20 @@ pub open spec fn chals_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     chal_told(h, cfg, ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs)
 }
 
-/// Open: each transmit is from a view where the server is on the path the acts are on, and it has not failed.
-pub open spec fn sends_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|k: int, c: ConnId|
-        0 <= k < units.len() && (#[trigger] open_one(run, units, k, c)) && (units[k] matches Unit::Transmit { slot, now } && slot == c) ==> {
+/// Unit `k`, if a transmit, is from a view where the server is on the path the acts are on, and it has not failed.
+#[verifier::opaque]
+pub open spec fn sends_settled_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
+    forall|c: ConnId|
+        (#[trigger] open_one(run, units, k, c)) && (units[k] matches Unit::Transmit { slot, now } && slot == c) ==> {
             let j = led_of(run, units, k).0.who[c];
             let a = whole_of(run, units, k)[j];
             road(run[k], c) == current_path(h, cfg, ls[j], a) && !path_failed(h, cfg, ls[j], a, current_path(h, cfg, ls[j], a))
         }
+}
+
+/// Open (row mm-rec-paths): so of every unit.
+pub open spec fn sends_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|k: int| 0 <= k < units.len() ==> #[trigger] sends_settled_at(h, cfg, ls, run, units, k)
 }
 
 /// A connection born in the unit has no challenge: none of its life's acts is a send.
@@ -458,6 +464,41 @@ proof fn lemma_sent_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     j
 }
 
+/// ... from the view's facts: the sends, and what the led life gets of them.
+#[verifier::spinoff_prover]
+proof fn lemma_chals_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64, j: int,
+    chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
+    requires
+        0 <= k < units.len(),
+        units[k] == (Unit::Transmit { slot: c, now }),
+        ({
+            let (old, u, new) = (run[k], units[k], run[k + 1]);
+            let (w, g) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+            &&& unit_at(h, old, u, new, w, g)
+            &&& world_ok(old, w)
+            &&& sent_ok(old, c, now, new)
+            &&& old.hist.is_prefix_of(new.hist)
+            &&& old.slots.contains_key(c)
+            &&& new.slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& w.who.contains_key(c) && g.who.contains_key(c) && w.who[c] == j && g.who[c] == j
+            &&& 0 <= j < w.ls.len() && j < whole_of(run, units, k).len()
+            &&& g.ls[j].acts == acts_next(old, u, new, w).ls[j].acts
+        }),
+        sends_chain(run[k], c, now, run[k + 1], chain, paths),
+        starts(h, cfg, l, whole_of(run, units, k)[j], run[k].slots[c].q, run[k].slots[c].addrs, now),
+        settled_on(h, cfg, l, whole_of(run, units, k)[j], now, current_path(h, cfg, l, whole_of(run, units, k)[j])),
+    ensures
+        chal_told(h, cfg, l, whole_of(run, units, k + 1)[j], run[k + 1].slots[c].q.h3s.conn.paths.paths, run[k + 1].slots[c].addrs),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, g) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let w2 = acts_next(old, u, new, w);
+    lemma_sent_parts(h, old, c, now, new, w, w2, chain, paths, j);
+    let fs = whole_of(run, units, k);
+    lemma_sent_acts_told(h, cfg, l, old, c, now, new, w, g, fs, chain, paths);
+    assert(whole_of(run, units, k + 1) == whole_next(old, u, new, w, g, fs));
+}
+
 /// A transmit of `c`'s, from a view where the server is on the path the acts are on and it has not failed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_chals_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64)
@@ -468,24 +509,25 @@ pub proof fn lemma_chals_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         0 <= k < units.len(),
         units[k] == (Unit::Transmit { slot: c, now }),
         open_one(run, units, k + 1, c),
-        sends_settled(h, cfg, ls, run, units),
+        sends_settled_at(h, cfg, ls, run, units, k),
         open_one(run, units, k, c) ==> rtts_at(h, cfg, ls, run, units, k, c) && road_view(h, cfg, ls, run, units, k, c) && chals_at(h, cfg, ls, run, units, k, c),
     ensures
         chals_at(h, cfg, ls, run, units, k + 1, c),
 {
+    hide(server_ok_run);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (w, g) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     let j = lemma_sent_led(h, cfg, run, units, k, c, now);
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    assert({
+        let a = whole_of(run, units, k)[j];
+        road(run[k], c) == current_path(h, cfg, ls[j], a) && !path_failed(h, cfg, ls[j], a, current_path(h, cfg, ls[j], a))
+    }) by {
+        reveal(sends_settled_at);
+    }
     lemma_starts_run(h, cfg, ls, run, units, k, c, now, chain, paths);
-    let w2 = acts_next(old, u, new, w);
-    lemma_sent_parts(h, old, c, now, new, w, w2, chain, paths, j);
-    let xs = g.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    let l = ls[j];
-    let fs = whole_of(run, units, k);
-    assert(old.slots.contains_key(c));
-    lemma_sent_acts_told(h, cfg, l, old, c, now, new, w, g, fs, chain, paths);
-    assert(whole_of(run, units, k + 1) == whole_next(old, u, new, w, g, fs));
+    assert(new.slots[c].q.h3s.conn.v_phase_spec() is Open);
+    lemma_chals_after(h, cfg, ls[j], run, units, k, c, now, j, chain, paths);
     assert(chals_at(h, cfg, ls, run, units, k + 1, c)) by {
         reveal(chals_at);
     }
@@ -495,6 +537,50 @@ pub proof fn lemma_chals_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 #[verifier::opaque]
 pub open spec fn chals_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int) -> bool {
     forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] open_one(run, units, k, c) ==> chals_at(h, cfg, ls, run, units, k, c)
+}
+
+/// One view on, from the views before: for a joint induction with the road step, which takes these.
+#[verifier::spinoff_prover]
+pub proof fn lemma_chals_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= m < units.len(),
+        sends_settled_at(h, cfg, ls, run, units, m),
+        road_upto(h, cfg, ls, run, units, m),
+        rtts_upto(h, cfg, ls, run, units, m),
+        chals_upto(h, cfg, ls, run, units, m),
+    ensures
+        chals_upto(h, cfg, ls, run, units, m + 1),
+{
+    hide(server_ok_run);
+    reveal(chals_upto);
+    assert forall|k: int, c: ConnId| 0 <= k <= m + 1 && #[trigger] open_one(run, units, k, c) implies chals_at(h, cfg, ls, run, units, k, c) by {
+        if k == m + 1 {
+            assert(open_one(run, units, m, c) ==> chals_at(h, cfg, ls, run, units, m, c));
+            if units[m] matches Unit::Transmit { slot, now } && slot == c {
+                assert(open_one(run, units, m, c) ==> rtts_at(h, cfg, ls, run, units, m, c) && road_view(h, cfg, ls, run, units, m, c)) by {
+                    reveal(rtts_upto);
+                    reveal(road_upto);
+                }
+                lemma_chals_sent(h, cfg, ls, run, units, m, c, units[m]->Transmit_now);
+            } else {
+                lemma_chals_kept(h, cfg, ls, run, units, m, c);
+            }
+        }
+    }
+}
+
+/// At the first view, where no connection is open.
+pub proof fn lemma_chals_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
+    ensures
+        chals_upto(h, cfg, ls, run, units, 0),
+{
+    reveal(chals_upto);
+    assert forall|k: int, c: ConnId| 0 <= k <= 0 && #[trigger] open_one(run, units, k, c) implies chals_at(h, cfg, ls, run, units, k, c) by {
+        lemma_no_slot(h, cfg, run, units, c);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -511,36 +597,17 @@ pub proof fn lemma_chals_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         chals_upto(h, cfg, ls, run, units, m),
     decreases m,
 {
-    if m > 0 {
+    hide(server_ok_run);
+    if m == 0 {
+        lemma_chals_first(h, cfg, ls, run, units);
+    } else {
         assert(road_upto(h, cfg, ls, run, units, m - 1) && rtts_upto(h, cfg, ls, run, units, m - 1)) by {
             reveal(road_upto);
             reveal(rtts_upto);
         }
         lemma_chals_upto(h, cfg, ls, run, units, m - 1);
-    }
-    reveal(chals_upto);
-    assert forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] open_one(run, units, k, c) implies chals_at(h, cfg, ls, run, units, k, c) by {
-        if k < m || m == 0 {
-            if m == 0 {
-                lemma_no_slot(h, cfg, run, units, c);
-            } else {
-                assert(chals_upto(h, cfg, ls, run, units, m - 1));
-            }
-        } else {
-            let i = m - 1;
-            assert(open_one(run, units, i, c) ==> chals_at(h, cfg, ls, run, units, i, c)) by {
-                assert(chals_upto(h, cfg, ls, run, units, i));
-            }
-            if units[i] matches Unit::Transmit { slot, now } && slot == c {
-                assert(open_one(run, units, i, c) ==> rtts_at(h, cfg, ls, run, units, i, c) && road_view(h, cfg, ls, run, units, i, c)) by {
-                    reveal(rtts_upto);
-                    reveal(road_upto);
-                }
-                lemma_chals_sent(h, cfg, ls, run, units, i, c, units[i]->Transmit_now);
-            } else {
-                lemma_chals_kept(h, cfg, ls, run, units, i, c);
-            }
-        }
+        assert(sends_settled_at(h, cfg, ls, run, units, m - 1));
+        lemma_chals_step(h, cfg, ls, run, units, m - 1);
     }
 }
 
