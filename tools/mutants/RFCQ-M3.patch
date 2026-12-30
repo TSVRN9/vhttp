@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/conn/rx_gone.rs b/crates/quic/src/conn/rx_gone.rs
 index 6baa0de9c..e7c2c727f 100644
 --- a/crates/quic/src/conn/rx_gone.rs
 +++ b/crates/quic/src/conn/rx_gone.rs
-@@ -320,7 +320,7 @@ impl Connection {
+@@ -324,7 +324,7 @@ impl Connection {
          let ghost m = *self;
          if let Err(c) = r {
              proof { bud.ask(0); }  // no reason phrase, so no byte
@@ -10,4 +10,4 @@ index 6baa0de9c..e7c2c727f 100644
 +            self.close_internal_may(crate::codes::INTERNAL_ERROR, may);
          }
          let had = self.live_i;
-         let ghost solo = *self;
+         proof {
