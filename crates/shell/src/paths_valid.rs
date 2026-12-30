@@ -1131,7 +1131,7 @@ proof fn lemma_asks_unsent(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, z: int, to: Add
 /// What the table before a unit says of an answer that counts for `to` then: a path for `to` sent the data among its newest, and
 /// no other path did (`counted::claims_told`).
 #[verifier::spinoff_prover]
-proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>, to: Addr, d: [u8; 8]) -> (p: PathId)
+pub(crate) proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>, to: Addr, d: [u8; 8]) -> (p: PathId)
     requires
         crate::counted::takes_counted(h, a, pa, m),
         no_drop(a),

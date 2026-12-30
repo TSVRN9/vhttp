@@ -5,10 +5,17 @@
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::amps::{lemma_since_all, no_drop};
+use crate::asks::lemma_asks_idle;
 use crate::counted::lemma_taken_push;
+use crate::slot_paths::addrs_apart;
 use crate::master::*;
 use crate::theorem::{Addr, Ev, SpecConfig};
 use quic::frame::SpecFrame;
+use quic::datagram::PathId;
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_fed::{got_resp, takes_fed};
 use quic::datagram::SpecOutPacket;
 use quic::codes::MIN_INITIAL_DATAGRAM;
 
@@ -65,6 +72,167 @@ pub proof fn lemma_live_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             }
         }
     }
+}
+
+/// ... and over all the acts that `b` has beyond `a`, none of which does so: a unit's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_live_grown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, n: int, x: Addr, d: Seq<u8>, t: int)
+    requires
+        live_at(h, cfg, l, a, n, x, d, t),
+        a.is_prefix_of(b),
+        forall|i: int| a.len() <= i < b.len() ==> !#[trigger] meets(h, b, i, x, d, t),
+    ensures
+        live_at(h, cfg, l, b, n, x, d, t),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        let i = c.len() as int;
+        assert(a.is_prefix_of(c));
+        assert forall|k: int| a.len() <= k < c.len() implies !#[trigger] meets(h, c, k, x, d, t) by {
+            lemma_meets_front(h, b, k, x, d, t);
+        }
+        lemma_live_grown(h, cfg, l, a, c, n, x, d, t);
+        assert(c.push(b.last()) =~= b);
+        assert(c =~= b.take(i));
+        assert(!meets(h, b, i, x, d, t));
+        lemma_live_push(h, cfg, l, c, b.last(), n, x, d, t);
+    }
+}
+
+/// Act `i` of `a` asks `x` again, brings from there a packet at `t` or later, or takes an answer to `d` that counts.
+pub open spec fn meets(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, d: Seq<u8>, t: int) -> bool {
+    ||| asks_any(h, a, i, x)
+    ||| came_from(h, a, i, x, t)
+    ||| answered_by(a[i], d) && answer_counts(h, since_drop(h, a.take(i), x), x, d, false)
+}
+
+/// ... as the acts up to it have it.
+proof fn lemma_meets_front(h: Seq<Ev>, b: Seq<Act>, i: int, x: Addr, d: Seq<u8>, t: int)
+    requires
+        0 <= i < b.len() - 1,
+        !meets(h, b, i, x, d, t),
+    ensures
+        !meets(h, b.drop_last(), i, x, d, t),
+{
+    hide(answer_counts);
+    let c = b.drop_last();
+    assert(c[i] == b[i]);
+    assert(c.take(i) =~= b.take(i));
+    assert(c.take(i + 1) =~= b.take(i + 1));
+    assert forall|e: Seq<u8>| !#[trigger] asks_at(h, c, i, e, x) by {
+        assert(!asks_at(h, b, i, e, x));
+    }
+}
+
+/// An answer that counts, taken by the unit that took the connection from `a` to `b` (`takes_fed`): the path there holds its
+/// challenge no more.
+pub proof fn lemma_answer_clears(h: Seq<Ev>, a: Seq<Act>, sa: SpecConn, sb: SpecConn, m: Map<PathId, Addr>, to: Addr, d: [u8; 8], p: PathId)
+    requires
+        takes_fed(sa, sb),
+        got_resp(sa, sb, d),
+        crate::counted::takes_counted(h, a, sa.paths.paths, m),
+        no_drop(a),
+        addrs_apart(m),
+        forall|q: PathId| #[trigger] sa.paths.paths.has(q) <==> m.contains_key(q),
+        answer_counts(h, a, to, d@, false),
+        m.contains_key(p),
+        m[p] == to,
+        sb.paths.paths.has(p),
+    ensures
+        !quic::path::answers(sb.paths.paths.path(p), d),
+{
+    hide(answer_counts);
+    let q = crate::paths_valid::lemma_answer_table(h, a, sa.paths.paths, m, to, d);
+    assert(q == p);
+    reveal(takes_fed);
+}
+
+/// Past acts that sent nothing and forgot no path, the answers that count are those of before.
+proof fn lemma_counts_same(h: Seq<Ev>, a: Seq<Act>, c: Seq<Act>, x: Addr, d: Seq<u8>)
+    requires
+        a.is_prefix_of(c),
+        no_drop(a),
+        no_drop(c),
+        forall|i: int| a.len() <= i < c.len() ==> !((#[trigger] c[i]) is Sent),
+    ensures
+        answer_counts(h, since_drop(h, c, x), x, d, false) == answer_counts(h, a, x, d, false),
+{
+    lemma_since_all(h, c, x);
+    assert forall|y: Addr| #[trigger] counted_at(h, since_drop(h, c, y), y, d, false) == counted_at(h, since_drop(h, a, y), y, d, false)
+        && counted_at(h, c, y, d, false) == counted_at(h, a, y, d, false) by {
+        lemma_since_all(h, a, y);
+        lemma_since_all(h, c, y);
+        lemma_asks_idle(h, a, c, y);
+    }
+    assert(counted_at(h, c, x, d, false) == counted_at(h, a, x, d, false));
+    assert(counted_elsewhere(h, c, x, d) == counted_elsewhere(h, a, x, d)) by {
+        reveal(counted_elsewhere);
+        if counted_elsewhere(h, c, x, d) {
+            let y = choose|y: Addr| y != x && #[trigger] counted_at(h, since_drop(h, c, y), y, d, false);
+            assert(counted_at(h, since_drop(h, a, y), y, d, false));
+        }
+        if counted_elsewhere(h, a, x, d) {
+            let y = choose|y: Addr| y != x && #[trigger] counted_at(h, since_drop(h, a, y), y, d, false);
+            assert(counted_at(h, since_drop(h, c, y), y, d, false));
+        }
+    }
+}
+
+/// A unit that heard the client: its acts past `a` send nothing and bring nothing from `x` at `t` or later, and each answer to
+/// `d` among them the connection logged. The path for `x` that holds the challenge still (`sb`) took no answer that counts, so
+/// the challenge is live yet.
+pub proof fn lemma_live_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, n: int, x: Addr, d: [u8; 8], t: int,
+    sa: SpecConn, sb: SpecConn, m: Map<PathId, Addr>, p: PathId)
+    requires
+        live_at(h, cfg, l, a, n, x, d@, t),
+        a.is_prefix_of(b),
+        no_drop(b),
+        forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Sent) && !came_from(h, b, i, x, t),
+        forall|i: int| a.len() <= i < b.len() && answered_by(#[trigger] b[i], d@) ==> got_resp(sa, sb, d),
+        takes_fed(sa, sb),
+        crate::counted::takes_counted(h, a, sa.paths.paths, m),
+        addrs_apart(m),
+        forall|q: PathId| #[trigger] sa.paths.paths.has(q) <==> m.contains_key(q),
+        m.contains_key(p),
+        m[p] == x,
+        sb.paths.paths.has(p),
+        quic::path::answers(sb.paths.paths.path(p), d),
+    ensures
+        live_at(h, cfg, l, b, n, x, d@, t),
+{
+    hide(waits_until);
+    hide(answer_counts);
+    assert(no_drop(a)) by {
+        assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) is Dropped) by {
+            assert(b.take(a.len() as int)[i] == b[i]);
+        }
+    }
+    assert forall|i: int| a.len() <= i < b.len() implies !#[trigger] meets(h, b, i, x, d@, t) by {
+        assert(!(b[i] is Sent));
+        assert forall|e: Seq<u8>| !#[trigger] asks_at(h, b, i, e, x) by {}
+        if answered_by(b[i], d@) {
+            let c = b.take(i);
+            assert(a.is_prefix_of(c)) by {
+                assert(c.take(a.len() as int) =~= b.take(a.len() as int));
+            }
+            assert(no_drop(c)) by {
+                assert forall|k: int| 0 <= k < c.len() implies !((#[trigger] c[k]) is Dropped) by {
+                    assert(c[k] == b[k]);
+                }
+            }
+            assert forall|k: int| a.len() <= k < c.len() implies !((#[trigger] c[k]) is Sent) by {
+                assert(c[k] == b[k]);
+            }
+            lemma_counts_same(h, a, c, x, d@);
+            if answer_counts(h, a, x, d@, false) {
+                lemma_answer_clears(h, a, sa, sb, m, x, d, p);
+            }
+        }
+    }
+    lemma_live_grown(h, cfg, l, a, b, n, x, d@, t);
 }
 
 /// A live challenge whose wait is over, to an address not validated, or one that carried no 1200 bytes and the challenge in
