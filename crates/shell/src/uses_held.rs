@@ -517,7 +517,7 @@ proof fn lemma_came_blind(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, n: nat,
 }
 
 /// The server is where its client stayed.
-proof fn lemma_at_home(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_at_home(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         0 <= n <= h.len(),
         stayed_till(h, z, a, n, x),

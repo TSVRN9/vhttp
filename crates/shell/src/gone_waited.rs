@@ -8,6 +8,7 @@ use crate::blind_gone::{lemma_blind_works, lemma_moved, lemma_rest_else, lemma_r
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_told::*;
+use crate::home::{home_act, homebody};
 use crate::heard::*;
 use crate::home_ack::*;
 use crate::home_fired::viewed;
@@ -17,7 +18,11 @@ use crate::idled::{idled_at, lemma_idled};
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
+use crate::blind_timely::lemma_behind;
+use crate::shut_silent::{begun, lemma_acts_in, lemma_still_timer, lemma_time_up, lemma_within_alike, ticks_in};
+use crate::turn_lives::{leads, ticks_all};
 use crate::slept::*;
+use crate::still::{all_within, lemma_folds_then, still, still_act, within};
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
@@ -479,6 +484,655 @@ pub proof fn lemma_lift_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             lemma_timed_waited(h, cfg, run, units, ts, ls, k, i, c, x, l.acts, m.acts);
         }
     }
+}
+
+/// ... by the history until view `k`, later than the timer: the connection's loss recovery is read off the run cut there, the parameters
+/// off the whole run.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_waited_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, m: int, c: ConnId, x: Addr)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= k <= units.len(),
+        timed_slot(run, units, m, k, c),
+        led_of(run, units, k).0.who.contains_key(c),
+        tps_as(led_of(run, units, k).0, ts),
+        tps_as(led_of(run, units, k).0, ls),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        all_within(whole_of(run, units, m)[led_of(run, units, k).0.who[c]], run[k].hist.len() as int),
+    ensures
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, m).0.who[c] == led_of(run, units, k).0.who[c],
+        0 <= led_of(run, units, k).0.who[c] < ls.len(),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let f = whole_of(run, units, m)[j];
+            waited_at(run[k].hist, cfg, ls[j], f, f.len() as int)
+        }),
+{
+    hide(waited_at);
+    lemma_timer_facts(h, cfg, run, units, ts, k, m, c, x);
+    let j = led_of(run, units, m).0.who[c];
+    lemma_seen_cut(h, cfg, run, units, ts, ls, k, m, c, x);
+    lemma_slot_waited(run[k].hist, cfg, ls[j], run[m].slots[c], whole_of(run, units, m)[j], run[m].last_now, x);
+}
+
+/// Of the view `m` where the timer ran out.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, m: int, c: ConnId, x: Addr)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= k <= units.len(),
+        timed_slot(run, units, m, k, c),
+        led_of(run, units, k).0.who.contains_key(c),
+        tps_as(led_of(run, units, k).0, ts),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        0 <= m < units.len(),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[m].slots[c].q.h3s.conn.v_deadline_passed(run[m].last_now),
+        run[m].last_now < u64::MAX,
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, m).0.who[c] == led_of(run, units, k).0.who[c],
+        0 <= led_of(run, units, m).0.who[c] < led_of(run, units, m).0.ls.len(),
+        tps_as(led_of(run, units, m).0, ts),
+        stayed(h, led_of(run, units, m).0, led_of(run, units, k).0.who[c], x),
+{
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_timer_now(h, cfg, run, units, ts, m, k, c);
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    lemma_stayed_at(h, cfg, run, units, ts, m, k, led_of(run, units, k).0.who[c], x);
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, m);
+}
+
+/// What `slot_seen` says of that view, by the history of view `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_seen_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, m: int, c: ConnId, x: Addr)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= m < k <= units.len(),
+        units[m] is Timer,
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        led_of(run, units, m).0.who.contains_key(c),
+        tps_as(led_of(run, units, k).0, ts),
+        tps_as(led_of(run, units, k).0, ls),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, m).0.who[c], x),
+        all_within(whole_of(run, units, m)[led_of(run, units, m).0.who[c]], run[k].hist.len() as int),
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k).0.who[c] == led_of(run, units, m).0.who[c],
+        0 <= led_of(run, units, m).0.who[c] < led_of(run, units, m).0.ls.len(),
+    ensures
+        0 <= led_of(run, units, m).0.who[c] < ls.len(),
+        slot_seen(run[k].hist, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m)[led_of(run, units, m).0.who[c]], run[m].slots[c],
+            run[m].last_now, x),
+{
+    let j = led_of(run, units, m).0.who[c];
+    let f = whole_of(run, units, m)[j];
+    let s = run[m].slots[c];
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let g = run[k].hist;
+    lemma_timer_state(h, cfg, run, units, ts, m, c);
+    lemma_tps_then(h, cfg, run, units, ts, ls, k, m, c, x);
+    lemma_cut_read(h, cfg, run, units, ls, k, m, c, x);
+    assert(tps_seen(g, cfg, ls[j], f, s.q)) by {
+        reveal(tps_seen);
+        crate::still::lemma_folds_then(h, g, cfg, ls[j], f);
+    }
+    assert(slot_seen(g, cfg, ls[j], f, s, run[m].last_now, x)) by {
+        reveal(slot_seen);
+    }
+}
+
+/// Stayed by view `k`: stayed by any view before it.
+#[verifier::spinoff_prover]
+proof fn lemma_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Life>, m: int, k: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m <= k <= units.len(),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        tps_as(led_of(run, units, k).0, l),
+        stayed(h, led_of(run, units, k).0, j, x),
+    ensures
+        tps_as(led_of(run, units, m).0, l),
+        stayed(h, led_of(run, units, m).0, j, x),
+{
+    lemma_stayed_at(h, cfg, run, units, l, m, k, j, x);
+}
+
+/// The parameters, off the whole run; and view `k`'s history is the first of it.
+#[verifier::spinoff_prover]
+proof fn lemma_tps_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, m: int, c: ConnId, x: Addr)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= m < k <= units.len(),
+        units[m] is Timer,
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        led_of(run, units, m).0.who.contains_key(c),
+        tps_as(led_of(run, units, k).0, ts),
+        tps_as(led_of(run, units, k).0, ls),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, m).0.who[c], x),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k).0.who[c] == led_of(run, units, m).0.who[c],
+        0 <= led_of(run, units, m).0.who[c] < led_of(run, units, m).0.ls.len(),
+    ensures
+        0 <= led_of(run, units, m).0.who[c] < ls.len(),
+        tps_seen(h, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m)[led_of(run, units, m).0.who[c]], run[m].slots[c].q),
+        run[k].hist.len() <= h.len(),
+        run[k].hist == h.take(run[k].hist.len() as int),
+{
+    let j = led_of(run, units, m).0.who[c];
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_told(h, cfg, ts)) by {
+        reveal(run_told);
+    }
+    crate::slept::lemma_led_lens(h, cfg, run, units, m, k);
+    assert(tps_as(led_of(run, units, m).0, ts) && stayed(h, led_of(run, units, m).0, j, x)) by {
+        lemma_back(h, cfg, run, units, ts, m, k, j, x);
+    }
+    assert(tps_as(led_of(run, units, m).0, ls) && stayed(h, led_of(run, units, m).0, j, x)) by {
+        lemma_back(h, cfg, run, units, ls, m, k, j, x);
+    }
+    lemma_timer_state(h, cfg, run, units, ts, m, c);
+    lemma_read_tps(h, cfg, run, units, ts, ls, m, c, x);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+}
+
+/// The times and the loss recovery, off the run cut at view `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < k <= units.len(),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        led_of(run, units, m).0.who.contains_key(c),
+        tps_as(led_of(run, units, k).0, ls),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, m).0.who[c], x),
+        0 <= led_of(run, units, m).0.who[c] < led_of(run, units, m).0.ls.len(),
+    ensures
+        0 <= led_of(run, units, m).0.who[c] < ls.len(),
+        times_seen(run[k].hist, whole_of(run, units, m)[led_of(run, units, m).0.who[c]], run[m].slots[c]),
+        counts_seen(run[k].hist, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m)[led_of(run, units, m).0.who[c]], run[m].slots[c],
+            run[m].last_now, x),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, m).0.who[c];
+    let g = run[k].hist;
+    lemma_stayed_at(h, cfg, run, units, ls, m, k, j, x);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, m);
+    lemma_stayed_to(h, g, cfg, run, units, k, m, j, x);
+    crate::resting::lemma_run_len(h, cfg, run, units);
+    crate::cut_run::lemma_cut(h, cfg, run, units, k);
+    crate::cut_run::lemma_cut_lives(run, units, k, m);
+    let (r2, u2) = crate::cut_run::cut(run, units, k);
+    assert(r2[m] == run[m] && u2.len() == k);
+    lemma_read_times(g, cfg, r2, u2, m, c);
+    lemma_read_counts(g, cfg, r2, u2, ls, m, c, x);
+}
+
+/// A client that had stayed by view `m` of a run had by the history of view `k`, a later one.
+#[verifier::spinoff_prover]
+proof fn lemma_stayed_to(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < k <= units.len(),
+        g == run[k].hist,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        stayed(h, led_of(run, units, m).0, j, x),
+    ensures
+        stayed(g, led_of(run, units, m).0, j, x),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    let w = led_of(run, units, m).0;
+    crate::home_pto::lemma_view_in(h, cfg, run, units, m);
+    crate::taken::lemma_prefix(h, cfg, run, units, m);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    crate::over_why::lemma_hist_on(h, cfg, run, units, m, k);
+    let e = run[m].hist;
+    assert(e.len() <= g.len() <= h.len());
+    assert forall|at: int| 0 <= at < e.len() implies #[trigger] e[at] == h[at] && g[at] == h[at] by {}
+    lemma_stayed_on(h, g, run[m], w, j, x);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_stayed_on(h: Seq<Ev>, g: Seq<Ev>, s: SpecServer, w: World, j: int, x: Addr)
+    requires
+        world_ok(s, w),
+        0 <= j < w.ls.len(),
+        stayed(h, w, j, x),
+        forall|at: int| 0 <= at < s.hist.len() ==> #[trigger] s.hist[at] == h[at] && g[at] == h[at],
+    ensures
+        stayed(g, w, j, x),
+{
+    reveal(homebody);
+    reveal(stayed);
+    let a = w.ls[j].acts;
+    assert(owns(s.hist, w.owner, w.ls[j], j));
+    assert forall|i: int| 0 <= i < a.len() implies home_act(g, #[trigger] a[i], x) by {
+        assert(home_act(h, a[i], x));
+        match a[i] {
+            Act::Opened { at, .. } => {
+                assert(takes(a[i], at));
+                assert(s.hist[at] == h[at]);
+            },
+            Act::Refused { at, .. } => {
+                assert(takes(a[i], at));
+                assert(s.hist[at] == h[at]);
+            },
+            _ => {},
+        }
+    }
+    assert forall|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && g[at] is Recv implies ev_peer(g[at]) == x by {
+        assert(0 <= at < s.hist.len());
+        assert(s.hist[at] == h[at]);
+    }
+}
+
+/// `f` is `a` but for loss recovery's acts. Opaque, as `begins` is: two of these loose in one proof run it out.
+#[verifier::opaque]
+spec fn bare(f: Seq<Act>, a: Seq<Act>) -> bool {
+    strip(f) == strip(a) && starts(f)
+}
+
+/// `a` goes on from `a0` with none but the closed's.
+#[verifier::opaque]
+spec fn goes_on(a0: Seq<Act>, a: Seq<Act>) -> bool {
+    a0.is_prefix_of(a) && still(a, a0.len() as int)
+}
+
+/// `f` is the first of `g`.
+#[verifier::opaque]
+spec fn begins(f: Seq<Act>, g: Seq<Act>) -> bool {
+    f.is_prefix_of(g)
+}
+
+/// `b` begins with `f`, goes on with none but the closed's, and is no earlier: what a connection closed after `f` shows by `n` events.
+#[verifier::opaque]
+spec fn quiet(h: Seq<Ev>, f: Seq<Act>, b: Seq<Act>, n: int) -> bool {
+    &&& 0 < f.len() <= b.len() && b.take(f.len() as int) == f
+    &&& begun(b) && f[0] == b[0]
+    &&& all_within(b, n)
+    &&& forall|v: int| f.len() <= v < b.len() ==> still_act(#[trigger] b[v])
+    &&& time_of(h, f) <= time_of(h, b)
+}
+
+/// Acts that are another's but for loss recovery's begin as those do.
+proof fn lemma_begun_whole(a: Seq<Act>, f: Seq<Act>)
+    requires
+        bare(f, a),
+        begun(a),
+    ensures
+        begun(f),
+{
+    reveal(bare);
+    reveal(begun);
+    crate::gone_held::lemma_strip_first(a);
+    lemma_strip_len(f);
+    crate::gone_held::lemma_strip_first(f);
+    assert(blank(f[0]) == blank(a[0]));
+}
+
+/// The whole acts where the timer unit `m` begins and at a later view `k`: each its life's but for loss recovery's, the first of the other's.
+proof fn lemma_timer_wholes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        k <= units.len(),
+        timed_slot(run, units, m, k, c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+    ensures
+        ({
+            let (f, g) = (whole_of(run, units, m)[j], whole_of(run, units, k)[j]);
+            &&& bare(f, led_of(run, units, m).0.ls[j].acts)
+            &&& bare(g, led_of(run, units, k).0.ls[j].acts)
+            &&& begins(f, g)
+            &&& begun(f) && begun(g)
+        }),
+{
+    hide(server_ok_run);
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    lemma_wholes_upto(h, cfg, run, units, m, m);
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    lemma_wholes_upto(h, cfg, run, units, m, k);
+    lemma_led_heard(h, cfg, run, units, m);
+    lemma_led_heard(h, cfg, run, units, k);
+    let (f, g) = (whole_of(run, units, m)[j], whole_of(run, units, k)[j]);
+    assert(bare(f, led_of(run, units, m).0.ls[j].acts)) by {
+        reveal(wholes);
+        reveal(bare);
+    }
+    assert(bare(g, led_of(run, units, k).0.ls[j].acts) && begins(f, g)) by {
+        reveal(wholes);
+        reveal(bare);
+        reveal(begins);
+    }
+    assert(begun(f)) by {
+        lemma_acts_in(h, cfg, run, units, m, c);
+        lemma_begun_whole(led_of(run, units, m).0.ls[j].acts, f);
+    }
+    assert(begun(g)) by {
+        lemma_acts_in(h, cfg, run, units, k, c);
+        lemma_begun_whole(led_of(run, units, k).0.ls[j].acts, g);
+    }
+}
+
+/// Of the acts whole and not: `f` the first of `b`, whole, and `a0` the first of `a`, which goes on with none but the closed's.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_tail(h: Seq<Ev>, a0: Seq<Act>, a: Seq<Act>, f: Seq<Act>, b: Seq<Act>, n: int)
+    requires
+        one_clock(h),
+        ticks_in(h, a),
+        all_within(a, n),
+        bare(f, a0) && bare(b, a),
+        begins(f, b),
+        goes_on(a0, a),
+        begun(f) && begun(b),
+    ensures
+        quiet(h, f, b, n),
+{
+    reveal(bare);
+    reveal(begins);
+    reveal(goes_on);
+    reveal(begun);
+    assert(a.take(a0.len() as int) == a0);
+    assert(b.take(f.len() as int) == f);
+    crate::gone_held::lemma_strip_first(f);
+    lemma_strip_len(a0);
+    assert(f[0] == b[0]) by {
+        assert(b.take(f.len() as int)[0] == b[0]);
+    }
+    assert forall|v: int| f.len() <= v < b.len() implies still_act(#[trigger] b[v]) by {
+        if !is_rec(b[v]) {
+            let p = lemma_behind(a, b, a0.len() as int, f.len() as int, v);
+            assert(still_act(a[p]));
+        }
+    }
+    lemma_within_alike(a, b, n);
+    assert(time_of(h, f) <= time_of(h, b)) by {
+        lemma_time_up(h, a, a0.len() as int);
+        lemma_blind(h, f);
+        lemma_blind(h, a0);
+        lemma_blind(h, a);
+        lemma_blind(h, b);
+    }
+    assert(quiet(h, f, b, n)) by {
+        reveal(quiet);
+    }
+}
+
+/// The acts of that connection where the timer unit `m` begins and at view `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_tail(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, j: int, f: Seq<Act>, b: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        timed_slot(run, units, m, k, c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        f == whole_of(run, units, m)[j],
+        b == whole_of(run, units, k)[j],
+    ensures
+        quiet(h, f, b, run[k].hist.len() as int),
+{
+    hide(timed_slot);
+    hide(whole_of);
+    hide(led_of);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    assert(0 <= m <= k && led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j) by {
+        reveal(timed_slot);
+        lemma_who_back(h, cfg, run, units, m, k, c);
+    }
+    lemma_timer_wholes(h, cfg, run, units, m, k, c, j);
+    assert(goes_on(led_of(run, units, m).0.ls[j].acts, led_of(run, units, k).0.ls[j].acts)) by {
+        reveal(timed_slot);
+        reveal(goes_on);
+        lemma_still_timer(h, cfg, run, units, ls, m, k, c);
+    }
+    lemma_acts_in(h, cfg, run, units, k, c);
+    let (a0, a) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
+    lemma_quiet_tail(h, a0, a, f, b, run[k].hist.len() as int);
+}
+
+/// Waited for at `f`, lapsed at `b`: the acts since are none of an open connection's, and time goes on.
+#[verifier::spinoff_prover]
+proof fn lemma_lapsed_on(g: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, b: Seq<Act>, x: Addr)
+    requires
+        0 < f.len() <= b.len() && b.take(f.len() as int) == f,
+        waited_at(g, cfg, l, f, f.len() as int),
+        forall|v: int| f.len() <= v < b.len() ==> !live_act(#[trigger] b[v]) && !(b[v] is Tls) && b[v] != (Act::Dropped { to: x }),
+        current_path(g, cfg, l, f) == x && current_path(g, cfg, l, b) == x,
+        time_of(g, f) <= time_of(g, b),
+    ensures
+        lapsed(g, cfg, l, b),
+{
+    let n = f.len() as int;
+    assert(f.take(n) =~= f);
+    crate::gone_moved::lemma_moved_still(g, cfg, l, b, n, b.len() as int, x);
+    assert(b.take(b.len() as int) =~= b);
+    assert(f.take(1) =~= b.take(1));
+    crate::gone_waited::lemma_three(g, cfg, l, b, x);
+    crate::gone_waited::lemma_three(g, cfg, l, f, x);
+    assert(idle_at(g, cfg, l, b, false) == idle_end(g, cfg, l, f));
+    assert(hs_complete(g, cfg, l, b) == hs_complete(g, cfg, l, f));
+    reveal(lapsed);
+}
+
+/// Waited for at `f`, and quiet from there to `b`, at the address the client stayed at: lapsed.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_lapsed(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, b: Seq<Act>, n: int, x: Addr)
+    requires
+        0 <= n <= h.len(),
+        g == h.take(n),
+        quiet(h, f, b, n),
+        b[0] == l.acts[0],
+        waited_at(g, cfg, l, f, f.len() as int),
+        stayed_till(h, l, b, n, x),
+    ensures
+        lapsed(g, cfg, l, b),
+{
+    reveal(quiet);
+    reveal(begun);
+    assert forall|v: int| f.len() <= v < b.len() implies !live_act(#[trigger] b[v]) && !(b[v] is Tls) && b[v] != (Act::Dropped { to: x }) by {
+        assert(still_act(b[v]));
+        reveal(stayed_till);
+    }
+    assert(b.take(b.len() as int) =~= b);
+    crate::uses_held::lemma_at_home(h, cfg, l, b, n, x);
+    assert(current_path(g, cfg, l, f) == x) by {
+        assert(stayed_till(h, l, f, n, x)) by {
+            reveal(stayed_till);
+            assert forall|v: int| 0 <= v < f.len() implies #[trigger] f[v] == b[v] by {
+                assert(b.take(f.len() as int)[v] == b[v]);
+            }
+        }
+        assert(all_within(f, n)) by {
+            assert forall|v: int| 0 <= v < f.len() implies within(#[trigger] f[v], n) by {
+                assert(b.take(f.len() as int)[v] == b[v]);
+                assert(within(b[v], n));
+            }
+        }
+        assert(f[0] == b[0]);
+        crate::uses_held::lemma_at_home(h, cfg, l, f, n, x);
+    }
+    assert(all_within(f, n)) by {
+        assert forall|v: int| 0 <= v < f.len() implies within(#[trigger] f[v], n) by {
+            assert(b.take(f.len() as int)[v] == b[v]);
+            assert(within(b[v], n));
+        }
+    }
+    lemma_folds_then(h, g, cfg, l, f);
+    lemma_folds_then(h, g, cfg, l, b);
+    lemma_lapsed_on(g, cfg, l, f, b, x);
+}
+
+/// The acts until the clock read of view `k` are `b`, and the client had stayed by that view.
+#[verifier::spinoff_prover]
+proof fn lemma_stayed_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, x: Addr, b: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        same_lives(ls, ms),
+        ms == whole(run, units, ls),
+        ticks_all(h, ls),
+        0 <= j < ms.len(),
+        life_timed(h, ls[j]),
+        life_timed(h, ms[j]),
+        crate::turn_lives::clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+        b == whole_of(run, units, k)[j],
+        stayed_till(h, ms[j], until_tick(ms[j], run[k].hist.len() as int)->0, run[k].hist.len() as int, x),
+    ensures
+        until_tick(ms[j], run[k].hist.len() as int) == Some(b),
+        stayed_till(h, ms[j], b, run[k].hist.len() as int, x),
+        stayed(h, led_of(run, units, k).0, j, x),
+        tps_as(led_of(run, units, k).0, ls),
+        tps_as(led_of(run, units, k).0, ms),
+{
+    hide(server_ok_run);
+    hide(lives_told);
+    hide(stayed_till);
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls) && lives_told(h, cfg, ls)) by {
+        reveal(run_told);
+    }
+    crate::uses_rest::lemma_acts_now(h, cfg, run, units, ls, ms, k, c, j);
+    crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, k, j, x);
+    crate::uses_rest::lemma_view_lives(h, cfg, run, units, ls, ms, k);
+}
+
+/// A timer closed it at unit `m`, and its client had stayed: it had then been idle for three probe timeouts too, and nothing it did since moves
+/// that end. So at the clock read of view `k` its connection has lapsed.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_timer_lapsed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, m: int, k: int, c: ConnId, j: int, x: Addr,
+    b: Seq<Act>, g: Seq<Ev>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        same_lives(ls, ms),
+        ms == whole(run, units, ls),
+        ticks_all(h, ls),
+        0 <= j < ms.len(),
+        life_timed(h, ls[j]),
+        life_timed(h, ms[j]),
+        crate::turn_lives::clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+        timed_slot(run, units, m, k, c),
+        b == whole_of(run, units, k)[j],
+        g == h.take(run[k].hist.len() as int),
+        g == run[k].hist,
+        stayed_till(h, ms[j], until_tick(ms[j], run[k].hist.len() as int)->0, run[k].hist.len() as int, x),
+    ensures
+        until_tick(ms[j], run[k].hist.len() as int) == Some(b),
+        lapsed(g, cfg, ms[j], b),
+{
+    hide(stayed_till);
+    hide(timed_slot);
+    hide(led_of);
+    let l = ms[j];
+    let f = whole_of(run, units, m)[j];
+    lemma_stayed_read(h, cfg, run, units, ls, ms, k, c, j, x, b);
+    lemma_timer_tail(h, cfg, run, units, ls, m, k, c, j, f, b);
+    assert(all_within(f, run[k].hist.len() as int) && b[0] == l.acts[0]) by {
+        reveal(quiet);
+        assert forall|v: int| 0 <= v < f.len() implies within(#[trigger] f[v], run[k].hist.len() as int) by {
+            assert(b.take(f.len() as int)[v] == b[v]);
+            assert(within(b[v], run[k].hist.len() as int));
+        }
+        reveal(begun);
+        assert(until_tick(l, run[k].hist.len() as int) == Some(b));
+    }
+    lemma_waited_then(h, cfg, run, units, ls, ms, k, m, c, x);
+    lemma_quiet_lapsed(h, g, cfg, l, f, b, run[k].hist.len() as int, x);
+}
+
+/// A view's history is the first of the whole one.
+#[verifier::spinoff_prover]
+proof fn lemma_view_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k < units.len(),
+    ensures
+        run[k].hist == h.take(run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    hide(lives_told);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    assert(k < run.len()) by {
+        reveal(run_ok);
+    }
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+}
+
+/// What the clock read of view `k` judges: the whole acts of that view, by its history.
+#[verifier::spinoff_prover]
+proof fn lemma_read_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, w: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        ms == whole(run, units, ls),
+        ticks_all(h, ls),
+        0 <= j < ms.len(),
+        life_timed(h, ms[j]),
+        crate::turn_lives::clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+        w == whole_of(run, units, k)[j],
+    ensures
+        until_tick(ms[j], run[k].hist.len() as int) == Some(w),
+{
+    hide(led_of);
+    hide(whole_of);
+    hide(run_ok);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    crate::uses_rest::lemma_acts_now(h, cfg, run, units, ls, ms, k, c, j);
+}
+
+/// `lemma_timer_lapsed`, of the acts and the history until that read.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_timer_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, m: int, k: int, c: ConnId, j: int, x: Addr,
+    b: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        same_lives(ls, ms),
+        ms == whole(run, units, ls),
+        ticks_all(h, ls),
+        0 <= j < ms.len(),
+        life_timed(h, ls[j]),
+        life_timed(h, ms[j]),
+        crate::turn_lives::clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+        timed_slot(run, units, m, k, c),
+        b == until_tick(ms[j], run[k].hist.len() as int)->0,
+        stayed_till(h, ms[j], b, run[k].hist.len() as int, x),
+    ensures
+        lapsed(h.take(run[k].hist.len() as int), cfg, ms[j], b),
+{
+    hide(stayed_till);
+    hide(timed_slot);
+    hide(led_of);
+    let w = whole_of(run, units, k)[j];
+    lemma_read_at(h, cfg, run, units, ls, ms, k, c, j, w);
+    lemma_view_first(h, cfg, run, units, ls, k);
+    lemma_timer_lapsed(h, cfg, run, units, ls, ms, m, k, c, j, x, w, run[k].hist);
 }
 
 } // verus!
