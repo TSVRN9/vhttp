@@ -66,6 +66,33 @@ proof fn lemma_all_issued(g: Seq<Fr>)
     vstd::set_lib::lemma_len_subset(w.to_set(), seqs_issued(g));
 }
 
+/// A number whose `NEW_CONNECTION_ID` a packet not lost carried is among those said (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_kept_said(h: Seq<Ev>, a: Seq<Act>, s: u64)
+    requires
+        s != 0 ==> carried_by(h, a, |y: Fr| quic::rec_frames::desc_spec(y.f) == Some(RecFrame::NewConnectionId { seq: s })),
+    ensures
+        given_seqs(bare(kept_out(h, a))).contains(s),
+        seqs_issued(kept_out(h, a)).contains(s),
+{
+    let out = frames_out(h, a);
+    let p = |y: Fr| !missing(h, a, y.k, y.pn);
+    let kept = kept_out(h, a);
+    assert(kept == out.filter(p));
+    if s != 0 {
+        let carries = |y: Fr| quic::rec_frames::desc_spec(y.f) == Some(RecFrame::NewConnectionId { seq: s });
+        let i = choose|i: int| 0 <= i < out.len() && carries(#[trigger] out[i]) && !missing(h, a, out[i].k, out[i].pn);
+        assert(p(out[i]));
+        out.lemma_filter_contains(p, i);
+        let m = choose|m: int| 0 <= m < kept.len() && kept[m] == out[i];
+        assert(bare(kept)[m] == out[i].f);
+        assert(out[i].f matches SpecFrame::NewConnectionId { seq, .. } && seq == s);
+        assert(said_number(bare(kept), s));
+    }
+    lemma_said_given(bare(kept), s);
+    crate::frame_ends::lemma_seqs(kept);
+}
+
 /// An ID the connection has in use, sent and not retired, is one of ours by the packets not lost.
 #[verifier::spinoff_prover]
 proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, s: u64)
@@ -91,9 +118,6 @@ proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
             assert(bare(got)[i] == got[i].f);
         }
     }
-    let p = |y: Fr| !missing(h, a, y.k, y.pn);
-    let kept = kept_out(h, a);
-    assert(kept == out.filter(p));
     if s != 0 {
         let g = RecFrame::NewConnectionId { seq: s };
         assert(id_out(v.cids.local_cids, s));
@@ -101,16 +125,8 @@ proof fn lemma_one_ours(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         lemma_out_kept(h, cfg, ls, run, units, k, c, x, g);
         let carries = |y: Fr| quic::rec_frames::desc_spec(y.f) == Some(g);
         assert(carried_by(h, a, carries));
-        let i = choose|i: int| 0 <= i < out.len() && carries(#[trigger] out[i]) && !missing(h, a, out[i].k, out[i].pn);
-        assert(p(out[i]));
-        out.lemma_filter_contains(p, i);
-        let m = choose|m: int| 0 <= m < kept.len() && kept[m] == out[i];
-        assert(bare(kept)[m] == out[i].f);
-        assert(out[i].f matches SpecFrame::NewConnectionId { seq, .. } && seq == s);
-        assert(said_number(bare(kept), s));
     }
-    lemma_said_given(bare(kept), s);
-    crate::frame_ends::lemma_seqs(kept);
+    lemma_kept_said(h, a, s);
 }
 
 /// So a connection that holds what it wants owes no ID.

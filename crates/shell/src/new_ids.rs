@@ -272,13 +272,8 @@ proof fn lemma_born_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(unit_ok(old, u, new) && unit_turn(old, u));
     let b = choose|b: int| 0 <= b < m - 1 && #[trigger] units[b] is Datagram && run[b].hist.len() > q;
     lemma_no_more_work(h, cfg, run, units, m - 1, b, q, top);
-    assert(!crate::home_unit::hears(old, u, new, c)) by {
-        reveal(crate::home_unit::hears);
-    }
     crate::drain_told::lemma_unit_as(old, u, new, c);
-    if new.slots[c].q.h3s.conn.v_phase_spec() is Open {
-        crate::home_unit::lemma_unit_quiet(old, u, new, c);
-    }
+    crate::marks::lemma_unit_tls(old, u, new, c);
     assert(0 <= b < m && units[b] is Datagram && run[b].hist.len() > q);
 }
 

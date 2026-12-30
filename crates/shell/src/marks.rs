@@ -55,7 +55,7 @@ pub proof fn lemma_redraw_later(q: SpecQuicServer, now: u64)
 
 /// A unit that receives nothing leaves a connection's TLS where it was.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_tls(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_tls(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
