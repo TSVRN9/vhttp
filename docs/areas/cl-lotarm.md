@@ -49,8 +49,12 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    `home_look::lemma_looked_unlost`: it may send). With an eviction:
    - `looked` needs no more than what is had: `lemma_looked_look` takes a `swept` list and packets neither acknowledged nor uncounted,
      which evicted ones in flight are (`decided::agrees` at the step, still to be carried through a transmit's weave, as
-     `lemma_paused_stands` does for the timer's). Between two sends there is one eviction at most (`theorem_one_lot`), and the send
-     after it gives `swept` again (`lemma_swept_ended`).
+     `lemma_paused_stands` does for the timer's). Between two `Sent` steps there is one eviction at most (`theorem_one_lot`), and the
+     send act after it gives `swept` again (`lemma_swept_ended`).
+   - Not shown yet: `woven` puts an `Act::Sent` per datagram, not per packet, so the steps after one reach from its first packet to the
+     next datagram's first. They may hold an eviction for a later packet of it and one for the next datagram, with a `Sent` step between
+     (which `theorem_one_lot` allows) and, if the controller ran between, its acts. Two such of one space would break `looked`. Show
+     from the glue's transmit which steps can stand there (one packet a space per datagram, `theorem_one_due_space_rfc9001_4_9`).
    - Only a transmit that evicts and then sends nothing may leave a list not `swept`. No look follows it before the window ends: no
      second eviction (`theorem_one_lot`), and no timer unit before a clock read, at an early transmit by `order::timers_first`, at a
      ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that. No
