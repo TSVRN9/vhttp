@@ -2470,6 +2470,7 @@ pub open spec fn sat_owed(r: crate::ack_track::RecvPns) -> bool {
 /// `conn_sat_open_at`'s witnesses read.
 pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.lc.lc.phase_spec() is Open
+    &&& z.cids.local_cids.issued() == z.cids.issued_g
     &&& z.lc.lc.close_spec() is None
     &&& z.live == SpecLive { live_i: false, live_h: false, complete: true }
     &&& z.hs.peer_tp == Some(tp_peer)
@@ -2739,6 +2740,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
+    crate::cid::lemma_refused_repeated(z.cids.local_cids, sat_rand());
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
     crate::api_spec::path_by::lemma_by_self(z.paths.paths, 1, ISet::empty());
@@ -2910,6 +2912,7 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
 {
     hide(crate::conn::conn_ld_completed);
     reveal(crate::api_spec::conn_paths::v_armed);
+    reveal(crate::api_spec::conn_paths::v_due);
     lemma_sat_unheard(w.zo);
     lemma_sat_only_path0(w.zp);
     lemma_sat_done_rec(w, p);
@@ -2948,6 +2951,7 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
     reveal(crate::api_spec::conn_paths::v_armed);
+    reveal(crate::api_spec::conn_paths::v_due);
     lemma_sat_only_path0(w.zp);
     lemma_sat_open_h2_rec(w, p);
     crate::conn::lemma_cids_inv_polled(w.zq);

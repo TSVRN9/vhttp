@@ -93,6 +93,39 @@ pub proof fn lemma_no_draw_no_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     crate::critic::debt::lemma_no_spare_id_rejects(h, cfg, l, a, until);
 }
 
+/// A wait the one connection's account refuses is refused among all of them too, where no turn since its client was last heard from drew
+/// the first choice of a connection then alive.
+pub proof fn lemma_unmatched_draw_asleep_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        !asleep_ok(h, cfg, l, a, until),
+        !client_id_drawn(h, ls, a),
+    ensures
+        !asleep_ok_in(h, cfg, ls, l, a, until),
+{
+}
+
+/// A server late after draws that matched nothing: none was repeated, and none was the first choice of a connection alive at it (a
+/// connection gone does not count). The client's missing connection ID is owed.
+pub proof fn lemma_unmatched_draw_no_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        crate::critic::debt::free(h, cfg, l, a),
+        owes_id(h, cfg, l, a),
+        !id_draw_repeated(h, cfg, a),
+        last_heard(a) matches Some(at) ==> forall|q: int, c: int, p: Seq<u8>, j: int|
+            #![trigger alive(h, ls, q).contains(j), cand(p, c)]
+            tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(
+                h[q]->Rand_bytes,
+            )) && 0 <= c < n_cands() && alive(h, ls, q).contains(j) ==> ls[j].odcid != cand(p, c),
+    ensures
+        !asleep_ok_in(h, cfg, ls, l, a, until),
+{
+    assert(!client_id_drawn(h, ls, a)) by {
+        reveal(client_id_drawn);
+    }
+    crate::critic::debt::lemma_no_spare_id_rejects(h, cfg, l, a, until);
+    lemma_unmatched_draw_asleep_rejects(h, cfg, ls, l, a, until);
+}
+
 /// No response was written at all: a request in error is owed its reset (RFC 9114 §4.1 lets only a response sent before stand).
 pub proof fn lemma_unanswered_error_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires

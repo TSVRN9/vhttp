@@ -40,18 +40,26 @@ pub open spec fn all_lucky(h: Seq<Ev>, ls: Seq<Life>, m: int, n: int) -> bool {
     forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q)
 }
 
+/// No turn from the `m`th clock read up to the `n`th may leave `d` (`may_leave`): none of them one for a duty that is no new connection ID.
+#[verifier::opaque]
+pub open spec fn none_left(h: Seq<Ev>, ls: Seq<Life>, j: int, m: int, n: int, d: Duty) -> bool {
+    forall|k: int| m <= k < n ==> !(until_tick(ls[j], #[trigger] clocks(h)[k]) matches Some(a) && may_leave(h.take(clocks(h)[k]), ls, a, d))
+}
+
 /// Every turn of a stretch in which `d` is owed, and no pool was at fault, counts.
 proof fn lemma_all_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         0 <= m <= n < clocks(h).len(),
         forall|k: int| m <= k < n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
         all_lucky(h, ls, m, n),
+        none_left(h, ls, j, m, n, d),
     ensures
         chances(h, cfg, ls, j, m, n, d) == n - m,
     decreases n - m,
 {
     hide(owes_at);
     reveal(all_lucky);
+    reveal(none_left);
     if m < n {
         lemma_all_count(h, cfg, ls, j, m, n - 1, d);
         assert(owes_at(h, cfg, ls[j], clocks(h)[n - 1], d));
@@ -68,6 +76,8 @@ pub proof fn lemma_never_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
         !(d is Stream) && !(d is Crypto),
         forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
         all_lucky(h, ls, m, n),
+        // a new connection ID: no draw of the stretch matched a first choice of a connection then alive
+        none_left(h, ls, j, m, n, d),
     ensures
         !accounts(h, cfg, ls),
 {
@@ -143,6 +153,9 @@ pub proof fn lemma_pings_are_no_progress_rejects(h: Seq<Ev>, cfg: SpecConfig, ls
         !accounts(h, cfg, ls),
 {
     lemma_long(h, cfg, ls, j, m, n, d);
+    assert(none_left(h, ls, j, m, n, d)) by {
+        reveal(none_left);
+    }
     lemma_all_count(h, cfg, ls, j, m, n, d);
     lemma_excused_by_others_rejects(h, cfg, ls, j, m, n, d);
 }

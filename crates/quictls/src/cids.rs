@@ -186,6 +186,7 @@ proof fn lemma_cids_ran_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: SpecRan
 /// A step that keeps the CIDs' record, the datagrams sent and what each CRYPTO stream was written keeps the CIDs.
 pub(crate) proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     requires
+        a.now <= b.now,
         b.cids == a.cids,
         b.redraw_at == a.redraw_at,
         b.live.complete == a.live.complete,
@@ -204,6 +205,7 @@ pub(crate) proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
         cids_kept(a, b),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
     lemma_unfold_v_crypto_kept(b, a);
@@ -276,9 +278,11 @@ pub proof fn lemma_refeed_cids(
         conn_cids_by(o.conn, n.conn, rand_cids(rand)),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     lemma_unfold_v_phase_spec(o.conn);
     lemma_unfold_v_phase_spec(n.conn);
     reveal(h3s_step_refeed_kp);
+    reveal(quic::rfc_conn::conn_rx_logged);
     let r = rx_of_kp(o.conn, seq![None, None, keys[2]], kp, f, nn, d, now).0;
     if conn_step_on_datagram(o.conn, n.conn, path, quic::api_spec::pipe_step::again_len(o.conn, path, d), r.packets, r.error, now, rand) {
         lemma_logged_between(o.conn, n.conn, path, quic::api_spec::pipe_step::again_len(o.conn, path, d), now, r.packets, r.error);
@@ -294,9 +298,11 @@ pub proof fn lemma_pass_cids(a: SpecConn, b: SpecConn, path: PathId, len: usize,
         conn_cids_by(a, b, rand_cids(rand)),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
     reveal(quic::rfc_conn::conn_ends_last);
+    reveal(quic::rfc_conn::conn_rx_logged);
     lemma_logged_between(a, b, path, len, now, ps, err);
 }
 
@@ -320,14 +326,44 @@ pub proof fn lemma_passes_cids(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp
     lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
 }
 
+/// RFC 9000 §5.1.1: a datagram with a packet leaves a connection short of an ID with the redraw due.
+proof fn lemma_first_due(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
+    err: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_pass(a, b, path, len, ps, err, now, rand, true),
+        ps.len() > 0,
+    ensures
+        quic::api_spec::conn_paths::v_due(b),
+{
+    reveal(quic::api_spec::conn_paths::v_due);
+}
+
+/// The further passes over the datagram keep a due redraw due.
+proof fn lemma_passes_due(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>,
+    f1: nat)
+    requires
+        passes(w, m, off, kp, f, n, kp1, f1),
+    ensures
+        quic::api_spec::conn_paths::v_due_kept(m, n),
+{
+    let inv = |x: SpecConn| quic::api_spec::conn_paths::v_due_kept(m, x);
+    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
+        let r = open_next_kp(w, z, k, g);
+        lemma_pass_cids(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
 /// A Stateless Reset behind the packets leaves no connection short with no redraw armed that was not so.
 proof fn lemma_tail_armed(a: SpecConn, b: SpecConn, t: Seq<u8>, now: u64)
     requires
         conn_step_on_reset_candidate(a, b, t, now),
     ensures
         quic::api_spec::conn_paths::v_armed_kept(a, b),
+        quic::api_spec::conn_paths::v_due_kept(a, b),
 {
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
 }
@@ -342,8 +378,14 @@ pub proof fn lemma_mid_cids(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, 
         conn_cids_ran(c1, c2, rand_cids(w.rand)),
         conn_tail_ended(c1, c2),
         quic::api_spec::conn_paths::v_armed_kept(c0, c2),
+        quic::api_spec::conn_paths::v_due_kept(c0, c2),
+        rx.packets.len() > 0 ==> quic::api_spec::conn_paths::v_due(c2),
 {
     reveal(quic::rfc_conn::conn_ends_last);
+    if rx.packets.len() > 0 {
+        lemma_first_due(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand);
+    }
+    lemma_passes_due(w, m, rx.end, kp, f, c1, kp1, f1);
     lemma_pass_cids(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand, true);
     lemma_passes_cids(c0, w, m, rx.end, kp, f, c1, kp1, f1);
     if rx.reset_tail is Some {
@@ -373,6 +415,8 @@ pub proof fn lemma_pipe_cids(
         conn_cids_ran(o.conn, n.conn, rand_cids(rand)),
         conn_tail_ended(o.conn, n.conn),
         quic::api_spec::conn_paths::v_armed_kept(o.conn, n.conn),
+        quic::api_spec::conn_paths::v_due_kept(o.conn, n.conn),
+        rx_of_kp(o.conn, keys, kp, f, nn, d, now).0.packets.len() > 0 ==> quic::api_spec::conn_paths::v_due(n.conn),
 {
     reveal(h3s_step_receive_kp);
     let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
@@ -493,6 +537,9 @@ pub(crate) proof fn lemma_receive_ran(old: SpecQuicServer, d: Seq<u8>, path: Pat
         new.tls.tp == old.tls.tp,
         conn_tail_ended(old.h3s.conn, new.h3s.conn),
         quic::api_spec::conn_paths::v_armed_kept(old.h3s.conn, new.h3s.conn),
+        quic::api_spec::conn_paths::v_due_kept(old.h3s.conn, new.h3s.conn),
+        rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0.packets.len() > 0
+            ==> quic::api_spec::conn_paths::v_due(new.h3s.conn),
 {
     hide(receive_mid_kp);
     let ks = qs_rand_cids(r);
@@ -562,13 +609,17 @@ pub(crate) proof fn lemma_sent_cids(o: SpecH3Server, n: SpecH3Server, now: u64, 
     ensures
         conn_cids_ran(o.conn, n.conn, Seq::empty()),
         quic::api_spec::conn_paths::v_armed_kept(o.conn, n.conn),
+        quic::api_spec::conn_paths::v_due_kept(o.conn, n.conn),
 {
     hide(log_crypto);
     hide(dgram_crypto);
     reveal(quic::api_spec::conn_paths::v_armed);
+    reveal(quic::api_spec::conn_paths::v_due);
     reveal(quic::api_spec::conn_paths::v_armed);
     reveal(h3s_step_transmit);
     let (a, b) = (o.conn, n.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(a);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(b);
     lemma_unfold_v_out_log(a);
     lemma_unfold_v_out_log(b);
     lemma_unfold_v_tls_out(b);
@@ -789,6 +840,7 @@ pub proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>
         tp_token(c0.hs.local_tp@, rand.subrange(8, 24)),
         conn_issued_by(c0, c, rand_cids(rand)),
         quic::api_spec::conn_paths::v_armed_kept(c0, c),
+        quic::api_spec::conn_paths::v_due_kept(c0, c),
         !c0.v_peer_tp_known_spec(),
         c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty(),
         c0.out_log.len() == 0,
@@ -939,6 +991,19 @@ pub proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     (s1, s2)
 }
 
+/// The pipeline's IDs, then what `accept` did after it (split from `lemma_accept_from` for the rlimit).
+proof fn lemma_accept_both(c0: SpecConn, c: SpecConn, n: SpecConn, r: SpecRand)
+    requires
+        conn_cids_by(c0, c, rand_cids(r.conn)),
+        conn_cids_by(c, n, qs_rand_cids(r)),
+    ensures
+        conn_cids_by(c0, n, qs_rand_cids(r)),
+{
+    lemma_rand_cids_in(r);
+    lemma_cids_by_mono(c0, c, rand_cids(r.conn), qs_rand_cids(r));
+    lemma_cids_by_trans(c0, c, n, qs_rand_cids(r));
+}
+
 /// The connection `c0` that the pipeline made, and all that came between it and the end of `accept`.
 #[verifier::spinoff_prover]
 proof fn lemma_accept_from(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>) -> (c0: SpecConn)
@@ -968,9 +1033,7 @@ proof fn lemma_accept_from(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
 {
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
     let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
-    lemma_rand_cids_in(r);
-    lemma_cids_by_mono(c0, c, rand_cids(r.conn), qs_rand_cids(r));
-    lemma_cids_by_trans(c0, c, new.h3s.conn, qs_rand_cids(r));
+    lemma_accept_both(c0, c, new.h3s.conn, r);
     c0
 }
 

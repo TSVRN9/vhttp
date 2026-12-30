@@ -57,23 +57,156 @@ The owner ruled both on 2026-12-28 (relayed by the reviewing session; `cb67daabd
 
 Done:
 
-- A short open connection always has a redraw armed, at every view of every run (`shell::redrawn::lemma_armed`). A draw that leaves an ID
-  short arms it `REDRAW_WAIT` later (RFC 9000 §5.1.1; no busy loop).
+- A draw that leaves an ID short arms the redraw `REDRAW_WAIT` later (RFC 9000 §5.1.1; no busy loop).
 - A connection that holds the IDs it wants owes none by the history (`shell::id_quiet`).
-- `lives_asleep_rest` asks no `NewId` of a connection not queued, open, with room to send and no redraw armed (`uses_rest::unarmed_duty`).
+- `lives_asleep_rest` asks `NewId` only of an open connection short of an ID (`uses_rest::full_duty`, `lemma_full`): one that holds all
+  it wants owes none, queued or not. No room and spent packet numbers need no excuse: a duty that is owed can go (`able`).
 
-Left in the premise, of `NewId`:
+Left in the premise: `NewId` **of a connection short of an ID**.
 
-- **While a redraw is armed** (a draw was refused; a repeat of 8 random bytes). `debt` excuses these by `id_draw_repeated`, but proving that
-  needs the history form of the refusal, which fails in a corner: the draw that clashes and the ID it clashes with come from the two pools of
-  one turn's `Rand`, which the excuse does not cover (neither "drawn before this turn" nor "another place of the same pool"). No server reaches
-  it but by an 8-byte collision. To close: the excuse widened to the whole `Rand` event (needs a ruling), or the premise kept as it is.
-- **A queued connection**, and one without room to send (`may_go`) or spent.
+### The server's change for it (2026-12-29, ruled by the coordinator)
 
-So `NewId` is in the narrowed premise's excuses and not in `master::lifted`, which reads the acts alone and cannot say "no redraw armed".
+`RETIRE_CONNECTION_ID` and the completion of the handshake only arm the redraw, due at once; `on_timeout` alone draws, where it is due. So
+one connection's draws of a turn come from one pool, and `quic` says again what a draw that left an ID short was refused
+(`conn_paths::v_short_refused` on `on_timeout`; `quictls::redraw::lemma_short_timeout`). The replacement goes out in the same turn
+(`server::serve_again`). The quic tests run the due timer after the handshake completes.
 
-`api_spec::conn_vocab::unfold` fails on `lemma_unfold_v_crypto_held_ok` since the merge of `phase-cl-rulings2`, with and without this
-branch's changes (a generated lemma whose text did not change).
+### Why `NewId` still cannot leave the premise (read off the code, not shown by a run)
 
-Checked at b406c485f: quick.sh (seed 0) on the changed modules and their direct users, cargo test, textgate, deps-gate, escape-gate, stub-gate,
-proof_callers, sc_conn_view --check. Not run: seeds, whole crates, ct-check, prepush, mutants.
+The table that draws are held against also holds each client's original destination ID, which the client chose. A draw that equals one is
+refused by the shell, not by the connection, and `id_draw_repeated` does not count it: it takes an ID drawn in an earlier turn or at another
+place of the same pool. `master` counts it as bad luck for `moves` (`id_known` has `odcid`; `unlucky`), not for `asleep_ok`.
+
+1. A client's first datagram names the 8-byte ID x, and its connection stays.
+2. Turn T, no timer due at its start, so the timer's pool is not drawn. Its datagram, for c, holds RETIRE_CONNECTION_ID; c arms the redraw.
+3. The OS drew x in the second range of the timer's pool. `serve_again` sees the part is not fresh and leaves c's due timer.
+4. At the next clock read c owes `NewId`, and no draw since it was last heard from repeated anything.
+
+No order within the turn closes it: drawing that pool whether or not a timer is due needs more such collisions than the spares (13), not
+none. Either the statement excuses it (a turn since the client was last heard from was `unlucky`, as `moves` does; then the server draws the
+pool in every turn), or the premise keeps it.
+
+### The run invariant for the rest (in work, ordered by the coordinator 2026-12-29)
+
+Aim: `lives_asleep_rest` asks `NewId` of an armed connection only in the case above, named alone (a draw of the timer's pool since the client
+was last heard from held an ID a client chose). The owner is asked about that case; nothing of `master` changes.
+
+For an open connection short of an ID: a draw since last heard was refused a real repeat, or that case, or its datagram of this turn has armed
+a redraw that is not yet drawn. The last holds only inside a turn.
+
+1. quic, done: `v_short_refused` on `on_timeout`; `on_datagram` arms at `now`; new `v_due` (short and open: redraw due) and `v_due_kept`, a
+   conjunct of `cids_kept`, `conn_cids_by` and the `on_handshake_complete` step, so every call but `on_timeout` keeps a due redraw due.
+2. quictls, done: `redraw::lemma_short_timeout`; each `lemma_armed_*` but the timer's now gives `v_due_kept` too; `lemma_armed_receive` also
+   gives that a datagram with a packet (`rx_of_kp(..).0.packets.len() > 0`) leaves `v_due`. A pump takes no frame.
+3. shell, done: `redue::lemma_due`: at every view of a run, an open connection short of an ID has its redraw due, or a timer unit refused its
+   draw and no datagram with a packet has reached it since. No turn information is used.
+4. Session newid2 (2026-12-29), the two things the narrowing to a due redraw needed, done:
+   - *heard by the log.* `v_due_kept` says too that a longer `rx_log` leaves the connection due; `redue::heard` is that the unit made
+     `rx_log` longer. `quictls::redraw::lemma_short_timeout` gives that the timer's step logs no packet.
+   - *no ID from a datagram.* `conn_step_pass`/`on_datagram` and the completion issue no ID (`cids.issued_g` kept, in `v_due_kept`), so an
+     ID of a turn is drawn by the timer alone (or at birth). Ruled: the exact fact, no excuse widened.
+5. Left, in this order:
+   - *IDs by the history.* Every ID of a slot not born in this turn was drawn before the turn, or is a candidate of the turn's first pool.
+   - *fresh at the timer.* A timer unit's four IDs are none the slot has (needed for one case: a first-run ID and a second-run one at one
+     position of the pool). To be proved in `units` from `fresh_pool`/`part_fresh` and the table.
+   - *refused and unheard owes none.* `redue::lemma_due` + the two above give `id_draw_repeated`; a heard packet is an `Act::Opened`
+     only if `rx_log` grew (`rx_pkts == got_pkts(log)`). Then `uses_rest` asks `NewId` only of a redraw due at the clock read.
+   - *due at a clock read.* It was left unserved by `serve_again` (part not fresh) since last heard: needs that fact carried in the run
+     from `server.rs`. A clash with a drawn ID is excused; with a client's original DCID it is the case named above, left to the owner.
+
+### The odcid case: built (2026-12-29)
+
+Relayed by another session: the owner approved that a draw matching a client-chosen ID excuses, and ruled "live connections only" (the first
+DCID of a life `alive` at that draw, this connection's included: all the server's route table refuses). No RFC sentence asks more.
+
+- `master::progress`: `client_id_drawn` (same turns as `id_draw_repeated`), `may_leave` (only `Duty::NewId`), `asleep_ok_in` (`asleep_ok`
+  among all the lives).
+- `master`: `accounts` asks `life_ok_in`, and `chances` does not count a turn that may leave the duty. `debt`, `owes`, `asleep_ok` and
+  `life_ok` read as before; what `life_ok` asks apart from waits is named `life_acted`.
+- Critic: `silences::lemma_unmatched_draw_no_id_rejects` (a server late after draws that matched nothing, a gone connection's ID included, is
+  refused); `busy::lemma_never_answered_rejects` now asks `none_left` of its stretch.
+
+`life_ok` implies `life_ok_in`, so the server's proof stands unchanged: the premise `lives_asleep_rest` does not yet use the new case.
+
+To close the `NewId` arm, left:
+- *IDs by the history.* Every ID of a slot not born in this turn was drawn before the turn, or is a candidate of the turn's first pool.
+- *fresh at the timer.* A timer unit's four IDs are none the slot has. To be proved in `units` from `fresh_pool`/`part_fresh` and the table.
+- *refused and unheard owes none.* `redue::lemma_due` and the two above give `id_draw_repeated`; an `Act::Opened` comes only if `rx_log`
+  grew (`rx_pkts == got_pkts(log)`).
+- *due at a clock read.* `serve_again` left it unserved since last heard: that fact is to be carried in the run from `server.rs`. A clash with
+  a drawn ID is `id_draw_repeated`; with a live client's first ID, `client_id_drawn` (check the table drops that ID with the life).
+- *the excuse.* `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, and `full_duty` goes.
+
+Checked at 99520e003: quick.sh on seeds 0-4 on the changed modules (`shell/master` among them; `api_spec::conn_step` holds only specs), seed 0 on the
+other 71 modules that name `accounts`, `life_ok`, `chances` or `asleep_ok`, cargo test, the text gates, mutants.sh check. Not run: whole crates, mutants,
+ct-check, ct-binary, interop, gate-demos.
+
+Done since (Ready 011523675): `drawn_pool` says two ranges hold the same bytes only where two candidates of the pool do (`pool_repeats`), so two
+equal draws of one timer are a repeat as `id_draw_repeated` counts it.
+
+Next brick, from reading only: a refused timer draw gives `id_draw_repeated`. It needs each ID of `ever_spec` to be a draw of the history
+(`ever_spec` is `issued_g` where `reset_inv`'s log is fresh, as `units_g::qsg_needs` shows inside a unit; `turn_lives::lemma_drawn_known` dates a
+draw; `unlucky::lemma_held_drawn` has the same-turn split for a dropped datagram).
+
+### Session newid3 (2026-12-29)
+
+Done:
+
+- `shell::new_ids::lemma_ids_before`: an open connection past its handshake holds only IDs drawn before the turn, or of the turn's first pool.
+  A connection the turn's datagram opened has not completed its handshake (`quictls::qsg::born_unkeyed`).
+- `shell::new_ids::lemma_refused_repeats`: a refused timer draw repeats an ID or token drawn before the turn or of the same pool
+  (`new_ids::repeats`, the body of `id_draw_repeated` at that turn).
+- For them: `unit_turn` of a timer asks `routes_held` and `timer_fresh` (its four draws are new to the table; `server.rs` proves it);
+  `conn_inv` and `conn_step_on_timeout` say `local_cids.issued() == issued_g`.
+
+- `shell::new_ids::lemma_unheard_repeats` (done): a slot refused a draw by a timer and not heard since is `id_draw_repeated`.
+
+- `uses_rest::lemma_waiting` (done): a connection short of an ID that was refused a draw and not heard from since leaves the
+  premise (`waiting_duty`, `new_ids::short_refused`; every short one whose redraw is not due is such, `redue::lemma_due`).
+  `lives_asleep_rest` asks for `NewId` only where the redraw is due and no refusal was since the last packet: the slot
+  `serve_again` skipped.
+  Pitfall met: an `assert` that cannot be proved (`run_ok` under `reveal(told_ok)`, which holds only `server_ok_run`) showed as
+  `rlimit` at 150%, never as a failed assertion.
+
+Left:
+
+- *the skipped slot*, all `lives_asleep_rest` still asks of `NewId`: short, its redraw due, no refusal since its last packet.
+  `server::serve_again` left it, so `!part_fresh(again_of(pool), route)`. `server::lemma_again_after` gives the part fresh whenever the
+  first half cleaned the pool (a timer served) and the pools do not clash. So a skip means a candidate of `p[RAND_LEN..]` was bad:
+  equal to another (the `c2` clause of `id_draw_repeated`), or in the table, which `turn_lives::lemma_table_known` splits into an ID
+  drawn before (`id_draw_repeated`), a live client's first ID or one this turn's datagram brings (`client_id_drawn`). Both excuses
+  cover it; no behaviour change and no RCA.
+  - The record (done): `server::serve_again` notes a redraw left due as a `Unit::Deferred` of the turn's pool as drawn, where that
+    pool's second part holds a bad candidate (`theorem::spare_bad`, `server::lemma_left_due`; the first part's may be the turn's own
+    timer's, no repeat). `unit_step` of `Deferred` now also admits `spare_bad` for `starved`; either way `new == old`.
+  - Still to show: a skip always has `spare_bad` (the record is made only then). With no timer served the pool is the one drawn, so
+    the bad candidate of its second part is one of it. With another slot's timer served that part is fresh (`lemma_again_after`).
+  - Then count it in `redue` as a refusal is (`short` after a `Deferred` with `spare_bad`), apart from a timer's: a bad candidate that is a client's ID gives
+    `client_id_drawn` only, so this mark serves only where `may_leave` is allowed (`lives_asleep` asking `asleep_ok_in`): `unheard_since` from it, and
+    `lemma_unheard_repeats` gives the excuse from `bad_cand` (`turn_lives::lemma_table_known` is at a turn's first view; this is mid-turn).
+  - Then `short ==> unheard_since` at every turn boundary (not inside a turn: the datagram arms before `serve_again`). `run_ok` asks
+    it at the clock read, `server.rs` keeps it over `turn` and `part`. For a slot not touched in the turn the unit leaves `q` as it was;
+    for the touched one `serve_again` serves or skips whatever is due, and `v_due_kept` says one not due was short, unheard, before.
+    The backlog's and the transmits' units need `short(new) ==> short(old)` (`cids_same`; `live.complete` and `peer_tp` kept).
+    No change to `on_datagram`'s contract is needed.
+- *the excuse*: `lives_asleep`/`moves` ask `asleep_ok_in`, `uses_rest` excuses `NewId` as a whole, `full_duty` goes.
+
+Checked at 6344f8472: quick.sh on seeds 0-4 on the changed modules (quic `api::conn`, `conn::bridge`, `conn::api_lemmas`, `conn::api_impl`,
+`api_spec::conn_vocab::sat`; quictls `redraw`, `qsg::ops`, `qsg::born_unkeyed`, `qsg::born_rtt`; shell `theorem`, `compose`, `server`,
+`new_ids`, `redue`, `master_proof`, `turn_lives`, `units`, `gone_tls`, `units_g::impl_units`), the direct users with dev.sh on seed 0,
+cargo test, the text gates, mutants.sh check. Red and not of this branch: carryovers and the requirements ratchet (shallow clone). Not run:
+whole crates, mutants, ct-check, ct-binary, interop, gate-demos. `shell::gone_tls::lemma_over_grown` sits at 94.5% on seed 0.
+
+Checked at c2ba8a209: quick.sh on seeds 0-4 on shell `new_ids`, `uses_rest`, `assembly`, `uses_hs`, cargo test, textgate,
+proof-callers, mutants.sh check. Not run: as above.
+
+Checked at 023034510 (the `Deferred` record): dev.sh on every shell file that names `Deferred` (408 verified), seeds 0-4 on
+`server::serve_again` and `server::lemma_left_due`, cargo test, textgate, proof-callers, mutants.sh check (U2-M1 re-offset). Not run:
+quick.sh over the whole list of `unit_step`'s users (all of shell; it runs out of memory). `shell::ended::lemma_end_initial` sits at
+93.5% on seed 0.
+73a4b82f8 (the condition narrowed to the second part): dev.sh on every shell file that names `Deferred`, seeds 0-4 on
+`server::lemma_left_due`, textgate, proof-callers, mutants.sh check.
+
+For the excuse of a redraw left due: a client's ID of a connection opened by the same turn's datagram is in the table but not
+`alive` at the draw, so the lemma must use that the touched slot, short, was not opened by this turn (one datagram a turn).
+

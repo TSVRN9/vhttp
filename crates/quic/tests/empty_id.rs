@@ -63,6 +63,8 @@ fn open(scid: &[u8]) -> Client {
     tp.initial_source_connection_id = Some(scid.to_vec());
     c.on_peer_params(&tp, 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+    // our IDs are drawn by the timer that the handshake arms, due at once
+    c.on_timeout_b(10, &rnd(2), Tracked::assume_new());
     let mut t = Client { c, scid: scid.to_vec(), pn: 0, ids: vec![], out: vec![] };
     t.drain(20);
     t

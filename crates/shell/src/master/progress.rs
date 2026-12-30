@@ -481,6 +481,33 @@ pub open spec fn id_draw_repeated(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> b
             == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+/// Since the turn of the last packet opened, a turn's draw held the connection ID that the client of a connection alive at that draw
+/// (`alive`) chose first, this one's included. The server routes by that ID while the connection lasts, so it may not issue it as its own,
+/// and need not draw again before it hears from the client.
+#[verifier::opaque]
+pub open spec fn client_id_drawn(h: Seq<Ev>, ls: Seq<Life>, a: Seq<Act>) -> bool {
+    last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, j: int|
+        #![trigger alive(h, ls, q).contains(j), cand(p, c)]
+        tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
+            && 0 <= c < n_cands() && alive(h, ls, q).contains(j) && ls[j].odcid == cand(p, c)
+}
+
+/// The one duty that may be left for that: a new connection ID.
+pub open spec fn may_leave(h: Seq<Ev>, ls: Seq<Life>, a: Seq<Act>, d: Duty) -> bool {
+    d is NewId && client_id_drawn(h, ls, a)
+}
+
+/// `asleep_ok` of one connection among all of them, `ls`: all it asks, but for what `may_leave` allows.
+pub open spec fn asleep_ok_in(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    forall|d: Duty| #[trigger] owes(h, cfg, l, a, until, d) ==> may_leave(h, ls, a, d)
+}
+
 /// Act `n` opened a packet that challenges the address it came from with `x`, and no answer went there since.
 pub open spec fn owes_echo(h: Seq<Ev>, a: Seq<Act>, n: int, x: Seq<u8>) -> bool {
     &&& 0 <= n < a.len() && (a[n] matches Act::Opened { p, .. } && p.frames.contains(SpecFrame::PathChallenge(x)))

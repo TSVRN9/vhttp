@@ -245,8 +245,8 @@ pub proof fn lemma_again_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         }
         lemma_bytes_quiet(g, cfg, ls, r2, u2, k, c, x);
         crate::home_reset::lemma_cuts_quiet(g, cfg, ls, r2, u2, k, c, x);
-        if crate::id_quiet::unarmed(q.h3s.conn) {
-            crate::id_quiet::lemma_id_quiet(g, cfg, ls, r2, u2, k, c, x);
+        if !quic::api_spec::conn_paths::v_wants_id(q.h3s.conn) {
+            crate::id_quiet::lemma_unwanted(g, cfg, ls, r2, u2, k, c, x);
         }
     }
 }

@@ -713,13 +713,14 @@ pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& super::conn_rx_ended(o, n)
     // RFC 9000 §5.1.1: nor is an ID left short with no redraw armed (`conn_cids_by`; `on_timeout`, which may, claims `conn_cids_ran`).
     &&& crate::api_spec::conn_paths::v_armed_kept(o, n)
+    &&& crate::api_spec::conn_paths::v_due_kept(o, n)
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
 /// `ks`'s only (`conn_issued_by`), and the recorded close kept. Transitive (`lemma_cids_by_trans`); the clause the glue's relations carry.
 pub open spec fn conn_cids_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
     cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_why_kept(o, n) && super::conn_rx_ended(o, n)
-        && crate::api_spec::conn_paths::v_armed_kept(o, n)
+        && crate::api_spec::conn_paths::v_armed_kept(o, n) && crate::api_spec::conn_paths::v_due_kept(o, n)
 }
 
 /// `conn_cids_by` less the ground of a silent close: what a call that `on_timeout` or `poll_transmit` may end keeps too.
@@ -891,9 +892,15 @@ impl Connection {
         &&& c.local_cids.active_spec() == o.local_cids.active_spec()
     }
 
+    /// `n9_drawn` of an op that issues no connection ID: every one but the timer's (`issue_cids`).
+    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
+        &&& Connection::n9_drawn(o, c, rand)
+        &&& c.issued_g == o.issued_g
+    }
+
     /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled; the spin bit is
     /// kept.
-    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
+    pub(super) open(super) spec fn n9_drawn(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
         &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
         &&& chals_all(o.paths, c.paths, o.chal_used as int, c.chal_used as int)
@@ -935,10 +942,12 @@ impl Connection {
     /// `n9_from` composes (either step may be `n9_kept`).
     pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, rand: Seq<u8>)
         requires
-            Connection::n9_from(a, b, rand) || Connection::n9_kept(a, b),
-            Connection::n9_from(b, c, rand) || Connection::n9_kept(b, c),
+            Connection::n9_drawn(a, b, rand) || Connection::n9_kept(a, b),
+            Connection::n9_drawn(b, c, rand) || Connection::n9_kept(b, c),
         ensures
-            Connection::n9_from(a, c, rand),
+            Connection::n9_drawn(a, c, rand),
+            (Connection::n9_from(a, b, rand) || Connection::n9_kept(a, b)) && (Connection::n9_from(b, c, rand) || Connection::n9_kept(b, c))
+                ==> Connection::n9_from(a, c, rand),
     {
         let ks = rand_cids(rand);
         if chals_same(a.paths, b.paths) && b.chal_used == a.chal_used {
@@ -964,7 +973,7 @@ impl Connection {
         requires
             c0.wf(),
             c1.wf(),
-            Connection::n9_from(c0, c1, rand),
+            Connection::n9_drawn(c0, c1, rand),
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
@@ -983,7 +992,7 @@ impl Connection {
     /// A call that used no slice started no challenge.
     pub(super) proof fn lemma_op_chals_kept(c0: Connection, c1: Connection, rand: Seq<u8>)
         requires
-            Connection::n9_from(c0, c1, rand),
+            Connection::n9_drawn(c0, c1, rand),
             c1.chal_used == c0.chal_used,
         ensures
             conn_chals_kept(c0.view_spec(), c1.view_spec()),

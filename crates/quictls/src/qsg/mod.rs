@@ -67,6 +67,8 @@ pub mod gen_why;
 pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]
+pub mod born_unkeyed;
+#[cfg(verus_keep_ghost)]
 pub mod cuts;
 #[cfg(verus_keep_ghost)]
 pub mod idled;

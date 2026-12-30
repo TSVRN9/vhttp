@@ -487,11 +487,12 @@ impl Connection {
                 reveal(parts::wf_cidq);
                 crate::api_spec::ids_held::lemma_allowed_less(old(self).local_cids, self.local_cids, self.peer_tp);
             }
-            // §5.1.1 SHOULD replace.
+            // §5.1.1 SHOULD replace: the end of the datagram arms the redraw, due at once, and `on_timeout` draws.
             let ghost s1 = *self;
-            self.issue_cids(rand, Tracked(bud));
             proof {
                 old(self).local_cids.lemma_wf();
+                crate::cid::lemma_stay_same(self.local_cids, self.local_cids);
+                assert(local_adds(s1.local_cids, self.local_cids));
                 assert(self.issued_g@[0] == s1.issued_g@[0]);
                 assert(s1.local_cids.issued() == old(self).local_cids.issued());
                 assert(local_moves(old(self).local_cids, self.local_cids));

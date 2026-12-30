@@ -2194,10 +2194,12 @@ proof fn lemma_timer_run(
         explained(v, run, units),
         slots_sound(v),
         at_draw(v.hist, run, units, if again { 2int } else { 0 }, p0, m),
+        crate::theorem::routes_held(v),
         if again {
-            p == p0 && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0])
+            p == p0 && p.len() == RAND_POOL && unit_ok(v, Unit::Timer { now, rnd: rand_of(again_of(p)) }, vs[0]) && part_fresh(again_of(p), v.route)
         } else {
-            drawn_pool(p, p0) && (unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) || unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]))
+            drawn_pool(p, p0) && (unit_ok(v, Unit::Timer { now, rnd: rand_of(p) }, vs[0]) && part_fresh(p, v.route) || unit_ok(
+                v, Unit::Deferred { pool: p0 }, vs[0]))
         },
         unit_served(v, c, vs),
         slot_tail(c, vs),
@@ -2211,7 +2213,10 @@ proof fn lemma_timer_run(
     let z = if again { 2int } else { 0 };
     let y = if again { 3int } else { 1 };
     let rnd = if again { rand_of(again_of(p)) } else { rand_of(p) };
-    let timer = unit_ok(v, Unit::Timer { now, rnd }, vs[0]);
+    let timer = unit_ok(v, Unit::Timer { now, rnd }, vs[0]) && part_fresh(if again { again_of(p) } else { p }, v.route);
+    if timer {
+        lemma_part_timer(if again { again_of(p) } else { p }, v.route);
+    }
     let u = if timer { Unit::Timer { now, rnd } } else { Unit::Deferred { pool: p0 } };
     let (run1, units1) = (run.push(vs[0]), units.push(u));
     lemma_draw_seen(v.hist, run, units, z, p0, m);
@@ -3326,6 +3331,10 @@ fn timer_step<'a, U: Units<'a>>(
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
     proof {
+        if fresh_pool(pool@, v2.route, None) {
+            assert forall|j: int| 0 <= j < 4 implies find_key(v2.route.cids, #[trigger] cand(pool@, j)) is None by {}
+            assert forall|i: int, j: int| 0 <= i < j < 4 implies #[trigger] cand(pool@, i) != #[trigger] cand(pool@, j) by {}
+        }
         let (a, z) = lemma_timer_run(v2, run, units, now, p0, pool@, more@, false, tc, vs);
         rt = a;
         ut = z;
@@ -3796,7 +3805,67 @@ fn serve_again<'a, U: Units<'a>>(
             assert(part@ == zeroed(RAND_POOL as nat));
         }
     }
-    (false, run, units)
+    // the redraw left due is recorded where the pool as it was drawn says why
+    let ghost mut rk = run@;
+    let ghost mut uk = units@;
+    proof {
+        if let Some(c) = touched {
+            if slot_due(v3, c, now) {
+                let (rs, us) = lemma_left_due(v3, run@, units@, pool@, q0);
+                rk = rs;
+                uk = us;
+            }
+        }
+    }
+    (false, Ghost(rk), Ghost(uk))
+}
+
+/// A redraw left due: where the turn's pool, as drawn, holds a bad candidate, a `Unit::Deferred` records it (nothing moves).
+proof fn lemma_left_due(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        explained(v, run, units),
+        at_draw(v.hist, run, units, 2, p, m),
+        v.slots.dom().len() <= MAX_CONNS,
+    ensures
+        explained(v, r.0, r.1),
+        ran(run, units, r.0, r.1, None),
+        at_draw(v.hist, r.0, r.1, 2, p, m),
+{
+    lemma_ran_refl(v, run, units);
+    reveal(at_draw);
+    let q = choose|q: int| #[trigger] crate::draws::draw_by(v.hist, run, units, q, 2, p, m);
+    let p0 = choose|p0: Seq<u8>| crate::theorem::half_at(v.hist, q, true, p0) && #[trigger] crate::theorem::drawn_pool(p, p0);
+    if crate::theorem::spare_bad(p0, v.route) {
+        assert(pool_drawn(v.hist, p0));
+        assert(admitted_ok(v, v));
+        lemma_quiet_same(v.hist);
+        lemma_explained_len(v, run, units);
+        lemma_unit_preserves_deferred(v, run, units, p0, v);
+        let w = Unit::Deferred { pool: p0 };
+        let (r, u) = (run.push(v), units.push(w));
+        lemma_ran_push(v, run, units, w, v, None);
+        lemma_taken_rest(run, units, w, v);
+        lemma_kept_draw(v.hist, run, units, v.hist, r, u);
+        lemma_draw_on(v.hist, run, units, v.hist, r, u, 2, 2, p, p, m);
+        (r, u)
+    } else {
+        (run, units)
+    }
+}
+
+/// A fresh part's four draws are new to the table, as `unit_turn` says it of the timer's.
+proof fn lemma_part_timer(p: Seq<u8>, t: SpecTable)
+    requires
+        p.len() == RAND_POOL,
+        part_fresh(p, t),
+    ensures
+        crate::theorem::timer_fresh(t, rand_of(p).conn),
+{
+    let conn = rand_of(p).conn;
+    assert forall|j: int| 0 <= j < 4 implies find_key(t.cids, #[trigger] conn.subrange(24 * j, 24 * j + 8)) is None by {
+        assert(range_off(j) == 24 * j);
+        assert(cand(p, j) =~= conn.subrange(24 * j, 24 * j + 8));
+    }
 }
 
 /// What a unit that drew `p2` from pool `p` added to the table are candidates of `p`.

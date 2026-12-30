@@ -184,7 +184,8 @@ pub enum Unit {
     /// history does not move.
     Slot { c: ConnId },
     /// A due timer or a backlog step `turn` left for a later turn because its pool held no fresh CIDs to draw
-    /// (SCT-R10, `starved`): nothing moves.
+    /// (SCT-R10, `starved`), or the redraw its work's unit armed, left due because the part of the pool it would draw
+    /// from holds a bad candidate (`spare_bad`, `server::serve_again`): nothing moves.
     Deferred { pool: Seq<u8> },
     /// A datagram dropped for that reason (UDP loss, RFC 9000 §12.2's datagrams carry no delivery promise): its
     /// receipt is recorded, nothing else moves.
@@ -1037,7 +1038,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
         Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
-        Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
+        Unit::Deferred { pool } => (starved(pool, old.route, None) || spare_bad(pool, old.route)) && new == old,
         Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && shell_route(old, d, from)
             is NewInitial && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
@@ -1200,6 +1201,7 @@ pub open spec fn queue_counted(q: SpecQuicServer) -> bool {
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
+            && (u matches Unit::Timer { rnd, .. } ==> routes_held(old) && timer_fresh(old.route, rnd.conn))
             && (u matches Unit::Datagram { d, rnd, .. } ==> routes_held(old) && tokens_synced(old) && rnd_taken(old, d, rnd))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
@@ -1215,6 +1217,11 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
     }
+}
+
+/// The four connection IDs that a timer's step may issue from its part `conn` of a draw are new to table `t` (RFC 9000 §5.1.1).
+pub open spec fn timer_fresh(t: SpecTable, conn: Seq<u8>) -> bool {
+    forall|j: int| 0 <= j < 4 ==> find_key(t.cids, #[trigger] conn.subrange(24 * j, 24 * j + 8)) is None
 }
 
 /// The operator asked the server to stop, and the clock was read since.
@@ -2708,6 +2715,12 @@ pub open spec fn starved(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>) -> bool 
     vstd::set_lib::set_int_range(0, n_cands()).filter(|c: int| bad_cand(p, t, od, c)).len() > DRAW_K
 }
 
+/// One of the second part's candidates (the four a second run of a turn draws from) is bad for the table: in it already, or
+/// another candidate too. The first part's four a timer of the turn may itself have put there.
+pub open spec fn spare_bad(p: Seq<u8>, t: SpecTable) -> bool {
+    exists|c: int| 4 <= c < 8 && #[trigger] bad_cand(p, t, None, c)
+}
+
 /// Byte `i` of a pool lies in a CID range.
 pub open spec fn in_ranges(i: int) -> bool {
     exists|j: int| 0 <= j < N_RANGES && #[trigger] range_off(j) <= i < range_off(j) + 8
@@ -2747,6 +2760,14 @@ pub open spec fn drawn_pool(p2: Seq<u8>, p: Seq<u8>) -> bool {
     &&& p.len() == crate::io::RAND_POOL && p2.len() == crate::io::RAND_POOL
     &&& forall|i: int| 0 <= i < crate::io::RAND_POOL && !in_ranges(i) ==> p2[i] == p[i]
     &&& forall|j: int| 0 <= j < N_RANGES ==> #[trigger] spared(p, j, cand(p2, j))
+    // no candidate of `p` serves twice: two ranges hold the same bytes only where two candidates of `p` do
+    &&& forall|j: int, c: int|
+        0 <= j < c < N_RANGES && #[trigger] cand(p2, j) == #[trigger] cand(p2, c) ==> pool_repeats(p, cand(p2, j))
+}
+
+/// Two candidates of `p` hold `x`.
+pub open spec fn pool_repeats(p: Seq<u8>, x: Seq<u8>) -> bool {
+    exists|a: int, b: int| 0 <= a < n_cands() && 0 <= b < n_cands() && a != b && #[trigger] cand(p, a) == x && #[trigger] cand(p, b) == x
 }
 
 /// `x` is range `j` of pool `p` or one of its spares.
