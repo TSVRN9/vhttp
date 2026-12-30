@@ -1070,12 +1070,13 @@ proof fn lemma_lost_ok(r: LdRun, w: int)
 
 /// RFC 9002 §6.2.4: the lot that step `w` gives up keeps a swept list looked.
 #[verifier::spinoff_prover]
-proof fn lemma_looked_lot(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: LdRun, w: int, m: Map<PathId, Addr>, x: Addr)
+proof fn lemma_looked_lot(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: LdRun, p: LdRun, w: int, m: Map<PathId, Addr>, x: Addr)
     requires
         ld_ok(r),
         0 <= w < r.steps.len(),
         r.steps[w].act is Evicted,
-        stands(h, c, r, w, m, 0, x),
+        stands(h, c, p, w, m, 0, x),
+        p.at(w) == r.at(w),
         over(h, cfg, l, c),
         crate::home_look::looked(h, cfg, l, c),
         crate::home_look::swept(h, cfg, l, c),
@@ -1095,7 +1096,7 @@ proof fn lemma_looked_lot(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: 
         && pkts(h, c)[q].pn == y[u]->Lost_pn && pkts(h, c)[q].counts && !crate::decided::decided(c, y[u]->Lost_k, y[u]->Lost_pn) by {
         let pn = st.fl[sp(k)][u].pn;
         assert(holds(st.fl[sp(k)], pn));
-        let q = lemma_held_pkt(h, c, r, w, m, x, k, pn);
+        let q = lemma_held_pkt(h, c, p, w, m, x, k, pn);
     }
     assert(homebody(h, c + y, x)) by {
         reveal(homebody);
@@ -1122,6 +1123,232 @@ proof fn lemma_evicted_ok(r: LdRun, w: int)
     reveal(ld_ok);
     assert(r.steps[w].act == r.steps[w].act);
     assert(r.at(w + 1) == r.steps[w].to);
+}
+
+/// The controller's acts: they lose no packet and leave what the last packet decided.
+spec fn controls(y: Seq<Act>) -> bool {
+    forall|u: int| 0 <= u < y.len() ==> (#[trigger] y[u]) is Counted || y[u] is Persist
+}
+
+proof fn lemma_persists_control(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, m: Map<PathId, Addr>, n: int)
+    ensures
+        controls(persist_acts(v, b, m, n)),
+    decreases n,
+{
+    if n > 0 {
+        lemma_persists_control(v, b, m, n - 1);
+    }
+}
+
+proof fn lemma_pump_controls(a: LdState, act: LdAct, b: LdState, m: Map<PathId, Addr>)
+    requires
+        act is Pump,
+    ensures
+        controls(step_acts(a, act, b, m)),
+{
+    let mad = act->Pump_mad;
+    let y = step_acts(a, act, b, m);
+    if quic::api::recovery::controller_takes(a.v) is Some {
+        let f = a.v.backlog[0];
+        lemma_persists_control(b.v, f, m, f.records.len() as int);
+        let z = persist_acts(b.v, f, m, f.records.len() as int);
+        assert forall|u: int| 0 <= u < y.len() implies (#[trigger] y[u]) is Counted || y[u] is Persist by {
+            if u > 0 && f.lost && quic::api::recovery::pc_due(a.v, f) && f.next + 1 >= f.records.len() {
+                assert(y[u] == z[u - 1]);
+            }
+        }
+    }
+}
+
+/// So they keep a list looked, its last packet decided, and swept if it was.
+proof fn lemma_controls_keep(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Seq<Act>, x: Addr)
+    requires
+        controls(y),
+        crate::home_look::looked(h, cfg, l, c),
+        over(h, cfg, l, c),
+        homebody(h, c, x),
+        c.len() > 0,
+        c[0] is Opened || c[0] is Refused,
+    ensures
+        crate::home_look::looked(h, cfg, l, c + y),
+        over(h, cfg, l, c + y),
+        homebody(h, c + y, x),
+        pkts(h, c + y) == pkts(h, c),
+        crate::home_look::swept(h, cfg, l, c) ==> crate::home_look::swept(h, cfg, l, c + y),
+    decreases y.len(),
+{
+    if y.len() == 0 {
+        assert(c + y =~= c);
+        return;
+    }
+    let (z, e) = (y.drop_last(), y.last());
+    assert(controls(z)) by {
+        assert forall|u: int| 0 <= u < z.len() implies (#[trigger] z[u]) is Counted || z[u] is Persist by {
+            assert(z[u] == y[u]);
+        }
+    }
+    assert(e is Counted || e is Persist) by {
+        assert(y[y.len() - 1] == e);
+    }
+    lemma_controls_keep(h, cfg, l, c, z, x);
+    let d = c + z;
+    assert(c + y =~= d.push(e));
+    assert(d.push(e) =~= d + seq![e]);
+    assert(d[0] == c[0]);
+    crate::judged_run::lemma_pkts_cat(h, d, seq![e]);
+    assert(d.push(e).drop_last() =~= d);
+    assert(pkts(h, d.push(e)) =~= pkts(h, d)) by {
+        reveal_with_fuel(pkts, 2);
+    }
+    assert(homebody(h, d.push(e), x)) by {
+        reveal(homebody);
+        assert forall|u: int| 0 <= u < d.push(e).len() implies home_act(h, #[trigger] d.push(e)[u], x) by {
+            if u < d.len() {
+                assert(d.push(e)[u] == d[u]);
+            }
+        }
+    }
+    assert(over(h, cfg, l, d.push(e))) by {
+        reveal(over);
+        assert forall|j: int| 0 <= j < pkts(h, d.push(e)).len() && (#[trigger] pkts(h, d.push(e))[j]).counts && !crate::decided::decided(d.push(e), pkts(h, d.push(e))[j].k,
+            pkts(h, d.push(e))[j].pn) implies fated(h, cfg, l, d.push(e), pkts(h, d.push(e))[j]) is None by {
+            let q = pkts(h, d)[j];
+            assert(!crate::decided::decided(d, q.k, q.pn)) by {
+                if is_acked(d, q.k, q.pn) {
+                    let v = choose|v: int| 0 <= v < d.len() && ((#[trigger] d[v]) matches Act::Acked { k, pn } && k == q.k && pn == q.pn);
+                    assert(d.push(e)[v] == d[v]);
+                }
+                if is_lost(d, q.k, q.pn) {
+                    let v = choose|v: int| 0 <= v < d.len() && ((#[trigger] d[v]) matches Act::Lost { k, pn, .. } && k == q.k && pn == q.pn);
+                    assert(d.push(e)[v] == d[v]);
+                }
+            }
+            assert(fated(h, cfg, l, d.push(e), q) == fated(h, cfg, l, d, q));
+        }
+    }
+    assert forall|m: int, j: int| 0 <= j < pkts(h, d + seq![e]).len() && #[trigger] crate::home_look::loses(d, m, pkts(h, d + seq![e])[j]) implies j < pkts(h, d).len() by {}
+    assert forall|u: int| 0 <= u < seq![e].len() implies !((#[trigger] seq![e][u]) is Lost) by {}
+    crate::home_look::lemma_looked_block(h, cfg, l, d, seq![e]);
+    if crate::home_look::swept(h, cfg, l, c) {
+        lemma_home_path(h, cfg, l, d, x);
+        assert(d.push(e)[0] == d[0]);
+        lemma_home_path(h, cfg, l, d.push(e), x);
+        crate::home_look::lemma_swept_calm(h, cfg, l, d, e);
+    }
+}
+
+/// Acts that open no packet leave what the last one decided.
+proof fn lemma_fated_skips(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Seq<Act>, q: Pkt)
+    requires
+        forall|u: int| 0 <= u < y.len() ==> !((#[trigger] y[u]) is Opened),
+    ensures
+        fated(h, cfg, l, c + y, q) == fated(h, cfg, l, c, q),
+    decreases y.len(),
+{
+    if y.len() == 0 {
+        assert(c + y =~= c);
+    } else {
+        let z = y.drop_last();
+        assert forall|u: int| 0 <= u < z.len() implies !((#[trigger] z[u]) is Opened) by {
+            assert(z[u] == y[u]);
+        }
+        lemma_fated_skips(h, cfg, l, c, z, q);
+        assert((c + y).drop_last() =~= c + z && (c + y).last() == y.last());
+        assert(!(y[y.len() - 1] is Opened));
+    }
+}
+
+proof fn lemma_over_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Seq<Act>)
+    requires
+        over(h, cfg, l, c),
+        forall|u: int| 0 <= u < y.len() ==> !((#[trigger] y[u]) is Opened),
+        pkts(h, c + y) == pkts(h, c),
+    ensures
+        over(h, cfg, l, c + y),
+{
+    reveal(over);
+    let d = c + y;
+    assert forall|j: int| 0 <= j < pkts(h, d).len() && (#[trigger] pkts(h, d)[j]).counts && !crate::decided::decided(d, pkts(h, d)[j].k, pkts(h, d)[j].pn)
+        implies fated(h, cfg, l, d, pkts(h, d)[j]) is None by {
+        let q = pkts(h, c)[j];
+        assert(!crate::decided::decided(c, q.k, q.pn)) by {
+            if is_acked(c, q.k, q.pn) {
+                let v = choose|v: int| 0 <= v < c.len() && ((#[trigger] c[v]) matches Act::Acked { k, pn } && k == q.k && pn == q.pn);
+                assert(d[v] == c[v]);
+            }
+            if is_lost(c, q.k, q.pn) {
+                let v = choose|v: int| 0 <= v < c.len() && ((#[trigger] c[v]) matches Act::Lost { k, pn, .. } && k == q.k && pn == q.pn);
+                assert(d[v] == c[v]);
+            }
+        }
+        lemma_fated_skips(h, cfg, l, c, y, q);
+    }
+}
+
+/// RFC 9002 §6.2.4: a poll's steps before it sends: the acts stay looked, and swept until the poll gives a lot up.
+#[verifier::spinoff_prover]
+proof fn lemma_unsent_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, o: LdRun, r: LdRun, m: Map<PathId, Addr>, x: Addr, i: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        r.grew(o),
+        stands(h, b, o, o.steps.len() as int, m, 0, x),
+        hushed(r, o.steps.len() as int),
+        o.steps.len() <= i <= r.steps.len(),
+        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sent),
+        all_judged(h, b),
+        over(h, cfg, l, b),
+        crate::home_look::looked(h, cfg, l, b),
+        crate::home_look::swept(h, cfg, l, b),
+        // one lot at most (`quic::api_spec::one_lot`), and what else a poll does before it sends
+        forall|u: int, v: int| o.steps.len() <= u < v < r.steps.len() && (#[trigger] r.steps[u]).act is Evicted ==> !((#[trigger] r.steps[v]).act is Evicted),
+        forall|v: int| o.steps.len() <= v < r.steps.len() ==> (#[trigger] r.steps[v]).act is Evicted || r.steps[v].act is Pump,
+    ensures
+        ({
+            let c = b + run_acts(r, m, o.steps.len() as int, i);
+            &&& crate::home_look::looked(h, cfg, l, c)
+            &&& over(h, cfg, l, c)
+            &&& (forall|v: int| o.steps.len() <= v < i ==> !((#[trigger] r.steps[v]).act is Evicted)) ==> crate::home_look::swept(h, cfg, l, c)
+        }),
+    decreases i,
+{
+    let n = o.steps.len() as int;
+    if i <= n {
+        assert(run_acts(r, m, n, i) =~= Seq::<Act>::empty());
+        assert(b + run_acts(r, m, n, i) =~= b);
+        return;
+    }
+    let w = i - 1;
+    lemma_unsent_looked(h, cfg, l, b, o, r, m, x, w);
+    let c = b + run_acts(r, m, n, w);
+    let y = step_acts(r.at(w), r.steps[w].act, r.steps[w].to, m);
+    assert(b + run_acts(r, m, n, i) =~= c + y);
+    lemma_paused_stands(h, b, o, r, m, x, w);
+    lemma_cut(o, r, w);
+    let p = cut(r, w);
+    assert(p.at(w) == r.at(w));
+    assert(homebody(h, c, x) && c.len() > 0 && (c[0] is Opened || c[0] is Refused)) by {
+        reveal(stands);
+    }
+    if r.steps[w].act is Evicted {
+        assert(forall|v: int| n <= v < w ==> !((#[trigger] r.steps[v]).act is Evicted));
+        lemma_looked_lot(h, cfg, l, c, r, p, w, m, x);
+        assert forall|u: int| 0 <= u < y.len() implies !((#[trigger] y[u]) is Opened) by {}
+        assert(pkts(h, c + y) == pkts(h, c)) by {
+            assert forall|u: int| 0 <= u < y.len() implies is_rec(#[trigger] y[u]) by {}
+            lemma_rec_pkts(h, c, y);
+        }
+        lemma_over_more(h, cfg, l, c, y);
+    } else {
+        assert(r.steps[w].act is Pump);
+        assert(controls(y)) by {
+            lemma_pump_controls(r.at(w), r.steps[w].act, r.steps[w].to, m);
+        }
+        lemma_controls_keep(h, cfg, l, c, y, x);
+        if forall|v: int| n <= v < i ==> !((#[trigger] r.steps[v]).act is Evicted) {
+            assert forall|v: int| n <= v < w implies !((#[trigger] r.steps[v]).act is Evicted) by {}
+        }
+    }
 }
 
 /// A packet in flight is one that the acts sent, counted, and of which they decided nothing.
