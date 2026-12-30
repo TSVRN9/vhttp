@@ -173,3 +173,8 @@ sessions' to port; they have (phase-cl-recpaths-dgleft, not Ready).
 On the merged tree `quic` verifies whole on seed 0 (8358, 0 errors) with three functions over 8M. `Connection::timeout_ends` (9.40M) and
 `Connection::poll_transmit_b` (8.26M) are session quicseeds' to split (phase-cl-quicseeds, coordinator 2026-12-30) and are left as merged.
 `Connection::poll_open_b` (8.05M) is split here.
+
+WIP not merged here: `docs/areas/cl-pathact-wip/order-on-20f417b2c.patch` applies to 20f417b2c (cl-recpaths' Ready, which has the replaced-probe fix
+and the statement change ported in shell). It has `master::challenged` counting only an answer after the act that asked (the coordinator's
+ruling), its critic `critic::early`, the proof users, the shell history of the replaced probe and the RCA's update. Its modules verify on seed 0;
+not yet: the crate whole, seeds 1-4, and the merge with this head (22 files conflict with 20f417b2c).
