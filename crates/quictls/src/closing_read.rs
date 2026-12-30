@@ -322,7 +322,7 @@ proof fn lemma_feed_plain(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: Spe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_pump_plain(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer,
+pub(crate) proof fn lemma_pump_plain(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer,
     v2: SpecQuicServer, v3: SpecQuicServer)
     requires
         pump_mid(old, now, r, new, ev, v1, v2, v3),

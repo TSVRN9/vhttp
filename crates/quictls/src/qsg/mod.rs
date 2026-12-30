@@ -94,6 +94,8 @@ pub mod heard_lead;
 #[cfg(verus_keep_ghost)]
 pub mod heard_one;
 #[cfg(verus_keep_ghost)]
+pub mod fed_one;
+#[cfg(verus_keep_ghost)]
 pub mod unheard;
 pub mod tls_tp;
 /// Proof only.
