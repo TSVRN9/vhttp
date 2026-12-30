@@ -514,6 +514,7 @@ pub proof fn lemma_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// `left_behind`): the close, which was refused, is demanded, with that code.
 pub proof fn lemma_late_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
+        !(end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)),
         left_behind(h, cfg, l, a),
         closed_by_us(h, a) is None,
         !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),

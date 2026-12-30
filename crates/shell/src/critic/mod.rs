@@ -14,6 +14,7 @@ pub mod begun;
 pub mod busy;
 pub mod caused;
 pub mod clauses;
+pub mod close_over;
 pub mod closed;
 pub mod closes;
 pub mod closes_lawful;

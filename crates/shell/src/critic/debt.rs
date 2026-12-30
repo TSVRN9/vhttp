@@ -184,6 +184,7 @@ pub proof fn lemma_wake_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// A close, in each space whose keys there are.
 pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
+        !(end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)),
         must_close(h, cfg, l, a),
         !closed_by_them(h, a) && !spent(h, cfg, l, a),
         may_answer(h, cfg, l, a),
@@ -193,6 +194,7 @@ pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         owing(h, cfg, l, a, until, Duty::Close(k)),
 {
+    hide(end_at);
     reveal(owing);
 }
 

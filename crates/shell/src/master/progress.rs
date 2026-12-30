@@ -1393,9 +1393,14 @@ pub open spec fn hs_offered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
             0 <= m < a[i]->Sent_ps[j].frames.len() && #[trigger] a[i]->Sent_ps[j].frames[m] is Crypto)
 }
 
-/// A close is due in packets of `k`, and has not gone in one: the client has the keys (`hs_offered`, for Handshake packets).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# Once its closing or draining state ends, an endpoint SHOULD discard
+//# all connection state.
+/// A close is due in packets of `k`, and has not gone in one: the client has the keys (`hs_offered`, for Handshake packets), and the
+/// connection's end is not over. After it the state may be dropped (`gone_ok`'s first clause), and nothing is left to close with.
 pub open spec fn close_wanted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
     &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k)
+    &&& !(end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a))
     &&& keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k)
     &&& k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a)
     &&& k is Handshake ==> hs_offered(h, cfg, l, a)

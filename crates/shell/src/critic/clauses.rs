@@ -474,6 +474,7 @@ pub proof fn lemma_keys_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 /// The close for that message goes in a 1-RTT packet (RFC 9000 §10.2.3), and is owed there.
 pub proof fn lemma_failed_after_silent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
+        !(end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)),
         must_close(h, cfg, l, a),
         !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
         tls_over(h, cfg, l, a) && !close_in(a, PacketKind::OneRtt) && keys_of(h, cfg, l, a, PacketKind::OneRtt, 0) is Some,

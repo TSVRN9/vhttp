@@ -311,6 +311,7 @@ pub proof fn lemma_too_small_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 /// A close may go there, so it is owed.
 pub proof fn lemma_too_small_close_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
+        !(end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)),
         too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
         must_close(h, cfg, l, a),
         !closed_by_them(h, a) && !spent(h, cfg, l, a),
