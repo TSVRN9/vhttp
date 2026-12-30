@@ -808,3 +808,12 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - A lemma over budget that splitting by cases does not save: give each fact that a heavy lemma gets from a call its own small caller, and state
   take/skip/concat equalities in generic lemmas over plain `Seq<T>` arguments. `assert(false);` moved down a body and `scripts/dev.sh` finds the
   line where the cost jumps (`assume(false);` before a line costs what stands above it); remove it before committing.
+
+## Two traps met in `quictls::qsg::fed_one`
+
+- `hide(f)` of a fn that nothing in the fn's context names crashes the verifier ("use of undeclared variable fuel%…"). Hide only what the
+  signature or body mentions.
+- A lemma with little in its body can still be far over the limit: the cost was in its `ensures` over an open spec fn of many conjuncts.
+  Prove it from the parts in a lemma of its own, with the parts as its `requires` (150% to under 3%). Bisect with a temporary `assume(false)`
+  and `scripts/dev.sh CRATE/MOD/FN`; take it out again. `quick.sh` had passed the fn that `dev.sh` showed at 148%: run the seeds before
+  trusting a module.

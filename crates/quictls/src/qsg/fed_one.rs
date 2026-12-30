@@ -36,6 +36,7 @@ use quic::payload::PacketKind;
 verus! {
 
 /// Entry `k` of the log `b` is the one packet taken since `a`.
+#[verifier::opaque]
 pub open spec fn last_got(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> bool {
     &&& a.len() <= k < b.len() && b[k] is Got
     &&& forall|i: int| a.len() <= i < b.len() && i != k ==> !((#[trigger] b[i]) is Got)
@@ -286,6 +287,7 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     ensures
         pump_mid(old, now, r, new, ev, res.0, res.1, res.2),
         conn_ld_ok(new.h3s.conn),
+        res.0.h3s.conn.v_phase_spec() == old.h3s.conn.v_phase_spec(),
         res.0.log == old.log,
         res.0.h3s.conn.now == clamped(now, old.h3s.conn.now),
         calm(old.h3s.conn.ld, res.0.h3s.conn.ld),
@@ -354,25 +356,29 @@ proof fn lemma_pump_cut(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServ
     lemma_cut_trans(v1, v2, new, now);
 }
 
+/// What the refeed found, and that the client's parameters stayed as it found them.
 #[verifier::spinoff_prover]
-pub proof fn lemma_fed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat), k: int)
-    -> (res: (int, LdRun, LdRun, SpecQuicServer))
+proof fn lemma_pump_found(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer, k: int) -> (res: (Seq<u8>, PathId, SpecQuicServer, SpecQuicServer))
     requires
-        pump_step(old, now, r, new, ev, prog),
-        old.h3s.conn.v_phase_spec() is Open,
-        !(new.h3s.conn.v_phase_spec() is Open),
+        pump_mid(old, now, r, new, ev, v1, v2, v3),
+        v1.log == old.log,
         last_got(old.log, new.log, k),
-        new.log[k]->Got_seen <= k,
     ensures
-        fed_cut(old, new, k, res.0, res.1, res.2, res.3, clamped(now, old.h3s.conn.now)),
-        // RFC 9114 §8: an application's close is HTTP/3's pump's, which finds all the packet's frames taken
-        new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> res.0
-            == new.log[k]->Got_p.frames.len(),
+        pump_refed(v2, res.3, now, r, res.0, res.1, res.2),
+        qs_aead_close(res.3, v3, now),
+        v_fed_kept(v2.h3s.conn, v1.h3s.conn),
+        no_rx(v1.log, v2.log),
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, new, Seq::empty(), ev),
+        old.log.len() <= v2.log.len() <= k && v2.log == new.log.take(v2.log.len() as int),
+        v2.h3s.conn.v_phase_spec() is Open && v2.h3s.conn.v_live(PacketKind::OneRtt),
+        v2.h3s.conn.hs.peer_tp is Some && new.h3s.conn.hs.peer_tp == v2.h3s.conn.hs.peer_tp,
+        tp_told(v2.h3s.conn, v2.tls),
+        crate::api_spec::qs_tls::params_ok(v2.log, v2.tls),
 {
-    let t = clamped(now, old.h3s.conn.now);
-    let (v1, v2, v3) = lemma_pump_parts(old, now, r, new, ev, prog);
-    assert(pump_feed(v1, v2, now, r) && pump_refeed(v2, v3, now, r) && qs_ensures_settle(v3, new, Seq::empty(), ev) && mid_told(v2)
-        && v1.log == old.log) by {
+    reveal(last_got);
+    assert(pump_feed(v1, v2, now, r) && pump_refeed(v2, v3, now, r) && qs_ensures_settle(v3, new, Seq::empty(), ev) && mid_told(v2)) by {
         reveal(pump_mid);
     }
     lemma_pump_fed_log(v1, v2, now, r);
@@ -405,21 +411,136 @@ pub proof fn lemma_fed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
         lemma_feed_tp(s2b, s3, now, r, d.len());
     }
     lemma_settled(s3, v3, v3, new, now, ev);
-    // the steps
-    lemma_pump_cut(v1, v2, v3, new, now, r, ev);
-    let m = v1.h3s.conn;
-    assert(log_cut(m.ld, new.h3s.conn.ld, new.log, old.log.len(), t)) by {
-        reveal(cut);
-    }
-    assert forall|v: int| k < v < new.log.len() implies !((#[trigger] new.log[v]) is Got) by {}
-    let (mut f, mut z) = lemma_cut_before(m.ld, new.h3s.conn.ld, new.log, old.log.len(), k, t);
-    if new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) {
-        lemma_pump_app(old, now, r, new, ev, v1, v2, v3, d, p, s2b, s3);
-        z = lemma_all_before(m.ld, new.h3s.conn.ld, new.log, old.log.len(), k, t);
-        f = new.log[k]->Got_p.frames.len() as int;
-    }
-    (f, m.ld, z, v2)
+    (d, p, s2b, s3)
 }
 
+/// `lemma_fed_pump`'s call, cut: `v2` is the server as the refeed found it, and `z` went on from the calm `v1`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat), k: int)
+    -> (res: (int, LdRun, LdRun, SpecQuicServer))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+        last_got(old.log, new.log, k),
+        new.log[k]->Got_seen <= k,
+    ensures
+        fed_cut(old, new, k, res.0, res.1, res.2, res.3, clamped(now, old.h3s.conn.now)),
+        // RFC 9114 §8: an application's close is HTTP/3's pump's, which finds all the packet's frames taken
+        new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> res.0
+            == new.log[k]->Got_p.frames.len(),
+{
+    hide(pump_mid);
+    hide(pump_refed);
+    hide(tp_told);
+    let (v1, v2, v3) = lemma_pump_parts(old, now, r, new, ev, prog);
+    let (d, p, s2b, s3) = lemma_pump_found(old, now, r, new, ev, v1, v2, v3, k);
+    let (f, z) = lemma_pump_taken(old, now, r, new, ev, v1, v2, v3, d, p, s2b, s3, k);
+    lemma_is_cut(old, new, k, f, v1.h3s.conn.ld, z, v2, clamped(now, old.h3s.conn.now));
+    (f, v1.h3s.conn.ld, z, v2)
+}
+
+/// `fed_cut`, from its parts.
+proof fn lemma_is_cut(o: SpecQuicServer, n: SpecQuicServer, k: int, f: int, m: LdRun, z: LdRun, v: SpecQuicServer, now: u64)
+    requires
+        0 <= f <= n.log[k]->Got_p.frames.len(),
+        calm(o.h3s.conn.ld, m),
+        quic::api_spec::ld_late::lossless(m, o.h3s.conn.ld.steps.len() as int),
+        log_ran(m, z, n.log.take(k), o.log.len(), now),
+        ld_frames(z, n.h3s.conn.ld, of_kind(n.log[k]->Got_p.kind, n.log[k]->Got_p.frames.take(f)), now, ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
+        conn_ld_ok(n.h3s.conn),
+        o.log.len() <= v.log.len() <= k && v.log == n.log.take(v.log.len() as int),
+        v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::OneRtt),
+        v.h3s.conn.hs.peer_tp is Some && n.h3s.conn.hs.peer_tp == v.h3s.conn.hs.peer_tp,
+        tp_told(v.h3s.conn, v.tls),
+        crate::api_spec::qs_tls::params_ok(v.log, v.tls),
+    ensures
+        fed_cut(o, n, k, f, m, z, v, now),
+{
+}
+
+proof fn lemma_cut_is(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+    requires
+        cut(a, b, now),
+        a.h3s.conn.v_phase_spec() is Open && !(b.h3s.conn.v_phase_spec() is Open),
+    ensures
+        log_cut(a.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), clamped(now, a.h3s.conn.now)),
+{
+    reveal(cut);
+}
+
+/// `lemma_cut_before` at the one packet of a call.
+proof fn lemma_cut_last(o: LdRun, n: LdRun, a: Seq<TlsCall>, b: Seq<TlsCall>, k: int, now: u64) -> (r: (int, LdRun))
+    requires
+        log_cut(o, n, b, a.len(), now),
+        last_got(a, b, k),
+        b[k]->Got_seen <= k,
+    ensures
+        0 <= r.0 <= b[k]->Got_p.frames.len(),
+        log_ran(o, r.1, b.take(k), a.len(), now),
+        ld_frames(r.1, n, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames.take(r.0)), now, ack_tp_in(b.take(b[k]->Got_seen as int))),
+{
+    reveal(last_got);
+    assert forall|v: int| k < v < b.len() implies !((#[trigger] b[v]) is Got) by {}
+    lemma_cut_before(o, n, b, a.len(), k, now)
+}
+
+/// ... and `lemma_all_before`.
+proof fn lemma_all_last(o: LdRun, n: LdRun, a: Seq<TlsCall>, b: Seq<TlsCall>, k: int, now: u64) -> (z: LdRun)
+    requires
+        log_ran(o, n, b, a.len(), now),
+        last_got(a, b, k),
+        b[k]->Got_seen <= k,
+    ensures
+        log_ran(o, z, b.take(k), a.len(), now),
+        ld_frames(z, n, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames.take(b[k]->Got_p.frames.len() as int)), now, ack_tp_in(b.take(
+            b[k]->Got_seen as int))),
+{
+    reveal(last_got);
+    assert forall|v: int| k < v < b.len() implies !((#[trigger] b[v]) is Got) by {}
+    lemma_all_before(o, n, b, a.len(), k, now)
+}
+
+/// The steps of that pump from the calm `v1` on, cut at the packet's.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_taken(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer, d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer, k: int) -> (res: (int, LdRun))
+    requires
+        pump_mid(old, now, r, new, ev, v1, v2, v3),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+        v1.h3s.conn.v_phase_spec() == old.h3s.conn.v_phase_spec(),
+        v1.log == old.log,
+        v1.h3s.conn.now == clamped(now, old.h3s.conn.now),
+        v_fed_kept(v2.h3s.conn, v1.h3s.conn),
+        no_rx(v1.log, v2.log),
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, new, Seq::empty(), ev),
+        pump_refed(v2, s3, now, r, d, p, s2b),
+        qs_aead_close(s3, v3, now),
+        last_got(old.log, new.log, k),
+        new.log[k]->Got_seen <= k,
+    ensures
+        0 <= res.0 <= new.log[k]->Got_p.frames.len(),
+        log_ran(v1.h3s.conn.ld, res.1, new.log.take(k), old.log.len(), clamped(now, old.h3s.conn.now)),
+        ld_frames(res.1, new.h3s.conn.ld, of_kind(new.log[k]->Got_p.kind, new.log[k]->Got_p.frames.take(res.0)), clamped(now, old.h3s.conn.now),
+            ack_tp_in(new.log.take(new.log[k]->Got_seen as int))),
+        new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> res.0
+            == new.log[k]->Got_p.frames.len(),
+{
+    hide(pump_mid);
+    hide(pump_refed);
+    let t = clamped(now, old.h3s.conn.now);
+    lemma_pump_cut(v1, v2, v3, new, now, r, ev);
+    let m = v1.h3s.conn.ld;
+    lemma_cut_is(v1, new, now);
+    if new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) {
+        lemma_pump_app(old, now, r, new, ev, v1, v2, v3, d, p, s2b, s3);
+        let z = lemma_all_last(m, new.h3s.conn.ld, old.log, new.log, k, t);
+        (new.log[k]->Got_p.frames.len() as int, z)
+    } else {
+        lemma_cut_last(m, new.h3s.conn.ld, old.log, new.log, k, t)
+    }
+}
 
 } // verus!
