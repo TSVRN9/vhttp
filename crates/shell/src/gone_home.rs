@@ -159,7 +159,7 @@ proof fn lemma_addrs_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// A unit that keeps it: its life is the same one.
 #[verifier::spinoff_prover]
-proof fn lemma_who_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_who_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

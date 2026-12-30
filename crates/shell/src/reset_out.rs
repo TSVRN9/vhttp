@@ -616,6 +616,46 @@ pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p
     }
 }
 
+/// So has one told of another's datagram (`Unit::Told`), at the place of the datagram the history ends in.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_told_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId, j: int)
+    requires
+        world_ok(old, r.0),
+        world_ok(new, led_next(old, u, new, p, r).0),
+        u is Told,
+        r.0.who.contains_key(c) && r.0.who[c] == j,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.hist.len() > 0 && old.hist.last() is Recv,
+        reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(old.hist.last())),
+    ensures
+        reset_then(led_next(old, u, new, p, r).0.ls[j], r.0.ls[j].acts.len() as int, old.hist.len() - 1),
+{
+    let (w, w2, m) = (r.0, led_next(old, u, new, p, r).0, moved_next(old, u, new, r.0));
+    let z = acts_next(old, u, new, w);
+    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.ls[j].acts == w2.ls[j].acts) by {
+        reveal(led_next);
+    }
+    assert(z == said_next(old, u, new, m) && z.who == m.who) by {
+        reveal(acts_next);
+    }
+    assert(m.who.contains_key(c) && m.who[c] == j && m.ls[j].acts.len() >= w.ls[j].acts.len()) by {
+        reveal(moved_next);
+    }
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    assert(led(m, j));
+    let d = leader(m, j);
+    assert(w2.who.contains_key(d) && w2.who[d] == j);
+    assert(d == c);
+    let at = old.hist.len() - 1;
+    assert(taken_up(old, u, new) == Some((at, ev_data(old.hist.last()))));
+    let x = said_acts(conn_in(old, c), new.slots[c].q, m.ls[j].acts, Some((at, ev_data(old.hist.last()))));
+    assert(x == seq![Act::Reset { at }]);
+    let (a, b) = (m.ls[j].acts, w2.ls[j].acts);
+    assert(b == a + x);
+    let e = b.len() - 1;
+    assert(b[e] == x[0]);
+}
+
 /// An act by `h[at]` is none of those before it.
 proof fn lemma_no_reset_yet(old: SpecServer, w: World, l: Life, j: int, e: int, at: int)
     requires

@@ -11,8 +11,7 @@ use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quic::taken_mark::{mark_stood, taken_mark_of};
-use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
-use quic::api::conn::conn_inv;
+use quictls::api::{accept_kept, key_carried, qs_reset_step};
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 use crate::compose::{ran, ran_part};
@@ -54,8 +53,6 @@ pub open spec fn tell_due(before: SpecServer, d: Seq<u8>, from: Addr, after: Spe
     match told_pair(before, d, from) {
         // ... and `b` holds no datagram for later: one it took nothing of may be kept and opened from its backlog (D13's stash)
         Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q) && after.slots[b].q.stash is None
-            // ... as the glue leaves each connection it gave a datagram (`quictls::told_marks` reads the marks of such a one)
-            && qs_inv(after.slots[b].q) && conn_inv(after.slots[b].q.v_conn_spec())
             // ... and `j` has no stream event that waits to be heard: one told to drain then has nothing for HTTP/3 (§10.2.2)
             && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0 => Some(j),
         _ => None,
