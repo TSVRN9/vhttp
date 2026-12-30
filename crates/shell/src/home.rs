@@ -164,6 +164,29 @@ pub proof fn lemma_home_confirms(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     }
 }
 
+/// `last_answered` is one of the addresses that act `n - 1` validated and that have not failed, where there is one.
+pub(crate) proof fn lemma_answered_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
+    requires
+        validated_by(h, a, n, x),
+        !path_failed(h, cfg, l, a, x),
+    ensures
+        ({
+            let y = crate::master::progress::last_answered(h, cfg, l, a, n);
+            validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
+        }),
+{
+    reveal(crate::master::progress::last_answered);
+    let last = |x: Addr|
+        forall|y: Addr, j: int| #[trigger] answer_frame(h, a, n, y, j) && validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
+            ==> exists|k: int| j <= k && #[trigger] answer_frame(h, a, n, x, k);
+    if exists|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z) {
+        let z = choose|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z);
+        assert(validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z));
+    } else {
+        assert(validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+    }
+}
+
 proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
     requires
         homebody(h, a, x),
@@ -171,7 +194,6 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
     decreases n,
 {
-    reveal(crate::master::progress::last_answered);
     if 0 < n <= a.len() {
         reveal(heard_at);
         reveal(validated_by);
@@ -182,6 +204,13 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             }
             lemma_home_take(h, a.take(n as int), a, x);
             lemma_home_valid(h, a.take(n as int), x, y);
+        }
+        if exists|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y) {
+            let y = choose|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y);
+            lemma_answered_one(h, cfg, l, a, n, y);
+            let z = crate::master::progress::last_answered(h, cfg, l, a, n);
+            assert(validated_by(h, a, n, z));
+            assert(z == x);
         }
     }
 }

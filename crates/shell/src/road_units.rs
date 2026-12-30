@@ -170,8 +170,6 @@ proof fn lemma_quiet_silent(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int, t:
     ensures
         forall|i: int| n < i < b.push(e).len() ==> !#[trigger] ask_met(h, b.push(e), i, x, true) && !came_from(h, b.push(e), i, x, t),
 {
-    hide(ask_met);  // passed on as it stands
-    hide(came_from);
     assert forall|i: int| n < i < b.push(e).len() implies !#[trigger] ask_met(h, b.push(e), i, x, true) && !came_from(h, b.push(e), i, x, t) by {
         lemma_quiet_at(h, b, e, x, n, i, t);
     }

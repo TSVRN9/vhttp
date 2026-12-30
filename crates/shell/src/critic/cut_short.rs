@@ -490,7 +490,6 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
         last_valid(h, cfg, l, a, n) == Some(x),
     decreases n,
 {
-    reveal(crate::master::progress::last_answered);
     reveal(heard_at);
     reveal(validated_by);
     lemma_never_valid(h, a, x);
@@ -498,6 +497,10 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
         lemma_last_is(h, cfg, l, a, x, (n - 1) as nat, i);
     } else {
         assert(validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+    }
+    if exists|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) {
+        let z = choose|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z);
+        crate::home::lemma_answered_one(h, cfg, l, a, n, z);
     }
     assert forall|z: Addr| #![trigger heard_at(h, a, n, z)] #![trigger validated_by(h, a, n, z)] heard_at(h, a, n, z) || validated_by(h, a, n, z) implies z == x by {
         lemma_valid_since(h, a, n, z);
@@ -643,10 +646,10 @@ proof fn lemma_answered_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ensures
         last_valid(h, cfg, l, a, i) == Some(y),
 {
-    reveal(crate::master::progress::last_answered);
     assert(validated_by(h, a, i, y)) by {
         reveal(validated_by);
     }
+    crate::home::lemma_answered_one(h, cfg, l, a, i, y);
     assert forall|w: Addr| !#[trigger] heard_at(h, a, i, w) by {
         reveal(heard_at);
     }
