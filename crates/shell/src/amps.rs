@@ -1848,7 +1848,7 @@ proof fn lemma_amps_as(h: Seq<Ev>, s: SpecServer, v: World, w: World)
 
 /// The lives of view `i` and what unit `i` did, before what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
-pub proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (v: World)
+pub(crate) proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (v: World)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

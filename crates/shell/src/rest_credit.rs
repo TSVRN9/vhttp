@@ -272,6 +272,16 @@ proof fn lemma_kept_window(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_unowed_stream_data(g, cfg, ls[j], whole_of(run, units, i)[j], until, id, m);
 }
 
+/// No limit of streams owed is no such duty, read out of the duties alone (split likewise).
+#[verifier::spinoff_prover]
+proof fn lemma_unowed_streams(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, m: u64)
+    requires
+        !owes_streams(g, cfg, l, a, m),
+    ensures
+        !owes(g, cfg, l, a, until, Duty::Streams(m)),
+{
+}
+
 /// Nor for streams to open.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_streams(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, m: u64)
@@ -287,6 +297,8 @@ proof fn lemma_kept_streams(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 {
     hide(sent_all);
     lemma_opens_no(g, cfg, ls, run, units, i, c, x, m);
+    let j = led_of(run, units, i).0.who[c];
+    lemma_unowed_streams(g, cfg, ls[j], whole_of(run, units, i)[j], until, m);
 }
 
 /// `lemma_opens_quiet` of the one limit `m`: said without a quantifier, so that `lemma_kept_streams` need not unfold every duty for it (rlimit).

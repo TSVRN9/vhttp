@@ -740,6 +740,45 @@ pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now:
     }
 }
 
+/// Each challenge a poll added to path `d`'s history, from `a` to `b`, is to be waited for three times `pto` (RFC 9000 §8.2.4).
+#[verifier::opaque]
+pub open spec fn asked_pto(a: Paths, b: Paths, d: PathId, pto: u64) -> bool {
+    forall|i: int| tr(a, d).len() <= i < tr(b, d).len() ==> (#[trigger] tr(b, d)[i] matches AmpEv::Asked { pto_us, .. } ==> pto_us == pto)
+}
+
+/// A datagram of no PATH frame asks nothing.
+pub proof fn lemma_asked_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64, pto: u64)
+    requires
+        paths_sent(a, b, Some(d), now),
+        forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j]),
+    ensures
+        asked_pto(a, b, d.path, pto),
+{
+    reveal(paths_sent);
+    reveal(asked_pto);
+    assert(path_frames(d).len() == 0) by {
+        if d.packets.len() == 1 && d.packets[0].frames.len() > 0 {
+            assert(!path_frame(d.packets[0].frames[0]));
+        }
+    }
+}
+
+/// The frames owed on a path, sent in one datagram, ask by the PTO they were taken with.
+pub proof fn lemma_asked_owed(a: Paths, b: Paths, d: PathId, p: SpecPath, padded: bool, now: u64, pto: u64, n: nat)
+    requires
+        tr(b, d) == tr(a, d) + owed_evs(p, padded, now, pto) + seq![AmpEv::Sent(n)],
+    ensures
+        asked_pto(a, b, d, pto),
+{
+    reveal(asked_pto);
+    let (t, es) = (tr(a, d), owed_evs(p, padded, now, pto));
+    assert forall|i: int| t.len() <= i < tr(b, d).len() implies (#[trigger] tr(b, d)[i] matches AmpEv::Asked { pto_us, .. } ==> pto_us == pto) by {
+        if i < t.len() + es.len() {
+            assert(tr(b, d)[i] == es[i - t.len()]);
+        }
+    }
+}
+
 /// A poll that sent nothing and left the table alone.
 pub proof fn lemma_sent_none(a: Paths, now: u64)
     ensures

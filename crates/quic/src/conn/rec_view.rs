@@ -100,7 +100,16 @@ pub open spec fn conn_ld_ok(v: SpecConn) -> bool {
         &&& !v.live.live_h ==> s.fl[1].len() == 0
         // 1-RTT packets are sent from our flight on (RFC 9001 §4.1.4), before the handshake is complete.
         &&& !v.live.complete && v.hs.hs_done is No ==> s.fl[2].len() == 0
+        // RFC 9002 A.10: no loss time outlives its packet. A space has one only while its oldest packet in flight is
+        // below the largest acknowledged.
+        &&& forall|k: PacketKind| #[trigger] s.v.loss_time[crate::api::recovery::sp(k)] is Some ==> passed_head(s, k)
     }
+}
+
+/// The oldest packet of `k` in flight is below the largest number of the space an ACK frame named.
+pub open spec fn passed_head(s: crate::api_spec::ld_run::LdState, k: PacketKind) -> bool {
+    let f = s.fl[crate::api::recovery::sp(k)];
+    f.len() > 0 && (s.la[crate::api::recovery::sp(k)] matches Some(l) && f[0].pn < l)
 }
 
 /// An accepted connection's loss recovery starts here: the first path, and no step yet (RFC 9002 A.4, B.3); and its clock.
@@ -256,6 +265,12 @@ pub(super) proof fn lemma_conn_ld_ok(c: Connection)
     assert(s.la[0] == c.rs.store(i).largest_acked_spec() && s.la[1] == c.rs.store(h).largest_acked_spec() && s.la[2] == c.rs.store(o).largest_acked_spec());
     assert(s.next =~= seq![v.spaces.sent_i.next_pn, v.spaces.sent_h.next_pn, v.spaces.sent_1.next_pn]);
     assert(s.la =~= seq![v.spaces.sent_i.largest_acked, v.spaces.sent_h.largest_acked, v.spaces.sent_1.largest_acked]);
+    assert forall|k: PacketKind| #[trigger] s.v.loss_time[crate::api::recovery::sp(k)] is Some implies passed_head(s, k) by {
+        assert(super::timers::lt_held(c.rs.store(k)));
+        c.rs.lemma_fl(k);
+        c.rs.store(k).lemma_wf();
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    }
 }
 
 /// `rs_left` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the

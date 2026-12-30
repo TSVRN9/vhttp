@@ -1711,6 +1711,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_feed_read(max as nat) + 1,
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_crypto_read(max as nat),
     {
+        proof {
+            reveal(quic::api_spec::conn_paths::v_armed);
+        }
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();

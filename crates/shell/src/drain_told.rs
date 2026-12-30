@@ -87,6 +87,8 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         0 <= i < chain.len(),
     ensures
         moved_as(chain[0].h3s.conn, chain[i].h3s.conn, false, false),
+        // a transmit takes no packet in, so what closes a connection for good in one is its numbers
+        !(chain[0].h3s.conn.v_phase_spec() is Closed) && chain[i].h3s.conn.v_phase_spec() is Closed ==> spent_all(chain[i].h3s.conn.out_log),
     decreases i,
 {
     if i > 0 {
@@ -106,6 +108,46 @@ proof fn lemma_chain_as(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
             lemma_as_over(p.h3s.conn, q.h3s.conn, None, false, false);
         }
         quic::api_spec::numbered::lemma_spent_grown(p.h3s.conn.out_log, q.h3s.conn.out_log);
+        assert(!(p.h3s.conn.v_phase_spec() is Closed) && q.h3s.conn.v_phase_spec() is Closed ==> spent_all(q.h3s.conn.out_log)) by {
+            reveal(call_over);
+            reveal(quictls::resets::last_retires);
+        }
+    }
+}
+
+/// ... a datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_as(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+    ensures
+        moved_as(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, true, false),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_still_as(p.h3s.conn);
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(e) => {
+            if e == c && delivered(old, c, d, from, now, rnd, new) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+                lemma_over_receive(p, d, path, now, rnd, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, tail_of(d), false, true);
+            }
+        },
+        SpecRoute::Reset(e) => {
+            if e == c {
+                let t = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+                lemma_over_reset(p, t, now, q, ev);
+                lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
+            }
+        },
+        SpecRoute::NewInitial => {
+            assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
+        },
+        _ => {},
     }
 }
 
@@ -129,28 +171,7 @@ pub proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         Unit::Datagram { d, from, now, rnd } => {
             reveal(dispatch_ok);
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match shell_route(old, d, from) {
-                SpecRoute::Existing(e) => {
-                    if e == c && delivered(old, c, d, from, now, rnd, new) {
-                        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
-                        lemma_over_receive(p, d, path, now, rnd, q, ev);
-                        lemma_as_over(p.h3s.conn, q.h3s.conn, tail_of(d), false, true);
-                    }
-                },
-                SpecRoute::Reset(e) => {
-                    if e == c {
-                        let t = d.subrange(d.len() - 16, d.len() as int);
-                        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
-                        lemma_over_reset(p, t, now, q, ev);
-                        lemma_as_over(p.h3s.conn, q.h3s.conn, Some(t), false, true);
-                    }
-                },
-                SpecRoute::NewInitial => {
-                    assert(new.slots.contains_key(c) && new.slots[c] == old.slots[c]);
-                },
-                _ => {},
-            }
+            lemma_datagram_as(old, d, from, now, rnd, new, c);
         },
         Unit::Timer { now, rnd } => {
             let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|

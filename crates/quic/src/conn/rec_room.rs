@@ -1,6 +1,6 @@
 //! QC6CUT5-R4 (QC6CUT6-R1..R3): a probe is always recordable. `poll_transmit` first frees record slots while a probe is
 //! owed and fewer than a datagram's three packets fit in the table (`room_short`): a pump step frees one when the
-//! backlog has work, else the oldest record of a store is evicted to it as lost (ngtcp2's `reclaim_on_pto` and its
+//! backlog has work, else the oldest record but one of a store is evicted to it as lost (ngtcp2's `reclaim_on_pto` and its
 //! bounded table, `remove_excessive_lost_pkt`). Each round is a constant number of tree operations and one pump step,
 //! and there are at most three, so the call's cost stays a constant (rule 7). No timer moves earlier: a round only
 //! empties stores, and keeps every other input of `rs_term` (`rs_freed`).
@@ -18,12 +18,7 @@ use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
 use crate::recovery::spaces::{lemma_full_has, rec_exact};
 #[cfg(verus_keep_ghost)]
-use crate::recovery::spaces::loss_time_of;
-use crate::api_spec::evict::slot_of;
-#[cfg(verus_keep_ghost)]
 use crate::api::cost::x_rec;
-#[cfg(verus_keep_ghost)]
-use crate::sent_store::c_st_first;
 #[cfg(verus_keep_ghost)]
 use crate::sent_store::recs_view;
 
@@ -41,21 +36,7 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
         == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var
 }
 
-/// What a free round may move of the loss times: nothing; or, with no Initial and no Handshake record left and a 1-RTT probe owed (so
-/// no space has a PTO armed), the 1-RTT loss time goes, or to a later time. One space's loss time holds back every space's PTO (RFC
-/// 9002 §6.2.1), so anywhere else clearing it would arm a PTO that may be due.
-pub open spec fn loss_later(a: RecSpaces, b: RecSpaces) -> bool {
-    let (v, w) = (a.view(), b.view());
-    w.loss_time == v.loss_time || {
-        &&& a.store(PacketKind::Initial).ents().len() == 0 && a.store(PacketKind::Handshake).ents().len() == 0
-        &&& v.probes_owed[2] > 0
-        &&& v.loss_time.len() == 3 && v.loss_time[2] is Some
-        &&& w.loss_time == v.loss_time.update(2, w.loss_time[2])
-        &&& w.loss_time[2] matches Some(t) ==> t >= v.loss_time[2]->0
-    }
-}
-
-/// A free round on `rs`: the timer inputs kept and which stores hold a record, no loss time set earlier (`loss_later`), and the
+/// A free round on `rs`: the timer inputs kept, the loss times among them, and which stores hold a record, and the
 /// burst gate live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& crate::api_spec::ld_run::sents(b.ld().steps) == crate::api_spec::ld_run::sents(a.ld().steps)
@@ -63,7 +44,7 @@ pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
-    &&& loss_later(a, b)
+    &&& b.view().loss_time == a.view().loss_time
     &&& forall|k: PacketKind| (#[trigger] b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0)
     &&& acked_done(Some(b.view())) ==> acked_done(Some(a.view()))
     &&& forall|s: u64| #[trigger] acked_ret(Some(b.view()), s) ==> acked_ret(Some(a.view()), s)
@@ -110,13 +91,6 @@ pub proof fn lemma_freed_trans(a: RecSpaces, b: RecSpaces, c: RecSpaces)
 {
     assert forall|k: PacketKind| (#[trigger] c.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0) by {
         assert((b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0));
-    }
-    assert(loss_later(a, c)) by {
-        assert((b.store(PacketKind::Initial).ents().len() > 0) == (a.store(PacketKind::Initial).ents().len() > 0));
-        assert((b.store(PacketKind::Handshake).ents().len() > 0) == (a.store(PacketKind::Handshake).ents().len() > 0));
-        if b.view().loss_time != a.view().loss_time && c.view().loss_time != b.view().loss_time {
-            assert(c.view().loss_time =~= a.view().loss_time.update(2, c.view().loss_time[2]));
-        }
     }
 }
 
@@ -234,44 +208,19 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
 /// No part of the loss detection timer is due earlier after a free round.
 proof fn lemma_ld_freed(a: RecSpaces, b: RecSpaces, e: crate::api::ld_timer::LdEnv)
     requires
-        a.wf(),
-        b.wf(),
         rs_freed(a, b),
         a.view().rtt.contains_key(e.active),
         forall|k: PacketKind| #[trigger] rec_flight(b.view(), k) == rec_flight(a.view(), k),
     ensures
-        forall|k: PacketKind, t: u64| #![trigger later(crate::api::ld_timer::ld_term(b.view(), e, k), t)]
-            later(crate::api::ld_timer::ld_term(a.view(), e, k), t) ==> later(crate::api::ld_timer::ld_term(b.view(), e, k), t),
+        forall|k: PacketKind| #[trigger] crate::api::ld_timer::ld_term(b.view(), e, k) == crate::api::ld_timer::ld_term(a.view(), e, k),
 {
     use crate::api::ld_timer::*;
     let (v, w) = (a.view(), b.view());
     assert forall|k: PacketKind| #[trigger] rfc_pto_time(w, e, k) == rfc_pto_time(v, e, k) by {
         assert(rec_flight(w, k) == rec_flight(v, k));
     }
-    assert forall|k: PacketKind, t: u64| #![trigger later(ld_term(w, e, k), t)] later(ld_term(v, e, k), t) implies later(ld_term(w, e, k), t) by {
-        if w.loss_time == v.loss_time {
-            assert(rfc_loss_time_and_space(w, e) == rfc_loss_time_and_space(v, e));
-            assert(ld_term(w, e, k) == ld_term(v, e, k));
-        } else {
-            a.lemma_flight_store(PacketKind::Initial);
-            a.lemma_flight_store(PacketKind::Handshake);
-            assert(!rec_flight(v, PacketKind::Initial) && !rec_flight(v, PacketKind::Handshake));
-            assert(rfc_pto_time(v, e, PacketKind::OneRtt) is None);
-            assert(rfc_pto_time(w, e, k) is None) by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
-            assert(rfc_loss_time(w, e, k) is Some ==> rfc_loss_time(v, e, k) is Some && rfc_loss_time(w, e, k)->0 >= rfc_loss_time(v, e, k)->0) by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
-        }
+    assert forall|k: PacketKind| #[trigger] ld_term(w, e, k) == ld_term(v, e, k) by {
+        assert(rfc_loss_time_and_space(w, e) == rfc_loss_time_and_space(v, e));
     }
 }
 
@@ -394,9 +343,9 @@ impl Connection {
         })
     }
 
-    /// The oldest record of a store of two or more evicted to the backlog as lost (QC6CUT6-R2), so no store empties and
-    /// every loss time stays (`rs_freed`). The table is full and the pump has no work, so by the exact count
-    /// (QC6CUT6-R1) some store holds two.
+    /// The oldest record but one of a store of three or more evicted to the backlog as lost (QC6CUT6-R2), so no store
+    /// empties, and every loss time stays, of the oldest record as before (`rs_freed`). The table is full and the pump has no work, so by the exact count
+    /// (QC6CUT6-R1) some store holds three.
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -428,30 +377,13 @@ impl Connection {
             assert(c0.wf_parts());
         }
         rs_evict(&mut self.rs, Tracked(bud));
-        let ghost evicted = self.rs;
-        let q = slot_of(self.paths.active());
         proof {
-            self.paths.lemma_wf();
-            assert(self.paths.ids().contains(self.paths.active_spec()));
-            crate::api_spec::evict::lemma_slots(self.paths.ids());
-            evicted.lemma_wf();
-            assert(evicted.view().cc.contains_key(path_slot(self.paths.active_spec())));
-        }
-        rs_relose(&mut self.rs, q, Tracked(bud));
-        proof {
-            lemma_freed_trans(c0.rs, evicted, self.rs);
-            super::sizes::lemma_rs_sub_trans(c0.rs, evicted, self.rs);
-            crate::api_spec::ld_run::lemma_unloaded_chain(c0.rs.ld(), evicted.ld(), self.rs.ld());
-            assert forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(c0.rs.ld(), self.rs.ld(), mad) by {
-                assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), evicted.ld(), mad) && crate::api_spec::ld_run::ld_room(evicted.ld(), self.rs.ld(), mad));
-                crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), evicted.ld(), self.rs.ld(), mad);
-            }
             super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
         }
     }
 
-    /// One free round: the oldest record evicted when the pump has no work, then a pump step, which frees one record
+    /// One free round: the oldest record but one evicted when the pump has no work, then a pump step, which frees one record
     /// (QC6CUT6-R1).
     #[verifier::spinoff_prover]
     pub(super) fn free_one_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
@@ -617,6 +549,55 @@ impl Connection {
             forall|t: u64| #[trigger] o.timers_later(t) ==> c.timers_later(t),
             c.pto_spec() == o.pto_spec(),
     {
+        Connection::lemma_freed_pto(o, c);
+        Connection::lemma_freed_terms(o, c);
+        assert forall|t: u64| #[trigger] o.timers_later(t) implies c.timers_later(t) by {
+            if c.lc.phase_spec() is Open {
+                assert forall|k: PacketKind| later(#[trigger] c.rs_term(k), t) by {
+                    assert(later(o.rs_term(k), t));
+                }
+            }
+        }
+    }
+
+    /// QC6CUT6-R6: every path's RTT estimate and the backoff kept, so the PTO.
+    proof fn lemma_freed_pto(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::freed_part(o, c),
+            rs_freed(o.rs, c.rs),
+        ensures
+            c.pto_spec() == o.pto_spec(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        assert(o.wf_pn());
+        assert(c.wf_pn());
+        assert(o.wf_parts());
+        let (a, b) = (o.rs, c.rs);
+        a.lemma_wf();
+        b.lemma_wf();
+        o.paths.lemma_wf();
+        crate::api_spec::evict::lemma_slots(o.paths.ids());
+        assert forall|p: PathId| #[trigger] slots(o.paths.ids()).contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
+            && b.view().rtt[p].var == a.view().rtt[p].var by {
+            assert(a.view().cc.contains_key(p));
+            assert(a.view().rtt.contains_key(p));
+        }
+        lemma_pto_max_same(a.view(), b.view(), slots(o.paths.ids()), o.peer_mad_spec());
+    }
+
+    /// Every store's loss detection term is no earlier.
+    proof fn lemma_freed_terms(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::freed_part(o, c),
+            rs_freed(o.rs, c.rs),
+        ensures
+            forall|k: PacketKind, t: u64| #![trigger later(c.rs_term(k), t)] later(o.rs_term(k), t) ==> later(c.rs_term(k), t),
+    {
         reveal(parts::wf_pn);
         reveal(parts::wf_parts);
         assert(o.wf_pn());
@@ -631,14 +612,6 @@ impl Connection {
         crate::api_spec::evict::lemma_slots(o.paths.ids());
         assert(a.view().cc.contains_key(path_slot(q)));
         assert(a.view().rtt.contains_key(path_slot(q)));
-        // QC6CUT6-R6: every path's RTT estimate and the backoff kept, so the PTO.
-        assert forall|p: PathId| #[trigger] slots(o.paths.ids()).contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
-            && b.view().rtt[p].var == a.view().rtt[p].var by {
-            assert(a.view().cc.contains_key(p));
-            assert(a.view().rtt.contains_key(p));
-        }
-        lemma_pto_max_same(a.view(), b.view(), slots(o.paths.ids()), o.peer_mad_spec());
-        assert(c.pto_spec() == o.pto_spec());
         assert forall|k: PacketKind| #[trigger] rec_flight(b.view(), k) == rec_flight(a.view(), k) by {
             a.lemma_flight_store(k);
             b.lemma_flight_store(k);
@@ -648,13 +621,6 @@ impl Connection {
         lemma_ld_freed(a, b, o.ld_env());
         assert forall|k: PacketKind, t: u64| #![trigger later(c.rs_term(k), t)] later(o.rs_term(k), t) implies later(c.rs_term(k), t) by {
             assert(later(crate::api::ld_timer::ld_term(a.view(), o.ld_env(), k), t) ==> later(crate::api::ld_timer::ld_term(b.view(), o.ld_env(), k), t));
-        }
-        assert forall|t: u64| #[trigger] o.timers_later(t) implies c.timers_later(t) by {
-            if c.lc.phase_spec() is Open {
-                assert forall|k: PacketKind| later(#[trigger] c.rs_term(k), t) by {
-                    assert(later(o.rs_term(k), t));
-                }
-            }
         }
     }
 
@@ -817,107 +783,6 @@ proof fn lemma_no_backlog(v: SpecRecovery)
     assert(stale_left(v) == 0);
 }
 
-/// The burst gate and what waits to be reported read no loss time.
-proof fn lemma_loss_only(v: SpecRecovery, w: SpecRecovery)
-    requires
-        w == (SpecRecovery { loss_time: w.loss_time, ..v }),
-    ensures
-        burst_kept(v, w),
-        acked_done(Some(w)) ==> acked_done(Some(v)),
-        forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
-{
-    reveal(burst_ok);
-    assert forall|full: bool| #[trigger] burst_ok(v, full) implies burst_ok(w, full) by {
-        if burst_spent(w) {
-            let k = choose|k: PacketKind| #[trigger] rec_timed(v, k, full);
-            assert(rec_timed(w, k, full));
-        }
-    }
-    if acked_done(Some(w)) {
-        let (i, j) = lemma_acked_where(w);
-        assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
-        lemma_acked_at(v, i, j);
-    }
-    assert forall|s: u64| #[trigger] acked_ret(Some(w), s) implies acked_ret(Some(v), s) by {
-        let (i, j) = super::lemma_acked_ret_where(w, s);
-        assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
-        super::lemma_acked_ret_at(v, i, j, s);
-    }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
-//# The PTO timer MUST NOT be set if a timer is set for time threshold
-//# loss detection; see Section 6.1.2.
-/// The 1-RTT loss time set anew for what is left after an eviction: one set for a packet given up would hold the next probe
-/// timeout back. Only where it arms nothing earlier (`loss_later`).
-#[verifier::spinoff_prover]
-fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
-    requires
-        old(rs).wf(),
-        timers::lt_ok(*old(rs)),
-        old(rs).view().rtt.contains_key(q),
-        old(bud).n() >= 2 * x_rec(0) + 2 * c_st_first(),
-    ensures
-        final(bud).asked() <= old(bud).asked(),
-        final(rs).wf(),
-        crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
-        timers::lt_ok(*final(rs)),
-        rs_freed(*old(rs), *final(rs)),
-        crate::api_spec::ld_run::ld_unloaded(old(rs).ld(), final(rs).ld()),
-        forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(old(rs).ld(), final(rs).ld(), mad),
-        final(rs).view().records_total == old(rs).view().records_total,
-        rec_has_backlog(final(rs).view()) == rec_has_backlog(old(rs).view()),
-        final(rs).view().backlog == old(rs).view().backlog,
-        final(rs).view().teardown == old(rs).view().teardown,
-        forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
-        forall|k: PacketKind| #[trigger] final(rs).store(k) == old(rs).store(k),
-        super::sizes::rs_sub(*old(rs), *final(rs)),
-        final(rs).view().space_gen == old(rs).view().space_gen,
-        final(rs).view().cc.dom() == old(rs).view().cc.dom(),
-        old(bud).n() - final(bud).n() <= 2 * x_rec(0) + 2 * c_st_first(),
-        // where it arms nothing earlier, the 1-RTT loss time is that of the oldest packet left
-        old(rs).store(PacketKind::Initial).ents().len() == 0 && old(rs).store(PacketKind::Handshake).ents().len() == 0 && old(rs).view().probes_owed[2] > 0 ==> ({
-            let now = loss_time_of(old(rs).store(PacketKind::OneRtt), loss_delay_spec(old(rs).view().rtt[q]));
-            old(rs).view().loss_time[2] matches Some(was) && (now matches Some(t) ==> t >= was) ==> final(rs).view().loss_time[2] == now
-        }),
-{
-    let ghost r0 = *rs;
-    proof {
-        rs.lemma_wf();
-        lemma_freed_refl(r0);
-        super::sizes::lemma_rs_sub_refl(r0);
-        crate::api_spec::ld_run::lemma_unloaded_refl(r0.ld());
-        assert forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(r0.ld(), r0.ld(), mad) by {
-            crate::api_spec::ld_run::lemma_room_refl(r0.ld(), mad);
-        }
-    }
-    let k = PacketKind::OneRtt;
-    if !rs.store_empty_core(PacketKind::Initial) || !rs.store_empty_core(PacketKind::Handshake) || !rs.probe_state_core(k, 0, false).0 {
-        return;
-    }
-    let was = match rs.rec().timer_core(k, q, 0).0 {
-        Some(t) => t,
-        None => return,
-    };
-    let delay = rs.rec().loss_delay(q, Tracked(bud));
-    if let Some(t) = rs.loss_time_peek_b(k, delay, Tracked(bud)) {
-        if t < was {
-            return;
-        }
-    }
-    rs.loss_time_b(k, delay, Ghost(q), Tracked(bud));
-    proof {
-        rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::LossTime { k, q });
-        assert(rs.view().loss_time =~= r0.view().loss_time.update(2, rs.view().loss_time[2]));
-        assert forall|k2: PacketKind| #[trigger] rs.store(k2) == r0.store(k2) by {}
-        assert(rs.view() == (SpecRecovery { loss_time: rs.view().loss_time, ..r0.view() }));
-        assert(timer_same(r0.view(), rs.view()));
-        lemma_loss_only(r0.view(), rs.view());
-        assert(loss_later(r0, *rs));
-        super::sizes::lemma_rs_sub_eq(r0, *rs);
-    }
-}
-
 /// `evict_rec_b`'s work on `rs` alone (split for the rlimit).
 #[verifier::spinoff_prover]
 fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
@@ -946,7 +811,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         forall|k: PacketKind| #[trigger] final(rs).store(k).largest_acked_spec() == old(rs).store(k).largest_acked_spec(),
         final(rs).view().space_gen == old(rs).view().space_gen,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
-        old(bud).n() - final(bud).n() <= crate::sent_store::c_st_pop() + x_rec(0),
+        old(bud).n() - final(bud).n() <= c_evict(),
 {
     let ghost r0 = *rs;
     let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
@@ -958,7 +823,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         lemma_full_has(r0.view(), recs_view(r0.store(i).ents()), recs_view(r0.store(h).ents()), recs_view(r0.store(o).ents()));
         crate::api::cost::lemma_rec_cost_values();
         crate::sent_store::lemma_st_costs();
-        // Four records in three stores: some store holds two.
+        // A full table in three stores: some store holds three.
         lemma_no_backlog(r0.view());
         r0.lemma_flight_store(i);
         r0.lemma_flight_store(h);
@@ -967,13 +832,14 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         assert(r0.view().space_count[1] == r0.store(h).ents().len());
         assert(r0.view().space_count[2] == r0.store(o).ents().len());
     }
-    let k = if rs.has_two_core(i) {
+    let k = if rs.has_three_core(i) {
         i
-    } else if rs.has_two_core(h) {
+    } else if rs.has_three_core(h) {
         h
     } else {
         o
     };
+    assert(r0.store(k).ents().len() >= 3);
     rs.evict_b(k, Tracked(bud));
     proof {
         r0.lemma_ld_state();
@@ -985,7 +851,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
             assert(r1.store(k2) == r0.store(k2));
         }
-        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(1)));
+        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().subrange(1, 2)));
         assert(rs_freed(r0, r2)) by {
             // One record of the store's two or more leaves it, so it still holds one.
             assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);
@@ -1026,7 +892,13 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
                 assert(r2.store(k2) == r0.store(k2));
             }
         }
-        super::sizes::lemma_sub_skip(r0.store(k).ents(), 1);
+        let e = r0.store(k).ents();
+        if e[1].1.acked_before {
+            super::sizes::lemma_sub_cut(e, 1, 2);
+            assert(e.subrange(0, 1) =~= e.take(1) && e.subrange(2, e.len() as int) =~= e.skip(2));
+        } else {
+            super::sizes::lemma_sub_remove(e, 1);
+        }
         super::sizes::lemma_rs_sub_step(r0, r2, k);
     }
 }

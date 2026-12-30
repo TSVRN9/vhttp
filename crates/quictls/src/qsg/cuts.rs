@@ -12,9 +12,10 @@ use crate::api_spec::qs_acts::{is_tls, no_rx};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_held::{lemma_ext_refl, lemma_ext_trans, log_ext};
 use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_late::{app_only, late};
 use crate::api_spec::qs_ran::*;
 use crate::api_spec::qs_step::*;
-use crate::api_spec::qs_taken::{born_logged, rx_logged};
+use crate::api_spec::qs_taken::{born_logged, one_got, rx_logged};
 use crate::api_spec::qs_view::*;
 use crate::api_spec::qs_tls::{answers, fold_ok, tls_fold};
 use tls::api_spec::SpecTls;
@@ -563,6 +564,82 @@ proof fn lemma_ended_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     }
 }
 
+/// TLS's entries before and after those of a refeed leave it the only one that takes a packet.
+proof fn lemma_one_got_between(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<TlsCall>)
+    requires
+        no_rx(a, b),
+        log_ext(b, c),
+        one_got(b, c),
+        no_rx(c, d),
+    ensures
+        one_got(a, d),
+{
+    reveal(no_rx);
+    reveal(log_ext);
+    reveal(one_got);
+    assert forall|k: int, i: int| a.len() <= k < i < d.len() && (#[trigger] d[i]) is Got implies !((#[trigger] d[k]) is Got || d[k] is Bad) by {
+        assert(i < c.len()) by {
+            if i >= c.len() {
+                assert(is_tls(d[i]));
+            }
+        }
+        assert(log_ext(c, d));
+        assert(c[i] == c[i] && c[k] == c[k]);
+        assert(d[i] == c[i] && d[k] == c[k]);
+        assert(i >= b.len()) by {
+            if i < b.len() {
+                assert(b[i] == b[i] && c[i] == b[i]);
+                assert(is_tls(b[i]));
+            }
+        }
+        if k < b.len() {
+            assert(b[k] == b[k] && c[k] == b[k]);
+            assert(is_tls(b[k]));
+        }
+    }
+}
+
+/// So a pump takes one packet at most: the stashed datagram's (RFC 9000 §12.2).
+pub proof fn lemma_pump_one_got(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+        old.h3s.conn.v_phase_spec() is Open,
+    ensures
+        one_got(old.log, new.log),
+        log_ext(old.log, new.log),
+        forall|i: int| old.log.len() <= i < new.log.len() && (#[trigger] new.log[i]) is Got ==> app_only(new.log[i]),
+{
+    reveal(pump_step);
+    reveal(late);
+    assert(log_ext(old.log, new.log)) by {
+        reveal(crate::api_spec::qs_heard::log_by);
+    }
+    crate::api_spec::qs_acts::lemma_no_rx_refl(old.log);
+    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
+        pump_mid(old, now, r, new, ev, v1, v2, v3);
+    assert(no_rx(old.log, v2.log)) by {
+        reveal(pump_feed);
+    }
+    crate::api_spec::qs_acts::lemma_no_rx_refl(v2.log);
+    assert(no_rx(v3.log, new.log));
+    reveal(pump_refeed);
+    if v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) {
+        assert(one_got(v2.log, v2.log)) by {
+            reveal(one_got);
+        }
+        lemma_one_got_between(old.log, v2.log, v2.log, new.log);
+    } else {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        super::logrx::lemma_rx_ext(v2, s2b, d);
+        assert(no_rx(s2b.log, new.log)) by {
+            assert(no_rx(s2b.log, s3.log));
+            crate::api_spec::qs_acts::lemma_no_rx_trans(s2b.log, s3.log, new.log);
+        }
+        lemma_one_got_between(old.log, v2.log, s2b.log, new.log);
+    }
+}
+
 proof fn lemma_ended_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -626,6 +703,37 @@ proof fn lemma_ended_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         crate::shut::lemma_still_open(old, new);
         reveal(ended_by);
     }
+}
+
+/// A datagram's call that ended the connection: its history went on from the connection's own by the log's new entries, the last packet's
+/// perhaps not to the end, with no step between.
+pub proof fn lemma_receive_cut(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+    ensures
+        log_ext(old.log, new.log),
+        log_cut(old.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now)),
+        quic::conn::conn_ld_ok(new.h3s.conn),
+{
+    lemma_cut_receive(old, d, path, now, r, new, ev);
+    reveal(cut);
+    assert(crate::shut::call_at(old, new, now));
+    super::unheard::lemma_call_led(old, new, now);
+}
+
+/// A call that ends a connection leaves it a history of loss recovery that RFC 9002 allows.
+pub proof fn lemma_call_ld_ok(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        crate::shut::call_at(old, new, t),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+    ensures
+        quic::conn::conn_ld_ok(old.h3s.conn),
+        quic::conn::conn_ld_ok(new.h3s.conn),
+{
+    super::unheard::lemma_call_led(old, new, t);
 }
 
 /// Every call that ends a connection.

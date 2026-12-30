@@ -64,6 +64,10 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
     &&& conn_paths_kept(old.conn, new.conn)
     // RFC 9000 §9.3: nor is another taken for the one sent on.
     &&& new.conn.paths == old.conn.paths
+    // Nor does it arm or clear the redraw of a connection ID, or move what makes one owed.
+    &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
     // What h3 emitted, exactly.
     &&& h3s_pump_emits(old, new)
     // S3 (RFC 9114 §8): an HTTP/3 or QPACK connection error h3 reports closes with exactly its code, and nothing else
@@ -186,6 +190,9 @@ pub open spec fn h3s_step_send_response(
     &&& conn_paths_kept(old.conn, new.conn)
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
+    &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
     // Every event of the streams was fed to h3 before, and still is.
     &&& events_drained(old.conn, new.conn)
     &&& table_stood(old.conn, new.conn)
@@ -304,6 +311,9 @@ pub open spec fn h3s_step_send_body(
     &&& conn_paths_kept(old.conn, new.conn)
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
+    &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
     // A GOAWAY sent stays sent.
     &&& h3s_h3_called(old.h3, new.h3)
     // Every request waiting for the application still waits, and the other streams stay as they were.
@@ -382,6 +392,9 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& conn_paths_kept(old.conn, new.conn)
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
+    &&& new.conn.redraw_at == old.conn.redraw_at
+    &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
+    &&& new.conn.live.complete == old.conn.live.complete
 }
 
 /// `pipeline::receive` on the connection (the first half of `QuicServerApi::receive`): only the connection moves.

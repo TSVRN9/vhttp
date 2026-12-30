@@ -83,7 +83,7 @@ FRAME_WRITES = {
 # Per op, what it keeps of a field it writes, by accessor: these move the connection IDs' bookkeeping in `local_cids` (one
 # retired, pending again or sent) but neither issue one nor move the reset tokens' key (RFC 9000 §10.3.2). The ops that may
 # issue say it by `conn_cids_by`.
-KEPT_CIDS = ('cids.local_cids.reset_key_spec()', 'cids.local_cids.ever_spec()')
+KEPT_CIDS = ('cids.local_cids.reset_key_spec()', 'cids.local_cids.ever_spec()', 'cids.local_cids.active_spec()')
 FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_transmit')}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
@@ -392,7 +392,11 @@ CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
 # RFC 9000 §5.1.1 (api_spec/conn_paths.rs): an ID still short after a datagram (its draw refused, or never made) is drawn
 # again at once (`Connection::arm_redraw`).
-REDRAW_STEP = {'on_datagram': ['packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()']}
+REDRAW_STEP = {'on_datagram': ['new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)']}
+REDRAW_STEP['on_timeout'] = ['crate::api_spec::conn_paths::v_armed_kept(old, new)']
+# Only the completing call draws; an ID it leaves short is drawn again at once (`arm_redraw`).
+REDRAW_STEP['on_handshake_complete'] = ['!old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now',
+                                        'crate::api_spec::conn_paths::v_armed_kept(old, new)']
 # conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
 # above; the rest of the ops whose frame leaves a send context or the log open state it alone.
 for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):
@@ -555,7 +559,7 @@ def step_of(name, text, frames):
         kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
                     clauses(CIDS_STEP[op]))
     if op in REDRAW_STEP:
-        kept.append('    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).\n' +
+        kept.append('    // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.\n' +
                     '\n'.join('    &&& ' + c for c in REDRAW_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op

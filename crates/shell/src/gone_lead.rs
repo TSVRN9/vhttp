@@ -976,6 +976,7 @@ proof fn lemma_led_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(ts[j].acts.drop_last()),
         led_pto(h, cfg, ls[j], whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], ts[j].acts.drop_last()[v]), run[m + 1].slots[c]),
 {
+    hide(run_ok);
     reveal(lift_from);
     lemma_told_run(h, cfg, run, units, ts);
     let a = ts[j].acts.drop_last();
@@ -1000,24 +1001,10 @@ proof fn lemma_led_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     }
     assert(ls[j].tp == w.ls[j].tp);
     lemma_led_unit(h, cfg, ls[j], run[m], units[m], run[m + 1], w, w1, fs, c, j, x, a, v, u);
-    assert(w.ls[j].acts.len() > 0 && a[v] == w1.ls[j].acts[v]) by {
+    assert(w.ls[j].acts.len() > 0 && a[v] == w1.ls[j].acts[v] && a[v] is Opened) by {
         reveal(led_blind);
     }
     lemma_led_say(h, cfg, run, units, ls[j], m, c, j, a, v);
-}
-
-/// A unit that observes nothing leaves the time.
-#[verifier::spinoff_prover]
-proof fn lemma_clock_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
-    requires
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        !(units[m] is Observe),
-    ensures
-        run[m + 1].last_now == run[m].last_now,
-{
-    lemma_unit_of(h, cfg, run, units, m);
-    lemma_quiet_now(run[m], units[m], run[m + 1]);
 }
 
 /// What `ended_first` says of the unit, given its connection's side.
@@ -1030,6 +1017,8 @@ proof fn lemma_led_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
             &&& 0 <= j < w.ls.len() && w.ls[j].acts.len() > 0
             &&& went_on(h, run[m], units[m], run[m + 1], w, w1)
             &&& w1.ls[j].acts.is_prefix_of(a) && v == w.ls[j].acts.len() && v < w1.ls[j].acts.len()
+            &&& j < w1.ls.len()
+            &&& w1.ls[j].acts[v] is Opened
             &&& forall|t: int| v <= t < w1.ls[j].acts.len() ==> !((#[trigger] w1.ls[j].acts[t]) is Sent)
             &&& first_ended(h, cfg, l, whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], w1.ls[j].acts[v]), run[m].slots[c], run[m
                 + 1].slots[c], run[m].last_now)
@@ -1045,12 +1034,7 @@ proof fn lemma_led_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         ended_first(h, cfg, run, units, l, m, c, j, a[v]),
 {
     hide(server_ok_run);
-    // the unit that took the first packet past the view was no transmit that ended the life, so its acts are put after the whole ones
-    assert(!(led_of(run, units, m + 1).0.ls[j].acts[v] is Sent));
-    lemma_ender_whole(h, cfg, run, units, m, c, j);
-    lemma_first_goes_on(h, cfg, run, units, m, j, v);
-    lemma_clock_stays(h, cfg, run, units, m);
-    lemma_first_say(h, cfg, run, units, l, m, c, j, a, v);
+    lemma_run_said(h, cfg, run, units, l, m, c, j, a, v);
 }
 
 /// It was kept for three times the PTO that the first packet left.
@@ -1086,7 +1070,8 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     reveal(ended_first);
     lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, b, g);
     assert(a.take(v) =~= w.ls[j].acts);
-    lemma_first_place(q, xs, e, w.ls[j].acts, s);
+    assert(xs[0] == a[v]);
+    lemma_first_place(q, xs[0], f, e, w.ls[j].acts, s);
     assert(run[m + 1].slots[c].q.h3s.conn.v_pto_spec() == u64::MAX || 3 * run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= ended_for(
         h,
         cfg,
@@ -1096,9 +1081,8 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     )) by {
         reveal(first_ended);
     }
-    assert(xs[0] == a[v]);
     reveal(led_pto);
-    lemma_lasted_for(h, cfg, l, q, xs, e, s, run[m].last_now, run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[i].last_now);
+    lemma_lasted_for(h, cfg, l, q, xs[0], f, e, s, run[m].last_now, run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[i].last_now);
 }
 
 /// Why its state went: it was kept that long, or one of `gone_took`'s other grounds.

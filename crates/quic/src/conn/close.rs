@@ -655,6 +655,11 @@ impl Connection {
         }
     }
 
+    /// The challenge the poll from `o` to `n` sent in `r` is waited for by the round trips held as it began.
+    pub open(super) spec fn asks_timed(o: Connection, n: Connection, r: Option<crate::datagram::SpecOutDatagram>) -> bool {
+        r matches Some(d) ==> crate::api_spec::path_heard::asked_pto(o.paths, n.paths, d.path, o.chal_pto_spec(d.path))
+    }
+
     /// `chal_pto_spec`, at least the granularity.
     pub(super) fn chal_pto(&self, q: PathId) -> (r: u64)
         requires
