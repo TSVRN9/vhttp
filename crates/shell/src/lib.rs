@@ -354,6 +354,8 @@ pub mod road_dgram;
 #[cfg(verus_keep_ghost)]
 pub mod road_units;
 #[cfg(verus_keep_ghost)]
+pub mod road_joined;
+#[cfg(verus_keep_ghost)]
 pub mod rtts_step;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

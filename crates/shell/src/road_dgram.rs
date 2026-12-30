@@ -627,7 +627,7 @@ proof fn lemma_went_prefix(g: Seq<Ev>, h: Seq<Ev>, a: Seq<Act>, n: int, from: Ad
 
 /// What a run holds of one of its units.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_unit_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -711,10 +711,10 @@ proof fn lemma_pump_path(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// A datagram that opened nothing left the server's path (`rx_followed`), and the address it has for it.
 #[verifier::spinoff_prover]
-proof fn lemma_road_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, gs: Seq<Seq<Act>>,
+pub(crate) proof fn lemma_road_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, gs: Seq<Seq<Act>>,
     c: ConnId, n: int)
     requires
-        takes(old, u, c),
+        u is Datagram || u is Pump,
         unit_ok(old, u, new),
         hears(old, u, new, c),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -966,7 +966,7 @@ proof fn lemma_unit_opens(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_whole_step(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         0 <= k,
     ensures

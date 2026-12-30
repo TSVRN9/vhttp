@@ -730,7 +730,7 @@ proof fn lemma_unfed_flat(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m:
 
 /// The connection of a pump that keeps no datagram: no packet enters its log, and recovery takes no sample and starts no estimator.
 #[verifier::spinoff_prover]
-proof fn lemma_unfed_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+pub(crate) proof fn lemma_unfed_pump(a: SpecQuicServer, now: u64, r: SpecRand, b: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         pump_step(a, now, r, b, ev, prog),
         a.h3s.conn.v_phase_spec() is Open && b.h3s.conn.v_phase_spec() is Open,
