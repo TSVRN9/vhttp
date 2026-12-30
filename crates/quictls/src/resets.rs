@@ -313,7 +313,7 @@ pub proof fn lemma_drained_tls(o: SpecQuicServer, n: SpecQuicServer, now: u64, r
 
 /// The 1-RTT packets opened again, and TLS on what they brought: the end of the datagram is not looked at twice.
 #[verifier::spinoff_prover]
-proof fn lemma_drained_refed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer, max: nat)
+pub(crate) proof fn lemma_drained_refed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer, max: nat)
     requires
         h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, max, ok, w, wb),

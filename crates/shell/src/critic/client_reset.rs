@@ -23,7 +23,7 @@ pub proof fn lemma_life_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures
-        acts_reset(h, l),
+        acts_reset(h, cfg, l),
 {
     hide(act_ok);
     reveal(acts_reset);
@@ -45,7 +45,7 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
     ensures
         !accounts_proved(h, cfg, ls),
 {
-    assert(!acts_reset(h, ls[j])) by {
+    assert(!acts_reset(h, cfg, ls[j])) by {
         reveal(acts_reset);
     }
 }
