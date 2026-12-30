@@ -12,6 +12,7 @@ use crate::pathed::{last_opened, lemma_last_opened, lemma_turned_last, on_road, 
 use crate::probe_owed::*;
 use crate::probed::*;
 use crate::theorem::*;
+use crate::woven::{strayed, strays};
 use quic::api_spec::ld_run::LdState;
 use quic::payload::PacketKind;
 use tls::server::spec_on_crypto;
@@ -161,6 +162,40 @@ pub proof fn lemma_pathed_owes(g: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life,
         assert forall|k: PacketKind| quic::api_spec::ld_owed::probe_due(s, k) implies #[trigger] unprobed(h, cfg, l, turned(a, i, to), k) by {
             lemma_turned_unprobed(h, cfg, l, a, i, to, k);
             assert(unprobed(h, cfg, l, a, k));
+        }
+    }
+}
+
+/// The path act of a timer (`woven::strayed`) changes neither.
+pub proof fn lemma_strayed_owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>, s: LdState)
+    requires
+        owes_told(h, cfg, l, g, s),
+    ensures
+        owes_told(h, cfg, l, strayed(old, u, new, c, g), s),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let (i, to) = (g.len() as int, road(new, c));
+        lemma_turned_last(g, i, to);
+        reveal(owes_told);
+        assert forall|k: PacketKind| quic::api_spec::ld_owed::probe_due(s, k) implies #[trigger] unprobed(h, cfg, l, turned(g, i, to), k) by {
+            lemma_turned_unprobed(h, cfg, l, g, i, to, k);
+            assert(unprobed(h, cfg, l, g, k));
+        }
+    }
+}
+
+pub proof fn lemma_strayed_probes(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>, s: LdState)
+    requires
+        probes_told(g, s),
+    ensures
+        probes_told(strayed(old, u, new, c, g), s),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let (i, to) = (g.len() as int, road(new, c));
+        lemma_turned_last(g, i, to);
+        assert forall|k: PacketKind| #[trigger] owes_probe(turned(g, i, to), k) implies quic::api_spec::ld_gone::given_up(s, k)
+            || s.v.probes_owed[quic::api::recovery::sp(k)] > 0 by {
+            lemma_turned_unprobed(h, arbitrary(), arbitrary(), g, i, to, k);
         }
     }
 }

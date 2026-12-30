@@ -469,6 +469,11 @@ proof fn lemma_linked_unit(
     if on_road(old, new, c) {
         let g = pathed(new.hist, a, b.len() as int, road(old, c), road(new, c));
         lemma_linked_pathed(new.hist, a, b.len() as int, road(old, c), road(new, c), r);
+        if strays(old, u, new, c) && g.len() > 0 {
+            reveal(linked_slot);
+            lemma_linked_turned(g, r, r.steps.len() as int, g.len() as int, road(new, c));
+            lemma_turned_last(g, g.len() as int, road(new, c));
+        }
     }
 }
 

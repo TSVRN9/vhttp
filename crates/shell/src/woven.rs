@@ -13,10 +13,13 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{lemma_pathed_strip, lemma_turned_decided, lemma_turned_judged, lemma_turned_last, on_road, pathed, road, turned};
+use crate::pathed::{lemma_pathed_strip, lemma_turned_tallied, lemma_turned_decided, lemma_turned_judged, lemma_turned_last, on_road, pathed, road, turned};
 #[cfg(verus_keep_ghost)]
 use crate::decided::{agrees, all_judged, lemma_agrees_as};
 use crate::recs::*;
+use crate::tally::tallied;
+#[cfg(verus_keep_ghost)]
+use crate::acked_run::{all_named, named};
 #[cfg(verus_keep_ghost)]
 use crate::recovered::{chain_of, chain_rec, Rec};
 use crate::strip::*;
@@ -585,6 +588,37 @@ pub proof fn lemma_strayed_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: Spe
         lemma_turned_decided(h, g, g.len() as int, to);
         assert forall|r: LdRun, m: int| #[trigger] agrees(g, r, m) implies agrees(g.push(Act::Path { to }), r, m) by {
             lemma_agrees_as(g, turned(g, g.len() as int, to), r, m);
+        }
+    }
+}
+
+/// ... and it is no act that the tallies count.
+pub proof fn lemma_strayed_tallied(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>, pto: bool)
+    ensures
+        tallied(strayed(old, u, new, c, g), pto) == tallied(g, pto),
+        strayed(old, u, new, c, g).len() >= g.len(),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        lemma_turned_last(g, g.len() as int, road(new, c));
+        lemma_turned_tallied(g, g.len() as int, road(new, c), pto);
+    }
+}
+
+/// ... and it names nothing.
+pub proof fn lemma_strayed_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    requires
+        all_named(h, g),
+    ensures
+        all_named(h, strayed(old, u, new, c, g)),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let y = g.push(Act::Path { to: road(new, c) });
+        reveal(all_named);
+        assert forall|m: int| 0 <= m < y.len() implies named(h, y.take(m), #[trigger] y[m]) by {
+            if m < g.len() {
+                assert(y[m] == g[m]);
+                assert(y.take(m) =~= g.take(m));
+            }
         }
     }
 }
