@@ -1439,7 +1439,6 @@ pub proof fn lemma_tidy_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
     requires
         crate::home_look::tidy(h, cfg, l, a),
         all_judged(h, a),
-        forall|u: int| 0 <= u < xs.len() ==> !((#[trigger] xs[u]) is Lost),
         homebody(h, put_all(a, xs), x),
         put_all(a, xs).len() > 0 ==> put_all(a, xs)[0] is Opened || put_all(a, xs)[0] is Refused,
         crate::home_ack::apart_all(pkts(h, put_all(a, xs))),
@@ -1450,7 +1449,9 @@ pub proof fn lemma_tidy_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
     assert(crate::home_full::puts_all(xs, q)) by {
         reveal(crate::home_full::puts_all);
         assert forall|i: int, b: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(b, xs[i])) by {
-            assert(!(xs[i] is Lost));
+            assert(!(xs[i] is Lost)) by {
+                assert(!is_rec(xs[i]));
+            }
         }
     }
     crate::home_full::lemma_on_put_all(a, xs, q);

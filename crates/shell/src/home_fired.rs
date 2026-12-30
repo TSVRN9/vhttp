@@ -1892,7 +1892,7 @@ pub open spec fn timer_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n
 }
 
 /// At every view a life that stayed has its whole acts at home.
-proof fn lemma_whole_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
+pub proof fn lemma_whole_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
