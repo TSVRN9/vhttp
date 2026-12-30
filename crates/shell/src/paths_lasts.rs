@@ -1812,7 +1812,7 @@ proof fn lemma_unit_big(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             let b = whole_of(run, units, i)[j];
             let big = woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs);
             &&& ld_ok(r) && r.grew(e) && r.at(e.steps.len() as int) == e.now_state()
-            &&& run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c)
+            &&& run[i].slots.contains_key(c)
             &&& tied(sents(r.steps), flights(h, b) + flights(h, xs), m) && tied(sents(r.steps), flights(h, big), m)
             &&& starts_at(h, r, units[i] is Transmit, e.steps.len() as int, b, xs, m)
             &&& apart_all(pkts(h, big)) && apart_all(pkts(h, b)) && b.is_prefix_of(big)
@@ -1886,6 +1886,7 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         lemma_unit_at(h, cfg, run, units, i);
         reveal(unit_at);
     }
+    lemma_unit_tables(h, cfg, run, units, i, c);
     lemma_unit_big(h, cfg, run, units, i, c);
 }
 
