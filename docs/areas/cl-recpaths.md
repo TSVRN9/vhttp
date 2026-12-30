@@ -582,3 +582,23 @@ Over 8,000,000 in `scripts/quick.sh shell/MOD` before this change and after, not
 took before it. The server needed no change.
 
 The only premise left in `entry_left` is what a path's failure needs (item 2 above).
+
+## cl-recpaths8: the join, first Ready
+
+In: recpaths7, dgleft up to 55029c2f7, phase-srv-int. Not in: recpaths5 and recpaths9/10 (pathact's join takes them).
+
+Choices made at the merge:
+- `master::last_valid`'s tie-break of several validated addresses is `master::progress::last_answered`, opaque, with the same
+  body. A lemma that reads it reveals it (the recursion's copy and the public fn are one only then), and
+  `home::lemma_answered_one` says what it gives.
+- srv-int lets the timer's fall back start the second validation a path still owes (RFC 9000 §8.2.1); recpaths had "the timer
+  only abandons". Both hold of `chals_held`: the challenge drawn is owed, not sent, so no path answers for more. So
+  `lemma_step_timed` asks `chals_held`, and `lemma_step_trans` lets a packet's step into a packet's only.
+- `hide` of a fn that is already `#[verifier::opaque]` stops Verus with an internal error (`sat::lemma_sat_held`), and `hide`
+  of a fn that a spec's recursion calls cuts it from the recursion's copy (`road_upto::lemma_failed_to`, `waits_until`).
+
+Checked: the modules changed, seed 0. The whole crates and seeds 1-4 are the integrator's. Close to the cap:
+`road_units::lemma_shell_path` (7.3M), `paths_lasts::lemma_unit_laid` (6.2M).
+
+Left for the join: `gone_tls::lemma_newborn_tls` and `units_g::dgram` `datagram` are over the cap here; main's splits have them.
+proof-callers was not run on this head.
