@@ -669,22 +669,6 @@ pub(crate) proof fn lemma_new_last(a: Seq<TlsCall>, b: Seq<TlsCall>)
     }
 }
 
-/// Appending never changes what was there.
-pub(crate) proof fn lemma_put_prefix(b: Seq<Act>, xs: Seq<Act>)
-    ensures
-        b.is_prefix_of(put_all(b, xs)),
-    decreases xs.len(),
-{
-    if xs.len() > 0 {
-        lemma_put_prefix(b, xs.drop_last());
-        let f = put_all(b, xs.drop_last());
-        assert(put_all(b, xs) == put(f, xs.last()));
-        assert(put_all(b, xs).take(b.len() as int) =~= f.take(b.len() as int));
-    } else {
-        assert(b.take(b.len() as int) =~= b);
-    }
-}
-
 /// A life of a view has an act.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_has_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)

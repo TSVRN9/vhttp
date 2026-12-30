@@ -55,6 +55,17 @@ Merged since: `phase-cl-goneshut` 8eea9dc81, `phase-cl-gone2` 92cd8eb08, `phase-
 - Split for the rlimit, statements unchanged: `gone_tls` (`lemma_there_rest`, `lemma_read_said`, the opaque `unfailed_by`),
   `gone_tls_lone` (the opaque `lone_pre`), `quictls` (`lemma_receive_first`, `lemma_pump_unsampled`).
 
+## Batch 13 (`phase-srv-int` 2e407c31f)
+
+- A datagram that ends a connection now has recovery's acts woven among the unit's own (`ending_heard::cuts_here`), so
+  `lemma_unit_step` can no longer say the whole acts are `put_all` of the unit's. It says `gone_spread::spread` of them: the same
+  acts but for recovery's, in order, the first next to those before. The lone-packet lemmas of `gone_tls_lone` and `lemma_no_new`
+  speak of places among the acts that are not recovery's (`rank_in`). No statement of the theorem changed.
+- `lemma_late_new` had no arm for that datagram; `lemma_late_after` covers every arm by the strip equality
+  (`gone_tls::lemma_unit_strip`), so `lemma_late_woven` and `gone_late::lemma_put_slight` are gone.
+- For the rlimit: `gone_pn::lemma_dry_step`, `gone_tls_lone::lemma_none_refused`; `quictls` `lemma_pipe_cids` hides `pipe_mid`.
+- `quic`: `lemma_probed_timeout` passes `v_armed` on, and `lemma_free_step` reveals it.
+
 ## Not in this branch
 
 Nothing of the parts listed to this area is left out.

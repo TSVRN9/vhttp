@@ -353,49 +353,4 @@ pub proof fn lemma_log_got(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m
     }
 }
 
-/// `put_all` of acts none of which is recovery's: each at its place, moved.
-pub proof fn lemma_put_at(b: Seq<Act>, xs: Seq<Act>, i: int) -> (q: Seq<Act>)
-    requires
-        forall|t: int| 0 <= t < xs.len() ==> !is_rec(#[trigger] xs[t]),
-        0 <= i < xs.len(),
-    ensures
-        put_all(b, xs).len() == b.len() + xs.len(),
-        put_all(b, xs)[b.len() + i] == moved(q, xs[i]),
-    decreases xs.len(),
-{
-    let d = xs.drop_last();
-    let f = put_all(b, d);
-    lemma_put_len(b, d);
-    assert(!is_rec(xs.last()));
-    assert(put_all(b, xs) == f.push(moved(f, xs.last())));
-    if i == xs.len() - 1 {
-        f
-    } else {
-        assert forall|t: int| 0 <= t < d.len() implies !is_rec(#[trigger] d[t]) by {
-            assert(d[t] == xs[t]);
-        }
-        let q = lemma_put_at(b, d, i);
-        assert(f.push(moved(f, xs.last()))[b.len() + i] == f[b.len() + i]);
-        assert(d[i] == xs[i]);
-        q
-    }
-}
-
-pub proof fn lemma_put_len(b: Seq<Act>, xs: Seq<Act>)
-    requires
-        forall|t: int| 0 <= t < xs.len() ==> !is_rec(#[trigger] xs[t]),
-    ensures
-        put_all(b, xs).len() == b.len() + xs.len(),
-    decreases xs.len(),
-{
-    if xs.len() > 0 {
-        let d = xs.drop_last();
-        assert forall|t: int| 0 <= t < d.len() implies !is_rec(#[trigger] d[t]) by {
-            assert(d[t] == xs[t]);
-        }
-        lemma_put_len(b, d);
-        assert(!is_rec(xs.last()));
-    }
-}
-
 } // verus!
