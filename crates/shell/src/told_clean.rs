@@ -510,6 +510,66 @@ proof fn lemma_due_marks(old: SpecServer, u: Unit, new: SpecServer) -> (b: ConnI
     b
 }
 
+/// The same of an act said at the unit's end (apart for the rlimit): only a reset takes a datagram, and none is said.
+#[verifier::spinoff_prover]
+proof fn lemma_clean_said(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: ConnId, y: int, i: int)
+    requires
+        world_ok(old, r.0),
+        unit_ok(old, u, new),
+        u is Datagram,
+        grows(r.0.ls, led_next(old, u, new, p, r).0.ls),
+        old.slots.contains_key(b) && new.slots.contains_key(b),
+        r.0.who.contains_key(b),
+        ({
+            let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
+            let (a, c) = (old.slots[b].q, new.slots[b].q);
+            &&& !got ==> a == c
+            &&& got ==> none_taken(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
+                && a.h3s.conn.v_phase_spec() is Open)
+        }),
+        shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
+        0 <= y < led_next(old, u, new, p, r).0.ls.len(),
+        0 <= i < led_next(old, u, new, p, r).0.ls[y].acts.len(),
+        moved_next(old, u, new, r.0).ls[y].acts.len() <= i,
+        !(y < r.0.ls.len() && i < r.0.ls[y].acts.len()),
+    ensures
+        !takes(led_next(old, u, new, p, r).0.ls[y].acts[i], old.hist.len() as int),
+{
+    let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
+    let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let n = old.hist.len() as int;
+    let z = acts_next(old, u, new, w);
+    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
+        == w2.ls[y].acts) by {
+        reveal(led_next);
+    }
+    let (a, q) = (old.slots[b].q, new.slots[b].q);
+    let got = delivered(old, b, x, from, now, rnd, new);
+    lemma_moved(old, u, new, w);
+    let m = moved_next(old, u, new, w);
+    assert(said_on(m.ls[y], z.ls[y]));
+    if takes(w2.ls[y].acts[i], n) {
+        lemma_new_takes(old, u, new, w, y, i, n);
+        assert(z.ls[y] == said_next(old, u, new, m).ls[y]) by {
+            reveal(acts_next);
+        }
+        lemma_said_of(old, u, new, m, y);
+        assert(led(m, y));
+        let c = leader(m, y);
+        let (o, v, t, a0) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new), m.ls[y].acts);
+        let k0 = i - a0.len();
+        assert(z.ls[y].acts[i] == said_acts(o, v, a0, t)[k0]);
+        lemma_said_kind(o, v, a0, t);
+        assert(is_said(said_acts(o, v, a0, t)[k0]));
+        assert(said_acts(o, v, a0, t)[k0] is Reset);
+        lemma_said_reset(o, v, a0, t, k0);
+        assert(reset_now(o, v, t->Some_0.1));
+        assert(dispatch_ok(old, x, from, now, rnd, new));
+        assert(c == b);
+        assert(false);
+    }
+}
+
 /// An act that the unit leaves takes no datagram of one that names `b`, which logged no packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: ConnId, y: int, i: int)
@@ -551,27 +611,7 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
         assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[i] == w.ls[y].acts[i]);
         assert(owns(old.hist, w.owner, w.ls[y], y));
     } else if i >= m.ls[y].acts.len() {
-        // said at the unit's end: only a reset takes a datagram
-        if takes(w2.ls[y].acts[i], n) {
-            lemma_new_takes(old, u, new, w, y, i, n);
-            assert(z.ls[y] == said_next(old, u, new, m).ls[y]) by {
-                reveal(acts_next);
-            }
-            lemma_said_of(old, u, new, m, y);
-            assert(led(m, y));
-            let c = leader(m, y);
-            let (o, v, t, a0) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new), m.ls[y].acts);
-            let k0 = i - a0.len();
-            assert(z.ls[y].acts[i] == said_acts(o, v, a0, t)[k0]);
-            lemma_said_kind(o, v, a0, t);
-            assert(is_said(said_acts(o, v, a0, t)[k0]));
-            assert(said_acts(o, v, a0, t)[k0] is Reset);
-            lemma_said_reset(o, v, a0, t, k0);
-            assert(reset_now(o, v, t->Some_0.1));
-            assert(dispatch_ok(old, x, from, now, rnd, new));
-            assert(c == b);
-            assert(false);
-        }
+        lemma_clean_said(old, u, new, p, r, b, y, i);
     } else {
         assert(z.ls[y].acts[i] == m.ls[y].acts[i]);
         reveal(moved_next);
