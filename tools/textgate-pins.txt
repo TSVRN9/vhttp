@@ -1625,6 +1625,7 @@ mod crates/shell/src/lib.rs pub road_held ;
 mod crates/shell/src/lib.rs pub road_units ;
 mod crates/shell/src/lib.rs pub rtts_step ;
 mod crates/shell/src/lib.rs pub calm_road ;
+mod crates/shell/src/lib.rs pub chal_wait ;
 mod crates/shell/src/lib.rs pub gone_paths_took ;
 mod crates/shell/src/lib.rs pub gone_kept ;
 mod crates/shell/src/lib.rs pub gone_reset ;
