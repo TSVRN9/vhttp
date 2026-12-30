@@ -387,4 +387,5 @@ them; the hand-overs ran a shorter list of gates).
 Both are the mutant registry's; this area writes no mutants.
 
 **Checked (`closed_probed`)**: seeds 0 to 4 by `dev.sh` of `shell/{gone_probed,gone_halt,gone_idle}`. Not run: a whole crate, ct-check; no
-run is exhibited that satisfies `closed_probed`.
+run is exhibited that satisfies `closed_probed`. `quick.sh` on those three and `shell/act_ok`, `cargo test --workspace` and `ready.sh`'s
+gates but `closes` and `mutants` pass (both red as before).
