@@ -149,3 +149,25 @@ over the cap. Left: those two, the whole runs again, seeds 0-4. Paused for the l
 
 Verified at fdde1e7e9: quic, quictls and shell whole on seed 0 (shell before the split of `critic::get::state::lemma_tls`, that module alone after it); the changed modules and their users on seeds 1-4; every function under 8,000,000; cargo test.
 Gates that fail: proof-callers (85 lines in tools/proof-uncalled.txt, MAX_UNCALLED 84: the two new witnesses, the number is the merge's), carryovers (roadmap.md, phase 0-1) and the requirements history walk (shallow clone).
+
+## mm-path-backoff, last part: the quits work against the new answer rule (2026-12-30, not proved)
+
+Tried: this branch (adce03942) + phase-srv-int + the quits work (claude/http3-master-theorem-hg99jh, 03b61db37). `quic` (8237 verified) and
+`quictls` (2372) pass whole on seed 0; `shell` does not compile. recpaths' files that came with the quits work still use `answered_in` and
+`lemma_path_valid` as before fdde1e7e9: `paths_resp`, `paths_agree`, `paths_fated`, `paths_valid`, `road_upto`, `paths_view`, `road_held`.
+They are recpaths6's, which has not taken the new statement yet; a data the acts asked no longer confirms an address alone, it must be among
+the last nine asked there (`master::answer_counts`; `amps` keeps that of the quic trace). So mm-path-backoff's four steps are not handed over.
+
+Conflicts of that merge, for whoever makes it: `conn/cids.rs` `rewrite_active`: keep `hide(kept)`, `hide(Connection::peer_used_kept)`,
+`reveal(parts::wf_parts)` only (with `reveal(parts::wf_streams)` too it is at 9.33M of 8M); `gone_held.rs`: both `reveal(answered_in)` and
+`hide(kept_for)` in `lemma_held_over`; `quictls/qsg/accept.rs`, `gone_first.rs`, `gone_pn.rs`: the quits side; `tools/proof-uncalled.txt`: both.
+
+"The server gives a path up exactly when `given_up` holds" is not true as worded, by reading (neither run):
+- `Connection::ask_moved` replaces a challenge whose time has passed but that no timer has reaped yet (`ask_if(!waits, before, ..)`): the
+  server takes no `Expired` for it, while `given_up` holds of the old challenge until the new one is answered.
+- `master::challenged(.., true)`, which `given_up` and `path_failed` use, counts a response got before its challenge was sent, and nothing
+  stops a life drawing the same 8 bytes twice (found by cl-recpaths5). The words: `forall|i: int| n < i < a.len() ==>
+  !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)`.
+What can be proved is one direction: an `Expired` of the server is at or past `waits_until` of the act that asked (by
+`chal_wait::lemma_asked_waits`, under the active path's hypothesis, which needs recpaths5's road step), and then an invariant over the units
+that the connection's open challenges are the acts' unanswered ones (`asked_from::asks_by` has half of it). Not started.
