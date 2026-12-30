@@ -14,6 +14,8 @@ use crate::lifecycle::{spec_sat3, spec_sat_add};
 use crate::path::MAX_RESPONSES;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
+use crate::path::newest;
+#[cfg(verus_keep_ghost)]
 use crate::path::{past_has, past_push, past_trim, past_wide, PAST_CAP};
 
 verus! {
@@ -167,6 +169,31 @@ pub proof fn lemma_may_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
     }
 }
 
+/// Each answer a path took was to one of the newest `PAST_CAP` challenges it had sent by then
+/// (`master::answer_counts`, RFC 9000 §8.2.4).
+pub open spec fn answers_new(t: Seq<AmpEv>) -> bool
+    decreases t.len(),
+{
+    t.len() > 0 ==> answers_new(t.drop_last()) && (t.last() matches AmpEv::Answered(x) ==> newest(asked_data(t.drop_last())).contains(x@))
+}
+
+/// The same, of the event at `i`.
+pub proof fn lemma_answered_new(t: Seq<AmpEv>, i: int)
+    requires
+        answers_new(t),
+        0 <= i < t.len(),
+    ensures
+        t[i] matches AmpEv::Answered(x) ==> newest(asked_data(t.take(i))).contains(x@),
+    decreases t.len(),
+{
+    if i == t.len() - 1 {
+        assert(t.take(i) =~= t.drop_last());
+    } else {
+        lemma_answered_new(t.drop_last(), i);
+        assert(t.drop_last().take(i) =~= t.take(i));
+    }
+}
+
 /// How many challenges with the data `y` the history `t` started.
 pub open spec fn started_n(t: Seq<AmpEv>, y: Seq<u8>) -> nat
     decreases t.len(),
@@ -231,7 +258,7 @@ pub proof fn lemma_used_at(t: Seq<AmpEv>, x: Seq<u8>) -> (n: int)
 /// The path's state is its history's, and its history is allowed.
 #[verifier::opaque]
 pub open spec fn path_ran(p: SpecPath) -> bool {
-    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
+    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && answers_new(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
 }
 
 pub proof fn lemma_ran_new(p: SpecPath)
@@ -288,6 +315,7 @@ pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
     requires
         path_ran(a),
         val_may(val_of(a), e),
+        e matches AmpEv::Answered(x) ==> newest(asked_data(a.amp_trace)).contains(x@),
         b.amp_trace == a.amp_trace.push(e),
         val_of(b) == val_step(val_of(a), e),
         if let AmpEv::Started { data, .. } = e {

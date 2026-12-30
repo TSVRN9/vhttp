@@ -18,13 +18,13 @@ use quic::path::{expired, Paths};
 
 verus! {
 
-/// The acts have no answer to the data `d` that counts, and nothing since a send of it to `x` that keeps `x` from failing: no
-/// later challenge to `x` answered, no packet of the client's from `x` once the wait was over, and `x` not validated with
+/// Since no send of the data `d` to `x` have the acts an answer to it that counts, nor anything that keeps `x` from failing:
+/// no later challenge to `x` answered, no packet of the client's from `x` once the wait was over, and `x` not validated with
 /// 1200 bytes.
 pub open spec fn unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, d: Seq<u8>) -> bool {
-    &&& !taken_for(h, a, x, d)
-    &&& forall|n: int| #[trigger] asks_at(h, a, n, d, x) ==> {
+    forall|n: int| #[trigger] asks_at(h, a, n, d, x) ==> {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+        &&& !taken_for(h, a, n, x, d)
         &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
         &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     }
@@ -64,6 +64,7 @@ pub proof fn lemma_unmet_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     lemma_valid_still(h, a, e, x);
     assert forall|n: int| #[trigger] asks_at(h, b, n, d, x) implies {
         let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
+        &&& !taken_for(h, b, n, x, d)
         &&& forall|i: int| n < i < b.len() ==> !#[trigger] ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t)
         &&& !validated(h, b, x) || !carried_full(h, b, x) && ev_data(h[b[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     } by {
@@ -109,7 +110,7 @@ proof fn lemma_frame_listed(now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, 
 proof fn lemma_send_met(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, d: Seq<u8>)
     requires
         asks_at(h, a, n, d, x),
-        !taken_for(h, a, x, d),
+        !taken_for(h, a, n, x, d),
     ensures
         ask_met(h, a, n, x, false),
 {
