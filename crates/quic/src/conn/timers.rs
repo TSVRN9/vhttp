@@ -2901,6 +2901,9 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
+            // §8.2.3: the active path, fallen back to or not, is left waiting for no second validation.
+            final(self).view_spec().v_phase_spec() is Open && crate::api_spec::conn_paths::act_probed(old(self).view_spec())
+                ==> crate::api_spec::conn_paths::act_probed(final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let before = self.paths.active();
@@ -2914,7 +2917,18 @@ impl Connection {
             crate::api_spec::conn_paths::lemma_kept_timer(o_rk.view_spec(), m.view_spec(), rand@);
         }
         self.timeout_probe(before, rand);
-        proof { Connection::lemma_probed_timeout(o_rk, m, *self, now, rand); }
+        proof {
+            Connection::lemma_probed_timeout(o_rk, m, *self, now, rand);
+            super::bridge::lemma_bridge_phase_spec();
+            if self.lc.phase_spec() is Open && self.paths.active_spec() == before && !crate::api_spec::conn_paths::path_unprobed(o_rk.paths, before) {
+                reveal(parts::wf_parts);
+                o_rk.paths.lemma_wf();
+                m.paths.lemma_wf();
+                self.paths.lemma_wf();
+                crate::api_spec::conn_paths::lemma_probed_step(o_rk.paths, m.paths, before, crate::api_spec::path_heard::PathWhy::Timer(o_rk.pto_spec()), m.now, Seq::empty());
+                crate::api_spec::conn_paths::lemma_probed_step(m.paths, self.paths, before, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@);
+            }
+        }
         r_rk
     }
 
@@ -2969,6 +2983,7 @@ impl Connection {
             conn_judges_kept(o.view_spec(), m.view_spec()),
             conn_paths_kept(o.view_spec(), m.view_spec()),
             conn_issued_by(o.view_spec(), m.view_spec(), rand_cids(rand@)),
+            crate::api_spec::conn_paths::v_armed(m.view_spec()),
             conn_ids_kept(o.view_spec(), m.view_spec()),
             // the last step
             c == (Connection { paths: c.paths, ..m }),
@@ -3004,6 +3019,7 @@ impl Connection {
             conn_judges_kept(o.view_spec(), c.view_spec()),
             crate::api_spec::conn_paths::conn_paths_timer(o.view_spec(), c.view_spec(), rand@),
             conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand@)),
+            crate::api_spec::conn_paths::v_armed(c.view_spec()),
             conn_ids_kept(o.view_spec(), c.view_spec()),
     {
         let (x, y, z) = (o.view_spec(), m.view_spec(), c.view_spec());
@@ -3055,6 +3071,11 @@ impl Connection {
         super::bridge::lemma_bridge_peer_mad_spec();
         super::bridge::lemma_bridge_live();
         super::bridge::lemma_bridge_sent();
+        assert(crate::api_spec::conn_paths::v_armed(cv)) by {
+            reveal(crate::api_spec::conn_paths::v_armed);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(mv);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(cv);
+        }
         assert(conn_issued_by(o.view_spec(), cv, rand_cids(rand@))) by {
             c.lemma_cids_inv();
             super::bridge::lemma_bridge_out_log();
@@ -3150,6 +3171,9 @@ impl Connection {
             crate::conn::chals_from(old(self).paths, final(self).paths, rand@, 0, 1),
             crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
             forall|q: PathId| #[trigger] final(self).paths.chals(q) != old(self).paths.chals(q) ==> q == final(self).paths.active_spec() && q != before,
+            // §8.2.3: the path fallen back to is left waiting for no second validation.
+            old(self).lc.phase_spec() is Open && old(self).paths.active_spec() != before ==> !crate::api_spec::conn_paths::path_unprobed(
+                final(self).paths, final(self).paths.active_spec()),
     {
         proof {
             reveal(parts::wf_parts);
@@ -3199,6 +3223,7 @@ impl Connection {
                     }
                 }
                 assert(self.settled() && self.frames_kept(o) && self.amp_grew(o) && Connection::rx_calm(o, *self) && Connection::crx_kept(o, *self));
+                assert(!crate::api_spec::conn_paths::path_unprobed(self.paths, q)) by { self.paths.lemma_owed_asked(q); }
             }
         } else {
             proof {

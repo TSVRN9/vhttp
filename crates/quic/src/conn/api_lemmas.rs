@@ -158,6 +158,7 @@ pub proof fn lemma_conn_inv(c: Connection)
         crate::api_spec::ld_told::named_told(c.view_spec()),
         crate::api_spec::numbered::numbered(c.view_spec()),
         crate::api_spec::held::hs_logged(c.view_spec()),
+        c.view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::act_probed(c.view_spec()),
 
         crate::api_spec::ld_acked::acks_named(c.view_spec()),
         crate::api_spec::conn_held::held(c.view_spec()),

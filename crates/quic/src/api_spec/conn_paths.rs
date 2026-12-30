@@ -391,6 +391,118 @@ pub open spec fn path_unprobed(p: crate::path::Paths, q: PathId) -> bool {
 //# To ensure that the path MTU is large enough, the endpoint
 //# MUST perform a second path validation by sending a PATH_CHALLENGE
 //# frame in a datagram of at least 1200 bytes.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# However, the endpoint MUST initiate
+//# another path validation with an expanded datagram to verify that the
+//# path supports the required MTU.
+/// The active path waits for no second validation: it is started, won or given up (`conn_inv`, of an open connection).
+pub open spec fn act_probed(c: SpecConn) -> bool {
+    !path_unprobed(c.paths.paths, c.paths.paths.active_spec())
+}
+
+/// A step that takes no answer leaves no path newly waiting for its second validation.
+pub proof fn lemma_probed_on(a: crate::path::Paths, b: crate::path::Paths, q: PathId)
+    requires
+        a.wf(),
+        b.wf(),
+        a.has(q),
+        b.has(q),
+        ({
+            let (t, u) = (a.amp_trace(q), b.amp_trace(q));
+            &&& super::path_heard::tr_grew(t, u)
+            &&& forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Answered)
+        }),
+        !path_unprobed(a, q),
+    ensures
+        !path_unprobed(b, q),
+{
+    a.lemma_wf();
+    b.lemma_wf();
+    assert(a.ever(q) && b.ever(q));
+    let (x, y) = (a.path(q), b.path(q));
+    assert(crate::path::path_ok(x) && crate::path::path_ok(y));
+    assert(super::path_run::path_ran(x) && super::path_run::path_ran(y));
+    reveal(super::path_run::path_ran);
+    super::path_run::lemma_unprobed_new(x.amp_trace, y.amp_trace);
+}
+
+/// ... a step of packets or of the timer is one (`paths_step`).
+pub proof fn lemma_probed_step(a: crate::path::Paths, b: crate::path::Paths, q: PathId, w: super::path_heard::PathWhy, now: u64, rand: Seq<u8>)
+    requires
+        a.wf(),
+        b.wf(),
+        a.has(q),
+        b.has(q),
+        !(w is Response),
+        super::path_heard::paths_step(a, b, w, now, rand),
+        !path_unprobed(a, q),
+    ensures
+        !path_unprobed(b, q),
+{
+    reveal(super::path_heard::paths_step);
+    a.lemma_wf();
+    b.lemma_wf();
+    assert(a.ever(q) && b.ever(q));
+    let (t, u) = (super::path_heard::tr(a, q), super::path_heard::tr(b, q));
+    assert(super::path_heard::tr_grew(t, u));
+    assert forall|i: int| t.len() <= i < u.len() implies !((#[trigger] u[i]) is Answered) by {
+        assert(super::path_heard::why_ok(w, u[i], now, rand));
+    }
+    lemma_probed_on(a, b, q);
+}
+
+/// ... and so is a send (`paths_sent`).
+pub proof fn lemma_probed_sent(a: crate::path::Paths, b: crate::path::Paths, r: Option<crate::datagram::SpecOutDatagram>, now: u64)
+    requires
+        a.wf(),
+        b.wf(),
+        a.has(a.active_spec()),
+        b.has(a.active_spec()),
+        super::path_heard::paths_sent(a, b, r, now),
+        !path_unprobed(a, a.active_spec()),
+    ensures
+        !path_unprobed(b, b.active_spec()),
+{
+    reveal(super::path_heard::paths_sent);
+    let q = a.active_spec();
+    a.lemma_wf();
+    b.lemma_wf();
+    assert(a.ever(q) && b.ever(q));
+    let (t, u) = (super::path_heard::tr(a, q), super::path_heard::tr(b, q));
+    if r matches Some(d) && d.path == q {
+        let d = r->0;
+        let fs = super::path_heard::path_frames(d);
+        assert forall|i: int| t.len() <= i < u.len() implies !((#[trigger] u[i]) is Answered) by {
+            if i < t.len() + fs.len() {
+                let j = i - t.len();
+                assert(super::path_heard::frame_out(u[t.len() + j], fs[j], now, crate::datagram::out_datagram_len(d)));
+            } else {
+                assert(i == u.len() - 1);
+            }
+        }
+    } else {
+        if r is None {
+            reveal(super::path_heard::tr_same);
+        }
+        assert(t =~= u);
+    }
+    lemma_probed_on(a, b, q);
+}
+
+/// A path with no history is unvalidated: nothing waits.
+pub proof fn lemma_probed_new(p: crate::path::Paths, q: PathId)
+    requires
+        p.wf(),
+        p.has(q),
+        p.amp_trace(q).len() == 0,
+    ensures
+        !path_unprobed(p, q),
+{
+    p.lemma_wf();
+    assert(p.ever(q));
+    assert(crate::path::path_ok(p.path(q)));
+}
+
 /// A datagram leaves a path newly without its second validation only when both of the draws its probes may use are spent
 /// (the other two are the move's, §9.3.3), each on a challenge started (`conn_chals_drawn`). The probe is then owed with the
 /// next packet on the path.

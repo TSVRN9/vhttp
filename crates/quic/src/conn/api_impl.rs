@@ -184,6 +184,7 @@ impl ConnApi for Connection {
     closed spec fn wf(&self) -> bool {
         Connection::wf(self) && self.settled() && self.burst_live() && conn_tied(self.view_spec()) && named_told(self.view_spec()) && numbered(self.view_spec()) && acks_named(self.view_spec())
             && hs_logged(self.view_spec()) && held(self.view_spec()) && crate::api_spec::conn_crypt::conn_crypt(self.view_spec())
+            && (self.view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::act_probed(self.view_spec()))
     }
 
     closed spec fn mem_len(&self) -> nat {
@@ -291,6 +292,13 @@ impl ConnApi for Connection {
             }
             lemma_conn_inv(o);
             super::api_lemmas::lemma_hs_polled(o, *self, match &r { Some(d) => Some(d@), None => None }, now);
+            if self.view_spec().v_phase_spec() is Open {
+                let (a, c) = (o.view_spec().paths.paths, self.view_spec().paths.paths);
+                assert(a.wf() && c.wf()) by { reveal(super::parts::wf_parts); }
+                a.lemma_wf();
+                assert(a.has(a.active_spec()));
+                crate::api_spec::conn_paths::lemma_probed_sent(a, c, match &r { Some(d) => Some(d@), None => None }, self.view_spec().now);
+            }
         }
         r
     }

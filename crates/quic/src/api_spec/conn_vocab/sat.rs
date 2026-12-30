@@ -1501,6 +1501,26 @@ pub open spec fn sat_trace(t: Seq<AmpEv>) -> bool {
     ||| t == seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)]
 }
 
+/// The one path of a witness is not validated, so it waits for no second validation.
+proof fn lemma_sat_unproved(p: crate::path::Paths)
+    requires
+        p.wf(),
+        p.active_spec() == 0,
+        p.ids() == seq![0u64],
+        sat_trace(p.path(0).amp_trace),
+    ensures
+        !crate::api_spec::conn_paths::path_unprobed(p, p.active_spec()),
+{
+    p.lemma_wf();
+    assert(p.ids()[0] == 0);
+    assert(p.has(0) && p.ever(0));
+    let t = p.path(0).amp_trace;
+    assert(!crate::amp::validated_in(t)) by {
+        reveal_with_fuel(crate::amp::validated_in, 6);
+    }
+    assert(crate::path::path_ok(p.path(0)));
+}
+
 /// Each is within the limit, and none is validated.
 proof fn lemma_sat_trs(z: SpecConn)
     requires
@@ -1671,6 +1691,9 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     super::unfold::lemma_unfold_v_closes(z);
     super::unfold::lemma_unfold_v_close_spec(z);
     lemma_sat_trs(z);
+    assert(crate::api_spec::conn_paths::act_probed(z)) by {
+        lemma_sat_unproved(z.paths.paths);
+    }
     reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);
     super::trans::lemma_v_pto_pos(z);
@@ -2294,22 +2317,47 @@ proof fn lemma_sat_zd_trace(w: SatOpen, p: SatOpenParts)
 {
 }
 
+/// `zd`'s half of the client's and the streams' facts, apart for the rlimit of its user (as `lemma_sat_open_zy_a`).
 #[verifier::spinoff_prover]
+proof fn lemma_sat_open_zd_a(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_a(w.zd, w.tp),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    reveal(sat_half_a);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_zd_b(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_half_b(w.zd),
+        w.zd.rx_log.len() > 0 ==> !(w.zd.rx_log[0].p.kind is Handshake),
+{
+    hide(sat_trace);
+    lemma_sat_zd_trace(w, p);
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_open_tied(w, p);
+    reveal(sat_half_b);
+}
+
 proof fn lemma_sat_open_inv_zd(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.zd),
 {
-    hide(sat_trace);
+    hide(sat_open_base);
     hide(conn_inv);
-    lemma_sat_zd_trace(w, p);
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    lemma_sat_open_tied(w, p);
-    lemma_sat_open_inv1(w.zd, w.tp);
+    lemma_sat_open_zd_a(w, p);
+    lemma_sat_open_zd_b(w, p);
+    lemma_sat_halves(w.zd, w.tp);
 }
 
 #[verifier::spinoff_prover]

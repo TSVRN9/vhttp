@@ -390,6 +390,50 @@ impl Connection {
         crate::api_spec::ld_frames::lemma_kinds_idle(o.ld_run(), b.ld_run(), c.ld_run(), ps, took, c.now, c.peer_ack_tp_spec());
     }
 
+    /// A datagram of no 1-RTT packet carries no PATH_RESPONSE, so it leaves no path newly waiting for its second validation
+    /// (RFC 9000 §12.4, Table 3).
+    pub(super) proof fn lemma_probed_long(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, q: PathId)
+        requires
+            o.wf(),
+            c.wf(),
+            c.took_all(o, path, len, ps, e),
+            !crate::conn::rx_rec::has_short(ps),
+            forall|i: int| 0 <= i < ps.len() ==> crate::datagram::plain_wf(#[trigger] ps[i]),
+            o.paths.has(q),
+            c.paths.has(q),
+            !crate::api_spec::conn_paths::path_unprobed(o.paths, q),
+        ensures
+            !crate::api_spec::conn_paths::path_unprobed(c.paths, q),
+    {
+        reveal(Connection::took_all);
+        assert(o.paths.wf() && c.paths.wf()) by { reveal(parts::wf_parts); }
+        o.paths.lemma_wf();
+        c.paths.lemma_wf();
+        let took = choose|took: Seq<bool>| #[trigger] c.took_by(o, path, ps, e, took) && conn_marked(o.view_spec(), c.view_spec(), path, len, ps, e, took);
+        let src = crate::api_spec::path_by::taken_set(ps, took);
+        reveal(crate::api_spec::path_by::paths_by);
+        reveal(crate::conn::frame_stop::conn_marked);
+        let (t, u) = (crate::api_spec::path_heard::tr(o.paths, q), crate::api_spec::path_heard::tr(c.paths, q));
+        assert(crate::api_spec::path_heard::tr_grew(t, u));
+        assert forall|n: int| t.len() <= n < u.len() implies !((#[trigger] u[n]) is Answered) by {
+            assert(crate::api_spec::path_by::ev_by(u[n], q, path, src));
+            if let crate::amp::AmpEv::Answered(x) = u[n] {
+                let p = choose|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathResponse(x@));
+                assert(took.len() == ps.len());
+                assert(src.contains(p) && p.frames.contains(SpecFrame::PathResponse(x@)));
+                assert(exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i] == p);
+                let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i] == p;
+                assert(0 <= i < ps.len() && ps[i] == p);
+                assert(crate::datagram::plain_wf(ps[i]));
+                assert(!(ps[i].kind is OneRtt));
+                let j = choose|j: int| 0 <= j < p.frames.len() && p.frames[j] == SpecFrame::PathResponse(x@);
+                assert(crate::datagram::plain_wf(p));
+                assert(crate::payload::frame_permitted(crate::frame::spec_frame_type(p.frames[j]), p.kind));
+            }
+        }
+        crate::api_spec::conn_paths::lemma_probed_on(o.paths, c.paths, q);
+    }
+
     /// `dgram_in` and, while open, `dgram_took`.
     pub(super) open(super) spec fn took_by(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
         self.dgram_in(o, ps, took, e) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_set(ps, took)) && self.cut_took(o, ps, took) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true)) && crate::api_spec::chals_by::chals_by(o.paths, self.paths, path, ps, took) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))

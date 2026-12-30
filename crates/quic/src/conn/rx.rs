@@ -1286,6 +1286,7 @@ impl Connection {
             // A further pass (`api_spec::passes`) goes on where the one before it left the connection.
             first || old(self).mid(path, now),
             old(self).wf(),
+            old(self).view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::act_probed(old(self).view_spec()),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -1322,6 +1323,8 @@ impl Connection {
             // What a further pass starts from; behind a 1-RTT packet, its datagram's last, there is none.
             has_short(crate::protect::plains_view(packets@)) || !(final(self).phase_spec() is Open) || final(self).mid(path, now),
             // §17.4: the spin bit is kept.
+            // RFC 9000 §8.2.3: the active path is left waiting for no second validation.
+            final(self).view_spec().v_phase_spec() is Open ==> crate::api_spec::conn_paths::act_probed(final(self).view_spec()),
             conn_spin_kept(old(self).view_spec(), final(self).view_spec()),
             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
             crate::api_spec::conn_paths::conn_moved_asked(old(self).view_spec(), final(self).view_spec()),
@@ -1347,6 +1350,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost pv = crate::protect::plains_view(packets@);
+            proof { super::bridge::lemma_bridge_phase_spec(); reveal(Connection::probed_open); }
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, first, Tracked(bud));
             let ghost m = *self;
             let ghost l = Connection::lemma_dgram_logged(o_rk, m, path, datagram_len, now, pv, crate::protect::error_view(error));
@@ -1357,6 +1361,7 @@ impl Connection {
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@, first);
                 assert(Connection::probes_kept(*old(self), *self));
+                super::bridge::lemma_bridge_phase_spec();
             }
         };
         r_rk
@@ -1609,6 +1614,12 @@ impl Connection {
         assert(a.validated =~= b.validated);
     }
 
+    /// RFC 9000 §8.2.3: the active path of an open connection waits for no second validation (opaque for the rlimit).
+    #[verifier::opaque]
+    pub(super) open(super) spec fn probed_open(&self) -> bool {
+        self.phase_spec() is Open ==> !crate::api_spec::conn_paths::path_unprobed(self.paths, self.paths.active_spec())
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_datagram_body_b(
         &mut self,
@@ -1625,6 +1636,7 @@ impl Connection {
             // A further pass (`api_spec::passes`) goes on where the one before it left the connection.
             first || old(self).mid(path, now),
             old(self).wf(),
+            old(self).probed_open(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -1678,6 +1690,8 @@ impl Connection {
             Connection::dgram_out(*old(self), *final(self)),
             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
             Connection::moved_asked(*old(self), *final(self)),
+            // RFC 9000 §8.2.1: the active path is left waiting for no second validation.
+            final(self).probed_open(),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             Connection::rx_steps(*old(self), *final(self), RxCx {
                 path,
@@ -1731,6 +1745,7 @@ impl Connection {
         proof {
             let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), at: old(self).paths.active_spec(), len: datagram_len as nat, rand: rand@ };
             Connection::lemma_armed(*old(self), m, *self, cx, crate::protect::error_view(e0), packets_frames(pv), first);
+            reveal(Connection::probed_open);
         }
     }
 
@@ -1963,6 +1978,7 @@ impl Connection {
             // A further pass (`api_spec::passes`) goes on where the one before it left the connection.
             first || old(self).mid(path, now),
             old(self).wf(),
+            old(self).probed_open(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -2007,6 +2023,8 @@ impl Connection {
             Connection::dgram_out(*old(self), *final(self)),
             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
             Connection::moved_asked(*old(self), *final(self)),
+            // RFC 9000 §8.2.3: the active path is left waiting for no second validation.
+            final(self).probed_open(),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             Connection::rx_steps(*old(self), *final(self), RxCx {
                 path,
@@ -2032,6 +2050,7 @@ impl Connection {
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
     {
         hide(Connection::n9_op);
+        proof { reveal(Connection::probed_open); }
         let ghost pv = crate::protect::plains_view(packets@);
         let known = match if first {
             self.arrive(path, datagram_len, now)
@@ -2090,6 +2109,7 @@ impl Connection {
     )
         requires
             old(self).chal_used <= 2,
+            old(self).probed_open(),
             cx.rand == rand@,
             cx.len == datagram_len,
             // QC6-LIFT (CONN-ACK): the datagram `cx`, handled at its time.
@@ -2114,6 +2134,8 @@ impl Connection {
             has_short(cx.packets) || final(self).chal_used <= 2,
             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
             Connection::moved_asked(*old(self), *final(self)),
+            // RFC 9000 §8.2.3: the active path is left waiting for no second validation.
+            final(self).probed_open(),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             Connection::paths_within(*old(self), *final(self), path),
@@ -2151,6 +2173,7 @@ impl Connection {
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
     {
+        proof { reveal(Connection::probed_open); }
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
@@ -2165,7 +2188,23 @@ impl Connection {
             reveal(Connection::dgram_frame);
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
         }
-        if matches!(self.lc.phase(), Phase::Open) && self.paths.active() != before {
+        let active = self.paths.active();
+        proof {
+            assert(self.paths.has(active)) by {
+                reveal(parts::wf_parts);
+                self.paths.lemma_wf();
+            }
+        }
+        // §8.2.1: the path the connection is left on waits for its second validation, or the datagram moved the connection.
+        let unprobed = matches!(self.lc.phase(), Phase::Open) && self.paths.needs_mtu_probe(active) && !self.paths.mtu_failed(active);
+        proof {
+            // With no 1-RTT packet there is no answer, so none newly waits.
+            if m.phase_spec() is Open && active == before && !has_short(cx.packets) {
+                assert(s0.phase_spec() is Open);
+                Connection::lemma_probed_long(s0, m, path, datagram_len, cx.packets, crate::protect::error_view(e0), active);
+            }
+        }
+        if matches!(self.lc.phase(), Phase::Open) && (active != before || unprobed) {
             let now = self.now;
             self.ask_moved(before, now, rand);
             proof {

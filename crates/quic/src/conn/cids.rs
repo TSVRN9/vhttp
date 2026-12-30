@@ -3726,8 +3726,12 @@ impl Connection {
     //# In response to an apparent migration, endpoints MUST validate the
     //# previously active path using a PATH_CHALLENGE frame.
     //
-    /// The datagram moved the connection from `before` to the path now active: both are challenged, once the packets are
-    /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
+    /// Once the packets are done. A datagram that leaves the active path validated and short of its second validation starts it
+    /// here, moved or not: the draws of a packet that answered several challenges may all be spent before the last is answered
+    /// (docs/rca/2026-12-30-third-answer-unprobed.md).
+    ///
+    /// Where the datagram moved the connection from `before` to the path now active, both are challenged, so that no order of the
+    /// packets leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
     /// validation of it is underway or done, its 1200 bytes and all; the old one unless a challenge to it is drawn and not sent yet, or was sent and
     /// its time is not over: its answer is still taken (docs/rca/2026-12-26-earlier-challenge-forgotten.md).
     pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
@@ -3735,13 +3739,14 @@ impl Connection {
             old(self).wf(),
             old(self).chal_used <= 2,
             old(self).paths.has(before),
-            old(self).paths.active_spec() != before,
             now == old(self).now,
         ensures
-            final(self).asked(before),
+            old(self).paths.active_spec() != before ==> final(self).asked(before),
             // §8.2.3: the challenge out to the path left is not replaced while its time runs, so its answer is still taken.
-            old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now)
+            old(self).paths.active_spec() != before && old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now)
                 ==> final(self).paths.path(before) == old(self).paths.path(before),
+            // §8.2.1: the active path is left waiting for no second validation.
+            !crate::api_spec::conn_paths::path_unprobed(final(self).paths, final(self).paths.active_spec()),
             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -3774,8 +3779,13 @@ impl Connection {
         // §9, §9.3: not if validation is already underway (preflight M9).
         // §8.2.1: and a path come back to that was validated in a short datagram alone gets its second validation here: the packets that moved
         // the connection there came while it was not active (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
-        let fresh = matches!(self.paths.state(path), PathState::Unvalidated) || self.paths.needs_mtu_probe(path);
-        proof { self.paths.lemma_two_paths(path, before); }
+        let moved = path != before;
+        let fresh = (moved && matches!(self.paths.state(path), PathState::Unvalidated)) || self.paths.needs_mtu_probe(path);
+        proof {
+            if moved {
+                self.paths.lemma_two_paths(path, before);
+            }
+        }
         self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
         proof {
@@ -3784,7 +3794,15 @@ impl Connection {
         }
         proof {
             Connection::lemma_asks_open(s0, s1, now, rand@);
-            assert(s1.paths.path(before) == s0.paths.path(before));
+            assert(moved ==> s1.paths.path(before) == s0.paths.path(before));
+        }
+        if !moved {
+            proof {
+                assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+                self.paths.lemma_wf();
+                self.lemma_probed_asked(s0, path);
+            }
+            return;
         }
         let waits = self.paths.challenge_waits(before, self.now);
         proof {
@@ -3799,7 +3817,22 @@ impl Connection {
             assert(crate::path::path_ok(self.paths.path(before)));
             Connection::lemma_asks_trans(s0, s1, *self, now, rand@);
             Connection::lemma_asks_open(s0, *self, now, rand@);
+            assert(self.paths.path(path) == s1.paths.path(path));
+            self.lemma_probed_asked(s0, path);
         }
+    }
+
+    /// A path asked where its second validation was due waits for none.
+    proof fn lemma_probed_asked(&self, o: Connection, q: PathId)
+        requires
+            self.wf(),
+            self.paths.has(q),
+            self.paths.path(q).owed || !o.paths.mtu_due(q) && self.paths.path(q) == o.paths.path(q),
+        ensures
+            !crate::api_spec::conn_paths::path_unprobed(self.paths, q),
+    {
+        assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+        self.paths.lemma_owed_asked(q);
     }
 
     /// What asking a path leaves alone, and what it draws (`challenge_path`'s relations). Transitive.

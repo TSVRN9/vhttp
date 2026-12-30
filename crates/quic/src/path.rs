@@ -1907,6 +1907,21 @@ impl Paths {
         assert(path_wf(self.paths@[i]));
     }
 
+    /// §8.1's limit is gone from a validated path.
+    pub proof fn lemma_valid_budget(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).state is Validated,
+        ensures
+            self.budget_spec(id) == u64::MAX,
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        self.paths@[i].amp.lemma_budget_valid();
+    }
+
     /// A path's state is what its history says.
     pub proof fn lemma_val(&self, id: PathId)
         requires
@@ -2332,6 +2347,8 @@ impl Paths {
         requires
             old(self).wf(),
             old(self).has(id),
+            // §8.2.1: nothing limits what goes to a validated address.
+            old(self).path(id).state is Validated ==> padded,
         ensures
             final(self).wf(),
             r is Some <==> old(self).path(id).owed,

@@ -71,7 +71,14 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         // A response echoes the oldest challenge not yet answered.
         AmpEv::Echoed(x) => v.responses.len() > 0 && v.responses[0] == x,
         // A challenge goes out once per start, with the data it was started with.
-        AmpEv::Asked { data, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data),
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+        //# An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+        //# to at least the smallest allowed maximum datagram size of 1200 bytes,
+        //# unless the anti-amplification limit for the path does not permit
+        //# sending a datagram of this size.
+        // So to a validated address, which has no limit, it goes in 1200 bytes.
+        AmpEv::Asked { data, padded, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data) && (v.state is Validated ==> padded),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
         //# Path validation succeeds when a PATH_RESPONSE frame is received that
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
@@ -686,6 +693,146 @@ pub proof fn lemma_wide_asked(p: SpecPath)
     reveal(path_ran);
     lemma_wide_kept(p.amp_trace);
     assert(val_of(p).challenge == p.challenge && val_of(p).owed == p.owed);
+}
+
+// ---- A validated path once probed stays probed (row mm-rec-paths: the second validation of a client that moved).
+
+/// A validated path whose second validation was started: it carries 1200 bytes, failed to, or has the challenge.
+pub open spec fn val_probed(v: PathVal) -> bool {
+    v.state is Validated && (v.mtu_ok || v.mtu_failed || v.challenge is Some)
+}
+
+/// On a validated path that is not shown to carry 1200 bytes, a challenge that went was padded to them.
+spec fn sent_wide(v: PathVal) -> bool {
+    v.state is Validated && !v.mtu_ok && !v.owed && v.challenge is Some ==> (v.challenge->0).2
+}
+
+proof fn lemma_sent_wide(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+    ensures
+        sent_wide(val_run(t)),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        lemma_sent_wide(t.drop_last());
+    } else {
+        assert(val_run(t) == val0());
+    }
+}
+
+/// Probed once, probed for good: no event gives a validated path its second validation back.
+pub proof fn lemma_probed_kept(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        super::path_heard::tr_grew(t, u),
+        run_may(u),
+        val_probed(val_run(t)),
+    ensures
+        val_probed(val_run(u)),
+    decreases u.len(),
+{
+    if t.len() == u.len() {
+        assert(t =~= u);
+    } else {
+        let d = u.drop_last();
+        assert(super::path_heard::tr_grew(t, d)) by {
+            assert forall|i: int| 0 <= i < t.len() implies #[trigger] d[i] == t[i] by {
+                assert(u[i] == t[i]);
+            }
+        }
+        lemma_probed_kept(t, d);
+        lemma_sent_wide(d);
+    }
+}
+
+/// Validated, and waiting for the second validation with none started (`conn_paths::path_unprobed`).
+pub open spec fn val_unprobed(v: PathVal) -> bool {
+    v.state is Validated && !v.mtu_ok && !v.mtu_failed && v.challenge is None
+}
+
+/// Only an answer leaves a path newly so: the handshake shows the 1200 bytes, and a timer gives up only what was asked.
+pub proof fn lemma_unprobed_new(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        super::path_heard::tr_grew(t, u),
+        run_may(u),
+        forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Answered),
+        !val_unprobed(val_run(t)),
+    ensures
+        !val_unprobed(val_run(u)),
+    decreases u.len(),
+{
+    if t.len() == u.len() {
+        assert(t =~= u);
+    } else {
+        let d = u.drop_last();
+        assert(super::path_heard::tr_grew(t, d)) by {
+            assert forall|i: int| 0 <= i < t.len() implies #[trigger] d[i] == t[i] by {
+                assert(u[i] == t[i]);
+            }
+        }
+        assert forall|i: int| t.len() <= i < d.len() implies !((#[trigger] d[i]) is Answered) by {
+            assert(d[i] == u[i]);
+        }
+        lemma_unprobed_new(t, d);
+        assert(!(u[u.len() - 1] is Answered));
+        lemma_sent_wide(d);
+        if val_probed(val_run(d)) {
+            assert(super::path_heard::tr_grew(d, u));
+            lemma_probed_kept(d, u);
+        }
+    }
+}
+
+/// A validated path that gave its second validation up, or waits for the answer to a challenge that went, sent one in 1200 bytes.
+pub proof fn lemma_probe_went(p: SpecPath)
+    requires
+        path_ran(p),
+        p.state is Validated,
+        !p.mtu_ok,
+        p.mtu_failed || p.challenge is Some && !p.owed,
+    ensures
+        exists|x: [u8; 8]| #[trigger] asked_wide(p.amp_trace, x),
+{
+    reveal(path_ran);
+    let t = p.amp_trace;
+    assert(val_of(p) == val_run(t));
+    if p.challenge is Some && !p.owed {
+        lemma_sent_wide(t);
+        lemma_wide_asked(p);
+    } else {
+        lemma_failed_asked(t);
+    }
+}
+
+proof fn lemma_failed_asked(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+        val_run(t).mtu_failed,
+    ensures
+        exists|x: [u8; 8]| #[trigger] asked_wide(t, x),
+    decreases t.len(),
+{
+    assert(t.len() > 0) by {
+        if t.len() == 0 {
+            assert(val_run(t) == val0());
+        }
+    }
+    let d = t.drop_last();
+    let (v, e) = (val_run(d), t.last());
+    assert(val_run(t) == val_step(v, e) && val_may(v, e));
+    if v.mtu_failed {
+        lemma_failed_asked(d);
+        let x = choose|x: [u8; 8]| #[trigger] asked_wide(d, x);
+        lemma_asked_on(t, x);
+    } else {
+        // Given up just now: validated, unshown, and the challenge had gone, so in 1200 bytes.
+        lemma_sent_wide(d);
+        lemma_wide_kept(d);
+        assert(e is Expired);
+        let x = (v.challenge->0).0;
+        assert(asked_wide(d, x));
+        lemma_asked_on(t, x);
+    }
 }
 
 } // verus!

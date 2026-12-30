@@ -147,6 +147,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // §8.1, §14.2: a validated path has no amplification limit left (api_spec/road.rs).
     &&& crate::api_spec::road::road_ok(v)
     &&& v.v_phase_spec() is Open ==> crate::api_spec::conn_fed::hs_validated(v)
+    // §8.2.3: an open connection's active path waits for no second validation (api_spec/conn_paths.rs).
+    &&& v.v_phase_spec() is Open ==> crate::api_spec::conn_paths::act_probed(v)
     // §9.3.2, §9.5: a path that has proved nothing never keeps a connection ID that the handshake's path had (api_spec/home_ids.rs).
     &&& crate::api_spec::home_ids::home_ok(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
