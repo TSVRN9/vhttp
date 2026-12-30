@@ -3829,6 +3829,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         r.1 matches Some((len, _)) ==> len <= MAX_RECV,
         timer_kept(old(u).view(), now, r.0, final(u).view()),
+        others_kept(old(u).view(), r.0, final(u).view()),
         r.0 matches Some(c) && old(u).view().slots.contains_key(c) ==> cids_after(old(u).view().route, final(u).view().route, old(pool)@),
         work_fair(dgrams_next, r.6@, r.5),
         r.6@.fore == old(u).view().backlog,
@@ -5665,6 +5666,7 @@ proof fn lemma_ahead_touched(v: SpecServer, m: SpecServer, now: u64, pool: Seq<u
     requires
         unit_tied(v, now, pool, tn, t, m),
         timer_kept(v, now, t, m),
+        others_kept(v, t, m),
         t is None,
         tn.pumped matches Some(c) ==> c == d,
         m.slots.contains_key(d),
@@ -6285,6 +6287,7 @@ proof fn lemma_half_end(
         ahead_of_work(vt, vp, now, p0),
         work_at(vp, v4, now, q0, tn, due),
         explained(vt, r0, u0),
+        explained(v3, r3, u3),
         explained(v4, r4, u4),
         ran(r0, u0, r1, u1, None),
         ran(r1, u1, r3, u3, Some(tn)),
