@@ -47,7 +47,7 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
     told_end(h, a, at) || (unproved(a) || numbers_out(h, a)) && shut_said(h, cfg, l, a)
 }
 
-/// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
+/// The ways a state may go that is not proved: the client used several addresses (and no first packet closed the connection), or the acts have a reason to end the connection that is no
 /// time, or a close that may not have gone (to a client that never proved its address), and it was ended neither by a
 /// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`, and `closed_by_stop` after a packet that did not end it),
 /// nor by a handshake TLS failed (`closed_by_tls`) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
@@ -61,7 +61,7 @@ pub open spec fn gone_else_unasked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& !spent(h, cfg, l, a)
     &&& {
-        ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
+        ||| !(exists|x: Addr| #[trigger] one_address(h, l, x)) && !closed_at_birth(h, cfg, l, a, at)
         ||| gone_else_unasked(h, cfg, l, a, at) && !asked_ever(h, a) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
             && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
             && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at) && !closed_led(h, cfg, l, a, at)
@@ -666,6 +666,48 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// The first packet closed the connection: wherever the client sent from after it.
+#[verifier::spinoff_prover]
+proof fn lemma_born_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
+    requires
+        accounted_by(h, cfg, y),
+        one_clock(h),
+        0 <= j < y.whole().len(),
+        y.whole()[j].acts.len() > 0 && y.whole()[j].acts.last() is Gone,
+        closed_at_birth(h, cfg, y.whole()[j], y.whole()[j].acts.drop_last(), y.whole()[j].acts.last()->Gone_at),
+    ensures
+        gone_ok(h, cfg, y.whole()[j], y.whole()[j].acts.drop_last()),
+{
+    reveal(accounted_by);
+    let (run, units, ts, ls) = (y.run, y.units, y.ls, y.whole());
+    let m = ls[j];
+    let n = units.len() as int;
+    assert(run_ok(h, cfg, run, units)) by {
+        crate::story::lemma_shape(h, cfg, run, units);
+    }
+    assert(run_told(h, cfg, run, units, ts)) by {
+        reveal(run_told);
+    }
+    assert(led_of(run, units, n).0.ls == ts) by {
+        reveal(lives_are);
+    }
+    assert(tps_as(led_of(run, units, n).0, ls)) by {
+        assert forall|v: int| 0 <= v < ts.len() implies (#[trigger] ts[v]).tp == ls[v].tp by {
+            reveal(same_lives);
+            reveal(same_life);
+        }
+    }
+    assert(m.acts == whole_of(run, units, n)[j]);
+    assert(same_life(ts[j], m) && life_timed(h, ts[j]) && life_timed(h, m) && ticks_ok(h, ts[j])) by {
+        reveal(same_lives);
+    }
+    assert(clocked(h, m)) by {
+        reveal(same_life);
+        lemma_whole_clocked(h, ts[j], m);
+    }
+    crate::born_shut::lemma_gone_born(h, cfg, run, units, ts, ls, j);
+}
+
 /// Every life of an account is so.
 #[verifier::spinoff_prover]
 pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
@@ -684,6 +726,10 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     let m = ls[j];
     if m.acts.len() > 0 && m.acts.last() is Gone && spent(h, cfg, m, m.acts.drop_last()) {
         assert(gone_ok(h, cfg, m, m.acts.drop_last()));
+        return;
+    }
+    if m.acts.len() > 0 && m.acts.last() is Gone && closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+        lemma_born_timed(h, cfg, y, j);
         return;
     }
     if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
@@ -754,12 +800,6 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
                 lemma_whole_clocked(h, ts[j], m);
             }
             crate::gone_lead::lemma_gone_led(h, cfg, run, units, ts, ls, j, x);
-        } else if closed_at_birth(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
-            assert(clocked(h, m)) by {
-                reveal(same_life);
-                lemma_whole_clocked(h, ts[j], m);
-            }
-            crate::born_shut::lemma_gone_born(h, cfg, run, units, ts, ls, j, x);
         } else if asked_ever(h, m.acts.drop_last()) {
             // a connection to one address never asks
             crate::gone_unasked::lemma_unfailed(h, cfg, run, units, ts, j, x);
