@@ -599,6 +599,7 @@ proof fn lemma_answered_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ensures
         last_valid(h, cfg, l, a, i) == Some(y),
 {
+    reveal(crate::master::progress::last_answered);
     assert(validated_by(h, a, i, y)) by {
         reveal(validated_by);
     }

@@ -152,15 +152,24 @@ pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     } else if exists|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
         Some(choose|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x))
     } else if exists|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
-        // Where one packet validated several addresses, the one of the last PATH_RESPONSE frame in it.
-        let last = |x: Addr|
-            forall|y: Addr, j: int| #[trigger] answer_frame(h, a, n, y, j) && validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
-                ==> exists|k: int| j <= k && #[trigger] answer_frame(h, a, n, x, k);
-        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) && ((exists|z: Addr|
-            #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z)) ==> last(x)))
+        Some(last_answered(h, cfg, l, a, n))
     } else {
         last_valid(h, cfg, l, a, (n - 1) as nat)
     }
+}
+
+/// Of the addresses that act `n - 1` validated and that have not failed: where one packet validated several, the one of the last
+/// PATH_RESPONSE frame in it.
+#[verifier::opaque]
+pub open spec fn last_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Addr
+    decreases a.len(), 0nat, n, 0nat,
+{
+    // Where one packet validated several addresses, the one of the last PATH_RESPONSE frame in it.
+    let last = |x: Addr|
+        forall|y: Addr, j: int| #[trigger] answer_frame(h, a, n, y, j) && validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
+            ==> exists|k: int| j <= k && #[trigger] answer_frame(h, a, n, x, k);
+    choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) && ((exists|z: Addr|
+        #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z)) ==> last(x))
 }
 
 /// Frame `j` of the packet that act `n - 1` opened is a PATH_RESPONSE that answers a challenge to `x`.

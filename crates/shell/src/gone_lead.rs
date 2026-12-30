@@ -1136,6 +1136,7 @@ proof fn lemma_led_pair(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
     n: int, s: int) -> (v: int)
     requires
+        one_clock(h),
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         led_last(ls[j].acts.drop_last(), n, s),
     ensures
