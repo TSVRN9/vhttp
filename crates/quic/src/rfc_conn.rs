@@ -1148,9 +1148,9 @@ pub open spec fn again_at(cs: Seq<u8>, l: Seq<RxPkt>, j: int) -> bool {
     &&& gave_in(cs, l.drop_last().push(pkt_cut(l.last(), j)), l.last().p.frames[j])
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
-//# A sender MUST NOT send another NEW_CONNECTION_ID frame with a different
-//# sequence number for a connection ID it has sent.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
 /// The last packet has us retire connection IDs with a frame that gives no new one: it repeats a number, or an ID.
 #[verifier::opaque]
 pub open spec fn pkt_retires_again(cs: Seq<u8>, l: Seq<RxPkt>) -> bool {

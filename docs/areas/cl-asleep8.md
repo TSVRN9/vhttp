@@ -16,6 +16,17 @@ Takes over from cl-asleep6 (`docs/areas/cl-asleep6.md`). The branch starts at it
   `conn::cids` `rewrite_active` is split into `rewrite_fresh` and `rewrite_held` (115% on seed 4, under 25% after). `fresh_dcid` now
   ensures that a false return changed nothing.
 
+- **The `told_retire` arm of a moved client.** `unshown`'s arm is now `told_retire_again(a)` (with the same "had not stayed"): the last
+  packet opened has a NEW_CONNECTION_ID that retires IDs and repeats a number or an ID the client had given before it
+  (`master::gone::repeats_at`, RFC 9000 §5.1). A connection left without an ID by a frame that brings a new one does not exist: the
+  new one is unused unless it became the current one. No server bug was found and no exec code changed for it.
+  - `quic`: `cids` (an unused ID stays after `on_new_cid` unless the new one is current; `gone` numbers were received),
+    `conn::cids::id_stuck`, `frame_stop::frame_repeats`, `rfc_conn::pkt_retires_again` in `conn_ends_last`,
+    `rfc_tokens::lemma_closed_again`.
+  - `quictls`: `resets::last_retires` also says `pkt_retires_again`; `ends::call_over` keeps the client's first ID.
+  - `shell`: `gone::retire_end` says it; `gone_told::lemma_again_told` takes it to the acts, `blind_gone::lemma_again_blind` to the
+    acts without recovery's; `shut_silent::lemma_logs_again`.
+
 ## Checked
 
 `dev.sh`, seeds 0-4: `quic` `path`, `api_spec::path_run`, `conn::{accept, parts, api_lemmas, cids, hist, rx, rx_gone, timers,
@@ -26,7 +37,11 @@ whole, mutants, ct-check.
 
 ## Open
 
-- As in cl-asleep6, "Open": `told_retire` of a moved client, then `unshown`'s other arms.
+- `unshown`'s other arms: the loose 2^31 count, `token_came`, `asked_path`, `went_still`.
+- What `told_retire_again` still holds: a client that sends a NEW_CONNECTION_ID again (a lawful retransmission of a lost frame, or a
+  reuse) in the packet that leaves the server without an ID. Closing it needs a fact about what the server held before that packet: a
+  frame that was processed before has already retired what it asks to retire.
+- `api_spec::conn_vocab::sat::lemma_sat_open_inv_zd` is over the cap by `dev.sh` both at the start of this work and now.
 - `paths_wide::lemma_paths_wide` still waits for its caller (`owes_wide`, cl-asleep7).
 
 ## For the reviewer

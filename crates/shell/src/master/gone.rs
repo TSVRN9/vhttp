@@ -69,9 +69,9 @@ pub open spec fn given_at(a: Seq<Act>, m: int, i: int, s: u64, c: Seq<u8>) -> bo
     a[m] matches Act::Opened { p, .. } && 0 <= i < p.frames.len() && (p.frames[i] matches SpecFrame::NewConnectionId { seq, cid, .. } && (seq == s || cid == c))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
-//# A sender MUST NOT send another NEW_CONNECTION_ID frame with a different
-//# sequence number for a connection ID it has sent.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
 /// Frame `j` of the packet act `n` opened has us retire connection IDs and gives nothing new: its number or its ID is one the client had
 /// given before it (its first, of number 0, or that of an earlier frame). Only such a frame can leave a server without an ID to send with
 /// when it has one path: a new one comes with it.
