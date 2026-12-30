@@ -163,7 +163,7 @@ proof fn lemma_turn_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ({
             let j = led_of(run, units, r).0.who[c];
             let (a, b) = (led_of(run, units, r).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
-            unproved(b) || moved_about(h, ls[j]) || closed_by_us(h, a) is Some || sents(b).len() == sents(a).len()
+            unproved(b) || moved_about(h, ls[j]) && holds_back(run[r], units[r], c) || closed_by_us(h, a) is Some || sents(b).len() == sents(a).len()
         }),
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
@@ -320,6 +320,11 @@ proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_quiet_on(h, cfg, run, units, m, r, j);
 }
 
+/// From view `m` to view `i` a clock read found the close of slot `c` held back.
+pub open spec fn held_in(run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId) -> bool {
+    exists|r: int| m <= r < i && #[trigger] holds_back(run[r], units[r], c)
+}
+
 /// The life of slot `c`, not open from view `m` on.
 #[verifier::spinoff_prover]
 pub proof fn lemma_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int)
@@ -332,7 +337,7 @@ pub proof fn lemma_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         ({
             let (a, b) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
-            unproved(b) || moved_about(h, ls[j]) || tied(h, b, a.len() as int, run[m].last_now)
+            unproved(b) || moved_about(h, ls[j]) && held_in(run, units, m, i, c) || tied(h, b, a.len() as int, run[m].last_now)
         }),
 {
     let r = lemma_turn_end(h, cfg, run, units, ls, m, i);
@@ -343,7 +348,7 @@ pub proof fn lemma_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     if r < i {
         lemma_turn_shut(h, cfg, run, units, ls, r, i, c);
     }
-    if !unproved(b) && !moved_about(h, ls[j]) {
+    if !unproved(b) && !(moved_about(h, ls[j]) && held_in(run, units, m, i, c)) {
         assert forall|v: int| n <= v < d.len() && (#[trigger] d[v]) is Sent implies time_of(h, d.take(v)) == run[m].last_now by {
             lemma_sent_in_turn(h, cfg, run, units, ls, m, r, i, c, j, v);
         }

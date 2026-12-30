@@ -327,6 +327,7 @@ proof fn lemma_owes_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
     }
     if on_road(old, new, c) {
         crate::pathed_probe::lemma_pathed_owes(new.hist, h, cfg, l, woven(r, m, u is Transmit, o, b, xs), b.len() as int, road(old, c), road(new, c), r.now_state());
+        crate::pathed_probe::lemma_strayed_owes(h, cfg, l, old, u, new, c, pathed(new.hist, woven(r, m, u is Transmit, o, b, xs), b.len() as int, road(old, c), road(new, c)), r.now_state());
     }
 }
 

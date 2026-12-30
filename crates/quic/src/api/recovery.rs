@@ -1154,6 +1154,18 @@ pub open spec fn rec_limited(v: SpecRecovery, q: PathId) -> bool {
     v.cc.contains_key(q) && v.cc[q].app_limited == under_used(v, q)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# When bytes in flight is smaller than the congestion window and sending
+//# is not pacing limited, the congestion window is underutilized.
+/// Every path's controller but `on`'s marked application limited: a path the server does not send data on fills no window.
+pub open spec fn lapsed(c: Map<PathId, SpecPathCc>, on: PathId) -> Map<PathId, SpecPathCc> {
+    Map::new(c.dom(), |q: PathId| if q == on { c[q] } else { SpecPathCc { app_limited: true, ..c[q] } })
+}
+
+pub open spec fn rec_step_lapse(old: SpecRecovery, new: SpecRecovery, on: PathId) -> bool {
+    new == SpecRecovery { cc: lapsed(old.cc, on), ..old }
+}
+
 /// D8: path `q`'s application-limited flag.
 pub open spec fn rec_step_app_limited(old: SpecRecovery, new: SpecRecovery, q: PathId, limited: bool) -> bool {
     new == SpecRecovery { cc: old.cc.insert(q, SpecPathCc { app_limited: limited, ..old.cc[q] }), ..old }

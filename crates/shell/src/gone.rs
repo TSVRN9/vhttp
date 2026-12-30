@@ -255,6 +255,8 @@ pub open spec fn holds_back(old: SpecServer, u: Unit, c: ConnId) -> bool {
     &&& old.slots.contains_key(c)
     &&& q.v_phase_spec() is Closing && q.v_closes() == 0
     &&& q.v_budget_at(q.paths.paths.active_spec()) < quic::conn::CLOSE_DATAGRAM_MAX
+    // once the handshake is complete a close with no reason is shorter
+    &&& q.live.complete && (q.v_close_spec() matches Some(x) && x.2.len() == 0) ==> q.v_budget_at(q.paths.paths.active_spec()) < quic::conn::CLOSE_BARE_MAX
 }
 
 /// The clock read finds a closing connection with no close sent only where it is held back, or can number none (`owes_none`).

@@ -251,11 +251,11 @@ pub proof fn lemma_keys(r: Run, n: nat)
 }
 
 /// Where no path is forgotten, everything is since.
-pub proof fn lemma_since(a: Seq<Act>, to: Addr)
+pub proof fn lemma_since(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     requires
         forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped),
     ensures
-        since_drop(a, to) == a,
+        since_drop(h, a, to) == a,
     decreases a.len(),
 {
     if a.len() > 0 {
@@ -263,7 +263,7 @@ pub proof fn lemma_since(a: Seq<Act>, to: Addr)
         assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Dropped) by {
             assert(a.drop_last()[i] == a[i]);
         }
-        lemma_since(a.drop_last(), to);
+        lemma_since(h, a.drop_last(), to);
         assert(a.drop_last().push(a.last()) =~= a);
     } else {
         assert(a =~= Seq::empty());
@@ -284,7 +284,7 @@ pub proof fn lemma_validated(r: Run, n: nat)
     lemma_event(r);
     lemma_sent(r, n);
     lemma_got(r, n);
-    lemma_since(upto(r, n), r.from);
+    lemma_since(hist(r), upto(r, n), r.from);
     reveal(answered_in);
     if n >= 5 {
         assert(upto(r, n)[4] == act(r, 4));
@@ -316,6 +316,7 @@ pub proof fn lemma_path(r: Run, n: nat)
         current_path(hist(r), r.cfg, life(r), upto(r, n)) == r.from,
     decreases n,
 {
+    hide(ask_met);
     let m = (n - 1) as nat;
     lemma_upto(r, m);
     lemma_event(r);
@@ -323,6 +324,7 @@ pub proof fn lemma_path(r: Run, n: nat)
     lemma_unchallenged(r, n);
     if n > 1 {
         lemma_path(r, m);
+        crate::critic::cut_short::lemma_unasked_unmet(hist(r), upto(r, n), n);
         assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
         crate::critic::cut_short::lemma_failed_is_given_up(hist(r), r.cfg, life(r), upto(r, n), r.from);
     }

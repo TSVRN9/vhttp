@@ -1736,7 +1736,7 @@ pub open spec fn accounted(h: Seq<Ev>, cfg: SpecConfig) -> bool {
 pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, r: crate::wrote::Led)
     requires
         crate::compose::explained(v, run, units),
-        crate::wrote::lives_at(v, 3 * v.hist.len() as int, r),
+        crate::wrote::lives_at(v, 4 * v.hist.len() as int, r),
         acts_logged(run, r.0.ls),
         conns_told(run, run.len() - 1, v.hist, v.cfg, r.0.ls),
         lives_are(run, units, r.0.ls),
@@ -1750,7 +1750,7 @@ pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
     crate::master_proof::lemma_one_clock(v, run, units);
     reveal(crate::compose::explained);
     let w = r.0;
-    crate::wrote::lemma_lives_apart(v, 3 * v.hist.len() as int, r);
+    crate::wrote::lemma_lives_apart(v, 4 * v.hist.len() as int, r);
     lemma_world_accounts(v, w);
     assert forall|j: int| 0 <= j < w.ls.len() implies all_fresh(v.hist, v.cfg, #[trigger] w.ls[j]) by {
         lemma_keyed(v.hist, v.cfg, run, units, w.ls, j);

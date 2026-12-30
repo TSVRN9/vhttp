@@ -184,7 +184,7 @@ proof fn lemma_kept_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// ... that ended for nothing it heard.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
+pub(crate) proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
     requires
         one_clock(h),
         run_told(h, cfg, run, units, ls),
@@ -319,7 +319,7 @@ proof fn lemma_shut_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The parts of `lasted_at`.
-proof fn lemma_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, f: Seq<Act>, now: u64)
+pub(crate) proof fn lemma_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, f: Seq<Act>, now: u64)
     requires
         f.len() <= g.len(),
         g.take(f.len() as int) == f,
@@ -347,7 +347,7 @@ proof fn lemma_whole_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 <= k <= e.len(),
         led_of(run, units, m).0.ls[j].acts.len() <= a.len(),
         strip(a.take(led_of(run, units, m).0.ls[j].acts.len() as int)) == strip(e.take(k)),
-        !moved_about(h, ts[j]),
+        moved_about(h, ts[j]) ==> !held_in(run, units, m, i, c),
     ensures
         unproved(e) || tied(h, e, k, run[m].last_now),
 {
@@ -373,7 +373,7 @@ pub proof fn lemma_drop_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         g == whole_of(run, units, units.len() as int)[j],
         strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
         starts(b.drop_last()) && starts(g.drop_last()),
-        !moved_about(h, ts[j]),
+        moved_about(h, ts[j]) ==> !held_in(run, units, m + 1, i, c),
     ensures
         ({
             let (e, f) = (g.drop_last(), whole_of(run, units, m + 1)[j]);
@@ -468,7 +468,7 @@ proof fn lemma_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 
 /// The unit that ended it is no clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_ender_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub(crate) proof fn lemma_ender_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

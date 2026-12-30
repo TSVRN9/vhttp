@@ -208,7 +208,7 @@ pub proof fn lemma_pathed_still(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to:
 }
 
 /// What recovery decided and counted, and what left in flight.
-proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
     requires
         0 <= i <= a.len(),
     ensures
@@ -282,7 +282,7 @@ pub proof fn lemma_pathed_judged(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, fr
     }
 }
 
-proof fn lemma_turned_frames(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_frames(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
     requires
         0 < i <= a.len(),
     ensures
@@ -346,7 +346,7 @@ pub proof fn lemma_pathed_tallied(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, t
     }
 }
 
-proof fn lemma_turned_tallied(a: Seq<Act>, i: int, to: Addr, pto: bool)
+pub proof fn lemma_turned_tallied(a: Seq<Act>, i: int, to: Addr, pto: bool)
     requires
         0 <= i <= a.len(),
     ensures

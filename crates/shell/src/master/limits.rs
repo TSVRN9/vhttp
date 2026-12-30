@@ -171,17 +171,35 @@ pub open spec fn bytes_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> nat
 pub open spec fn validated(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
     ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
         && ev_peer(h[at]) == to)
-    ||| answered_in(h, since_drop(a, to), to, false)
+    ||| answered_in(h, since_drop(h, a, to), to, false)
 }
 
-/// The acts since the path to `to` was last forgotten: a challenge sent before that is forgotten too.
-pub open spec fn since_drop(a: Seq<Act>, to: Addr) -> Seq<Act>
+/// `a` without the datagrams it sent `to`.
+#[verifier::opaque]
+pub open spec fn unsent_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> Seq<Act>
     decreases a.len(),
 {
-    if a.len() == 0 || a.last() == (Act::Dropped { to }) {
+    if a.len() == 0 {
         Seq::empty()
     } else {
-        since_drop(a.drop_last(), to).push(a.last())
+        match a.last() {
+            Act::Sent { at, .. } if ev_peer(h[at]) == to => unsent_to(h, a.drop_last(), to),
+            _ => unsent_to(h, a.drop_last(), to).push(a.last()),
+        }
+    }
+}
+
+/// `a` as the path to `to` has it since it was last forgotten: a challenge sent `to` before that is forgotten too. What went
+/// to another address stays: that one's challenges are forgotten with its own path only.
+pub open spec fn since_drop(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> Seq<Act>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        Seq::empty()
+    } else if a.last() == (Act::Dropped { to }) {
+        unsent_to(h, a.drop_last(), to)
+    } else {
+        since_drop(h, a.drop_last(), to).push(a.last())
     }
 }
 
@@ -215,12 +233,28 @@ pub open spec fn asks_sent_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> Seq<(Seq<u8>
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
 //# Endpoints SHOULD abandon path validation based on a timer.
-/// An answer with the data `d` counts for `to` after `a`: `d` is of the newest PATH_CHALLENGE sent there, or of one of the
-/// `quic::path::MAX_PAST` before it; with `full`, of one of those that went in 1200 bytes. An answer to an older one is to a
-/// validation abandoned long since.
-pub open spec fn answer_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>, full: bool) -> bool {
+/// `d` is of the newest PATH_CHALLENGE that `a` sent `to`, or of one of the `quic::path::MAX_PAST` before it; with `full`, of
+/// one of those that went in 1200 bytes. An answer to an older one is to a validation abandoned long since.
+pub open spec fn counted_at(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>, full: bool) -> bool {
     let s = asks_sent_to(h, a, to);
     exists|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == d && (full ==> s[k].1)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
+//# so that it can associate the peer's response with the corresponding
+//# PATH_CHALLENGE.
+/// An address other than `to` has a challenge with the data `d` that still counts.
+#[verifier::opaque]
+pub open spec fn counted_elsewhere(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>) -> bool {
+    exists|x: Addr| x != to && #[trigger] counted_at(h, since_drop(h, a, x), x, d, false)
+}
+
+/// An answer with the data `d` counts for `to` after `a`: `to` was sent it among its newest (`counted_at`), and no other
+/// address was. One whose data two addresses were sent cannot be associated with one challenge, so it counts for neither.
+pub open spec fn answer_counts(h: Seq<Ev>, a: Seq<Act>, to: Addr, d: Seq<u8>, full: bool) -> bool {
+    &&& counted_at(h, a, to, d, full)
+    &&& !counted_elsewhere(h, a, to, d)
 }
 
 /// A packet `a` opened answered a challenge that still counted then (`answer_counts`, of the acts before it).

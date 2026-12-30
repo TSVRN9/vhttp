@@ -451,6 +451,21 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
+    /// The glue whole again past a step of its connection (`walked`), its streams' table moved with it (apart for the rlimit).
+    proof fn lemma_walked_wf(&self, o: Self)
+        requires
+            o.wf(),
+            *self == (H3ServerG { conn: self.conn, es: Ghost(h3s_es_next(o.conn.view(), self.conn.view(), o.es@)), ..o }),
+            self.conn.wf(),
+            walked(o.conn.view(), self.conn.view()),
+        ensures
+            self.wf(),
+            o.live() ==> self.live(),
+            h3s_conn_only(o.view(), self.view()),
+    {
+        lemma_g_step(o.conn.view(), self.conn.view(), self.h3.view(), o.es@, self.pend.view());
+    }
+
     /// The opened packets of a datagram to the connection, and those behind one in error by the passes behind (`passes::run_passes`).
     #[verifier::spinoff_prover]
     fn rx_passes(
@@ -487,12 +502,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() - final(b).n() <= x_conn(plains_load(rx.packets)) + x_passes((w.d@.len() - end) as nat),
     {
         hide(passes);
+        let ghost s0 = *self;
         let ghost c0 = self.conn.view();
         let m = walk_gen(&mut self.conn, w, packets, error, end, kp, f, Ghost(rx), Tracked(b));
-        proof {
-            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-        }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+        proof {
+            self.lemma_walked_wf(s0);
+        }
         m
     }
 

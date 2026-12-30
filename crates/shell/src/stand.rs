@@ -204,6 +204,35 @@ pub proof fn lemma_sent_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_in_unit(h, cfg, run, units, ls, j, n, k)
 }
 
+/// `lemma_in_unit` for a transmit, in a query of its own (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_in_sent(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, n: int, k: int)
+    requires
+        done_in(run, units, j, n, k),
+        units[k] is Transmit,
+        run[k].slots.contains_key(units[k]->Transmit_slot),
+        unit_ok(run[k], units[k], run[k + 1]),
+        world_ok(run[k], led_of(run, units, k).0),
+        led_of(run, units, k + 1).0.ls[j].acts.is_prefix_of(ls[j].acts),
+    ensures
+        sent_in(run, units, ls[j], j, n, k, n - led_of(run, units, k).0.ls[j].acts.len()),
+{
+    let (old, u, new, p, r) = (run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k));
+    assert(sent_ok(old, u->Transmit_slot, u->Transmit_now, new));
+    reveal(done_in);
+    let r2 = led_of(run, units, k + 1);
+    assert(r2 == led_next(old, u, new, p, r));
+    let b = r2.0.ls[j].acts;
+    assert(b[n] == ls[j].acts[n]);
+    lemma_whose_sent(old, u, new, p, r, j, n);
+    let a = r.0.ls[j].acts;
+    let xs = chain_acts(old, u->Transmit_slot, u->Transmit_now, new);
+    assert(ls[j].acts.take(n) =~= a + xs.take(n - a.len()));
+    assert(sent_in(run, units, ls[j], j, n, k, n - a.len())) by {
+        reveal(sent_in);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_in_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, n: int, k: int) -> (x: (int, int))
     requires
@@ -233,14 +262,8 @@ proof fn lemma_in_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lemma_not_quiet(old, u, new, p, r, j, n);
         (0, 0)
     } else {
-        lemma_whose_sent(old, u, new, p, r, j, n);
-        let a = r.0.ls[j].acts;
-        let xs = chain_acts(old, u->Transmit_slot, u->Transmit_now, new);
-        assert(ls[j].acts.take(n) =~= a + xs.take(n - a.len()));
-        assert(sent_in(run, units, ls[j], j, n, k, n - a.len())) by {
-            reveal(sent_in);
-        }
-        (k, n - a.len())
+        lemma_in_sent(run, units, ls, j, n, k);
+        (k, n - led_of(run, units, k).0.ls[j].acts.len())
     }
 }
 

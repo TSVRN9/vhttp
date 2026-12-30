@@ -124,6 +124,71 @@ proof fn lemma_chain_leaves(ps: Paths, c: Seq<u8>, ch: Seq<PathId>, p: PathId, q
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value, in
+//# which case it MAY continue to use the current connection ID with the
+//# new remote address while still sending from the same local address.
+/// `ch` is a chain of the peer's reuse: paths the connection had, the peer having used one CID of ours on each two neighbours.
+pub open spec fn rebound_chain(ps: Paths, ch: Seq<PathId>) -> bool {
+    &&& ch.len() > 0
+    &&& forall|k: int| 0 <= k < ch.len() ==> ps.ever(#[trigger] ch[k])
+    &&& forall|k: int, m: int| 0 <= k && m == k + 1 && m < ch.len() ==> cid_rebound(ps, #[trigger] ch[k], #[trigger] ch[m])
+}
+
+/// The peer's own reuse of our CIDs joins `p` and `q`, in any number of steps, a path retired since among them: `master::same_id` of the
+/// server's statement, at paths.
+pub open spec fn cid_same(ps: Paths, p: PathId, q: PathId) -> bool {
+    exists|ch: Seq<PathId>| #[trigger] rebound_chain(ps, ch) && ch[0] == p && ch.last() == q
+}
+
+/// Two paths that held a CID whose holders are joined are joined by the peer's reuse.
+pub proof fn lemma_joined_same(ps: Paths, c: Seq<u8>, p: PathId, q: PathId)
+    requires
+        cid_joined(ps, c),
+        cid_held(ps, p, c),
+        cid_held(ps, q, c),
+    ensures
+        cid_same(ps, p, q),
+{
+    lemma_joined_chain(ps, c, p, q);
+    let ch = choose|ch: Seq<PathId>| #[trigger] cid_chain(ps, c, ch, p, q);
+    assert forall|k: int| 0 <= k < ch.len() implies ps.ever(#[trigger] ch[k]) by {
+        assert(cid_held(ps, ch[k], c));
+    }
+    assert(rebound_chain(ps, ch));
+}
+
+/// `cid_same`'s non-vacuity: a path on which the peer used no CID of ours that it used on another is joined to none.
+pub proof fn lemma_same_rejects(ps: Paths, p: PathId, q: PathId)
+    requires
+        p != q,
+        forall|r: PathId| r != p ==> !#[trigger] cid_rebound(ps, p, r),
+    ensures
+        !cid_same(ps, p, q),
+{
+    assert forall|ch: Seq<PathId>| #[trigger] rebound_chain(ps, ch) && ch[0] == p implies ch.last() != q by {
+        lemma_stays(ps, ch, p, ch.len() - 1);
+    }
+}
+
+proof fn lemma_stays(ps: Paths, ch: Seq<PathId>, p: PathId, n: int)
+    requires
+        rebound_chain(ps, ch),
+        ch[0] == p,
+        forall|r: PathId| r != p ==> !#[trigger] cid_rebound(ps, p, r),
+        0 <= n < ch.len(),
+    ensures
+        ch[n] == p,
+    decreases n,
+{
+    if n > 0 {
+        lemma_stays(ps, ch, p, n - 1);
+        assert(cid_rebound(ps, ch[n - 1], ch[n]));
+    }
+}
+
 // ---- The invariant behind it, over the state the connection holds.
 
 /// Some step of the peer's reuse crosses the border of `s` between paths that held `c`.

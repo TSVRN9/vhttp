@@ -16,6 +16,10 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::moves::*;
 #[cfg(verus_keep_ghost)]
+use crate::paths_join::paths_held;
+#[cfg(verus_keep_ghost)]
+use crate::paths_met_run::uncut;
+#[cfg(verus_keep_ghost)]
 use crate::soon::{lemma_clock_unit, lemma_hist_kept};
 #[allow(unused_imports)]
 use crate::story::*;
@@ -65,7 +69,7 @@ verus! {
 pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     let (t, ls) = (told_of(r, y), y.whole());
     // B, C, D and E5: `life_ok`, each act: what the arms of `act_ok` leave open, by name (`act_ok::act_left`)
-    &&& acts_left(h, cfg, ls)
+    &&& acts_left(h, cfg, ls, paths_held(h, cfg, y), |j: int| uncut(y.run, y.units, j))
     // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`. What an open connection does with what it received is proved
     // (`uses_rest::lemma_lives_asleep`)
     &&& lives_asleep_rest(t, h, cfg, ls)
@@ -547,7 +551,7 @@ proof fn lemma_lives_named(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),
         one_clock(h) && params_plain(cfg),
-        acts_left(h, cfg, y.whole()),
+        acts_left(h, cfg, y.whole(), paths_held(h, cfg, y), |j: int| uncut(y.run, y.units, j)),
         forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
     ensures
         lives_fine(h, cfg, y.whole()),
@@ -563,7 +567,7 @@ proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, y: Story)
         told_ok(t, h, cfg, y.ls, y.whole()),
         accounted_by(h, cfg, y),
         params_plain(cfg),
-        acts_left(h, cfg, y.whole()),
+        acts_left(h, cfg, y.whole(), paths_held(h, cfg, y), |j: int| uncut(y.run, y.units, j)),
         lives_asleep(t, h, cfg, y.whole()),
     ensures
         lives_fine(h, cfg, y.whole()),

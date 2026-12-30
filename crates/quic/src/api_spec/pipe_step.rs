@@ -247,6 +247,7 @@ proof fn lemma_accept_failed_walked(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, 
 {
     hide(crate::api_spec::p4d_pipe::rfc_open_datagram_kp);
     hide(rfc_open_datagram);
+    hide(rx_keys);
     reveal(accept_failed);
     lemma_walk_counted(d, gk, none, keys[0]->Some_0);
 }

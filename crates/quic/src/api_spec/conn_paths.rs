@@ -9,6 +9,7 @@ use super::conn_view::SpecConn;
 use super::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::rec_limited;
+use crate::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{chals_from, chals_same};
 use crate::datagram::{PathId, SpecOutDatagram};
@@ -114,6 +115,37 @@ pub proof fn lemma_none_to_share_rejects(c: crate::path::Paths, q: PathId, r: Pa
     ensures
         !none_to_share(c, q),
 {
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value,
+//# in which case it MAY continue to use the current connection ID with
+//# the new remote address while still sending from the same local
+//# address.
+/// Nor on any that the peer's reuse, at any time, joins to `q`: no other path that has a DCID heard an ID of ours that `q` heard.
+/// `SpecPath::heard` records them (`Paths::lemma_rebound_heard`).
+pub open spec fn none_heard_with(c: crate::path::Paths, q: PathId) -> bool {
+    forall|r: PathId| #[trigger] c.has(r) && r != q && c.path(q).heard & c.path(r).heard != 0 ==> c.path(r).dcid is None
+}
+
+/// `none_heard_with` in use: a path that heard an ID that `q` heard, whatever either heard since, and has a DCID, refutes it.
+pub proof fn lemma_none_heard_with_rejects(c: crate::path::Paths, q: PathId, r: PathId, x: Seq<u8>)
+    requires
+        c.wf(),
+        c.has(q),
+        c.has(r),
+        r != q,
+        c.path(q).peer_dcids.contains(x),
+        c.path(r).peer_dcids.contains(x),
+        x.len() == 8,
+        !c.unrecorded(x),
+        c.path(r).dcid is Some,
+    ensures
+        !none_heard_with(c, q),
+{
+    c.lemma_rebound_heard(q, r, x);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
@@ -468,11 +500,16 @@ pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bo
 //# This can happen due to insufficient application data
 //# or flow control limits.
 /// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized; and so its history says.
+/// Every path's controller but `q`'s is marked application limited.
+pub open spec fn others_limited(v: SpecRecovery, q: PathId) -> bool {
+    forall|p: PathId| #[trigger] v.cc.contains_key(p) && p != q ==> v.cc[p].app_limited
+}
+
 pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r is None && new.lc.lc.phase_spec() is Open ==> new.rs is Some && rec_limited(
         new.rs->0,
         path_slot(new.paths.paths.active_spec()),
-    ) && new.ld.now_state().v == new.rs->0
+    ) && new.ld.now_state().v == new.rs->0 && others_limited(new.rs->0, path_slot(new.paths.paths.active_spec()))
 }
 
 /// `sent` are the parameters `tp`, but for the three connection IDs and the reset token, which are each connection's own.

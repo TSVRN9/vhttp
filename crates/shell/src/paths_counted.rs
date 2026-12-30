@@ -267,6 +267,25 @@ proof fn lemma_held_puts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: 
 
 /// The act that says where the connection is discards nothing.
 #[verifier::spinoff_prover]
+/// The path act counts nothing.
+proof fn lemma_held_strayed(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    requires
+        counted_held(h, cfg, l, g),
+    ensures
+        counted_held(h, cfg, l, strayed(old, u, new, c, g)),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let y = g.push(Act::Path { to: road(new, c) });
+        reveal(counted_held);
+        assert forall|m: int| 0 <= m < y.len() implies ((#[trigger] y[m]) matches Act::Counted { k, .. } ==> !discarded(h, cfg, l, y.take(m), k)) by {
+            if m < g.len() {
+                assert(y[m] == g[m]);
+                assert(y.take(m) =~= g.take(m));
+            }
+        }
+    }
+}
+
 proof fn lemma_held_pathed(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
         counted_held(h, cfg, l, a),
@@ -1071,6 +1090,7 @@ proof fn lemma_life_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
     lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     lemma_held_pathed(h, cfg, l, new.hist, a, b.len() as int, road(old, c), road(new, c));
+    lemma_held_strayed(h, cfg, l, old, u, new, c, pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)));
 }
 
 /// Life `j` after the datagram that ended its connection: its packets in front of the ending one, woven by the history before that one.
@@ -1494,7 +1514,7 @@ pub open spec fn all_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 
 /// The packets of the first acts are apart if all are.
 #[verifier::spinoff_prover]
-proof fn lemma_apart_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_apart_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         apart_all(pkts(h, b)),

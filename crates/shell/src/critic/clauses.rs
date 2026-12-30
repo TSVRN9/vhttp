@@ -1077,7 +1077,7 @@ pub proof fn lemma_forgotten_answer_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act, to:
     }
 }
 
-/// And one of the newest, or of the `MAX_PAST` before it, counts.
+/// And one of the newest, or of the `MAX_PAST` before it, counts where no other address was sent its data (RFC 9000 §8.2.1).
 pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int)
     requires
         answered_by(x, d),
@@ -1085,6 +1085,7 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
         asks_sent_to(h, a, to)[k].0 == d,
         full ==> asks_sent_to(h, a, to)[k].1,
+        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(h, a, y), y, d, false),
     ensures
         answered_in(h, a.push(x), to, full),
 {
@@ -1092,6 +1093,9 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
     let b = a.push(x);
     assert(b.take(a.len() as int) =~= a);
     assert(answered_by(b[a.len() as int], d));
+    assert(answer_counts(h, a, to, d, full)) by {
+        reveal(counted_elsewhere);
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
@@ -1129,6 +1133,7 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 
 /// The two witnesses above together, what a late answer and a close said again on the last validated address are allowed; and
 /// that the tokens a run's table refused are the ones another life was given (`token_lives`).
+#[verifier::spinoff_prover]
 pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int,
     ps: Seq<SpecOutPacket>, m: int, run: Seq<SpecServer>, units: Seq<crate::theorem::Unit>, n: int)
     requires
@@ -1140,6 +1145,7 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
         asks_sent_to(h, a, to)[k].0 == d,
         full ==> asks_sent_to(h, a, to)[k].1,
+        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(h, a, y), y, d, false),
         only_closes(ps),
         Some(to) == last_valid(h, cfg, l, a, a.len()),
         0 <= m < a.len(),
@@ -1149,6 +1155,11 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         reverts_to_close(h, cfg, l, a, to, ps),
         crate::token_lives::tokens_given(run[n], crate::exact::led_of(run, units, n).0),
 {
+    hide(path_failed);
+    hide(last_valid);
+    hide(answered_by);
+    hide(asks_sent_to);
+    hide(only_closes);
     crate::token_lives::lemma_tokens_given(h, cfg, run, units, n);
     lemma_kept_answer_counts(h, a, x, to, d, full, k);
     lemma_revert_allowed(h, cfg, l, a, to, ps, m);

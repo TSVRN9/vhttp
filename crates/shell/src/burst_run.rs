@@ -621,6 +621,41 @@ proof fn lemma_roaded_burst(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServe
     }
 }
 
+/// The path act of a timer (`woven::strayed`) changes neither, nor the spaces given up.
+proof fn lemma_strayed_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>)
+    ensures
+        probes(h, strayed(old, u, new, c, a)) == probes(h, a),
+        burst(h, cfg, l, strayed(old, u, new, c, a), false) == burst(h, cfg, l, a, false),
+        forall|s: LdState| #[trigger] keys_as(h, cfg, l, strayed(old, u, new, c, a), s) ==> keys_as(h, cfg, l, a, s),
+{
+    if strays(old, u, new, c) && a.len() > 0 {
+        let (i, to) = (a.len() as int, road(new, c));
+        lemma_turned_last(a, i, to);
+        lemma_turned_probes(h, a, i, to);
+        lemma_turned_burst(h, cfg, l, a, i, to);
+        let g = strayed(old, u, new, c, a);
+        assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) == discarded(h, cfg, l, g, k) by {
+            lemma_turned_discarded(h, cfg, l, a, i, to, k);
+        }
+        reveal(keys_as);
+    }
+}
+
+/// What the acts as `whole_next` keeps them say of the spaces and the burst, the woven ones say.
+proof fn lemma_written_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>, n: int)
+    requires
+        0 <= n,
+    ensures
+        burst(h, cfg, l, strayed(old, u, new, c, roaded(old, new, c, g, n)), false) == burst(h, cfg, l, g, false),
+        forall|s: LdState| #[trigger] keys_as(h, cfg, l, strayed(old, u, new, c, roaded(old, new, c, g, n)), s) ==> keys_as(h, cfg, l, g, s),
+{
+    hide(roaded);
+    let t = roaded(old, new, c, g, n);
+    lemma_roaded_keys(h, cfg, l, old, new, c, g, n);
+    lemma_roaded_burst(h, cfg, l, old, new, c, g, n);
+    lemma_strayed_spent(h, cfg, l, old, u, new, c, t);
+}
+
 // =====================================================================================================================
 // The datagrams, continued
 // =====================================================================================================================
@@ -928,6 +963,40 @@ proof fn lemma_other_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_renewed_why(old, u, new, w, w2, c);
 }
 
+/// `lemma_open_any`, with what `whole_next` makes of the woven acts told as what it does not change: the burst, and the spaces.
+#[verifier::spinoff_prover]
+proof fn lemma_open_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+            let j = w.who[c];
+            let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+            let (o, b, xs) = (e.steps.len() as int, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            let (whole, g) = (whole_of(run, units, i + 1)[j], woven(r, m, units[i] is Transmit, o, b, xs));
+            &&& run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& w2.who[c] == j && 0 <= j < w.ls.len() <= w2.ls.len() && w.ls[j].acts.len() <= w2.ls[j].acts.len()
+            &&& starts_at(h, r, units[i] is Transmit, o, b, xs, m)
+            &&& r.at(o) == e.now_state() && r.grew(e)
+            &&& b.len() > 0
+            &&& burst(h, cfg, l, whole, false) == burst(h, cfg, l, g, false)
+            &&& forall|s: LdState| #[trigger] keys_as(h, cfg, l, whole, s) ==> keys_as(h, cfg, l, g, s)
+        }),
+{
+    hide(server_ok_run);
+    hide(woven);
+    lemma_open_any(h, cfg, run, units, i, c);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+    let (o, b, xs) = (e.steps.len() as int, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    lemma_written_spent(h, cfg, l, run[i], units[i], run[i + 1], c, woven(r, m, units[i] is Transmit, o, b, xs), b.len() as int);
+}
+
 /// Any other unit.
 #[verifier::spinoff_prover]
 proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
@@ -946,7 +1015,7 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_open_any(h, cfg, run, units, i, c);
+    lemma_open_spent(h, cfg, ls[j], run, units, i, c);
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
@@ -971,9 +1040,7 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         reveal(keys_as);
     }
     let g = woven(r, m, u is Transmit, o, b, xs);
-    lemma_roaded_keys(h, cfg, ls[j], old, new, c, g, b.len() as int);
     lemma_spent_still(h, cfg, ls[j], r, m, u is Transmit, o, b, xs, m);
-    lemma_roaded_burst(h, cfg, ls[j], old, new, c, g, b.len() as int);
 }
 
 /// ... and one that the unit made: it has sent nothing.

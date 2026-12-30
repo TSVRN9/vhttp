@@ -274,21 +274,23 @@ pub proof fn lemma_work_cid(p2: Seq<u8>, j: int)
     assert(k[j] =~= p2.subrange(range_off(j), range_off(j) + 8));
 }
 
-/// The same of a timer's, `again` or not.
-pub proof fn lemma_timer_cid(p2: Seq<u8>, again: bool, j: int)
+/// The same of a timer's, whose part begins `n` connection parts into the pool (`theorem::timer_off`).
+pub proof fn lemma_timer_cid(p2: Seq<u8>, n: int, j: int)
     requires
         p2.len() == RAND_POOL,
+        0 <= n < 3,
         0 <= j < 4,
     ensures
         ({
-            let o = if again { RAND_LEN as int } else { 0 };
-            let r = if again { j + 4 } else { j };
+            let o = n * RAND_LEN;
+            let r = j + 4 * n;
             let k = rand_cids(p2.subrange(o, o + RAND_LEN));
             k.len() == 4 && k[j] == p2.subrange(range_off(r), range_off(r) + 8)
         }),
 {
-    let o = if again { RAND_LEN as int } else { 0 };
-    let r = if again { j + 4 } else { j };
+    let o = n * RAND_LEN;
+    let r = j + 4 * n;
+    assert(RAND_LEN == 129 && RAND_POOL == 579);
     let c = p2.subrange(o, o + RAND_LEN);
     assert(range_off(r) == o + 24 * j);
     assert(rand_cids(c)[j] =~= p2.subrange(range_off(r), range_off(r) + 8));
@@ -298,18 +300,19 @@ pub proof fn lemma_timer_cid(p2: Seq<u8>, again: bool, j: int)
 proof fn lemma_timer_ids(h: Seq<Ev>, conn: Seq<u8>, at: (int, int))
     requires
         h.len() > 0 && h[0] is Start,
-        timer_drew(h, at.0, at.1 == 2, conn),
+        timer_drew(h, at.0, at.1, conn),
+        at.1 == 0 || at.1 == 2 || at.1 == 3,
     ensures
         forall|x: Seq<u8>| #[trigger] rand_cids(conn).contains(x) ==> id_drawn(h, h.len() as int, x),
 {
-    let again = at.1 == 2;
-    let o = if again { RAND_LEN as int } else { 0 };
+    let n: int = if at.1 == 2 { 1 } else if at.1 == 3 { 2 } else { 0 };
+    let o = timer_off(at.1);
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(o, o + RAND_LEN);
     assert forall|j: int| 0 <= j < 4 implies id_drawn(h, h.len() as int, #[trigger] rand_cids(conn)[j]) by {
-        lemma_range_drawn(h, at.0, true, p, p2, if again { j + 4 } else { j });
-        lemma_timer_cid(p2, again, j);
+        lemma_range_drawn(h, at.0, true, p, p2, j + 4 * n);
+        lemma_timer_cid(p2, n, j);
     }
-    lemma_timer_cid(p2, again, 0);
+    lemma_timer_cid(p2, n, 0);
 }
 
 /// A connection that issued draws `ks` only.

@@ -132,18 +132,19 @@ fn a_copied_packet_does_not_end_the_connection() {
     assert_eq!((t.at(), t.under(0)), ((0, Phase::Open), vec![C1.to_vec()]));
 }
 
-/// The same, the copies of later packets ahead of the client's own too: it is the packet at the wrong address that brings the other ID of ours, and
-/// the path that the server is on that loses the ID. It is sent nothing more, and the connection is back on the validated path.
+/// The same, the copies of later packets ahead of the client's own too: it is the packet at the wrong address that brings the other ID of ours.
+/// The validated path keeps the ID, and it may go to the other address still, which the client's reuse of `L0` has linked to the first (RFC 9000
+/// §9.5; mm-path-act (1)): the server follows the newest packet there (§9.3), asks, and reverts when the challenge has had no answer (§9.3.2).
 #[test]
 fn the_wrong_address_brings_the_new_id() {
     let mut t = open(&C1);
     let id = t.ids[0].clone();
     t.send(1, &L0, vec![Frame::Ping], 100 * MS);
     t.send(1, &id, vec![Frame::Ping], 150 * MS);
-    let (back, sent) = (t.at(), t.out.len());
+    let there = t.at();
     t.wait(3 * THREE);
-    assert_eq!((back, t.at()), ((0, Phase::Open), (0, Phase::Open)));
-    assert!(t.out[sent..].iter().all(|o| o.0 == 0));
+    assert_eq!((there, t.at()), ((1, Phase::Open), (0, Phase::Open)));
+    assert_eq!((t.c.path_dcid(0), t.under(0), t.under(1)), (Some(C1.to_vec()), vec![C1.to_vec()], vec![C1.to_vec()]));
 }
 
 /// The client has given an unused ID, and the packet that parts the two is an old one: the server goes on where the newest packet came from (§9.3),

@@ -108,7 +108,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     requires
         homebody(h, a, x),
     ensures
-        since_drop(a, y) == a,
+        since_drop(h, a, y) == a,
         forall|i: int| 0 <= i < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[i]).f is PathResponse),
     decreases a.len(),
 {
@@ -126,7 +126,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
             }
         }
     } else {
-        assert(since_drop(a, y) =~= a);
+        assert(since_drop(h, a, y) =~= a);
     }
 }
 
@@ -164,6 +164,29 @@ pub proof fn lemma_home_confirms(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     }
 }
 
+/// `last_answered` is one of the addresses that act `n - 1` validated and that have not failed, where there is one.
+pub(crate) proof fn lemma_answered_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
+    requires
+        validated_by(h, a, n, x),
+        !path_failed(h, cfg, l, a, x),
+    ensures
+        ({
+            let y = crate::master::progress::last_answered(h, cfg, l, a, n);
+            validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
+        }),
+{
+    reveal(crate::master::progress::last_answered);
+    let last = |x: Addr|
+        forall|y: Addr, j: int| #[trigger] answer_frame(h, a, n, y, j) && validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
+            ==> exists|k: int| j <= k && #[trigger] answer_frame(h, a, n, x, k);
+    if exists|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z) {
+        let z = choose|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z);
+        assert(validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z));
+    } else {
+        assert(validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+    }
+}
+
 proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
     requires
         homebody(h, a, x),
@@ -171,6 +194,8 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
     decreases n,
 {
+    // `last_valid` names it by its copy in the recursion: the two are one only where it is revealed
+    reveal(crate::master::progress::last_answered);
     if 0 < n <= a.len() {
         reveal(heard_at);
         reveal(validated_by);
@@ -181,6 +206,21 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
             }
             lemma_home_take(h, a.take(n as int), a, x);
             lemma_home_valid(h, a.take(n as int), x, y);
+        }
+        // each way `last_valid` takes
+        if exists|y: Addr| #[trigger] heard_at(h, a, n, y) && !path_failed(h, cfg, l, a, y) {
+            let y = choose|y: Addr| #[trigger] heard_at(h, a, n, y) && !path_failed(h, cfg, l, a, y);
+            assert(heard_at(h, a, n, y));
+            assert(last_valid(h, cfg, l, a, n) == Some(y));
+        } else if exists|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y) {
+            let y = choose|y: Addr| #[trigger] validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y);
+            lemma_answered_one(h, cfg, l, a, n, y);
+            let z = crate::master::progress::last_answered(h, cfg, l, a, n);
+            assert(validated_by(h, a, n, z));
+            assert(z == x);
+            assert(last_valid(h, cfg, l, a, n) == Some(z));
+        } else {
+            assert(last_valid(h, cfg, l, a, n) == last_valid(h, cfg, l, a, (n - 1) as nat));
         }
     }
 }
@@ -416,7 +456,7 @@ proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     }
 }
 
-proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|j: int| 0 <= j < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[j]) is Persist,
     decreases n,

@@ -54,7 +54,7 @@ use quic::conn::{
     lemma_poll_reset, lemma_reset_routed, rand_cids, reset_inv, reset_kept, tokens_kept, v_cids_inv,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{lemma_fold_tokens, log_fresh, log_grown, peer_tp_stands, route_fold, route_valid};
+use quic::conn::{lemma_fold_tokens, lemma_fresh_intro, lemma_routed_ours, log_fresh, log_grown, peer_tp_stands, route_fold, route_valid};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::payload::PacketKind;
@@ -1686,6 +1686,86 @@ pub proof fn lemma_hs_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new:
     lemma_unfold_v_phase_spec(m.conn);
     lemma_unfold_v_live(c, PacketKind::OneRtt);
     lemma_unfold_v_hs_dl_spec(c);
+}
+
+/// `b` knows what `a` did, and the client's first ID is in use as it was.
+pub open spec fn ids_held(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    &&& forall|od: Seq<u8>, x: Seq<u8>| id_known(a, od, x) ==> #[trigger] id_known(b, od, x)
+    &&& first_same(a.h3s.conn, b.h3s.conn)
+}
+
+/// `ids_held` at a timer and at each of the shell's own calls, none of which takes a packet.
+pub proof fn lemma_ids_held(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+            timeout_step(old, now, rand, new, ev) ==> ids_held(old, new),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> ids_held(old, new),
+        qs_retire_step(old, new) ==> ids_held(old, new),
+        crate::api::qs_count_step(old, new) ==> ids_held(old, new),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> ids_held(old, new),
+{
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(old, now, rand, new, ev) implies ids_held(old, new) by {
+        lemma_issues_timeout(old, now, rand, new, ev);
+        reveal(ids_on);
+        reveal(timeout_step);
+        reveal(h3s_step_on_timeout);
+        let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+            && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+        lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
+    }
+    assert forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) implies ids_held(old, new) by {
+        lemma_routed_poll(old, new, out);
+        reveal(ids_on);
+    }
+    if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+        reveal(ids_on);
+    }
+    if crate::api::qs_count_step(old, new) {
+        lemma_issues_count(old, new);
+        reveal(ids_on);
+        lemma_unfold_v_crypto_kept(new.h3s.conn, old.h3s.conn);
+        lemma_unfold_v_pns_same(new.h3s.conn, old.h3s.conn);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies ids_held(old, new) by {
+        lemma_issues_respond(old, id, resp, fin, new, e, x);
+        reveal(ids_on);
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+        lemma_kept_cids(old.h3s.conn, new.h3s.conn);
+    }
+}
+
+/// So a connection whose polls took fresh logs, with no update waiting before and no `Add` after, routes every ID it did.
+pub proof fn lemma_routes_grew(a: SpecQuicServer, z: SpecQuicServer, key: Seq<u8>)
+    requires
+        qs_resets_with(a, key),
+        qs_resets_with(z, key),
+        qs_clean(a),
+        qs_clean(z),
+        qlog(a).len() == 0,
+        no_adds(qlog(z)),
+        ids_held(a, z),
+    ensures
+        forall|x: Seq<u8>| #[trigger] qs_routed(a).contains(x) ==> qs_routed(z).contains(x),
+{
+    lemma_unfold_v_updates_spec(a.h3s.conn);
+    lemma_unfold_v_updates_spec(z.h3s.conn);
+    let (c, d) = (a.h3s.conn, z.h3s.conn);
+    assert forall|x: Seq<u8>| #[trigger] qs_routed(a).contains(x) implies qs_routed(z).contains(x) by {
+        lemma_routed_ours(c, x);
+        if c.cids.issued_g.contains(x) {
+            assert(id_known(a, x.push(0), x));
+            assert(id_known(z, x.push(0), x));
+            assert(x.push(0).len() != x.len());
+            lemma_fresh_intro(d.cids.routed_g, d.cids.cid_updates);
+            assert(d.cids.local_cids.issued().contains(x));
+        }
+        lemma_reset_routed(d, x);
+    }
 }
 
 } // verus!

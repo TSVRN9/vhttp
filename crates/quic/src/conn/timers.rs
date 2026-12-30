@@ -1593,6 +1593,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
             Connection::ids_kept(*old(self), *final(self)),
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1694,6 +1695,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
             Connection::ids_kept(*old(self), *final(self)),
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         let u = match self.home_of(v, Tracked(bud)) {
@@ -1718,6 +1720,14 @@ impl Connection {
             }
             crate::api_spec::path_heard::lemma_tr_table(s1.paths, self.paths);
             crate::api_spec::path_heard::lemma_tr_trans(old(self).paths, s1.paths, self.paths);
+            assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(old(self).paths, q), crate::conn::known_path(self.paths, q)) by {
+                assert(self.paths.ever(q) == s1.paths.ever(q));
+                assert(self.paths.has(q) == s1.paths.has(q));
+                if s1.paths.has(q) {
+                    assert(self.paths.path(q) == s1.paths.path(q));
+                }
+                assert(crate::conn::chal_same(crate::conn::known_path(old(self).paths, q), crate::conn::known_path(s1.paths, q)));
+            }
         }
     }
 
@@ -1742,6 +1752,7 @@ impl Connection {
             crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
             Connection::rs_kept(*old(self), *final(self)),
             chals_same(old(self).paths, final(self).paths),
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
             Connection::ids_kept(*old(self), *final(self)),
             r matches Some(u) ==> final(self).paths.has(u) && final(self).paths.path(u).dcid is Some && usable(final(self).paths.path(u))
                 && crate::api_spec::p10a::fallback_home(final(self).paths, old(self).paths, old(self).peer_cids.entries()) == Some(u),
@@ -1772,6 +1783,11 @@ impl Connection {
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 self.paths.lemma_wf();
                 self.paths.lemma_fallback();
+                assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(s0.paths, q), crate::conn::known_path(self.paths, q)) by {
+                    if q != v && s0.paths.has(q) {
+                        assert(self.paths.path(q) == s0.paths.path(q));
+                    }
+                }
             }
             return Some(v);
         }
@@ -2902,8 +2918,10 @@ impl Connection {
             forall|q: PathId| #[trigger] c.paths.path(q).state == m.paths.path(q).state && c.paths.path(q).mtu_failed == m.paths.path(q).mtu_failed
                 && (crate::path::timed(c.paths.path(q)) ==> c.paths.path(q) == m.paths.path(q)),
             crate::api_spec::path_heard::paths_step(m.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@),
+            crate::api_spec::path_heard::chals_held(m.paths, c.paths),
             crate::conn::chals_from(m.paths, c.paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
+            crate::api_spec::path_heard::chals_held(m.paths, c.paths),
         ensures
             crate::api_spec::conn_paths::v_armed(c.view_spec()),
             Connection::on_timeout_ensures(o, c, now, rand),
@@ -3071,6 +3089,8 @@ impl Connection {
                 == old(self).paths.path(q).mtu_failed && (crate::path::timed(final(self).paths.path(q)) ==> final(self).paths.path(q)
                 == old(self).paths.path(q)),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, old(self).now, rand@),
+            // §8.2.1: the challenge drawn here is owed, not sent
+            crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
             crate::conn::chals_from(old(self).paths, final(self).paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] final(self).paths.chals(q) != old(self).paths.chals(q) ==> q == final(self).paths.active_spec() && q != before,
     {

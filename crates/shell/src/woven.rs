@@ -13,8 +13,14 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{lemma_pathed_strip, on_road, pathed, road};
+use crate::pathed::{lemma_pathed_strip, lemma_turned_tallied, lemma_turned_decided, lemma_turned_judged, lemma_turned_last, on_road, pathed, road, turned};
+#[cfg(verus_keep_ghost)]
+use crate::decided::{agrees, all_judged, lemma_agrees_as};
 use crate::recs::*;
+#[cfg(verus_keep_ghost)]
+use crate::tally::tallied;
+#[cfg(verus_keep_ghost)]
+use crate::acked_run::{all_named, named};
 #[cfg(verus_keep_ghost)]
 use crate::recovered::{chain_of, chain_rec, Rec};
 use crate::strip::*;
@@ -316,6 +322,22 @@ pub open spec fn cut_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -
     choose|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
 }
 
+/// A validation that the timer failed took the server somewhere else than to the path validated last, which it has no ID for
+/// (`master::reverts_past`): the act that says where.
+pub open spec fn strays(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    &&& u is Timer && on_road(old, new, c) && road(new, c) != road(old, c)
+    &&& old.slots[c].q.h3s.conn.paths.paths.last_validated_spec() != Some(new.slots[c].q.h3s.conn.paths.paths.active_spec())
+}
+
+/// Not where the acts are there already: the last of them opened a packet that the connection follows, from that very address.
+pub open spec fn strayed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>) -> Seq<Act> {
+    if strays(old, u, new, c) && g.len() > 0 && !(crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c)) {
+        g.push(Act::Path { to: road(new, c) })
+    } else {
+        g
+    }
+}
+
 /// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. Of a transmit that ended the
 /// connection, recovery's steps are acts as far as the connection was open (`end_ld`), and of a datagram that did, as far as the packets
 /// in front of the one that did (`cut_ld`). A connection that ended otherwise, or before the unit,
@@ -335,7 +357,7 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     } else {
         let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
         if on_road(old, new, c) {
-            pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+            strayed(old, u, new, c, pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)))
         } else {
             a
         }
@@ -567,6 +589,71 @@ pub proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: 
     assert(join(a, run_acts(r, addrs, i, j)).take(b.len() as int) =~= a.take(b.len() as int));
 }
 
+/// The path act is none of the statement's account (`strip`), and comes after all the others.
+pub proof fn lemma_strayed_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    ensures
+        strip(strayed(old, u, new, c, g)) == strip(g),
+        starts(g) ==> starts(strayed(old, u, new, c, g)),
+        g.is_prefix_of(strayed(old, u, new, c, g)),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let y = g.push(Act::Path { to: road(new, c) });
+        assert(y.drop_last() =~= g);
+        assert(y.take(g.len() as int) =~= g);
+        assert(y[0] == g[0]);
+    }
+}
+
+/// ... and it is judged, the history agreeing as before.
+pub proof fn lemma_strayed_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    requires
+        all_judged(h, g),
+    ensures
+        all_judged(h, strayed(old, u, new, c, g)),
+        forall|r: LdRun, m: int| #[trigger] agrees(g, r, m) ==> agrees(strayed(old, u, new, c, g), r, m),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let to = road(new, c);
+        lemma_turned_last(g, g.len() as int, to);
+        lemma_turned_judged(h, g, g.len() as int, to);
+        lemma_turned_decided(h, g, g.len() as int, to);
+        assert forall|r: LdRun, m: int| #[trigger] agrees(g, r, m) implies agrees(g.push(Act::Path { to }), r, m) by {
+            lemma_agrees_as(g, turned(g, g.len() as int, to), r, m);
+        }
+    }
+}
+
+/// ... and it is no act that the tallies count.
+pub proof fn lemma_strayed_tallied(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>, pto: bool)
+    ensures
+        tallied(strayed(old, u, new, c, g), pto) == tallied(g, pto),
+        strayed(old, u, new, c, g).len() >= g.len(),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        lemma_turned_last(g, g.len() as int, road(new, c));
+        lemma_turned_tallied(g, g.len() as int, road(new, c), pto);
+    }
+}
+
+/// ... and it names nothing.
+pub proof fn lemma_strayed_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    requires
+        all_named(h, g),
+    ensures
+        all_named(h, strayed(old, u, new, c, g)),
+{
+    if strays(old, u, new, c) && g.len() > 0 {
+        let y = g.push(Act::Path { to: road(new, c) });
+        reveal(all_named);
+        assert forall|m: int| 0 <= m < y.len() implies named(h, y.take(m), #[trigger] y[m]) by {
+            if m < g.len() {
+                assert(y[m] == g[m]);
+                assert(y.take(m) =~= g.take(m));
+            }
+        }
+    }
+}
+
 pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>)
     ensures
         strip(whole_one(old, u, new, c, b, xs)) == strip(b) + strip(xs),
@@ -586,6 +673,7 @@ pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     if on_road(old, new, c) {
         lemma_pathed_strip(new.hist, a, b.len() as int, road(old, c), road(new, c));
         assert(a.take(b.len() as int) =~= b);
+        lemma_strayed_strip(old, u, new, c, pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)));
     }
 }
 
@@ -608,6 +696,7 @@ proof fn lemma_next_strip(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             &&& j < w.ls.len() ==> fs[j].is_prefix_of(g)
         }),
 {
+    hide(whole_one);
     reveal(whole_next);
     let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
     let a = if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() };

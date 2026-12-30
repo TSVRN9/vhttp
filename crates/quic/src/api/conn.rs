@@ -149,6 +149,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_fed::trs_lawful(v)
     // §8.1, §14.2: a validated path has no amplification limit left (api_spec/road.rs).
     &&& crate::api_spec::road::road_ok(v)
+    &&& v.v_phase_spec() is Open ==> crate::api_spec::conn_fed::hs_validated(v)
     // §9.3.2, §9.5: a path that has proved nothing never keeps a connection ID that the handshake's path had (api_spec/home_ids.rs).
     &&& crate::api_spec::home_ids::home_ok(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
@@ -199,6 +200,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_crypt::ctx_sound(v)
     // RFC 9000 §9: no other path than the handshake's until the handshake is complete.
     &&& crate::api_spec::held::one_path(v)
+    // RFC 9002 A.1: an estimator and a controller only for the slot of a path held.
+    &&& crate::api_spec::held::rec_paths(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
