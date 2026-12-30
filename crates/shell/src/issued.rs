@@ -644,25 +644,50 @@ pub proof fn lemma_ranges_apart(s: SpecServer, w: World, tk: IdPlaces, b: int)
     }
 }
 
-/// `lemma_unit_id_place`, of an act the run had.
+/// Packet `k` of act `i` of life `l`, sent before the unit that made it `m`.
 #[verifier::spinoff_prover]
-proof fn lemma_old_id_place(old: SpecServer, new: SpecServer, w: World, f: World, j: int, i: int, k: int)
+proof fn lemma_place_kept(h: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life, i: int, k: int)
     requires
-        old.hist.is_prefix_of(new.hist),
-        0 <= j < w.ls.len(),
-        ids_placed(old.hist, w.ls[j]),
-        j < f.ls.len(),
-        grows(w.ls, f.ls),
-        0 <= i < w.ls[j].acts.len(),
-        i < f.ls[j].acts.len(),
-        f.ls[j].acts[i] matches Act::Sent { ps, .. } && 0 <= k < ps.len(),
+        ids_placed(h, l),
+        h.is_prefix_of(h2),
+        life_grows(l, m),
+        0 <= i < l.acts.len(),
+        m.acts[i] matches Act::Sent { ps, .. } && 0 <= k < ps.len(),
     ensures
-        ids_placed_in(new.hist, f.ls[j], f.ls[j].acts[i]->Sent_ps[k]),
+        ids_placed_in(h2, m, m.acts[i]->Sent_ps[k]),
 {
-    let ps = f.ls[j].acts[i]->Sent_ps;
-    assert(life_grows(w.ls[j], f.ls[j]));
-    assert(w.ls[j].acts[i] == f.ls[j].acts.take(w.ls[j].acts.len() as int)[i]);
-    lemma_id_places_later(old.hist, new.hist, w.ls[j], f.ls[j], ps[k]);
+    assert(l.acts[i] == m.acts.take(l.acts.len() as int)[i]);
+    lemma_id_places_later(h, h2, l, m, m.acts[i]->Sent_ps[k]);
+}
+
+/// A log with an entry of the unit's moved.
+#[verifier::spinoff_prover]
+proof fn lemma_logged_moved(old: SpecServer, new: SpecServer, c: ConnId, m: int, at: int, ps: Seq<SpecOutPacket>)
+    requires
+        logged_since(old, new, c, m, at, ps),
+    ensures
+        !logs_same(old, new),
+{
+}
+
+/// ... and one the unit sent, entry `m` of the log of connection `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_place_new(old: SpecServer, u: Unit, new: SpecServer, f: World, tk: IdPlaces, b: int, c: ConnId, m: int, at: int, ps: Seq<SpecOutPacket>, k: int)
+    requires
+        slots_drawn(old),
+        unit_ok(old, u, new),
+        old.hist.is_prefix_of(new.hist),
+        world_ok(new, f),
+        u is Transmit || logs_same(old, new),
+        id_places_told(new, f, tk, b),
+        logged_since(old, new, c, m, at, ps),
+        f.who.contains_key(c),
+        0 <= k < ps.len(),
+    ensures
+        ids_placed_in(new.hist, f.ls[f.who[c]], ps[k]),
+{
+    lemma_logged_moved(old, new, c, m, at, ps);
+    lemma_transmit_ids(old, u, new, f, tk, b, c, m, k);
 }
 
 /// Packet `k` of act `i` of life `j` after one unit: the unit sent it, or an earlier one did.
@@ -691,11 +716,11 @@ proof fn lemma_unit_id_place(old: SpecServer, u: Unit, new: SpecServer, w: World
     let ps = f.ls[j].acts[i]->Sent_ps;
     assert(w2.ls[j].acts[i] == f.ls[j].acts[i]);
     if j < w.ls.len() && i < w.ls[j].acts.len() {
-        lemma_old_id_place(old, new, w, f, j, i, k);
+        assert(life_grows(w.ls[j], f.ls[j]));
+        lemma_place_kept(old.hist, new.hist, w.ls[j], f.ls[j], i, k);
     } else {
         let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == j;
-        assert(logged_since(old, new, c, m, at, ps));
-        lemma_transmit_ids(old, u, new, f, tk, b, c, m, k);
+        lemma_place_new(old, u, new, f, tk, b, c, m, at, ps, k);
     }
 }
 
