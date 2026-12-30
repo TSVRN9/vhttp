@@ -164,11 +164,11 @@ proof fn lemma_unanswered(g: Seq<Ev>, h: Seq<Ev>, z: Life, a: Seq<Act>, n: int, 
     requires
         stayed_till(h, z, a, n, x),
     ensures
-        !answered_in(g, since_drop(a, x), x),
+        !answered_in(g, since_drop(a, x), x, false),
 {
     assert forall|e: int| 0 <= e < a.len() implies !(#[trigger] a[e] is Dropped) by {}
     lemma_not_dropped(a, x);
-    if answered_in(g, a, x) {
+    if answered_in(g, a, x, false) {
         let (o, f) = choose|o: int, f: int| #![trigger frames_out(g, a)[o], frames_in(g, a)[f]] 0 <= o < frames_out(g, a).len() && 0 <= f
             < frames_in(g, a).len() && frames_out(g, a)[o].peer == x && (frames_out(g, a)[o].f matches SpecFrame::PathChallenge(d)
             && frames_in(g, a)[f].f == SpecFrame::PathResponse(d));

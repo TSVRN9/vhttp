@@ -368,7 +368,7 @@ proof fn lemma_one_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
         assert(from_one(h, a[i], x));
     }
     lemma_no_frames_out(h, a);
-    assert(!answered_in(h, a, y));
+    assert(!answered_in(h, a, y, false));
     let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == y);
     assert(from_one(h, a[i], x));
 }

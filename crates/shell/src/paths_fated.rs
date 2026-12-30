@@ -181,14 +181,14 @@ proof fn lemma_cut_more(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
             assert(v[j] == g[n]);
         }
     }
-    assert(answered_in(h, c, to) == answered_in(h, d, to)) by {
-        if answered_in(h, c, to) {
+    assert(answered_in(h, c, to, false) == answered_in(h, d, to, false)) by {
+        if answered_in(h, c, to, false) {
             let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, c)[i], frames_in(h, c)[j]]
                 0 <= i < frames_out(h, c).len() && 0 <= j < frames_in(h, c).len() && frames_out(h, c)[i].peer == to && (frames_out(h, c)[i].f matches
                     SpecFrame::PathChallenge(x) && frames_in(h, c)[j].f == SpecFrame::PathResponse(x));
             assert(frames_out(h, d)[i] == frames_out(h, c)[i] && frames_in(h, d)[j] == frames_in(h, c)[j]);
         }
-        if answered_in(h, d, to) {
+        if answered_in(h, d, to, false) {
             let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, d)[i], frames_in(h, d)[j]]
                 0 <= i < frames_out(h, d).len() && 0 <= j < frames_in(h, d).len() && frames_out(h, d)[i].peer == to && (frames_out(h, d)[i].f matches
                     SpecFrame::PathChallenge(x) && frames_in(h, d)[j].f == SpecFrame::PathResponse(x));

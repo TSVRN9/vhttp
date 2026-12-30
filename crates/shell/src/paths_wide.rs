@@ -28,6 +28,7 @@ use quic::api_spec::path_heard::tr;
 use quic::api_spec::path_run::{asked_wide, asks_wide, lemma_probe_went, lemma_validated_wide, lemma_wide_shown, shown_wide, widened_at};
 use quic::codes::MIN_INITIAL_DATAGRAM;
 use quic::datagram::PathId;
+use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]

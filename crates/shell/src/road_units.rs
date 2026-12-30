@@ -163,9 +163,9 @@ proof fn lemma_quiet_frames(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
 proof fn lemma_quiet_answered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
     requires
         quiet(h, b, e, x),
-        answered_in(h, since_drop(b.push(e), x), x),
+        answered_in(h, since_drop(b.push(e), x), x, false),
     ensures
-        answered_in(h, since_drop(b, x), x),
+        answered_in(h, since_drop(b, x), x, false),
 {
     lemma_quiet_frames(h, b, e, x);
     let s = since_drop(b, x);
@@ -230,7 +230,7 @@ proof fn lemma_quiet_valid(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] a[i] == b[i] by {}
     assert(a[b.len() as int] == e);
     if validated(h, a, x) {
-        if answered_in(h, since_drop(a, x), x) {
+        if answered_in(h, since_drop(a, x), x, false) {
             lemma_quiet_answered(h, b, e, x);
         } else {
             let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
@@ -720,7 +720,7 @@ proof fn lemma_said_moved(h: Seq<Ev>, got: Seq<Fr>, old: SpecServer, u: Unit, ne
     }
     let j = w.who[c];
     let m = moved_next(old, u, new, w);
-    let g = said_next(old, new, m);
+    let g = said_next(old, u, new, m);
     assert(acts_next(old, u, new, w) == g) by {
         reveal(acts_next);
     }
@@ -747,7 +747,7 @@ proof fn lemma_said_moved(h: Seq<Ev>, got: Seq<Fr>, old: SpecServer, u: Unit, ne
     assert(w2.ls[j].acts == g.ls[j].acts);
     let p = conn_in(old, c);
     let q = new.slots[c].q;
-    let at = taken_up(old, new);
+    let at = taken_up(old, u, new);
     let ys = said_acts(p, q, w.ls[j].acts, at);
     assert(g.ls[j].acts == w.ls[j].acts + ys);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);

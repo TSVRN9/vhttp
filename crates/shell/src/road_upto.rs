@@ -117,17 +117,17 @@ proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     let (p, q) = (since_drop(b, x), since_drop(a, x));
     lemma_tick_frames(h, b, at, x);
     lemma_tick_frames(h, p, at, x);
-    assert(answered_in(h, q, x) == answered_in(h, p, x));
+    assert(answered_in(h, q, x, false) == answered_in(h, p, x, false));
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] a[i] == b[i] by {}
     assert(a[b.len() as int] == (Act::Tick { at }));
     if validated(h, b, x) {
-        if !answered_in(h, p, x) {
+        if !answered_in(h, p, x, false) {
             let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
                 && ev_peer(h[at]) == x);
             assert(a[i] == b[i]);
         }
     }
-    if validated(h, a, x) && !answered_in(h, q, x) {
+    if validated(h, a, x) && !answered_in(h, q, x, false) {
         let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
             && ev_peer(h[at]) == x);
         assert(a[i] == b[i]);
