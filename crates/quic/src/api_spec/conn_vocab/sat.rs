@@ -2666,6 +2666,10 @@ proof fn lemma_sat_open_quiet(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_evidence(w, p);
     lemma_sat_open_limits(w, p);
+    reveal(crate::api_spec::ld_run::sat_d1);
+    reveal(crate::api_spec::ld_run::sat_d2);
+    reveal(crate::api_spec::ld_run::sat_d3);
+    assert(crate::api::recovery::rec_limited(w.zo.rs->0, 0));
     assert(sat_open_ready(w.zo, w.tp_peer));
     assert(crate::conn::log_spun(w.zo.v_out_log(), w.zo.paths.spin)) by {
         super::unfold::lemma_unfold_v_out_log(w.zo);
