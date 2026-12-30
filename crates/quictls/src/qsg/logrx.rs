@@ -3704,7 +3704,6 @@ proof fn lemma_receive_tail(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
         logs(v, m.kp, m.h3s.conn, b, d),
         conn_moved(v.h3s.conn, m.h3s.conn, v.log, b, path),
         rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
-        drain_told(v, m.h3s.conn, b),
 {
     hide(rfc_open_datagram_kp);
     hide(pass_cx);
@@ -3716,17 +3715,11 @@ proof fn lemma_receive_tail(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
     let o = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now);
     let w = pass_cx(c0, v.keys, nn, d, path, now, rand);
     lemma_pass_cx_at(c0, v.keys, nn, d, path, now, rand);
-    if c0.v_phase_spec() is Open {
-        crate::resets::lemma_passes_unpended(w, c0, mid, path, d.len() as usize, o.0, now, rand, o.0.end, o.1, o.2, c1, m.kp, m.failed_lh);
-    }
     if let Some(t) = o.0.reset_tail {
         lemma_passes_now(c0, w, o.0.packets, o.0.error, mid, o.0.end, o.1, o.2, c1, m.kp, m.failed_lh);
         lemma_logs_reset(v, m.kp, c1, m.h3s.conn, b, d, t, now);
         lemma_moved_reset(v.h3s.conn, c1, m.h3s.conn, v.log, b, path, t, now);
         lemma_rest_reset(v.kp, m.kp, c1, m.h3s.conn, v.log, b, t, now);
-        if c0.v_phase_spec() is Open {
-            lemma_drain_reset(v, m.kp, c1, m.h3s.conn, b, d, t, now);
-        }
     }
 }
 
@@ -3752,6 +3745,76 @@ proof fn lemma_drain_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: Spec
         if quic::rfc_conn::frame_ended(c1) {
             quic::rfc_conn::lemma_frame_ended_kept(c1, c2);
         }
+    }
+}
+
+/// An open connection's datagram left it drained of what it was told before (apart for the rlimit).
+proof fn lemma_receive_unpended(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer,
+    mid: SpecConn, c1: SpecConn)
+    requires
+        received_by(v, nn, d, path, now, rand, m, mid, c1),
+    ensures
+        v.h3s.conn.v_phase_spec() is Open ==> crate::resets::drained_by(v.h3s.conn, c1, None) && (c1.v_phase_spec() is Open ==> c1.v_close_spec()
+            is None),
+{
+    hide(rfc_open_datagram_kp);
+    hide(pass_cx);
+    hide(conn_step_on_datagram);
+    hide(passes);
+    hide(conn_step_on_reset_candidate);
+    reveal(received_by);
+    let c0 = v.h3s.conn;
+    let o = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now);
+    let w = pass_cx(c0, v.keys, nn, d, path, now, rand);
+    lemma_pass_cx_at(c0, v.keys, nn, d, path, now, rand);
+    if c0.v_phase_spec() is Open {
+        crate::resets::lemma_passes_unpended(w, c0, mid, path, d.len() as usize, o.0, now, rand, o.0.end, o.1, o.2, c1, m.kp, m.failed_lh);
+    }
+}
+
+/// A datagram with no token at its end drains an open connection only by the peer's CONNECTION_CLOSE.
+proof fn lemma_drained_told(v: SpecQuicServer, c: SpecConn, b: Seq<TlsCall>)
+    requires
+        v.h3s.conn.v_phase_spec() is Open,
+        crate::resets::drained_by(v.h3s.conn, c, None),
+    ensures
+        drain_told(v, c, b),
+{
+}
+
+/// What the token drained of an open connection the log says too (apart from `lemma_receive_tail` for the rlimit).
+proof fn lemma_receive_drain(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer,
+    mid: SpecConn, c1: SpecConn, b: Seq<TlsCall>)
+    requires
+        received_by(v, nn, d, path, now, rand, m, mid, c1),
+        logs(v, m.kp, c1, b, d),
+    ensures
+        drain_told(v, m.h3s.conn, b),
+{
+    hide(rfc_open_datagram_kp);
+    hide(pass_cx);
+    hide(conn_step_on_datagram);
+    hide(passes);
+    hide(conn_step_on_reset_candidate);
+    hide(crate::resets::drained_by);
+    hide(drain_told);
+    hide(rx_of_kp);
+    reveal(received_by);
+    let c0 = v.h3s.conn;
+    let o = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now);
+    let w = pass_cx(c0, v.keys, nn, d, path, now, rand);
+    lemma_receive_unpended(v, nn, d, path, now, rand, m, mid, c1);
+    lemma_pass_cx_at(c0, v.keys, nn, d, path, now, rand);
+    if c0.v_phase_spec() is Open {
+        if let Some(t) = o.0.reset_tail {
+            lemma_passes_now(c0, w, o.0.packets, o.0.error, mid, o.0.end, o.1, o.2, c1, m.kp, m.failed_lh);
+            lemma_drain_reset(v, m.kp, c1, m.h3s.conn, b, d, t, now);
+        } else {
+            lemma_drained_told(v, c1, b);
+        }
+    }
+    if !(c0.v_phase_spec() is Open) {
+        reveal(drain_told);
     }
 }
 
@@ -3855,6 +3918,7 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
     } else {
         lemma_receive_shut(v, nn, d, path, now, rand, m, mid, c1)
     };
+    lemma_receive_drain(v, nn, d, path, now, rand, m, mid, c1, b);
     lemma_receive_tail(v, nn, d, path, now, rand, m, mid, c1, b);
     lemma_receive_placed(v, nn, d, path, now, rand, m, mid, c1, b);
     b
