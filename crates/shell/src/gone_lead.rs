@@ -1136,6 +1136,30 @@ proof fn lemma_led_strip(g: Seq<Act>, p: Seq<Act>, q: Seq<Act>, a: Seq<Act>, v: 
     assert(p + a.subrange(v, u) =~= a.take(u));
 }
 
+/// ... at the unit `m` of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_led_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int, a: Seq<Act>, q: Seq<Act>, v: int, u: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        went_on(h, run[m], units[m], run[m + 1], led_of(run, units, m).0, led_of(run, units, m + 1).0),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(a),
+        led_of(run, units, m).0.ls[j].acts.len() == v <= u <= a.len(),
+        strip(q) == strip(whole_of(run, units, m)[j]) + strip(a.subrange(v, u)),
+    ensures
+        strip(q) == strip(a.take(u)),
+{
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    assert(w.ls[j].acts.is_prefix_of(a)) by {
+        lemma_went_grows(h, run[m], units[m], run[m + 1], w, w1);
+        assert(life_grows(w.ls[j], w1.ls[j]));
+    }
+    lemma_whole_strip(h, cfg, run, units, m, j);
+    lemma_led_strip(whole_of(run, units, m)[j], w.ls[j].acts, q, a, v, u);
+}
+
 /// ... given what the worlds around it say.
 #[verifier::spinoff_prover]
 proof fn lemma_led_done(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, a: Seq<Act>, v: int, u: int, x: Addr)
@@ -1176,14 +1200,8 @@ proof fn lemma_led_done(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let q2 = lemma_led_cut(h, cfg, run, units, ls, m, c, j, x, kc, u - v, a[u]);
     lemma_unit_of(h, cfg, run, units, m);
     lemma_quiet_now(old, unit, new);
-    assert(strip(q2) == strip(a.take(u))) by {
-        assert(w.ls[j].acts.is_prefix_of(a)) by {
-            lemma_went_grows(h, old, unit, new, w, w1);
-            assert(life_grows(w.ls[j], w1.ls[j]));
-        }
-        lemma_whole_strip(h, cfg, run, units, m, j);
-        lemma_led_strip(fs[j], w.ls[j].acts, q2, a, v, u);
-    }
+    assert(w1.ls[j].acts.skip(w.ls[j].acts.len() as int).take(u - v) =~= a.subrange(v, u));
+    lemma_led_own(h, cfg, run, units, m, j, a, q2, v, u);
     assert(led_place(h, cfg, l, whole_of(run, units, m + 1)[j], q2, a, u, old.last_now, n));
     reveal(led_left);
 }

@@ -1787,6 +1787,32 @@ proof fn lemma_path_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(act_fine);
 }
 
+/// The drop, the last act.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        off_road(h, l.acts),
+        act_left(h, cfg, l, n),
+        0 < n < l.acts.len(),
+        l.acts[n] is Gone,
+        !(l.acts[n - 1] is Gone),
+        gone_in(h, l.acts.take(n), l.acts[n]->Gone_at),
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    let at = l.acts[n]->Gone_at;
+    reveal(act_fine);
+    assert(crate::gone_idle::gone_excused(h, cfg, l, l.acts.take(n), at) || gone_ok(h, cfg, l, l.acts.take(n))) by {
+        reveal(life_had);
+        reveal(ends_there);
+        reveal(crate::gone_idle::gone_timed);
+        assert(n == l.acts.len() - 1);
+        assert(l.acts.take(n) =~= l.acts.drop_last());
+    }
+    lemma_is_gone(h, cfg, l, l.acts.take(n), at);
+}
+
 /// Every act but the first.
 #[verifier::spinoff_prover]
 proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -1850,15 +1876,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             }
         },
         Act::Gone { at } => {
-            reveal(act_fine);
-            assert(crate::gone_idle::gone_excused(h, cfg, l, l.acts.take(n), at) || gone_ok(h, cfg, l, l.acts.take(n))) by {
-                reveal(life_had);
-                reveal(ends_there);
-                reveal(crate::gone_idle::gone_timed);
-                assert(n == l.acts.len() - 1);
-                assert(l.acts.take(n) =~= l.acts.drop_last());
-            }
-            lemma_is_gone(h, cfg, l, l.acts.take(n), at);
+            lemma_gone_arm(h, cfg, l, n);
         },
         Act::Reset { .. } => {
             reveal(life_had);

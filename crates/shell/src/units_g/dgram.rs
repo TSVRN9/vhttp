@@ -834,6 +834,36 @@ pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer,
     }
 }
 
+/// `told_note` after connection `c`'s unit, from what `owner_to_tell` found before it.
+#[verifier::spinoff_prover]
+proof fn lemma_told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, end: SpecServer, c: usize, x: Option<ConnId>, tell: Option<(usize, usize)>, passed: bool)
+    requires
+        c < MAX_CONNS,
+        v.slots.contains_key(c as u64),
+        route_spec(v.route, d) == quic::route::SpecRoute::Existing(c as u64),
+        match tell {
+            Some((j, path)) => crate::told_token::told_pair(v, d, from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d.len() >= 21
+                && v.slots[j as u64].addrs.contains_key(path as u64) && v.slots[j as u64].addrs[path as u64] == from
+                && crate::theorem::conn_open(v.slots[j as u64].q)
+                && v.slots[j as u64].q.v_conn_spec().v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), path as u64)
+                && v.slots[j as u64].q.h3s.conn.v_events_spec().len() == 0 && crate::theorem::none_waiting(v.slots[j as u64].q),
+            None => crate::told_token::told_pair(v, d, from) matches Some((x, y)) ==> v.slots.contains_key(y)
+                && (v.slots[y].q.h3s.conn.v_events_spec().len() > 0 || !crate::theorem::none_waiting(v.slots[y].q)),
+        },
+        settled(m, c as u64),
+        passed == passed_by(v, c as u64, m),
+        x matches Some(y) ==> y == c,
+        units_frame(v, end, Some(c as u64)),
+    ensures
+        told_note(v, d, from, m, if passed { tell } else { None }, end, x),
+{
+    reveal(passed_by);
+    if let Some((j, path)) = tell {
+        assert(v.slots.contains_key(j as u64) && j != c);
+        assert(end.slots.contains_key(j as u64) && end.slots[j as u64] == v.slots[j as u64]);
+    }
+}
+
 /// `stood` in exec.
 fn stood(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark) -> (r: bool)
     ensures
@@ -1977,12 +2007,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
             calls_capped::<S, R>() ==> final(b).asked() + crate::mem_ask::m_told_all() <= old(b).asked() + m_datagram(d@.len()),
     {
-        hide(m_receive);
+        hide(told_note);
         proof {
             crate::mem_ask::lemma_m_told_room(d@.len() as nat);
-        }
-        proof {
-            reveal(passed_by);
         }
         let ghost v0 = self.v@;
         let tell = self.owner_to_tell(c, d, &from, Tracked(b));
@@ -1993,11 +2020,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             None
         };
         proof {
-            if let Some((j, path)) = tell {
-                assert(v0.slots.contains_key(j as u64) && j != c);
-                assert(r.0 matches Some(x) ==> x == c);
-                assert(self.v@.slots.contains_key(j as u64) && self.v@.slots[j as u64] == v0.slots[j as u64]);
-            }
+            lemma_told_note(v0, d@, from, r.2@[0], self.v@, c, r.0, tell, passed);
         }
         (r, note)
     }

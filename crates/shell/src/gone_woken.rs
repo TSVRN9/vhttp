@@ -480,6 +480,30 @@ proof fn lemma_woken_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// The unit of the clock read `k` that a life `z`, the `j`th whole, has before its drop.
+#[verifier::spinoff_prover]
+proof fn lemma_woken_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, z: Life, j: int, k: int) -> (p: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
+        z.acts == whole_of(run, units, units.len() as int)[j],
+        z.acts.len() > 0,
+        z.acts.drop_last().contains(Act::Tick { at: k }),
+    ensures
+        0 <= p < units.len(),
+        run[p].hist.len() == k,
+        units[p] == (Unit::Observe { e: h[k] }),
+        j < led_of(run, units, p).0.ls.len(),
+{
+    hide(server_ok_run);
+    lemma_run_len(h, cfg, run, units);
+    let a = z.acts.drop_last();
+    let v = choose|v: int| 0 <= v < a.len() && a[v] == (Act::Tick { at: k });
+    assert(z.acts[v] == (Act::Tick { at: k }));
+    crate::slept::lemma_read_unit(h, cfg, run, units, units.len() as int, j, v, k)
+}
+
 /// The close did not fit: of the slot `c` that was dropped at view `i`, held back at view `p0`, and of the read `h[k]` that ended a wait.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_woken_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p0: int, i: int,
@@ -517,11 +541,7 @@ pub(crate) proof fn lemma_woken_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         reveal(run_told);
     }
     lemma_run_len(h, cfg, run, units);
-    let n = units.len() as int;
-    let v = choose|v: int| 0 <= v < a.len() && a[v] == (Act::Tick { at: k });
-    assert(z.acts[v] == (Act::Tick { at: k }));
-    let p = crate::slept::lemma_read_unit(h, cfg, run, units, n, j, v, k);
-    assert(run[p].hist.len() == k && units[p] == (Unit::Observe { e: h[k] }));
+    let p = lemma_woken_read(h, cfg, run, units, z, j, k);
     lemma_read_before(h, cfg, run, units, ts, i, j, a, k);
     let q = lemma_woken_view(h, cfg, run, units, ts, p0, p, i, c, j, k, z.acts);
     lemma_unfit_at(h, cfg, run, units, ts, ls, q, i, c, j, x, k);
