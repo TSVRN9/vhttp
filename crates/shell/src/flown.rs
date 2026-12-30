@@ -824,4 +824,37 @@ pub(crate) proof fn lemma_flown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     }
 }
 
+/// An act with a CRYPTO frame in an Initial packet, TLS having answered with a flight before it.
+pub(crate) proof fn lemma_is_hello(g: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int, m: int)
+    requires
+        0 <= n < l.acts.len() && l.acts[n] is Sent && 0 <= j < l.acts[n]->Sent_ps.len() && l.acts[n]->Sent_ps[j].kind is Initial,
+        0 <= m < l.acts[n]->Sent_ps[j].frames.len() && l.acts[n]->Sent_ps[j].frames[m] is Crypto,
+        tls_messages(tls(g, cfg, l, l.acts.take(n)).1, Level::Handshake).len() > 0,
+    ensures
+        hello_sent(g, cfg, l, n),
+{
+    hide(tls);
+    reveal(hello_sent);
+}
+
+/// A connection whose keys never showed sent no such packet.
+pub(crate) proof fn lemma_unshown_no_hello(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        !keys_shown(run[k].slots[c].q.h3s.conn),
+    ensures
+        forall|n: int| !(#[trigger] hello_sent(run[k].hist, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], n)),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    lemma_flown(h, cfg, run, units, k);
+    let w = led_of(run, units, k).0;
+    assert forall|n: int| !(#[trigger] hello_sent(run[k].hist, cfg, w.ls[w.who[c]], n)) by {
+        reveal(flown_ok);
+    }
+}
+
 } // verus!
