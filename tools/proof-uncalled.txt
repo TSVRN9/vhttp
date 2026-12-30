@@ -70,7 +70,6 @@ quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a 
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
-shell::lemma_seen_sent	row mm-persist-all: the pairs seen at each datagram of a transmit were seen in one run of packets; its caller is the run-level lemma over `paths_kept::lemma_persisted_sent` (branch cl-lotfloor), still to be written (docs/areas/cl-lotarm.md)
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
@@ -85,5 +84,4 @@ tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on
 tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master theorem's fold (crates/shell/src/master.rs, phase-cl-live), which will call it; the shipped server's own is TlsApi::lemma_wf
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::home_excepted::lemma_counted_upto	row mm-persist-all over a run (a seen pair is persisted or of a space given up): master::act_ok::window_left takes it when persists_counted leaves (docs/areas/cl-lotfloor.md)
-shell::lemma_persisted_end	mm-persist-all: every datagram of a staying life has the pairs before it persisted; its caller takes persists_counted out of act_ok::window_left (docs/areas/cl-lotfloor.md, Left)
+shell::home_excepted::lemma_counted_upto	pairs seen at views of one open slot (cl-persist); row mm-persist-all is closed by `sent_persisted::lemma_counted_sent_end`, which does not use it

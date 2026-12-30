@@ -26,6 +26,9 @@ after the controller's steps that it follows (`home_judged::heard_to`, from `hom
 **Proved** (`home_excepted::lemma_counted_upto`): at a view of a `server_ok_run`, of the open slot of a life whose client stayed, with no
 lost record waiting, every pair seen is persisted or of a space given up.
 
+Since (2026-12-30): `persists_counted` left `window_left` of a client that stays (docs/areas/cl-lotarm.md, "The join"); what follows is
+history.
+
 Left before `persists_counted` can leave `act_ok::window_left`:
 1. Given-up space. The judged invariant now covers every lot `pc_due` judges, a discarded space's too (`home_lots::takes_judged`,
    `ld_judged::theorem_judged` asks `pc_due`). Left: a discarded space's lot that `pc_due` refuses, which `home_judged::excepted` still
