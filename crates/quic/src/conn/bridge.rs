@@ -2378,6 +2378,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         frames_held(new.view_spec().v_streams_view(), new.view_spec().v_polled()),
         conn_credits_sent(old.view_spec(), new.view_spec()),
         conn_ld_sent(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None } is None),
+        match r { Some(d) => Some(d@), None => None } is None && crate::conn::conn_table_stuck(new.view_spec()) ==> crate::conn::conn_table_stuck(old.view_spec()),
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_chals_sent(old.view_spec(), match r { Some(d) => Some(d@), None => None }),

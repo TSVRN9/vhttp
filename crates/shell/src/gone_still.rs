@@ -19,7 +19,7 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// We closed after a packet: the last thing the connection did while open was to take it (`took_last`), nothing had ended the connection before,
+/// We closed after a packet: the last thing the connection did while open was to take it (`gone_first::took_far`), nothing had ended the connection before,
 /// a close of ours is in the acts, the client had proved its address or the first close went at the packet's time (`close_timely`), the close is an application's or that packet's frames gave no shorter
 /// period than the whole of it, and no other ground of a drop is there.
 pub open spec fn closed_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
@@ -28,7 +28,7 @@ pub open spec fn closed_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 
 /// ... act `s` of `a` is that packet.
 pub open spec fn after_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_last(a, s)
+    &&& crate::gone_first::took_far(a, s)
     &&& ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false) || closed_app(h, a)
     &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
@@ -79,7 +79,6 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
         }),
 {
     let a = m.acts.drop_last();
-    assert(took_last(a, s));
     assert(crate::gone_first::took_far(a, s));
 }
 
@@ -105,7 +104,7 @@ proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let a = m.acts.drop_last();
-    assert(took_last(a, s));
+    assert(crate::gone_first::took_far(a, s));
     assert(live_act(a[s]));
     lemma_before(h, m, x);
     assert forall|v: int| s + 1 <= v < a.len() implies !live_act(#[trigger] a[v]) && !(a[v] is Tls) by {

@@ -289,7 +289,7 @@ pub proof fn lemma_left_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
 }
 
 /// The first frames of a packet send nothing and reset no path.
-proof fn lemma_frames_mute(e: LdRun, z: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+pub(crate) proof fn lemma_frames_mute(e: LdRun, z: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(e, z, xs, now, tp),
         no_answer(xs),
@@ -387,8 +387,36 @@ pub proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
     hide(tp_is);
     hide(home_act);
     hide(slot_addr);
-    let (c, i) = (cut_to(y, n), e.steps.len() as int);
     lemma_view_flat(h, cfg, l, q, e, m, x);
+    lemma_left_from(h, cfg, l, q, y, n, e, z, m, x, now, tp);
+}
+
+/// ... given no more of the view than that the history `e` stands where the acts `q` do, and has their round trip.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, e: LdRun, z: LdRun, m: Map<PathId, Addr>, x: Addr, now: u64, tp: AckTp)
+    requires
+        y is Opened,
+        home_act(h, y, x),
+        0 <= n <= y->Opened_p.frames.len(),
+        ld_frames(e, z, of_kind(y->Opened_p.kind, y->Opened_p.frames.take(n)), now, tp),
+        ld_ok(z),
+        homed(z, 0),
+        stands(h, q, e, e.steps.len() as int, m, 0, x),
+        ld_ok(e) && unreset(e) && homebody(h, q, x),
+        slot_addr(m, 0) == x,
+        q.len() > 0 && (q[0] is Opened || q[0] is Refused),
+        sync(h, cfg, l, q, e.now_state(), 0, x),
+        tp_is(h, cfg, l, q, tp),
+        e.now_state().clock <= now,
+        time_of(h, q) == now,
+    ensures
+        left_by(h, cfg, l, q, cut_to(y, n), e, z, x),
+{
+    hide(time_of);
+    hide(tp_is);
+    hide(home_act);
+    hide(slot_addr);
+    let (c, i) = (cut_to(y, n), e.steps.len() as int);
     lemma_cut_there(h, q, y, n, x, now);
     lemma_frames_mute(e, z, of_kind(y->Opened_p.kind, y->Opened_p.frames.take(n)), now, tp);
     lemma_grew_refl(z);
@@ -400,6 +428,16 @@ pub proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
     } else {
         lemma_left_quiet(h, cfg, l, q, c, e, z, x, now, tp);
     }
+}
+
+/// `left_by`'s round trip is the acts'.
+pub proof fn lemma_left_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, e: LdRun, z: LdRun, x: Addr)
+    requires
+        left_by(h, cfg, l, q, y, e, z, x),
+    ensures
+        z.now_state().v.rtt[0] == rtt_acked(h, cfg, l, q, y, y->Opened_p.frames.len() as int, x),
+{
+    reveal(left_by);
 }
 
 /// `kept_cut` of a client at `x`, by the estimate that the frames left.
@@ -415,15 +453,33 @@ pub proof fn lemma_left_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     ensures
         kept_cut(h, cfg, l, q.push(y), n, false) == 3 * rtt_base(z.now_state().v.rtt[0], their_mad(tls(h, cfg, l, q).1), PacketKind::OneRtt),
 {
+    assert(cut_to(y, n)->Opened_p.frames.len() == n);
+    lemma_left_rtt(h, cfg, l, q, cut_to(y, n), e, z, x);
+    lemma_kept_by(h, cfg, l, q, y, n, x);
+}
+
+/// ... as the estimate that the acts have after those frames.
+pub proof fn lemma_kept_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, x: Addr)
+    requires
+        y is Opened,
+        home_act(h, y, x),
+        homebody(h, q, x),
+        q.len() > 0,
+        q[0] is Opened || q[0] is Refused,
+        0 <= n <= y->Opened_p.frames.len(),
+    ensures
+        kept_cut(h, cfg, l, q.push(y), n, false) == 3 * rtt_base(rtt_acked(h, cfg, l, q, cut_to(y, n), n, x), their_mad(tls(h, cfg, l, q).1),
+            PacketKind::OneRtt),
+{
     let (a, c) = (q.push(y), cut_to(y, n));
     let b = q.push(c);
     assert(a.drop_last() =~= q && a.last() == y && b.drop_last() =~= q && b.last() == c);
+    assert(c->Opened_p.frames.len() == n);
     crate::home::lemma_home_push(h, q, y, x);
     lemma_home_path(h, cfg, l, q, x);
     lemma_home_path(h, cfg, l, a, x);
     assert(rtt(h, cfg, l, b, x) == rtt_acked(h, cfg, l, q, c, n, x));
     assert(tls(h, cfg, l, b) == tls(h, cfg, l, q));
-    reveal(left_by);
     reveal(kept_cut);
 }
 

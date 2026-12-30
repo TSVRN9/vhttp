@@ -18,6 +18,7 @@ use crate::master::handshake::*;
 use crate::master::opened::*;
 use crate::master::*;
 use crate::moves::*;
+use crate::moves::lemma_run_len;
 use crate::slot_paths::{lemma_slots_on_paths, slot_on_paths, slots_on_paths};
 use crate::soon::{lemma_clock_unit, lemma_view_at};
 use crate::still::{all_within, lemma_folds_then, within};

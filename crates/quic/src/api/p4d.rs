@@ -285,6 +285,15 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
             r == self.view().v_pto_spec(),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
+    /// Whether no packet record is free and a PATH_RESPONSE is owed (`conn_table_stuck`).
+    fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == crate::conn::conn_table_stuck(self.view()),
+            old(b).n() == final(b).n(),
+    ;
 }
 
 /// P4D-IF3: the h3-over-QUIC glue's pipeline with the 1-RTT key phase (`api_spec::p4d_pipe`). `QuicServerG` holds the
@@ -439,6 +448,16 @@ pub trait H3sKpApi: H3ServerApi {
             final(out)@.len() <= old(out)@.len() + crate::datagram::out_datagram_len(d@),
             old(b).n() - final(b).n() <= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
                 * d@.packets.len(),
+    ;
+
+    /// Whether no packet record is free and a PATH_RESPONSE is owed (`conn_table_stuck`; row echo-held-records).
+    fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == crate::conn::conn_table_stuck(self.view().conn),
+            old(b).n() == final(b).n(),
     ;
 
     /// The key phase's inputs from the connection: the handshake confirmed (a server's: complete, RFC 9001 §4.1.2; the

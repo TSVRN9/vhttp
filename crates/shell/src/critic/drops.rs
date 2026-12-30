@@ -718,16 +718,16 @@ pub proof fn lemma_cancelled_for_size_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 //# unprotected a packet sent using the new keys.
 /// The server updated its keys, no packet of the client's under the new ones has come, and a packet of its old ones is neither opened nor excused: the
 /// datagram is not answered. Before row e4-gen-tried's first half `must_try` asked nothing of the generation before the last used.
-pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         p.kind is OneRtt,
         g + 1 == gen_used(l.acts.take(m)),
         !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m))),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
         kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, l.acts.take(m), PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
-        !packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
+        !packet_answered(h, cfg, l, y, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
     ensures
-        !each_answered(h, cfg, l, at, m, e),
+        !each_answered(h, cfg, l, y, at, m, e),
 {
     reveal(must_try);
 }

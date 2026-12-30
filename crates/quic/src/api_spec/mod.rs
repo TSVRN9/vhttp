@@ -72,6 +72,8 @@ pub mod held;
 pub mod hs_home;
 pub mod numbered;
 pub mod ld_held;
+#[cfg(verus_keep_ghost)]
+pub mod ld_once;
 pub mod ld_set;
 pub mod ld_caught;
 pub mod ld_sized;
@@ -142,6 +144,9 @@ pub mod ld_sane;
 pub mod ld_acked;
 #[cfg(verus_keep_ghost)]
 pub mod ld_frames;
+/// A connection that sent nothing takes no step for an ACK.
+#[cfg(verus_keep_ghost)]
+pub mod ld_unsent;
 #[cfg(verus_keep_ghost)]
 pub mod rec_at;
 #[cfg(verus_keep_ghost)]

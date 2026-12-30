@@ -90,6 +90,18 @@ proof fn lemma_let_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
 {
     let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
     assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
+    lemma_packet_new(h, cfg, l, a, now, to, ps, gens_at(gens, j), j, i);
+}
+
+/// A frame of a packet allowed says no stream data again.
+#[verifier::spinoff_prover]
+proof fn lemma_packet_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, g: Seq<nat>, j: int, i: int)
+    requires
+        packet_allowed(h, cfg, l, a, now, to, ps, g, j),
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len(),
+    ensures
+        crate::hushed::says_new(h, a, ps[j].frames[i]),
+{
     let s = sent_before(h, a, now, to, ps, j, i);
     assert(frame_ok(h, cfg, l, a, s, ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
     assert(crate::master::frames_out(h, a).is_prefix_of(s));

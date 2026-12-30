@@ -14,17 +14,18 @@ use crate::rec_frames::{desc_spec, descs};
 use crate::sent::RecFrame;
 use crate::streams::Streams;
 
-use super::{extends, rets_kept, rets_out, rets_sent, retire_due, sent_frames, Connection};
+use super::{HsDone, extends, rets_kept, rets_out, rets_sent, retire_due, sent_frames, Connection};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_caught::got_on;
 
 verus! {
 
-/// What says what is owed: the streams, and both sides' connection IDs.
+/// What says what is owed: the streams, both sides' connection IDs, and HANDSHAKE_DONE's state.
 pub ghost struct Dues {
     pub st: Option<Streams>,
     pub l: LocalCids,
     pub p: PeerCids,
+    pub done: HsDone,
 }
 
 impl Dues {
@@ -43,7 +44,7 @@ impl Dues {
 
 impl Connection {
     pub open(super) spec fn dues(&self) -> Dues {
-        Dues { st: self.streams, l: self.local_cids, p: self.peer_cids }
+        Dues { st: self.streams, l: self.local_cids, p: self.peer_cids, done: self.hs_done }
     }
 }
 
@@ -57,9 +58,17 @@ pub open spec fn framed(fs: Seq<SpecFrame>, q: Claim) -> bool {
     exists|i: int| 0 <= i < fs.len() && says(#[trigger] fs[i], q)
 }
 
+/// HANDSHAKE_DONE's state across frames `f0` to `f1`: it moves only from owed to sent, and a frame of it built since did that.
+pub open spec fn done_framed(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>) -> bool {
+    &&& f0.contains(SpecFrame::HandshakeDone) ==> f1.contains(SpecFrame::HandshakeDone)
+    &&& w1.done == w0.done || w0.done is Pending && w1.done is Sent
+    &&& f1.contains(SpecFrame::HandshakeDone) && !f0.contains(SpecFrame::HandshakeDone) ==> w0.done is Pending && w1.done is Sent
+}
+
 /// What is owed went from `w0` to `w1` and the frames from `f0` to `f1`.
 #[verifier::opaque]
 pub open spec fn dues_out(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>) -> bool {
+    &&& done_framed(w0, f0, w1, f1)
     &&& rets_out(w0.rets(), f0, w1.rets(), f1)
     // one that begins to wait for its acknowledgment is in a frame built since
     &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || framed(f1,
@@ -95,6 +104,7 @@ pub open spec fn dues_sent(o: Dues, c: Dues, r: Option<SpecOutDatagram>) -> bool
 
 /// Nothing more counts as sent or acknowledged, and none of the retirements owed left.
 pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
+    &&& w1.done == w0.done
     &&& forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s)
     &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s)
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
@@ -147,6 +157,7 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: 
         dues_kept(w0, w1),
         extends(f0, f1),
         no_tx_from(f1, f0.len() as int),
+        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
     ensures
         dues_out(w0, f0, w1, f1),
 {
@@ -172,12 +183,20 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
         extends(f0, f1),
         forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) ==> framed(f0, q) || st_all(w1.st, q),
         forall|q: Claim| #[trigger] st_all(w1.st, q) ==> st_all(w0.st, q) || framed(f1, q),
+        w1.done == w0.done,
+        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
     ensures
         dues_out(w0, f0, w1, f1),
 {
     reveal(rets_out);
     reveal(dues_out);
     lemma_framed_more(f0, f1);
+    assert(done_framed(w0, f0, w1, f1)) by {
+        if f0.contains(SpecFrame::HandshakeDone) {
+            let i = choose|i: int| 0 <= i < f0.len() && f0[i] == SpecFrame::HandshakeDone;
+            assert(f1[i] == f0[i]);
+        }
+    }
     let (p0, p1) = (w0.rets(), w1.rets());
     assert forall|s: u64| #[trigger] retire_due(p0, f0, s) implies retire_due(p1, f1, s) by {
         if f0.contains(SpecFrame::RetireConnectionId(s)) {
@@ -201,6 +220,8 @@ pub(super) proof fn lemma_dues_ids(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: S
     requires
         w1.p == w0.p,
         w1.st == w0.st,
+        w1.done == w0.done,
+        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
         extends(f0, f1),
         no_tx_from(f1, f0.len() as int),
         forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(w1.l, s) ==> crate::api_spec::conn_marks::id_out(w0.l, s)
@@ -228,7 +249,8 @@ pub(super) proof fn lemma_dues_ids(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: S
 /// The streams' frames joined those built.
 pub(super) proof fn lemma_dues_said(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
     requires
-        w1.l == w0.l && w1.p == w0.p,
+        w1.l == w0.l && w1.p == w0.p && w1.done == w0.done,
+        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
         streams_said(w0.st, w1.st, f1.skip(f0.len() as int)),
         extends(f0, f1),
     ensures
@@ -311,6 +333,7 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
         forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || g
             == SpecFrame::RetireConnectionId(s),
         !(g is Stream) && !(g is ResetStream),
+        if g is HandshakeDone { w0.done is Pending && w1.done is Sent } else { w1.done == w0.done },
     ensures
         dues_out(w0, f0, w1, f0.push(g)),
 {
@@ -320,6 +343,23 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
     let (p0, p1) = (w0.rets(), w1.rets());
     lemma_framed_more(f0, f1);
     assert(f1.last() == g);
+    assert(done_framed(w0, f0, w1, f1)) by {
+        assert forall|x: SpecFrame| f1.contains(x) <==> f0.contains(x) || x == g by {
+            if f0.contains(x) {
+                let i = choose|i: int| 0 <= i < f0.len() && f0[i] == x;
+                assert(f1[i] == x);
+            }
+            if f1.contains(x) {
+                let i = choose|i: int| 0 <= i < f1.len() && f1[i] == x;
+                if i < f0.len() {
+                    assert(f0[i] == x);
+                }
+            }
+            if x == g {
+                assert(f1[f0.len() as int] == x);
+            }
+        }
+    }
     assert forall|s: u64| #[trigger] retire_due(p0, f0, s) implies retire_due(p1, f1, s) by {
         if f0.contains(SpecFrame::RetireConnectionId(s)) {
             let i = choose|i: int| 0 <= i < f0.len() && f0[i] == SpecFrame::RetireConnectionId(s);
@@ -373,6 +413,8 @@ pub(super) proof fn lemma_dues_idle(w0: Dues, w1: Dues, f: Seq<SpecFrame>)
     reveal(rets_out);
     reveal(dues_out);
     let (p0, p1) = (w0.rets(), w1.rets());
+    assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
+    assert(done_framed(w0, f, w1, f));
     assert forall|s: u64| #[trigger] retire_due(p0, f, s) implies retire_due(p1, f, s) by {
         if p0.contains(s) {
             assert(retire_due(p0, Seq::empty(), s));
@@ -399,6 +441,20 @@ pub(super) proof fn lemma_dues_packet(w0: Dues, w1: Dues, s: Seq<SpecOutPacket>,
     assert(b == a + v.frames);
     assert(extends(a, b));
     lemma_framed_more(a, b);
+    assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
+    assert(done_framed(w0, a, w1, b)) by {
+        let hd = SpecFrame::HandshakeDone;
+        if a.contains(hd) {
+            let i = choose|i: int| 0 <= i < a.len() && a[i] == hd;
+            assert(b[i] == hd);
+        } else if b.contains(hd) {
+            let i = choose|i: int| 0 <= i < b.len() && b[i] == hd;
+            if i < a.len() {
+                assert(a[i] == hd);
+            }
+            assert(v.frames[i - a.len()] == hd);
+        }
+    }
     assert forall|x: u64| #[trigger] retire_due(p0, a, x) implies retire_due(p1, b, x) by {
         let r = SpecFrame::RetireConnectionId(x);
         if a.contains(r) {
@@ -537,6 +593,53 @@ pub proof fn lemma_packs_framed(ps: Seq<SpecOutPacket>, q: Claim)
     }
 }
 
+/// Packets of PATH frames alone say no HANDSHAKE_DONE.
+pub(super) proof fn lemma_packets_no_hd(ps: Seq<SpecOutPacket>)
+    requires
+        forall|m: int, j: int| 0 <= m < ps.len() && 0 <= j < ps[m].frames.len() ==> !((#[trigger] ps[m].frames[j]) is HandshakeDone),
+    ensures
+        !sent_frames(ps).contains(SpecFrame::HandshakeDone),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let (a, b) = (sent_frames(ps.drop_last()), sent_frames(ps));
+        assert forall|m: int, j: int| 0 <= m < ps.drop_last().len() && 0 <= j < ps.drop_last()[m].frames.len() implies !((#[trigger] ps.drop_last()[m].frames[j]) is HandshakeDone) by {
+            assert(ps.drop_last()[m] == ps[m]);
+        }
+        lemma_packets_no_hd(ps.drop_last());
+        assert(b == a + ps.last().frames);
+        if b.contains(SpecFrame::HandshakeDone) {
+            let i = choose|i: int| 0 <= i < b.len() && b[i] == SpecFrame::HandshakeDone;
+            if i < a.len() {
+                assert(a[i] == b[i]);
+            } else {
+                assert(ps[ps.len() - 1].frames[i - a.len()] is HandshakeDone);
+            }
+        }
+    }
+}
+
+proof fn lemma_sent_frames_has(ps: Seq<SpecOutPacket>, i: int, f: SpecFrame)
+    requires
+        0 <= i < ps.len(),
+        ps[i].frames.contains(f),
+    ensures
+        sent_frames(ps).contains(f),
+    decreases ps.len(),
+{
+    let (a, b) = (sent_frames(ps.drop_last()), sent_frames(ps));
+    assert(b == a + ps.last().frames);
+    if i < ps.len() - 1 {
+        assert(ps.drop_last()[i] == ps[i]);
+        lemma_sent_frames_has(ps.drop_last(), i, f);
+        let j = choose|j: int| 0 <= j < a.len() && a[j] == f;
+        assert(b[j] == f);
+    } else {
+        let j = choose|j: int| 0 <= j < ps[i].frames.len() && ps[i].frames[j] == f;
+        assert(b[a.len() + j] == f);
+    }
+}
+
 /// What the packets a poll sent do to them.
 pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec_fn(Claim) -> bool, g1: spec_fn(Claim) -> bool, o2: spec_fn(Claim) -> bool,
     g2: spec_fn(Claim) -> bool)
@@ -552,8 +655,14 @@ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec
         forall|q: Claim| #[trigger] st_all(n.st, q) ==> st_all(m.st, q) || packs(ps, q),
         forall|s: u64| #[trigger] n.p.retire_unacked_spec().contains(s) ==> m.p.retire_unacked_spec().contains(s) || packs(ps,
             Claim::Is(RecFrame::RetireConnectionId(s))),
+        forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone) ==> m.done is Pending && n.done is Sent,
 {
     reveal(dues_out);
+    assert forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(SpecFrame::HandshakeDone) implies m.done is Pending
+        && n.done is Sent by {
+        assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
+        lemma_sent_frames_has(ps, i, SpecFrame::HandshakeDone);
+    }
     assert forall|s: u64| #[trigger] n.p.retire_unacked_spec().contains(s) implies m.p.retire_unacked_spec().contains(s) || packs(ps,
         Claim::Is(RecFrame::RetireConnectionId(s))) by {
         if !m.p.retire_unacked_spec().contains(s) {
@@ -612,6 +721,13 @@ pub(super) proof fn lemma_dues_quiet(fs: Seq<SpecFrame>)
     }
     reveal(rets_out);
     reveal(dues_out);
+    assert(!Seq::<SpecFrame>::empty().contains(SpecFrame::HandshakeDone));
+    assert(!fs.contains(SpecFrame::HandshakeDone)) by {
+        if fs.contains(SpecFrame::HandshakeDone) {
+            let i = choose|i: int| 0 <= i < fs.len() && fs[i] == SpecFrame::HandshakeDone;
+            assert(!ack_eliciting(spec_frame_type(fs[i])));
+        }
+    }
     assert forall|w0: Dues, w1: Dues| #[trigger] dues_out(w0, Seq::empty(), w1, fs) implies dues_out(w0, Seq::empty(), w1, Seq::empty()) by {
         assert forall|s: u64| #[trigger] retire_due(w0.rets(), Seq::empty(), s) implies retire_due(w1.rets(), Seq::empty(), s) by {
             assert(retire_due(w1.rets(), fs, s));

@@ -437,7 +437,7 @@ proof fn lemma_cut_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
 
 /// The stash's refeed in a pump.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_cut_stash(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>)
     requires
         pump_refeed(v2, v3, now, r),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
@@ -667,7 +667,7 @@ proof fn lemma_ended_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer
     super::acked::lemma_tx_mid(old, now, new, p, out);
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -1384,264 +1384,6 @@ pub proof fn lemma_full_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     lemma_full_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c, cs, tp);
 }
 
-/// Entries after `n` that hold a packet hold a 1-RTT one.
-#[verifier::opaque]
-pub open spec fn app_from(b: Seq<TlsCall>, n: int) -> bool {
-    forall|k: int| n <= k < b.len() && (#[trigger] b[k]) is Got ==> b[k]->Got_p.kind is OneRtt
-}
-
-proof fn lemma_app_tail(z: Seq<TlsCall>, q: Seq<TlsCall>, n: int)
-    requires
-        0 <= n,
-        app_from(z, n),
-        log_ext(z, q),
-        none_got(q, z.len() as int),
-    ensures
-        app_from(q, n),
-{
-    reveal(app_from);
-    reveal(log_ext);
-    reveal(none_got);
-    assert forall|k: int| n <= k < q.len() && (#[trigger] q[k]) is Got implies q[k]->Got_p.kind is OneRtt by {
-        if k < z.len() {
-            assert(q[k] == z[k]);
-        }
-    }
-}
-
-proof fn lemma_app_more(a: Seq<TlsCall>, b: Seq<TlsCall>, n: int)
-    requires
-        0 <= n,
-        app_from(a, n),
-        log_ext(a, b),
-        only_app(a, b),
-    ensures
-        app_from(b, n),
-{
-    reveal(app_from);
-    reveal(log_ext);
-    reveal(crate::api_spec::qs_late::only_app);
-    assert forall|k: int| n <= k < b.len() && (#[trigger] b[k]) is Got implies b[k]->Got_p.kind is OneRtt by {
-        if k < a.len() {
-            assert(b[k] == a[k]);
-        } else {
-            assert(app_only(b[k]));
-        }
-    }
-}
-
-proof fn lemma_app_glue(a: SpecQuicServer, b: SpecQuicServer, n: int)
-    requires
-        0 <= n,
-        app_from(a.log, n),
-        qs_kp_glue(a, b),
-    ensures
-        app_from(b.log, n),
-{
-    lemma_no_rx_got(a.log, b.log);
-    lemma_app_tail(a.log, b.log, n);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_app_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand, n: int)
-    requires
-        0 <= n,
-        pump_refeed(v2, v3, now, r),
-        app_from(v2.log, n),
-    ensures
-        app_from(v3.log, n),
-{
-    reveal(pump_refeed);
-    if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) && (v3.stash == v2.stash || v3.stash is None)) {
-        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-        lemma_app_refed(v2, s2b, s3, now, r, d, p, n);
-        assert(v3.log == s3.log);
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_app_refed(v2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, d: Seq<u8>, p: PathId, n: int)
-    requires
-        0 <= n,
-        pump_refed(v2, s3, now, r, d, p, s2b),
-        app_from(v2.log, n),
-    ensures
-        app_from(s3.log, n),
-{
-    lemma_app_rx(v2, s2b, d);
-    lemma_app_more(v2.log, s2b.log, n);
-    lemma_app_glue(s2b, s3, n);
-}
-
-proof fn lemma_app_rx(v2: SpecQuicServer, s2b: SpecQuicServer, d: Seq<u8>)
-    requires
-        crate::api_spec::qs_taken::rx_logged(v2, s2b, d),
-    ensures
-        log_ext(v2.log, s2b.log),
-{
-    super::logrx::lemma_rx_ext(v2, s2b, d);
-    reveal(crate::api_spec::qs_taken::rx_ext);
-}
-
-/// `pump_backlog`: a packet it took is a 1-RTT one, the stash being all it opens.
-#[verifier::spinoff_prover]
-pub proof fn lemma_pump_app(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
-    requires
-        pump_step(old, now, r, new, ev, prog),
-        old.h3s.conn.v_phase_spec() is Open,
-    ensures
-        app_from(new.log, old.log.len() as int),
-{
-    reveal(app_from);
-    reveal(pump_step);
-    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
-        pump_mid(old, now, r, new, ev, v1, v2, v3);
-    let n = old.log.len() as int;
-    assert(v1.log == old.log);
-    assert(app_from(v1.log, n));
-    if v2 != v1 {
-        lemma_app_fed(v1, v2, now, r, n);
-    }
-    lemma_app_refeed(v2, v3, now, r, n);
-    lemma_app_glue(v3, new, n);
-}
-
-proof fn lemma_app_fed(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, n: int)
-    requires
-        0 <= n,
-        pump_feed(v1, v2, now, r),
-        v2 != v1,
-        qs_kp_glue(v1, v2),
-        app_from(v1.log, n),
-    ensures
-        app_from(v2.log, n),
-{
-    lemma_app_glue(v1, v2, n);
-}
-
-/// The 1-RTT packets alone are taken once TLS has been fed.
-proof fn lemma_behind_parts(o: Seq<TlsCall>, s1: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuicServer, new: SpecQuicServer)
-    requires
-        forall|k: int| o.len() <= k < s1.log.len() ==> !((#[trigger] s1.log[k]) is Fed),
-        tail_of(s1, s2),
-        log_ext(s1.log, s3.log),
-        app_from(s3.log, s1.log.len() as int),
-        tail_of(s3, new),
-    ensures
-        app_behind(o, new.log),
-{
-    lemma_tail_logs(s3, new);
-    lemma_app_tail(s3.log, new.log, s1.log.len() as int);
-    lemma_ext_trans(s1.log, s3.log, new.log);
-    lemma_app_behind(o, s1.log, new.log);
-}
-
-proof fn lemma_app_behind(a: Seq<TlsCall>, z: Seq<TlsCall>, b: Seq<TlsCall>)
-    requires
-        forall|k: int| a.len() <= k < z.len() ==> !((#[trigger] z[k]) is Fed),
-        log_ext(z, b),
-        app_from(b, z.len() as int),
-    ensures
-        app_behind(a, b),
-{
-    reveal(app_from);
-    reveal(log_ext);
-    assert forall|k1: int, k2: int|
-        a.len() <= k1 < k2 < b.len() && (#[trigger] b[k1]) is Fed && (#[trigger] b[k2]) is Got implies b[k2]->Got_p.kind is OneRtt by {
-        if k1 < z.len() {
-            assert(b[k1] == z[k1]);
-        }
-    }
-}
-
-proof fn lemma_tail_logs(z: SpecQuicServer, q: SpecQuicServer)
-    requires
-        tail_of(z, q),
-    ensures
-        log_ext(z.log, q.log),
-        none_got(q.log, z.log.len() as int),
-{
-    reveal(tail_of);
-}
-
-/// ... the refeed's among them.
-#[verifier::spinoff_prover]
-proof fn lemma_behind_refed(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
-    s3: SpecQuicServer)
-    requires
-        refed_as(d, path, now, r, s2, s2b, s3),
-        tail_of(s1, s2),
-    ensures
-        log_ext(s1.log, s3.log),
-        app_from(s3.log, s1.log.len() as int),
-{
-    reveal(app_from);
-    let n = s1.log.len() as int;
-    reveal(refed_as);
-    lemma_tail_logs(s1, s2);
-    lemma_app_tail(s1.log, s2.log, n);
-    lemma_first_got(s2, s2b, d);
-    lemma_app_more(s2.log, s2b.log, n);
-    lemma_fed_tail(s2b, s3, now, r, feed_max(d));
-    lemma_tail_logs(s2b, s3);
-    lemma_app_tail(s2b.log, s3.log, n);
-    lemma_ext_trans(s1.log, s2.log, s2b.log);
-    lemma_ext_trans(s1.log, s2b.log, s3.log);
-}
-
-proof fn lemma_behind_same(s1: SpecQuicServer, s2: SpecQuicServer)
-    requires
-        tail_of(s1, s2),
-    ensures
-        log_ext(s1.log, s2.log),
-        app_from(s2.log, s1.log.len() as int),
-{
-    reveal(app_from);
-    lemma_tail_logs(s1, s2);
-    lemma_app_tail(s1.log, s2.log, s1.log.len() as int);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_behind_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
-    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
-    requires
-        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
-    ensures
-        app_behind(old.log, new.log),
-{
-    hide(receive_mid_kp);
-    hide(qs_ensures_tls_step);
-    hide(qs_ensures_feed);
-    lemma_full_head(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_first_got(old, s1, d);
-    lemma_stepped_tail(s1, s2, now, r, feed_max(d));
-    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_full_refed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-        lemma_behind_refed(d, path, now, r, s1, s2, s2b, s3);
-    } else {
-        lemma_behind_same(s1, s2);
-    }
-    lemma_behind_parts(old.log, s1, s2, s3, new);
-}
-
-/// `receive`: a packet it took after TLS was fed is a 1-RTT one.
-pub proof fn lemma_receive_behind(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        receive_step(old, d, path, now, r, new, ev),
-    ensures
-        app_behind(old.log, new.log),
-{
-    hide(receive_mid_kp);
-    assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
-        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
-        reveal(receive_step);
-    }
-    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
-        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_behind_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-}
-
 /// No packet taken after TLS was fed, from `a` to `b`, but a 1-RTT one.
 pub open spec fn app_behind(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
     forall|k1: int, k2: int|
@@ -1903,7 +1645,7 @@ proof fn lemma_unsampled_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     super::acked::lemma_tx_mid(old, now, new, p, out);
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));

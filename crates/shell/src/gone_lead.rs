@@ -1,7 +1,8 @@
-//! A connection ended by a packet that was not the first of its datagram, the packets after the first with no ACK frame (RFC 9000 §12.2,
-//! `closed_led`): as an ACK packet and a CONNECTION_CLOSE in one datagram. The call did all of the first packet's frames and nothing that
-//! a later one decides (quictls `lemma_lead_heard`), so the closing or draining period has the round trip that the first packet left (RFC
-//! 9000 §10.2, RFC 9002 §5), and the state that went was kept that long (`lemma_gone_led`).
+//! A connection ended by a packet that was not the first of its datagram (RFC 9000 §12.2, `closed_led`): as an ACK packet and a
+//! CONNECTION_CLOSE in one datagram. Of the datagram's packets, the closing one too, any may have ACK frames, but no two of one packet
+//! number space (`gone_spaced`). The call did all the frames of the packets before and, of the closing one, those before the one that ended
+//! it (quictls `lemma_lead_last`); so the closing or draining period has a round trip that those packets and frames give (RFC 9000 §10.2,
+//! RFC 9002 §5), and the state that went was kept that long (`lemma_gone_led`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -11,22 +12,22 @@ use crate::exact::*;
 use crate::fated::tp_is;
 use crate::gone::*;
 use crate::gone_closed::*;
-use crate::gone_first::first_ended;
-use crate::gone_pn::numbers_out;
 use crate::gone_first::*;
 use crate::gone_idle::{clocked, lemma_still};
 use crate::gone_kept::*;
 use crate::gone_kept::heard_at;
 use crate::gone_lift::*;
 use crate::gone_told::*;
-use crate::gone_tls::lemma_upto_low;
-use crate::gone_took::{lemma_idle_rtt, lemma_left, lemma_left_kept};
+use crate::decided::{agrees, all_judged};
+use crate::gone_spaced::{acks_apart, lemma_apart_back, lemma_apart_shift};
+use crate::gone_took::{lemma_idle_rtt, lemma_kept_by, lemma_left, lemma_left_from, lemma_left_rtt};
 use crate::gone_waited::lemma_three;
 use crate::h3_told::is_said;
 use crate::heard::*;
 use crate::heard_step::act_of;
 use crate::home::*;
-use crate::home_ack::{lemma_quiet_rtt, one_addr};
+use crate::home_ack::{lemma_quiet_rtt, lemma_top_cat, lemma_top_frs, one_addr, stands};
+use crate::recs::{flights, tied};
 use crate::home_fired::viewed;
 use crate::home_rtt::*;
 use crate::home_run::*;
@@ -40,17 +41,24 @@ use crate::woven::*;
 use crate::wrote::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::ld_frames::*;
-use quic::api_spec::ld_path::homed;
-use quic::api_spec::ld_run::{clamped, ld_ok, LdRun};
-#[cfg(verus_keep_ghost)]
-use quic::datagram::PathId;
+use quic::api_spec::ld_after::{lemma_frames_grew, lemma_idle_grew};
+use quic::api_spec::ld_gone::given_up;
+use quic::api_spec::ld_path::{homed, no_answer};
+use quic::api_spec::ld_run::{clamped, ld_ok, sents, LdRun};
+use quic::api::recovery::{sp, AckTp};
+use crate::gone_pn::numbers_out;
+use crate::woven::lemma_wholes_upto;
+use quictls::qsg::went::lone;
+use quic::datagram::{PathId, SpecPlain};
 use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_held::log_ext;
 use quictls::api_spec::qs_link::pkts_told;
-use quictls::api_spec::qs_ran::ack_tp_in;
+use quictls::api_spec::qs_acts::acts_ok;
+use quictls::api_spec::qs_ran::{ack_tp_in, none_got};
+use quictls::api_spec::qs_tls::ran_ok;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_tls::tls_fold;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -59,8 +67,12 @@ use quictls::api_spec::tls_broke::unfed;
 use crate::gone_first::{fed_first_app, lemma_led_order};
 use quictls::ends::*;
 use quictls::glue::TlsCall;
-use quictls::qsg::heard_lead::{deaf_after, deaf_frames, lemma_lead_heard};
+use quictls::qsg::heard_lead::lemma_lead_kept;
+use quic::api_spec::ld_path::unreset;
+use crate::home_ack::apart_all;
+use crate::late::given_too;
 use quictls::qsg::heard_one::{lemma_pump_fed, one_got};
+use crate::gone_fed::{fed_kept, lemma_before_fed};
 
 verus! {
 
@@ -74,16 +86,15 @@ pub open spec fn ackless_act(x: Act) -> bool {
 }
 
 /// Act `s` of `a` is the last packet taken, and act `n` before it the first of its datagram; all between are that datagram's
-/// packets, those after the first with no ACK frame; and, if the first is a 1-RTT packet, a datagram of ours went out after any bytes for TLS
-/// before. Bytes for TLS that no datagram followed excuse nothing before an Initial or a Handshake packet.
+/// packets, with ACK frames as `acks_apart` says; and the first is no 1-RTT packet right after bytes for TLS (`fed_kept`).
 #[verifier::opaque]
 pub open spec fn led_last(a: Seq<Act>, n: int, s: int) -> bool {
     &&& 0 < n < s < a.len() && !works_on(a, s + 1)
     &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
     &&& forall|i: int| 0 <= i < n && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[n])
     &&& forall|i: int| n <= i <= s ==> (#[trigger] a[i]) is Opened && dgram_of(a[i]) == dgram_of(a[n])
-    &&& forall|i: int| n < i <= s ==> ackless_act(#[trigger] a[i])
-    &&& forall|i: int| 0 <= i < n && (#[trigger] a[i]) is Tls && a[n]->Opened_p.kind is OneRtt ==> exists|k: int| i < k < n && (#[trigger] a[k]) is Sent
+    &&& acks_apart(a, n, s)
+    &&& !fed_kept(a, n)
 }
 
 /// The connection was ended by such a packet (`closed_by_packet` of one that is not its datagram's first).
@@ -108,13 +119,13 @@ pub open spec fn led_blind(h: Seq<Ev>, a: Seq<Act>, v: int, u: int, x: Addr) -> 
     &&& 0 < v < u < a.len() && a[v] is Opened && a[u] is Opened && !works_on(a, u + 1)
     &&& forall|t: int| u < t < a.len() ==> !heard_act(#[trigger] a[t])
     &&& forall|t: int| 0 <= t < v && dgram_of(#[trigger] a[t]) is Some ==> dgram_of(a[t]) != dgram_of(a[v])
-    &&& forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt ==> exists|k: int| t < k < v && (#[trigger] a[k]) is Sent
+    &&& !fed_kept(a, v)
     &&& forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) ==> a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v])
-    &&& forall|t: int| v < t <= u && !is_rec(#[trigger] a[t]) ==> ackless_act(a[t])
+    &&& acks_apart(a, v, u)
 }
 
 /// One act of `g` before `n` in `a`'s terms.
-proof fn lemma_back(a: Seq<Act>, g: Seq<Act>, v: int, n: int, t: int) -> (k: int)
+pub(crate) proof fn lemma_back(a: Seq<Act>, g: Seq<Act>, v: int, n: int, t: int) -> (k: int)
     requires
         strip(a) == strip(g),
         0 <= n < g.len() && !is_rec(g[n]),
@@ -164,6 +175,8 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
         0 <= r.0 < a.len() && a[r.0] is Opened,
         strip(a.take(r.0)) == strip(g.take(n)),
         blank(a[r.0]) == blank(g[n]),
+        0 <= r.1 < a.len() && strip(a.take(r.1)) == strip(g.take(s)),
+        blank(a[r.1]) == blank(g[s]),
 {
     reveal(led_last);
     assert(g[n] is Opened && g[s] is Opened);
@@ -181,17 +194,9 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
         let k = lemma_back(a, g, v, n, t);
         assert(dgram_of(g[k]) is Some);
     }
-    assert forall|t: int| 0 <= t < v && (#[trigger] a[t]) is Tls && a[v]->Opened_p.kind is OneRtt implies exists|k: int| t < k < v && (#[trigger] a[k]) is Sent by {
-        let i = lemma_back(a, g, v, n, t);
-        assert(blank(a[v]) == blank(g[n]));
-        assert(g[i] is Tls && g[n]->Opened_p.kind is OneRtt);
-        let k = choose|k: int| i < k < n && (#[trigger] g[k]) is Sent;
-        let w = lemma_place(a, g, k);
-        lemma_place_order(a, g, i, k, t, w);
-        lemma_place_order(a, g, k, n, w, v);
-        assert(a[w] is Sent);
-    }
-    assert forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) implies a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v]) && (v < t ==> ackless_act(a[t])) by {
+    assert(blank(a[v]) == blank(g[n]));
+    assert(!fed_kept(a, v));
+    assert forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) implies a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v]) by {
         let k = lemma_back(a, g, v, n, t);
         if t == v {
             lemma_back_same(g, k, n, a, t);
@@ -203,10 +208,8 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
         }
         assert(n <= k <= s);
         assert(g[k] is Opened);
-        if v < t {
-            assert(ackless_act(g[k]));
-        }
     }
+    lemma_apart_back(a, g, v, u, n, s);
     reveal(led_blind);
     assert(a[v] is Opened);
     assert(0 < v) by {
@@ -220,7 +223,7 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
 }
 
 /// Two acts of `g` with as much before them as `a` has before one are one.
-proof fn lemma_back_same(g: Seq<Act>, k: int, n: int, a: Seq<Act>, t: int)
+pub(crate) proof fn lemma_back_same(g: Seq<Act>, k: int, n: int, a: Seq<Act>, t: int)
     requires
         0 <= k < g.len() && 0 <= n < g.len() && 0 <= t < a.len(),
         !is_rec(g[k]) && !is_rec(g[n]),
@@ -275,36 +278,35 @@ pub(crate) proof fn lemma_log_longer(log: Seq<TlsCall>, n: int, i: int, j: int, 
     }
 }
 
-/// The entries of the first of those packets and of a later one, and what the others are.
+/// The entry of the closing packet, `w` of the log's acts, and what the others are.
 #[verifier::spinoff_prover]
-proof fn lemma_log_led(log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, w: int, x: Addr, h: Seq<Ev>) -> (e: (int, int))
+proof fn lemma_log_led(log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, w: int) -> (kc: int)
     requires
         0 <= n <= log.len(),
         ({
             let ys = log_acts(log, n, log.len() as int, at, r, m);
-            &&& 0 < w < ys.len()
+            &&& 0 <= w < ys.len()
             &&& forall|t: int| 0 <= t <= w ==> (#[trigger] ys[t]) is Opened
-            &&& forall|t: int| 0 < t <= w ==> ackless_act(#[trigger] ys[t]) && home_act(h, ys[t], x)
             &&& forall|t: int| w < t < ys.len() ==> !heard_act(#[trigger] ys[t])
         }),
     ensures
-        n <= e.0 < e.1 < log.len(),
-        log[e.0] is Got && log[e.1] is Got,
-        forall|v: int| n <= v < e.0 ==> !((#[trigger] log[v]) is Got),
+        n <= kc < log.len(),
+        log[kc] is Got,
+        forall|v: int| kc < v < log.len() ==> !((#[trigger] log[v]) is Got),
         forall|v: int| n <= v < log.len() ==> !((#[trigger] log[v]) is Fed),
-        deaf_after(log, e.0),
-        log_acts(log, n, log.len() as int, at, r, m)[0] == act_of(log[e.0], at, r, seen_acts(log, n, log[e.0], m)),
+        log_acts(log, n, kc, at, r, m).len() == w,
+        log_acts(log, n, log.len() as int, at, r, m)[w]->Opened_p == log[kc]->Got_p,
 {
     let len = log.len() as int;
     let ys = log_acts(log, n, len, at, r, m);
-    let e0 = lemma_log_at(log, n, len, at, r, m, 0);
-    let e1 = lemma_log_at(log, n, len, at, r, m, w);
-    if e1 <= e0 {
-        lemma_log_longer(log, n, e1, e0, at, r, m);
-    }
-    assert forall|v: int| n <= v < e0 implies !((#[trigger] log[v]) is Got) by {
+    let kc = lemma_log_at(log, n, len, at, r, m, w);
+    assert forall|v: int| kc < v < len implies !((#[trigger] log[v]) is Got) by {
         if log[v] is Got {
-            lemma_acts_at(log, n, v, at, r, m, e0);
+            lemma_acts_at(log, n, v, at, r, m, len);
+            lemma_acts_at(log, n, kc, at, r, m, v);
+            let t = log_acts(log, n, v, at, r, m).len() as int;
+            assert(ys[t] == act_of(log[v], at, r, seen_acts(log, n, log[v], m)));
+            assert(heard_act(ys[t]));
         }
     }
     assert forall|v: int| n <= v < len implies !((#[trigger] log[v]) is Fed) by {
@@ -315,93 +317,79 @@ proof fn lemma_log_led(log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, w: in
             assert(heard_act(ys[t]));
         }
     }
-    assert forall|v: int| e0 < v < len && (#[trigger] log[v]) is Got implies deaf_frames(log[v]->Got_p.frames) by {
-        lemma_acts_at(log, n, v, at, r, m, len);
-        lemma_acts_at(log, n, e0, at, r, m, v);
-        let t = log_acts(log, n, v, at, r, m).len() as int;
-        assert(ys[t] == act_of(log[v], at, r, seen_acts(log, n, log[v], m)));
-        assert(ys[t] is Opened);
-        assert(heard_act(ys[t]));
-        assert(0 < t <= w);
-        assert(ackless_act(ys[t]) && home_act(h, ys[t], x));
-        assert forall|i: int| 0 <= i < log[v]->Got_p.frames.len() implies !((#[trigger] log[v]->Got_p.frames[i]) is Ack) && !(log[v]->Got_p.frames[i] is PathResponse) by {
-            assert(ys[t]->Opened_p == log[v]->Got_p);
-        }
-    }
-    (e0, e1)
+    kc
 }
+
+/// TLS is as it was while it is given nothing.
+proof fn lemma_fold_unfed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int, k: int)
+    requires
+        0 <= n <= k <= log.len(),
+        forall|v: int| n <= v < k ==> !((#[trigger] log[v]) is Fed),
+    ensures
+        tls_fold(cfg, tp, log.take(k)) == tls_fold(cfg, tp, log.take(n)),
+    decreases k - n,
+{
+    if k > n {
+        lemma_fold_unfed(cfg, tp, log, n, k - 1);
+        let b = log.take(k);
+        assert(b.drop_last() =~= log.take(k - 1) && b.last() == log[k - 1]);
+        reveal_with_fuel(tls_fold, 1);
+    }
+}
+
+// =====================================================================================================================
+// Packets taken one after another
+// =====================================================================================================================
 
 // =====================================================================================================================
 // The call
 // =====================================================================================================================
 
-/// What the call left: `y` is the first packet, after the whole acts `q`.
+/// What the call left: `y` is the closing packet, after the acts `q`.
 #[verifier::opaque]
 pub open spec fn led_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot) -> bool {
     let p = n.q.h3s.conn.v_pto_spec();
-    p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
+    p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
 }
 
+/// The period that the call began is no shorter than what the closing packet `y` asks, after the acts `q`, when the first `f` of its frames
+/// left the estimate that they give.
 #[verifier::spinoff_prover]
-proof fn lemma_led_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, z: LdRun, now: u64, x: Addr, tp: quic::api::recovery::AckTp)
+proof fn lemma_led_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, f: int, s: SpecSlot, n: SpecSlot, r1: LdRun, x: Addr)
     requires
         y is Opened,
         home_act(h, y, x),
-        counts_seen(h, cfg, l, q, s, now, x),
-        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
-        s.q.h3s.conn.v_phase_spec() is Open,
-        ld_frames(s.q.h3s.conn.ld, z, of_kind(y->Opened_p.kind, y->Opened_p.frames), now, tp),
-        ld_idle(z, n.q.h3s.conn.ld),
-        tp_is(h, cfg, l, q, tp),
-        homed(n.q.h3s.conn.ld, 0),
-        n.q.h3s.conn.hs.peer_tp == s.q.h3s.conn.hs.peer_tp,
+        homebody(h, q, x),
+        q.len() > 0 && (q[0] is Opened || q[0] is Refused),
+        0 <= f <= y->Opened_p.frames.len(),
+        r1.now_state().v.rtt[0] == rtt_acked(h, cfg, l, q, cut_to(y, f), f, x),
+        ld_idle(r1, n.q.h3s.conn.ld),
+        ld_ok(n.q.h3s.conn.ld) && homed(n.q.h3s.conn.ld, 0),
+        n.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1),
         quic::conn::conn_ld_ok(n.q.h3s.conn),
-        quictls::api_spec::qs_gone::timer_told(s.q),
         crate::slot_paths::slot_on_paths(n),
         n.addrs.contains_key(0),
     ensures
         led_pto(h, cfg, l, q, y, n),
 {
-    let (a, b) = (s.q.h3s.conn, n.q.h3s.conn);
-    let (e, r) = (a.ld, b.ld);
-    lemma_counts_told(h, cfg, l, q, s, now, x);
-    assert(crate::home_pto::seen_all(h, cfg, l, q, e, s.addrs, x) && sync(h, cfg, l, q, e.now_state(), 0, x) && q.len() > 0 && (q[0] is Opened
-        || q[0] is Refused)) by {
-        reveal(counts_seen);
-        reveal(home_slot);
-    }
-    assert(ld_ok(r)) by {
-        reveal(quic::conn::conn_ld_ok);
-    }
-    let (i, j) = (z.steps.len() as int, r.steps.len() as int);
-    assert(ld_ok(z) && homed(z, 0) && z.now_state() == r.at(i) && 0 <= i <= j && forall|w: int| i <= w < j ==> no_frames((#[trigger] r.steps[w]).act)) by {
+    let r = n.q.h3s.conn.ld;
+    let (i, j) = (r1.steps.len() as int, r.steps.len() as int);
+    assert(r1.now_state() == r.at(i) && 0 <= i <= j && forall|v: int| i <= v < j ==> no_frames((#[trigger] r.steps[v]).act)) by {
         reveal(ld_idle);
-        lemma_prefix_run(z, r);
+        lemma_prefix_run(r1, r);
     }
-    let c = y->Opened_p.frames.len() as int;
-    assert(y->Opened_p.frames.take(c) =~= y->Opened_p.frames);
-    lemma_left(h, cfg, l, q, y, c, e, z, s.addrs, x, now, tp);
-    lemma_left_kept(h, cfg, l, q, y, c, e, z, x);
     lemma_idle_rtt(r, i, j);
     assert(r.at(j) == r.now_state());
     lemma_pto_tail(n);
-    assert(b.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1)) by {
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(a);
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(b);
-        reveal(counts_seen);
-        reveal(home_slot);
-        reveal(quictls::api_spec::qs_gone::timer_told);
-    }
-    assert(homebody(h, q, x)) by {
-        reveal(counts_seen);
-        reveal(home_slot);
-    }
-    lemma_whole_cut(h, cfg, l, q, y, x);
+    lemma_kept_by(h, cfg, l, q, y, f, x);
+    let a = q.push(y);
+    assert(a.last() == y);
+    lemma_upto_bounds(h, cfg, l, a, f, y->Opened_p.frames.len());
     reveal(led_pto);
 }
 
 /// A history that another goes on from by no frame is well formed with it.
-proof fn lemma_prefix_run(z: LdRun, r: LdRun)
+pub(crate) proof fn lemma_prefix_run(z: LdRun, r: LdRun)
     requires
         ld_ok(r),
         homed(r, 0),
@@ -439,89 +427,93 @@ proof fn lemma_prefix_run(z: LdRun, r: LdRun)
     assert(z.now_state() == z.at(c));
 }
 
-/// Cut after all its frames, the packet is the packet.
-proof fn lemma_whole_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, x: Addr)
-    requires
-        y is Opened,
-        home_act(h, y, x),
-        homebody(h, q, x),
-        q.len() > 0,
-        q[0] is Opened || q[0] is Refused,
-    ensures
-        kept_cut(h, cfg, l, q.push(y), y->Opened_p.frames.len() as int, false) == kept_for(h, cfg, l, q.push(y), false),
-{
-    let (a, n) = (q.push(y), y->Opened_p.frames.len() as int);
-    assert(y->Opened_p.frames.take(n) =~= y->Opened_p.frames);
-    assert(cut_to(y, n) == y);
-    assert(a.drop_last() =~= q && a.last() == y);
-    crate::home::lemma_home_push(h, q, y, x);
-    lemma_home_path(h, cfg, l, q, x);
-    lemma_home_path(h, cfg, l, a, x);
-    reveal(kept_cut);
-}
-
-/// The datagram's call.
+/// The slot that the datagram ended, `s` before the call and `n` after, `q` the life's acts before it: what the call's log says of the
+/// client's parameters, and its timer.
 #[verifier::spinoff_prover]
-proof fn lemma_led_call(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
-    x: Addr, k: int, k2: int)
+proof fn lemma_led_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, n: SpecSlot, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, x: Addr, kc: int)
     requires
-        receive_step(s.q, d, 0, now, rnd, n.q, ev),
+        exists|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev),
+        from == x,
         s.q.h3s.conn.v_phase_spec() is Open,
         !(n.q.h3s.conn.v_phase_spec() is Open),
-        forall|i: int| s.q.log.len() <= i < n.q.log.len() ==> !((#[trigger] n.q.log[i]) is Fed),
-        s.q.log.len() <= k < k2 < n.q.log.len(),
-        n.q.log[k] is Got && n.q.log[k2] is Got,
-        forall|v: int| s.q.log.len() <= v < k ==> !((#[trigger] n.q.log[v]) is Got),
-        deaf_after(n.q.log, k),
-        y is Opened && y->Opened_p == n.q.log[k]->Got_p,
-        home_act(h, y, x),
         counts_seen(h, cfg, l, q, s, now, x),
-        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
         s.q.h3s.conn.rs is Some,
         s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp,
         tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, s.q.log),
-        pkts_told(n.q),
+        s.q.log.len() <= kc < n.q.log.len() && n.q.log[kc] is Got,
+        forall|v: int| s.q.log.len() <= v < n.q.log.len() ==> !((#[trigger] n.q.log[v]) is Fed),
+    ensures
+        one_addr(s.addrs, 0, x),
+        lone(s.q, 0),
+        ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false),
+        tls_fold(cfg.chains, l.tp, n.q.log.take(kc)) == tls(h, cfg, l, q),
+        tp_is(h, cfg, l, q, ack_tp_in(n.q.log.take(kc).take(n.q.log[kc]->Got_seen as int))),
+        n.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1),
+        quic::conn::conn_ld_ok(n.q.h3s.conn),
+{
+    hide(tls::server::spec_on_crypto);
+    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev);
+    assert(one_addr(s.addrs, 0, x) && s.addrs.contains_key(0)) by {
+        reveal(counts_seen);
+        reveal(home_slot);
+    }
+    assert(path == 0);
+    lemma_slot_lone(h, cfg, l, q, s, now, x);
+    lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
+    lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, kc);
+    let (n0, log) = (s.q.log.len() as int, n.q.log);
+    assert(log.take(kc).take(log[kc]->Got_seen as int) =~= log.take(log[kc]->Got_seen as int));
+    assert(log.take(n0) =~= s.q.log) by {
+        reveal(log_ext);
+    }
+    lemma_fold_unfed(cfg.chains, l.tp, log, n0, kc);
+    assert(unfed(s.q.log, log)) by {
+        reveal(unfed);
+    }
+    lemma_lead_kept(s.q, d, 0, now, rnd, n.q, ev);
+    assert(n.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1)) by {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(s.q.h3s.conn);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_mad_spec(n.q.h3s.conn);
+        reveal(counts_seen);
+        reveal(home_slot);
+        reveal(quictls::api_spec::qs_gone::timer_told);
+    }
+}
+
+/// The closing packet `y`'s first `f` frames, after the whole life's acts `q`: the period that the call began is no shorter than it asks.
+#[verifier::spinoff_prover]
+proof fn lemma_led_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, f: int, r0: LdRun, r1: LdRun, s: SpecSlot, n: SpecSlot, x: Addr, now: u64, tp: AckTp)
+    requires
+        y is Opened,
+        home_act(h, y, x),
+        0 <= f <= y->Opened_p.frames.len(),
+        ld_frames(r0, r1, of_kind(y->Opened_p.kind, y->Opened_p.frames.take(f)), now, tp),
+        ld_idle(r1, n.q.h3s.conn.ld),
+        ld_ok(n.q.h3s.conn.ld) && homed(n.q.h3s.conn.ld, 0),
+        stands(h, q, r0, r0.steps.len() as int, n.addrs, 0, x),
+        ld_ok(r0) && unreset(r0) && homebody(h, q, x),
+        slot_addr(n.addrs, 0) == x,
+        q.len() > 0 && (q[0] is Opened || q[0] is Refused),
+        sync(h, cfg, l, q, r0.now_state(), 0, x),
+        tp_is(h, cfg, l, q, tp),
+        r0.now_state().clock <= now,
+        time_of(h, q) == now,
+        n.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, q).1),
+        quic::conn::conn_ld_ok(n.q.h3s.conn),
         crate::slot_paths::slot_on_paths(n),
         n.addrs.contains_key(0),
     ensures
-        first_ended(h, cfg, l, q, y, s, n, now),
         led_pto(h, cfg, l, q, y, n),
 {
-    crate::heard_step::lemma_receive_rx(s.q, d, 0, now, rnd, n.q, ev);
-    assert(log_ext(s.q.log, n.q.log)) by {
-        reveal(crate::heard_step::rx_stepped);
-        reveal(quictls::api_spec::qs_heard::log_by);
+    let r = n.q.h3s.conn.ld;
+    assert(ld_ok(r1) && homed(r1, 0)) by {
+        reveal(ld_idle);
+        lemma_prefix_run(r1, r);
     }
-    assert(unfed(s.q.log, n.q.log)) by {
-        reveal(unfed);
-    }
-    lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
-    let z = lemma_lead_heard(s.q, d, 0, now, rnd, n.q, ev, k, k2);
-    let seen = n.q.log[k]->Got_seen as int;
-    assert(n.q.log.take(k).take(seen) =~= n.q.log.take(seen));
-    let tp = ack_tp_in(n.q.log.take(seen));
-    assert(quictls::qsg::heard_lead::quictls_tp(n.q.log.take(k), n.q.log[k]->Got_seen) == tp);
-    lemma_slot_lone(h, cfg, l, q, s, now, x);
-    lemma_first_homed(s.q, n.q, d, rnd, ev, now);
-    lemma_led_pto(h, cfg, l, q, y, s, n, z, now, x, tp);
-    lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
-    lemma_led_ended(h, cfg, l, q, y, s, n, now);
-}
-
-/// Kept for three times that PTO, it was kept for as long as the packet's cuts ask.
-#[verifier::spinoff_prover]
-proof fn lemma_led_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, now: u64)
-    requires
-        y is Opened,
-        led_pto(h, cfg, l, q, y, n),
-        ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false),
-    ensures
-        first_ended(h, cfg, l, q, y, s, n, now),
-{
-    assert(q.push(y).last() == y);
-    lemma_upto_low(h, cfg, l, q.push(y), y->Opened_p.frames.len());
-    reveal(led_pto);
-    reveal(first_ended);
+    lemma_left_from(h, cfg, l, q, y, f, r0, r1, n.addrs, x, now, tp);
+    lemma_left_rtt(h, cfg, l, q, cut_to(y, f), r0, r1, x);
+    assert(cut_to(y, f)->Opened_p.frames.len() == f);
+    lemma_led_period(h, cfg, l, q, y, f, s, n, r1, x);
 }
 
 // =====================================================================================================================
@@ -555,9 +547,11 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         v <= w.ls[j].acts.len() && v < u,
         forall|t: int| w.ls[j].acts.len() <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
         forall|t: int| 0 <= t <= u - w.ls[j].acts.len() ==> (#[trigger] ys[t]) is Opened,
-        v == w.ls[j].acts.len() ==> forall|t: int| 0 < t <= u - w.ls[j].acts.len() ==> ackless_act(#[trigger] ys[t]),
+        v == w.ls[j].acts.len() ==> acks_apart(ys, 0, u - w.ls[j].acts.len()),
         forall|t: int| u - w.ls[j].acts.len() < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
         forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
+        ys.take(u - w.ls[j].acts.len()) == w2.ls[j].acts.subrange(w.ls[j].acts.len() as int, u),
+        ys[u - w.ls[j].acts.len()] == w2.ls[j].acts[u],
 {
     lemma_unit_rec(h, old, unit, new, w, w2, c);
     assert(!(unit is Observe));
@@ -588,11 +582,27 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
     }
     lemma_led_order(old, unit, new, c, at, rd, len as nat);
     lemma_led_acts(h, a, b, ys, ss, len, v, u, at, x);
-    if unit is Datagram {
-        assert(b.skip(len).len() == b.len() - len && (ys + ss).len() == ys.len() + ss.len());
-        assert(b.skip(len)[0] == b[len] && (ys + ss)[0] == ys[0]);
-    }
+    lemma_shape_tail(b, ys, ss, len, u);
     ys
+}
+
+/// ... whose acts after the life's first `len` begin with `ys`.
+proof fn lemma_shape_tail(b: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>, len: int, u: int)
+    requires
+        0 <= len <= u < b.len(),
+        u - len < ys.len(),
+        b.skip(len) == ys + ss,
+    ensures
+        ys.take(u - len) == b.subrange(len, u),
+        ys[u - len] == b[u],
+        ys[0] == b[len],
+{
+    assert(b.skip(len).len() == b.len() - len && (ys + ss).len() == ys.len() + ss.len());
+    assert forall|t: int| 0 <= t <= u - len implies #[trigger] ys[t] == b[len + t] by {
+        assert(b.skip(len)[t] == b[len + t] && (ys + ss)[t] == ys[t]);
+    }
+    assert(ys[0] == b[len + 0]);
+    assert(ys.take(u - len) =~= b.subrange(len, u));
 }
 
 /// ... of the unit's acts `ys` and what HTTP/3 did, `ss`: the places of the packets, no datagram sent, all at the client's address.
@@ -613,7 +623,7 @@ proof fn lemma_led_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss: 
         v <= len && v < u,
         forall|t: int| len <= t < b.len() ==> !((#[trigger] b[t]) is Sent),
         forall|t: int| 0 <= t <= u - len ==> (#[trigger] ys[t]) is Opened,
-        v == len ==> forall|t: int| 0 < t <= u - len ==> ackless_act(#[trigger] ys[t]),
+        v == len ==> acks_apart(ys, 0, u - len),
         forall|t: int| u - len < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
         forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
 {
@@ -632,59 +642,10 @@ proof fn lemma_led_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss: 
     }
 }
 
-/// The unit that ended the connection of slot `c`, of life `j`, by the life's last datagram, which it took: acts `v` to `u`.
+/// What the datagram's call asks of the server before the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_led_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, unit: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, j: int,
-    x: Addr, a: Seq<Act>, v: int, u: int)
-    requires
-        went_on(h, old, unit, new, w, w2),
-        seen_at(h, cfg, old, w, fs),
-        w.who.contains_key(c) && w2.who.contains_key(c),
-        w2.who[c] == w.who[c] && w.who[c] == j,
-        old.slots.contains_key(c) && new.slots.contains_key(c),
-        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
-        l.tp == w.ls[j].tp,
-        counts_seen(h, cfg, l, fs[j], old.slots[c], old.last_now, x),
-        homebody(h, w2.ls[j].acts, x),
-        stayed(h, w2, j, x),
-        w2.ls[j].acts.is_prefix_of(a),
-        led_blind(h, a, v, u, x),
-        w.ls[j].acts.len() <= u,
-        u < w2.ls[j].acts.len(),
-        pkts_told(new.slots[c].q),
-        crate::slot_paths::slot_on_paths(new.slots[c]),
-        new.slots[c].addrs.contains_key(0),
-    ensures
-        v == w.ls[j].acts.len(),
-        !(unit is Observe),
-        forall|t: int| v <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
-        first_ended(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), old.slots[c], new.slots[c], old.last_now),
-        led_pto(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), new.slots[c]),
-{
-    let ys = lemma_led_shape(h, old, unit, new, w, w2, c, j, x, a, v, u);
-    let (len, at, rd) = (w.ls[j].acts.len() as int, heard_at(old, unit, w, c), draw_ix(old.hist));
-    match unit {
-        Unit::Datagram { d, from, now, rnd } => {
-            lemma_led_unit_dgram(h, cfg, l, old, unit, new, w, w2, fs, c, j, x, ys, at, rd, u - len);
-        },
-        Unit::Pump { now, rnd } => {
-            assert(pumped(old, unit, new).0 == c && unit_ok(old, unit, new)) by {
-                reveal(hears);
-                lemma_unit_rec(h, old, unit, new, w, w2, c);
-            }
-            lemma_led_pump(old, unit, new, c, at, rd, len as nat, u - len);
-        },
-        _ => {
-            reveal(hears);
-        },
-    }
-}
-
-/// ... of a datagram.
-#[verifier::spinoff_prover]
-proof fn lemma_led_unit_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, unit: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId,
-    j: int, x: Addr, ys: Seq<Act>, at: int, rd: int, z: int)
+proof fn lemma_dgram_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, unit: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId,
+    j: int, x: Addr)
     requires
         unit is Datagram,
         hears(old, unit, new, c),
@@ -694,25 +655,24 @@ proof fn lemma_led_unit_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSer
         w2.who[c] == w.who[c] && w.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
         l.tp == w.ls[j].tp,
         counts_seen(h, cfg, l, fs[j], old.slots[c], old.last_now, x),
         homebody(h, w2.ls[j].acts, x),
         stayed(h, w2, j, x),
         w.ls[j].acts.len() < w2.ls[j].acts.len(),
-        0 < z < ys.len(),
-        ys[0] == w2.ls[j].acts[w.ls[j].acts.len() as int],
-        ys == log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, at, rd, w.ls[j].acts.len()),
-        forall|t: int| 0 <= t <= z ==> (#[trigger] ys[t]) is Opened,
-        forall|t: int| 0 < t <= z ==> ackless_act(#[trigger] ys[t]),
-        forall|t: int| z < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
-        forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
-        pkts_told(new.slots[c].q),
-        crate::slot_paths::slot_on_paths(new.slots[c]),
-        new.slots[c].addrs.contains_key(0),
     ensures
-        first_ended(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[w.ls[j].acts.len() as int]), old.slots[c], new.slots[c], old.last_now),
-        led_pto(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[w.ls[j].acts.len() as int]), new.slots[c]),
+        ({
+            let s = old.slots[c];
+            &&& delivered(old, c, unit->Datagram_d, unit->Datagram_from, unit->Datagram_now, unit->Datagram_rnd, new)
+            &&& unit->Datagram_from == x
+            &&& unit->Datagram_now == old.last_now
+            &&& s.q.log.len() <= new.slots[c].q.log.len()
+            &&& s.q.h3s.conn.now <= old.last_now && s.q.h3s.conn.ld.now_state().clock <= old.last_now
+            &&& s.q.h3s.conn.rs is Some
+            &&& s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp
+            &&& tls(h, cfg, l, fs[j]) == tls_fold(cfg.chains, l.tp, s.q.log)
+            &&& all_judged(h, fs[j])
+        }),
 {
     let (s, n) = (old.slots[c], new.slots[c]);
     let (len, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
@@ -726,64 +686,29 @@ proof fn lemma_led_unit_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSer
                 lemma_led_grew(s, d, from, now, rnd, n);
             }
             lemma_from_home(h, old, unit, new, w, w2, c, j, x);
-            let y = moved(fs[j], b[len]);
-            assert(home_act(h, y, x) && y is Opened && y->Opened_p == ys[0]->Opened_p) by {
-                assert(home_act(h, ys[0], x) && ys[0] is Opened);
-            }
+            lemma_judged_life(h, old, w, fs, j);
             lemma_home_skip(h, b, len, x);
             assert(w.ls[j].acts.is_prefix_of(b) && b.take(len) =~= w.ls[j].acts) by {
                 lemma_unit_parts(h, old, unit, new, w, w2, c, j);
             }
             lemma_went_stayed(h, old, unit, new, w, w2, j, x);
             lemma_before_unit(h, cfg, l, old, w, fs, c, x);
-            lemma_led_dgram(h, cfg, l, fs[j], y, old, c, d, from, now, rnd, new, x, ys, at, rd, len as nat, z);
         },
         _ => {},
     }
 }
 
-/// The datagram's call: the log's acts `ys` begin with the first packet, `y` with the life's acts `q` before it, the closing one `z` after.
-#[verifier::spinoff_prover]
-proof fn lemma_led_dgram(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand,
-    new: SpecServer, x: Addr, ys: Seq<Act>, at: int, rd: int, len: nat, z: int)
+/// The acts of life `j` before a unit judged each packet that they decided.
+proof fn lemma_judged_life(h: Seq<Ev>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, j: int)
     requires
-        delivered(old, c, d, from, now, rnd, new),
-        from == x,
-        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
-        0 < z < ys.len(),
-        ys == log_acts(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, at, rd, len),
-        old.slots[c].q.log.len() <= new.slots[c].q.log.len(),
-        forall|t: int| 0 <= t <= z ==> (#[trigger] ys[t]) is Opened,
-        forall|t: int| 0 < t <= z ==> ackless_act(#[trigger] ys[t]),
-        forall|t: int| z < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
-        forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
-        y is Opened && ys[0] is Opened && y->Opened_p == ys[0]->Opened_p,
-        home_act(h, y, x),
-        counts_seen(h, cfg, l, q, old.slots[c], now, x),
-        old.slots[c].q.h3s.conn.now <= now && old.slots[c].q.h3s.conn.ld.now_state().clock <= now,
-        old.slots[c].q.h3s.conn.rs is Some,
-        old.slots[c].q.tls.cfg == cfg.chains && old.slots[c].q.tls.tp == l.tp,
-        tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, old.slots[c].q.log),
-        pkts_told(new.slots[c].q),
-        crate::slot_paths::slot_on_paths(new.slots[c]),
-        new.slots[c].addrs.contains_key(0),
+        crate::judged_run::judged_at(h, s, w, fs),
+        wholes(w.ls, fs),
+        0 <= j < w.ls.len(),
     ensures
-        first_ended(h, cfg, l, q, y, old.slots[c], new.slots[c], now),
-        led_pto(h, cfg, l, q, y, new.slots[c]),
+        all_judged(h, fs[j]),
 {
-    let (s, n) = (old.slots[c], new.slots[c]);
-    let (e, log) = (s.q.log.len() as int, n.q.log);
-    let (k, k2) = lemma_log_led(log, e, at, rd, len, z, x, h);
-    assert(y->Opened_p == log[k]->Got_p);
-    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev);
-    assert(path == 0) by {
-        reveal(counts_seen);
-        reveal(home_slot);
-        assert(one_addr(s.addrs, 0, x));
-        assert(s.addrs.contains_key(0));
-    }
-    lemma_led_call(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k, k2);
+    reveal(crate::judged_run::judged_at);
+    reveal(wholes);
 }
 
 /// A call's log goes on.
@@ -851,7 +776,7 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
         dgram_of(a[v]) == Some(at),
         v <= len,
         forall|t: int| 0 <= t <= u - len ==> (#[trigger] ys[t]) is Opened,
-        v == len ==> forall|t: int| 0 < t <= u - len ==> ackless_act(#[trigger] ys[t]),
+        v == len ==> acks_apart(ys, 0, u - len),
         forall|t: int| u - len < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
 {
     reveal(led_blind);
@@ -869,22 +794,26 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
     assert(dgram_of(a[u]) == Some(at));
     assert(v <= len) by {
         if v > len {
-            assert(b[len] == a[len] && b[len] == ys[0]);
-            if a[len] is Tls {
-                assert(a[v] == b[v] && b[v] == ys[v - len]);
-                assert(a[v] is Opened && ys[0] is Tls);
-                let k = choose|k: int| len < k < v && (#[trigger] a[k]) is Sent;
-                assert(a[k] == b[k]);
-                assert(b[k] == ys[k - len]);
-                assert(false);
+            assert(b[v - 1] == ys[v - 1 - len] && b[v - 1] == a[v - 1]);
+            assert(b[v] == ys[v - len] && b[v] == a[v]);
+            if a[v - 1] is Tls {
+                lemma_before_fed(a, v);
+                assert(ys[v - len] is Opened);
+                assert(a[v]->Opened_p.kind is OneRtt);
             }
-            assert(dgram_of(a[len]) == Some(at));
+            assert(dgram_of(a[v - 1]) == Some(at));
             assert(false);
         }
     }
-    assert forall|t: int| 0 <= t <= u - len implies (#[trigger] ys[t]) is Opened && (v == len && 0 < t ==> ackless_act(ys[t])) by {
+    assert forall|t: int| 0 <= t <= u - len implies (#[trigger] ys[t]) is Opened by {
         assert(b[len + t] == ys[t] && a[len + t] == b[len + t]);
         assert(!is_rec(a[len + t]));
+    }
+    if v == len {
+        assert forall|i: int| 0 <= i <= u - len implies #[trigger] ys[i] == a[len + i] by {
+            assert(b[len + i] == ys[i] && a[len + i] == b[len + i]);
+        }
+        lemma_apart_shift(a, ys, len, u);
     }
     assert forall|t: int| u - len < t < ys.len() implies !heard_act(#[trigger] ys[t]) by {
         assert(b[len + t] == ys[t] && a[len + t] == b[len + t]);
@@ -970,13 +899,13 @@ proof fn lemma_led_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         led_blind(h, ts[j].acts.drop_last(), v, u, x),
         led_of(run, units, m).0.ls[j].acts.len() <= u,
     ensures
-        ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
+        ended_by(run, units, m, c),
         led_of(run, units, m).0.ls[j].acts.len() == v,
         run[m + 1].slots.contains_key(c),
         led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(ts[j].acts.drop_last()),
-        led_pto(h, cfg, ls[j], whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], ts[j].acts.drop_last()[v]), run[m + 1].slots[c]),
+        led_left(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last(), v, u),
 {
-    hide(run_ok);
+    hide(server_ok_run);
     reveal(lift_from);
     lemma_told_run(h, cfg, run, units, ts);
     let a = ts[j].acts.drop_last();
@@ -1000,53 +929,293 @@ proof fn lemma_led_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         reveal(stayed);
     }
     assert(ls[j].tp == w.ls[j].tp);
-    lemma_led_unit(h, cfg, ls[j], run[m], units[m], run[m + 1], w, w1, fs, c, j, x, a, v, u);
-    assert(w.ls[j].acts.len() > 0 && a[v] == w1.ls[j].acts[v] && a[v] is Opened) by {
-        reveal(led_blind);
-    }
-    lemma_led_say(h, cfg, run, units, ls[j], m, c, j, a, v);
+    lemma_led_done(h, cfg, run, units, ls, m, c, j, a, v, u, x);
 }
 
-/// What `ended_first` says of the unit, given its connection's side.
+/// The unit was the datagram of those packets, which the life's own acts `ys` begin with; and the closing packet's entry of the log.
 #[verifier::spinoff_prover]
-proof fn lemma_led_say(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, a: Seq<Act>, v: int)
+proof fn lemma_led_entry(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, x: Addr, a: Seq<Act>, v: int, u: int) -> (kc: int)
+    requires
+        went_on(h, old, unit, new, w, w2),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c] && w.who[c] == j,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        homebody(h, w2.ls[j].acts, x),
+        w2.ls[j].acts.is_prefix_of(a),
+        led_blind(h, a, v, u, x),
+        w.ls[j].acts.len() <= u,
+        u < w2.ls[j].acts.len(),
+    ensures
+        unit is Datagram,
+        hears(old, unit, new, c),
+        v == w.ls[j].acts.len(),
+        ({
+            let (n0, log, xs) = (old.slots[c].q.log.len() as int, new.slots[c].q.log, w2.ls[j].acts.skip(v));
+            let n = log_acts(log, n0, kc, old.hist.len() as int, draw_ix(old.hist), w.ls[j].acts.len()).len() as int;
+            &&& n0 <= kc < log.len() && log[kc] is Got && none_got(log, kc + 1)
+            &&& forall|t: int| n0 <= t < log.len() ==> !((#[trigger] log[t]) is Fed)
+            &&& n == u - v && n < xs.len() && xs[n] == a[u] && xs.take(n) == a.subrange(v, u)
+            &&& a[u] is Opened && a[u]->Opened_p == log[kc]->Got_p && home_act(h, a[u], x)
+            &&& forall|t: int| 0 <= t < xs.len() ==> !((#[trigger] xs[t]) is Sent)
+        }),
+{
+    let ys = lemma_led_shape(h, old, unit, new, w, w2, c, j, x, a, v, u);
+    let (len, at, rd, b) = (w.ls[j].acts.len() as int, heard_at(old, unit, w, c), draw_ix(old.hist), w2.ls[j].acts);
+    match unit {
+        Unit::Datagram { .. } => {},
+        Unit::Pump { now, rnd } => {
+            assert(pumped(old, unit, new).0 == c && unit_ok(old, unit, new)) by {
+                reveal(hears);
+                lemma_unit_rec(h, old, unit, new, w, w2, c);
+            }
+            lemma_led_pump(old, unit, new, c, at, rd, len as nat, u - len);
+        },
+        _ => {
+            reveal(hears);
+        },
+    }
+    assert(a[u] == b[u] && ys[u - len] == b[u]);
+    assert(b.skip(v).take(u - v) =~= a.subrange(v, u)) by {
+        assert(a.take(b.len() as int) == b);
+    }
+    assert forall|t: int| 0 <= t < b.skip(v).len() implies !((#[trigger] b.skip(v)[t]) is Sent) by {
+        assert(b.skip(v)[t] == b[v + t]);
+    }
+    lemma_log_led(new.slots[c].q.log, old.slots[c].q.log.len() as int, at, rd, len as nat, u - len)
+}
+
+/// That entry `kc` of the log, and what the slots before and after the datagram say of it.
+#[verifier::spinoff_prover]
+proof fn lemma_led_kc(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, a: Seq<Act>, v: int, u: int, x: Addr)
+    -> (kc: int)
     requires
         ({
-            let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
-            &&& w.who.contains_key(c) && w.who[c] == j && w1.who.contains_key(c) && w1.who[c] == j
-            &&& 0 <= j < w.ls.len() && w.ls[j].acts.len() > 0
+            let (w, w1, fs) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, whole_of(run, units, m));
             &&& went_on(h, run[m], units[m], run[m + 1], w, w1)
-            &&& w1.ls[j].acts.is_prefix_of(a) && v == w.ls[j].acts.len() && v < w1.ls[j].acts.len()
-            &&& j < w1.ls.len()
-            &&& w1.ls[j].acts[v] is Opened
-            &&& forall|t: int| v <= t < w1.ls[j].acts.len() ==> !((#[trigger] w1.ls[j].acts[t]) is Sent)
-            &&& first_ended(h, cfg, l, whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], w1.ls[j].acts[v]), run[m].slots[c], run[m
-                + 1].slots[c], run[m].last_now)
+            &&& seen_at(h, cfg, run[m], w, fs)
+            &&& w.who.contains_key(c) && w1.who.contains_key(c) && w1.who[c] == w.who[c] && w.who[c] == j
+            &&& 0 <= j < w.ls.len()
+            &&& run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c)
+            &&& run[m].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
+            &&& ls[j].tp == w.ls[j].tp && tps_as(w1, ls)
+            &&& counts_seen(h, cfg, ls[j], fs[j], run[m].slots[c], run[m].last_now, x)
+            &&& homebody(h, w1.ls[j].acts, x)
+            &&& stayed(h, w1, j, x)
+            &&& w1.ls[j].acts.is_prefix_of(a)
+            &&& led_blind(h, a, v, u, x)
+            &&& w.ls[j].acts.len() <= u && u < w1.ls[j].acts.len()
+            &&& crate::slot_paths::slot_on_paths(run[m + 1].slots[c])
+            &&& run[m + 1].slots[c].addrs.contains_key(0)
+            &&& time_of(h, fs[j]) == run[m].last_now && homebody(h, fs[j], x)
         }),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= m < units.len(),
-        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        time_of(h, whole_of(run, units, m)[j]) == run[m].last_now,
-        !(units[m] is Observe),
     ensures
-        ended_first(h, cfg, run, units, l, m, c, j, a[v]),
+        ({
+            let (w, w1, fs) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, whole_of(run, units, m));
+            let (old, unit, new, l) = (run[m], units[m], run[m + 1], ls[j]);
+            let (s, n) = (old.slots[c], new.slots[c]);
+            let (n0, log, xs) = (s.q.log.len() as int, n.q.log, w1.ls[j].acts.skip(v));
+            let k = log_acts(log, n0, kc, old.hist.len() as int, draw_ix(old.hist), w.ls[j].acts.len()).len() as int;
+            let (d, from, now, rnd) = (unit->Datagram_d, unit->Datagram_from, unit->Datagram_now, unit->Datagram_rnd);
+            &&& unit is Datagram && hears(old, unit, new, c)
+            &&& w.ls[j].acts.len() == v
+            &&& n0 <= kc < log.len() && log[kc] is Got && none_got(log, kc + 1)
+            &&& k == u - v && k < xs.len() && xs[k] == a[u] && xs.take(k) == a.subrange(v, u)
+            &&& a[u] is Opened && a[u]->Opened_p == log[kc]->Got_p && home_act(h, a[u], x)
+            &&& forall|t: int| 0 <= t < xs.len() ==> !((#[trigger] xs[t]) is Sent)
+            &&& j < w1.ls.len() && leader(w1, j) == c
+            &&& crate::ending_heard::cuts_here(old, unit, new, w1, j)
+            &&& shell_route(old, d, from) == quic::route::SpecRoute::Existing(c)
+            &&& delivered(old, c, d, from, now, rnd, new)
+            &&& now == old.last_now
+            &&& ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false)
+            &&& tls_fold(cfg.chains, l.tp, log.take(kc)) == tls(h, cfg, l, fs[j])
+            &&& tp_is(h, cfg, l, fs[j], ack_tp_in(log.take(kc).take(log[kc]->Got_seen as int)))
+            &&& n.q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, fs[j]).1)
+            &&& quic::conn::conn_ld_ok(n.q.h3s.conn)
+        }),
 {
     hide(server_ok_run);
-    lemma_run_said(h, cfg, run, units, l, m, c, j, a, v);
+    let (w, w1, fs) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, whole_of(run, units, m));
+    let (old, unit, new, l) = (run[m], units[m], run[m + 1], ls[j]);
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let kc = lemma_led_entry(h, old, unit, new, w, w1, c, j, x, a, v, u);
+    let (d, from, now, rnd) = (unit->Datagram_d, unit->Datagram_from, unit->Datagram_now, unit->Datagram_rnd);
+    lemma_dgram_before(h, cfg, l, old, unit, new, w, w1, fs, c, j, x);
+    lemma_led_slot(h, cfg, l, fs[j], s, n, d, from, now, rnd, x, kc);
+    assert(j < w1.ls.len() && led(w1, j) && leader(w1, j) == c) by {
+        lemma_went_worlds(h, old, unit, new, w, w1);
+        lemma_went_grows(h, old, unit, new, w, w1);
+    }
+    crate::ending_heard::lemma_cut_there(old, c, d, from, now, rnd, new);
+    assert(shell_route(old, d, from) == quic::route::SpecRoute::Existing(c)) by {
+        reveal(hears);
+    }
+    kc
 }
 
-/// It was kept for three times the PTO that the first packet left.
+/// What the call left when it took the closing packet, act `y` of the life's own after its first `k` of the unit: the woven acts up to it,
+/// and the period that they ask.
+#[verifier::spinoff_prover]
+proof fn lemma_led_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, kc: int, k: int, y: Act)
+    -> (q2: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        tps_as(led_of(run, units, m + 1).0, ls),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        stayed(h, led_of(run, units, m + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
+        leader(led_of(run, units, m + 1).0, j) == c,
+        units[m] is Datagram,
+        shell_route(run[m], units[m]->Datagram_d, units[m]->Datagram_from) == quic::route::SpecRoute::Existing(c),
+        delivered(run[m], c, units[m]->Datagram_d, units[m]->Datagram_from, units[m]->Datagram_now, units[m]->Datagram_rnd, run[m + 1]),
+        crate::slot_paths::slot_on_paths(run[m + 1].slots[c]),
+        run[m + 1].slots[c].addrs.contains_key(0),
+        time_of(h, whole_of(run, units, m)[j]) == run[m].last_now,
+        y is Opened && home_act(h, y, x),
+        ({
+            let (old, new) = (run[m], run[m + 1]);
+            let (w, w2) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+            let (p, n) = (old.slots[c].q, new.slots[c].q);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            &&& p.log.len() <= kc < n.log.len() && n.log[kc] is Got && none_got(n.log, kc + 1)
+            &&& k == log_acts(n.log, p.log.len() as int, kc, old.hist.len() as int, draw_ix(old.hist), w.ls[j].acts.len()).len()
+            &&& k < xs.len() && xs[k] == y && y->Opened_p == n.log[kc]->Got_p
+            &&& forall|t: int| 0 <= t < xs.len() ==> !((#[trigger] xs[t]) is Sent)
+            &&& tls_fold(cfg.chains, ls[j].tp, n.log.take(kc)) == tls(h, cfg, ls[j], whole_of(run, units, m)[j])
+            &&& tp_is(h, cfg, ls[j], whole_of(run, units, m)[j], ack_tp_in(n.log.take(kc).take(n.log[kc]->Got_seen as int)))
+            &&& n.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1)
+            &&& quic::conn::conn_ld_ok(n.h3s.conn)
+        }),
+    ensures
+        after_first(whole_of(run, units, m + 1)[j], q2, moved(q2, y)),
+        strip(q2) == strip(whole_of(run, units, m)[j]) + strip(led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int).take(k)),
+        q2.len() > 0 && time_of(h, q2) == run[m].last_now,
+        led_pto(h, cfg, ls[j], q2, moved(q2, y), run[m + 1].slots[c]),
+{
+    hide(server_ok_run);
+    let (s, n) = (run[m].slots[c], run[m + 1].slots[c]);
+    let (q2, r0, r1, f) = crate::cut_left::lemma_closing_left(h, cfg, ls, run, units, m, j, x, kc);
+    lemma_led_frames(h, cfg, ls[j], q2, moved(q2, y), f, r0, r1, s, n, x, run[m].last_now, ack_tp_in(n.q.log.take(kc).take(n.q.log[kc]->Got_seen as int)));
+    q2
+}
+
+/// Life `j`'s whole acts at view `m` are its own, but for loss recovery's.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_strip(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+    ensures
+        strip(whole_of(run, units, m)[j]) == strip(led_of(run, units, m).0.ls[j].acts),
+{
+    lemma_wholes_upto(h, cfg, run, units, m, m);
+    reveal(wholes);
+}
+
+/// The acts `q` before the closing packet are those of the life's own up to it, but for loss recovery's: `g` are its whole acts at the view
+/// before, `p` its own.
+proof fn lemma_led_strip(g: Seq<Act>, p: Seq<Act>, q: Seq<Act>, a: Seq<Act>, v: int, u: int)
+    requires
+        strip(g) == strip(p),
+        p.len() == v <= u <= a.len(),
+        p.is_prefix_of(a),
+        strip(q) == strip(g) + strip(a.subrange(v, u)),
+    ensures
+        strip(q) == strip(a.take(u)),
+{
+    crate::gone_tls::lemma_strip_cat(p, a.subrange(v, u));
+    assert(p + a.subrange(v, u) =~= a.take(u));
+}
+
+/// ... given what the worlds around it say.
+#[verifier::spinoff_prover]
+proof fn lemma_led_done(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, a: Seq<Act>, v: int, u: int, x: Addr)
+    requires
+        ({
+            let (w, w1, fs) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, whole_of(run, units, m));
+            &&& went_on(h, run[m], units[m], run[m + 1], w, w1)
+            &&& seen_at(h, cfg, run[m], w, fs)
+            &&& w.who.contains_key(c) && w1.who.contains_key(c) && w1.who[c] == w.who[c] && w.who[c] == j
+            &&& 0 <= j < w.ls.len()
+            &&& run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c)
+            &&& run[m].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
+            &&& ls[j].tp == w.ls[j].tp && tps_as(w1, ls)
+            &&& counts_seen(h, cfg, ls[j], fs[j], run[m].slots[c], run[m].last_now, x)
+            &&& homebody(h, w1.ls[j].acts, x)
+            &&& stayed(h, w1, j, x)
+            &&& w1.ls[j].acts.is_prefix_of(a)
+            &&& led_blind(h, a, v, u, x)
+            &&& w.ls[j].acts.len() <= u && u < w1.ls[j].acts.len()
+            &&& crate::slot_paths::slot_on_paths(run[m + 1].slots[c])
+            &&& run[m + 1].slots[c].addrs.contains_key(0)
+            &&& time_of(h, fs[j]) == run[m].last_now && homebody(h, fs[j], x)
+        }),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+    ensures
+        ended_by(run, units, m, c),
+        led_of(run, units, m).0.ls[j].acts.len() == v,
+        led_left(h, cfg, run, units, ls[j], m, c, j, a, v, u),
+{
+    hide(server_ok_run);
+    let (w, w1, fs) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, whole_of(run, units, m));
+    let (old, unit, new, l) = (run[m], units[m], run[m + 1], ls[j]);
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let kc = lemma_led_kc(h, cfg, run, units, ls, m, c, j, a, v, u, x);
+    let q2 = lemma_led_cut(h, cfg, run, units, ls, m, c, j, x, kc, u - v, a[u]);
+    lemma_unit_of(h, cfg, run, units, m);
+    lemma_quiet_now(old, unit, new);
+    assert(strip(q2) == strip(a.take(u))) by {
+        assert(w.ls[j].acts.is_prefix_of(a)) by {
+            lemma_went_grows(h, old, unit, new, w, w1);
+            assert(life_grows(w.ls[j], w1.ls[j]));
+        }
+        lemma_whole_strip(h, cfg, run, units, m, j);
+        lemma_led_strip(fs[j], w.ls[j].acts, q2, a, v, u);
+    }
+    assert(led_place(h, cfg, l, whole_of(run, units, m + 1)[j], q2, a, u, old.last_now, n));
+    reveal(led_left);
+}
+
+/// The whole life `g` has the closing packet, act `u` of `a`, right after its acts `q`, at time `t`.
+pub open spec fn led_place(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, q: Seq<Act>, a: Seq<Act>, u: int, t: u64, n: SpecSlot) -> bool {
+    &&& after_first(g, q, moved(q, a[u]))
+    &&& strip(q) == strip(a.take(u))
+    &&& q.len() > 0 && time_of(h, q) == t
+    &&& led_pto(h, cfg, l, q, moved(q, a[u]), n)
+}
+
+/// What the unit `m` left of the connection of slot `c`, of life `j`, whose acts are those of `a`: it ended it by the datagram whose packets
+/// begin at act `v`, the closing one at `u`.
+#[verifier::opaque]
+pub open spec fn led_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, a: Seq<Act>, v: int, u: int) -> bool {
+    let w1 = led_of(run, units, m + 1).0;
+    &&& w1.who.contains_key(c) && w1.who[c] == j
+    &&& a[u] is Opened
+    &&& run[m + 1].last_now == run[m].last_now
+    &&& exists|q: Seq<Act>| #[trigger] led_place(h, cfg, l, whole_of(run, units, m + 1)[j], q, a, u, run[m].last_now, run[m + 1].slots[c])
+}
+
+/// It was kept for three times the PTO that the call left.
 #[verifier::spinoff_prover]
 proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, m: int, i: int, c: ConnId, j: int, b: Seq<Act>,
-    g: Seq<Act>, v: int, s: int)
+    g: Seq<Act>, v: int, u: int, s: int)
     requires
         run_told(h, cfg, run, units, ts),
         i < units.len(),
         ends_unit(run, m, i, c),
-        ended_first(h, cfg, run, units, l, m, c, j, b.drop_last()[v]),
-        led_pto(h, cfg, l, whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], b.drop_last()[v]), run[m + 1].slots[c]),
+        led_left(h, cfg, run, units, l, m, c, j, b.drop_last(), v, u),
         led_of(run, units, m).0.ls[j].acts.len() == v,
         led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(b.drop_last()),
         strip(whole_of(run, units, m)[j]) == strip(led_of(run, units, m).0.ls[j].acts),
@@ -1058,31 +1227,23 @@ proof fn lemma_led_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         starts(b.drop_last()) && starts(g.drop_last()),
         !moved_about(h, ts[j]),
         end_of(run, m, c) <= run[i].last_now,
-        b.drop_last()[v] is Opened,
-        0 <= s < g.len() - 1 && g[s] is Opened,
-        strip(b.drop_last().take(v)) == strip(g.drop_last().take(s)),
+        0 <= s < g.len() - 1,
+        strip(b.drop_last().take(u)) == strip(g.drop_last().take(s)),
+        blank(b.drop_last()[u]) == blank(g.drop_last()[s]),
     ensures
-        lasted_whole(h, cfg, l, g.drop_last(), s + 1),
+        lasted_for(h, cfg, l, g.drop_last(), s + 1),
 {
-    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
-    let (a, e, q, f) = (b.drop_last(), g.drop_last(), whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
-    let xs = w1.ls[j].acts.skip(v);
-    reveal(ended_first);
+    let (a, e, f) = (b.drop_last(), g.drop_last(), whole_of(run, units, m + 1)[j]);
+    reveal(led_left);
+    let (n, t) = (run[m + 1].slots[c], run[m].last_now);
+    let q = choose|q: Seq<Act>| #[trigger] led_place(h, cfg, l, f, q, a, u, t, n);
     lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, b, g);
-    assert(a.take(v) =~= w.ls[j].acts);
-    assert(xs[0] == a[v]);
-    lemma_first_place(q, xs[0], f, e, w.ls[j].acts, s);
-    assert(run[m + 1].slots[c].q.h3s.conn.v_pto_spec() == u64::MAX || 3 * run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= ended_for(
-        h,
-        cfg,
-        l,
-        q.push(moved(q, xs[0])),
-        false,
-    )) by {
-        reveal(first_ended);
+    assert(e[s] is Opened) by {
+        assert(blank(a[u]) == blank(e[s]));
     }
+    lemma_first_place(q, a[u], f, e, a.take(u), s);
     reveal(led_pto);
-    lemma_lasted_for(h, cfg, l, q, xs[0], f, e, s, run[m].last_now, run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[i].last_now);
+    lemma_lasted_for(h, cfg, l, q, a[u], f, e, s, t, n.q.h3s.conn.v_pto_spec(), run[i].last_now);
 }
 
 /// Why its state went: it was kept that long, or one of `gone_took`'s other grounds.
@@ -1094,7 +1255,7 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         led_last(ls[j].acts.drop_last(), n, s),
     ensures
-        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
+        lasted_for(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     hide(server_ok_run);
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
@@ -1105,7 +1266,7 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         reveal(run_told);
     }
     let (v, u) = lemma_led_blind(h, a, g, n, s, x);
-    assert(g[n] is Opened && 0 < n < g.len()) by {
+    assert(g[n] is Opened && g[s] is Opened && 0 < n < s < g.len()) by {
         reveal(led_last);
     }
     assert(0 <= v < u < a.len() && live_act(a[u]) && !works_on(a, u + 1) && (forall|t: int| u < t < a.len() ==> !heard_act(#[trigger] a[t]))
@@ -1125,7 +1286,7 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     if u < led_of(run, units, m).0.ls[j].acts.len() {
         lemma_kept_else(h, cfg, run, units, ts, ls, j, x, i, c, m, u);
     } else {
-        lemma_led_ending(h, cfg, run, units, ts, ls, j, x, i, c, m, v, u, n);
+        lemma_led_ending(h, cfg, run, units, ts, ls, j, x, i, c, m, v, u, n, s);
     }
     v
 }
@@ -1133,33 +1294,33 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 /// ... and the period was over when its state went.
 #[verifier::spinoff_prover]
 proof fn lemma_led_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int,
-    v: int, n: int)
+    v: int, u: int, s: int)
     requires
         one_clock(h),
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
-        led_pto(h, cfg, ls[j], whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], ts[j].acts.drop_last()[v]), run[m + 1].slots[c]),
+        led_left(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last(), v, u),
         led_of(run, units, m).0.ls[j].acts.len() == v,
         led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(ts[j].acts.drop_last()),
         end_of(run, m, c) <= run[i].last_now,
         0 <= v < ts[j].acts.drop_last().len() && ts[j].acts.drop_last()[v] is Opened && live_act(ts[j].acts.drop_last()[v]),
-        0 < n < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[n] is Opened,
-        strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(n)),
+        0 <= s < ls[j].acts.drop_last().len(),
+        strip(ts[j].acts.drop_last().take(u)) == strip(ls[j].acts.drop_last().take(s)),
+        blank(ts[j].acts.drop_last()[u]) == blank(ls[j].acts.drop_last()[s]),
     ensures
-        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1),
+        lasted_for(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1),
 {
     reveal(lift_from);
     lemma_told_run(h, cfg, run, units, ts);
     lemma_first_before(h, cfg, run, units, m, i, c, j, v);
-    lemma_led_lasts(h, cfg, run, units, ts, ls[j], m, i, c, j, ts[j].acts, ls[j].acts, v, n);
+    lemma_led_lasts(h, cfg, run, units, ts, ls[j], m, i, c, j, ts[j].acts, ls[j].acts, v, u, s);
 }
 
 /// ... of a connection that the unit which took the datagram ended.
 #[verifier::spinoff_prover]
 proof fn lemma_led_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, m: int,
-    v: int, u: int, n: int)
+    v: int, u: int, n: int, s: int)
     requires
         one_clock(h),
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -1168,20 +1329,21 @@ proof fn lemma_led_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_blind(h, ts[j].acts.drop_last(), v, u, x),
         led_of(run, units, m).0.ls[j].acts.len() <= u,
         0 <= v < ts[j].acts.drop_last().len() && ts[j].acts.drop_last()[v] is Opened && live_act(ts[j].acts.drop_last()[v]),
-        0 < n < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[n] is Opened,
-        strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(n)),
+        0 <= s < ls[j].acts.drop_last().len(),
+        strip(ts[j].acts.drop_last().take(u)) == strip(ls[j].acts.drop_last().take(s)),
+        blank(ts[j].acts.drop_last()[u]) == blank(ls[j].acts.drop_last()[s]),
     ensures
-        lasted_whole(h, cfg, ls[j], ls[j].acts.drop_last(), n + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
+        lasted_for(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     lemma_led_run(h, cfg, run, units, ts, ls, j, x, i, c, m, v, u);
     lemma_unstranded(h, cfg, run, units, ts, ls, j, x, i, c, m);
-    lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
+    lemma_took_why(h, cfg, run, units, ts, ls, j, x, i, c, m);
     if spent(h, cfg, ls[j], ls[j].acts.drop_last()) && numbers_out(h, ls[j].acts.drop_last()) {
         return;
     }
     lemma_lift_sides(h, cfg, run, units, ts, ls, j, x, i, c);
     if end_of(run, m, c) <= run[i].last_now {
-        lemma_led_took(h, cfg, run, units, ts, ls, j, x, i, c, m, v, n);
+        lemma_led_took(h, cfg, run, units, ts, ls, j, x, i, c, m, v, u, s);
     } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
         let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
         lemma_took_timed(h, cfg, run, units, ts, ls, j, x, i, c, k);
@@ -1228,7 +1390,7 @@ proof fn lemma_led_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, n: int, s: int, x
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
         led_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, n, s),
-        lasted_whole(h, cfg, m, m.acts.drop_last(), n + 1) || kept_or_why(h, cfg, m, m.acts.drop_last()),
+        lasted_for(h, cfg, m, m.acts.drop_last(), s + 1) || kept_or_why(h, cfg, m, m.acts.drop_last()),
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
@@ -1257,12 +1419,8 @@ proof fn lemma_led_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, n: int, s: int, x
         }
     }
     lemma_before(h, m, x);
-    if lasted_whole(h, cfg, m, a, n + 1) {
-        assert(led_last_to(a, n, s)) by {
-            assert forall|i: int| n < i <= s implies (#[trigger] a[i]) is Opened && ackless_act(a[i]) by {}
-        }
-        lemma_led_same(h, cfg, m, a, n, s, x);
-        lemma_by_lasted_at(h, cfg, m, a, s, s + 1);
+    if lasted_for(h, cfg, m, a, s + 1) {
+        lemma_by_lasted_for(h, cfg, m, a, s);
     } else if exists|k: int| #[trigger] waited_at(h, cfg, m, a, k) {
         let k = choose|k: int| #[trigger] waited_at(h, cfg, m, a, k);
         assert(0 <= k <= a.len() && !works_on(a, k));
@@ -1274,77 +1432,6 @@ proof fn lemma_led_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, n: int, s: int, x
         lemma_same_kept(h, cfg, m, a, s + 1, k, x);
         lemma_by_lasted_at(h, cfg, m, a, s, k);
     }
-}
-
-/// Act `s` of `a` and those back to act `n` are packets, those after `n` with no ACK frame.
-pub open spec fn led_last_to(a: Seq<Act>, n: int, s: int) -> bool {
-    &&& 0 < n <= s < a.len()
-    &&& forall|i: int| n < i <= s ==> (#[trigger] a[i]) is Opened && ackless_act(a[i])
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_led_same(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: int, s: int, x: Addr)
-    requires
-        homebody(h, a, x),
-        a[0] is Opened || a[0] is Refused,
-        led_last_to(a, n, s),
-    ensures
-        kept_for(h, cfg, m, a.take(s + 1), false) == kept_for(h, cfg, m, a.take(n + 1), false),
-        time_of(h, a.take(s + 1)) == time_of(h, a.take(n + 1)),
-    decreases s - n,
-{
-    hide(kept_for);
-    // the later packets leave the round trip and the clock as the first left them (RFC 9002 §5)
-    if s > n {
-        let b = a.take(s);
-        assert(a.take(s + 1) =~= b.push(a[s]));
-        assert(a[s] is Opened && ackless_act(a[s]));
-        assert(homebody(h, b.push(a[s]), x) && homebody(h, b, x)) by {
-            lemma_home_take(h, b.push(a[s]), a, x);
-            lemma_home_take(h, b, a, x);
-        }
-        assert(b[0] == a[0] && b.len() > 0);
-        lemma_led_step(h, cfg, m, b, a[s], x);
-        lemma_led_same(h, cfg, m, a, n, s - 1, x);
-    }
-}
-
-/// Such a packet after the acts `b` leaves how long the connection is kept, and the clock.
-#[verifier::spinoff_prover]
-proof fn lemma_led_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act, x: Addr)
-    requires
-        b.len() > 0 && (b[0] is Opened || b[0] is Refused),
-        ackless_act(y),
-        homebody(h, b, x),
-        homebody(h, b.push(y), x),
-    ensures
-        kept_for(h, cfg, l, b.push(y), false) == kept_for(h, cfg, l, b, false),
-        time_of(h, b.push(y)) == time_of(h, b),
-{
-    let f = b.push(y);
-    crate::home::lemma_home_push(h, b, y, x);
-    lemma_quiet_rtt(h, cfg, l, b, y, y->Opened_p.frames.len() as int, x);
-    assert(rtt(h, cfg, l, f, x) == rtt(h, cfg, l, b, x)) by {
-        assert(f.drop_last() =~= b && f.last() == y);
-    }
-    lemma_opened_keeps(h, cfg, l, b, y);
-    assert(f[0] == b[0]);
-    lemma_home_path(h, cfg, l, b, x);
-    lemma_home_path(h, cfg, l, f, x);
-    lemma_three(h, cfg, l, f, x);
-    lemma_three(h, cfg, l, b, x);
-}
-
-/// A packet leaves the clock and what TLS was given.
-proof fn lemma_opened_keeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act)
-    requires
-        y is Opened,
-        b.len() > 0,
-    ensures
-        tls(h, cfg, l, b.push(y)) == tls(h, cfg, l, b),
-        time_of(h, b.push(y)) == time_of(h, b),
-{
-    assert(b.push(y).drop_last() =~= b && b.push(y).last() == y);
 }
 
 /// The packets among the acts of a unit that made a connection are of one datagram, the first act's.

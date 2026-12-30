@@ -3,6 +3,7 @@
 //! master's own words. `assembly::unproved` asks for `reset_seen` of the corners alone (carryover cl-reset-corners).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::moved_over::over_moved;
 
 use crate::blind::*;
 use crate::blind_recv::*;
@@ -310,7 +311,7 @@ proof fn lemma_was_over_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: in
         life_timed(h, l),
         life_timed(h, m),
         had_by(l, at, n),
-        was_over(h, cfg, l, n, at),
+        over_moved(h, cfg, l, m, n, at),
     ensures
         over_by(h, cfg, m, in_turn(h, m, at), at),
 {
@@ -328,7 +329,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
         life_timed(h, m),
         acts_reset(h, m),
         0 <= at,
-        reset_heard(h, cfg, ls[j], at),
+        reset_heard(h, cfg, ls[j], m, at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
     ensures
         over_by(h, cfg, m, in_turn(h, m, at), at) || ending(h, cfg, m, in_turn(h, m, at)) || !reset_asked(h, m, at),
@@ -338,9 +339,9 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     lemma_blind_ends(h, l, m);
     reveal(reset_heard);
     let n = choose|n: int| #[trigger]
-        there_by(h, l, at, n) && had_by(l, at, n) && (was_over(h, cfg, l, n, at) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at]))
+        there_by(h, l, at, n) && had_by(l, at, n) && (over_moved(h, cfg, l, m, n, at) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at]))
             || reset_then(l, n, at));
-    if was_over(h, cfg, l, n, at) {
+    if over_moved(h, cfg, l, m, n, at) {
         lemma_was_over_by(h, cfg, l, m, at, n);
     } else if token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) {
         lemma_not_asked(h, cfg, l, m, at, n);
@@ -362,7 +363,7 @@ proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: 
         life_timed(h, m),
         acts_reset(h, m),
         0 <= at,
-        own_heard(h, cfg, ls[j], at),
+        own_heard(h, cfg, ls[j], m, at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
         takes_from(h, until_tick(m, tick_of(h, at))->0, ev_peer(h[at])),
     ensures
@@ -373,14 +374,14 @@ proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: 
     lemma_blind_ends(h, l, m);
     reveal(own_heard);
     let n = choose|n: int| #[trigger]
-        there_by(h, l, at, n) && had_by(l, at, n) && (was_over(h, cfg, l, n, at) || (!takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger]
+        there_by(h, l, at, n) && had_by(l, at, n) && (over_moved(h, cfg, l, m, n, at) || (!takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger]
         brought(h, l, at, n, e)) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
     if !takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger] brought(h, l, at, n, e) {
         let e = choose|e: int| #[trigger] brought(h, l, at, n, e);
         lemma_room(h, l, m, at, n, e);
         assert(false);
     }
-    if was_over(h, cfg, l, n, at) {
+    if over_moved(h, cfg, l, m, n, at) {
         lemma_was_over_by(h, cfg, l, m, at, n);
     } else if token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) {
         lemma_not_asked(h, cfg, l, m, at, n);
@@ -443,8 +444,8 @@ proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
     requires
-        all_resets_heard(h, cfg, ls),
-        all_own_resets_heard(h, cfg, ls),
+        all_resets_heard(h, cfg, ls, ms),
+        all_own_resets_heard(h, cfg, ls, ms),
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, ms[j]),
@@ -466,17 +467,17 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         lemma_same_unlucky(h, ls, ms, r);
     }
     if names_nobody(h, ls, at) {
-        assert(reset_heard(h, cfg, ls[j], at)) by {
+        assert(reset_heard(h, cfg, ls[j], ms[j], at)) by {
             reveal(all_resets_heard);
             assert(h[at] is Recv && ls[j] == ls[j]);
         }
         lemma_one_heard(h, cfg, ls, ms[j], at, j);
     } else {
-        assert(own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)) by {
+        assert(own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)) by {
             reveal(all_own_resets_heard);
             assert(h[at] is Recv && ls[j] == ls[j]);
         }
-        if own_heard(h, cfg, ls[j], at) {
+        if own_heard(h, cfg, ls[j], ms[j], at) {
             lemma_own_met(h, cfg, ls, ms[j], at, j);
         } else {
             lemma_same_opened(ls, ms, at);

@@ -813,3 +813,24 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - **`as nat` of a difference that may be negative says nothing**: a cost passed to a lemma goes as `int`.
 - **A pinned fn near the cap, or a file mutant patches touch.** `rfc-quantity` hashes a pinned fn with its attributes and callees. `#[verifier::spinoff_prover]` on an unpinned neighbour verified before it in the module changes its shared solver:
   `quic` `recv_stream::lemma_recv_anchor` 8.2M to 4.7M by it on `lemma_polled_split`. Try two or three neighbours and keep one `scripts/rfc-quantity.sh` accepts. Written on the fn's own line, it moves no line (else `scripts/mutants.sh rekey`).
+
+## Context that a new premise brings (cl-echofull2)
+
+- A quantified premise (`forall|j| .. known(ms[j])`) in a heavy context (a run's requires) can make the check of one call loop although each
+  `assert` alone passes. Wrap it in an `#[verifier::opaque]` spec and `reveal` it in the one lemma that instantiates it (`blind_rest::all_gone`,
+  `blind_recv::both_timed`).
+- `hide(X)` in a fn whose context never names `X` crashes Verus ("undeclared variable fuel%X"). `dev.sh` then drops every `hide(X)` of the
+  target set and remembers it, so other fns of the set "fail" at 150%. Check the changed fn alone (`dev.sh crate/mod/fn`), remove its `hide`.
+- A precondition that does not hold shows as an rlimit blow-up (one call, 484%): read the errors above the profile first.
+- A lemma over budget that splitting by cases does not save: give each fact that a heavy lemma gets from a call its own small caller, and state
+  take/skip/concat equalities in generic lemmas over plain `Seq<T>` arguments. `assert(false);` moved down a body and `scripts/dev.sh` finds the
+  line where the cost jumps (`assume(false);` before a line costs what stands above it); remove it before committing.
+
+## Two traps met in `quictls::qsg::fed_one`
+
+- `hide(f)` of a fn that nothing in the fn's context names crashes the verifier ("use of undeclared variable fuel%…"). Hide only what the
+  signature or body mentions.
+- A lemma with little in its body can still be far over the limit: the cost was in its `ensures` over an open spec fn of many conjuncts.
+  Prove it from the parts in a lemma of its own, with the parts as its `requires` (150% to under 3%). Bisect with a temporary `assume(false)`
+  and `scripts/dev.sh CRATE/MOD/FN`; take it out again. `quick.sh` had passed the fn that `dev.sh` showed at 148%: run the seeds before
+  trusting a module.

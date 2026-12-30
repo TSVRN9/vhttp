@@ -4,6 +4,7 @@ use vstd::prelude::*;
 use crate::blind::*;
 use crate::blind_rest::*;
 use crate::master::*;
+use crate::moved_over::*;
 use crate::slept::lemma_blind_idle;
 use crate::strip::*;
 use crate::theorem::*;
@@ -63,7 +64,7 @@ pub proof fn lemma_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>
     }
 }
 
-proof fn lemma_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+pub proof fn lemma_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         alike(l, m, a, b),
         timed_out_at(h, cfg, l, a, n),
@@ -204,40 +205,20 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     }
 }
 
-proof fn lemma_rest_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
-    requires
-        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
-        alike(l, m, a, b),
-        end_shown(h, cfg, l, a, n),
-    ensures
-        exists|k: int| #[trigger] end_shown(h, cfg, m, b, k),
-{
-    let k = lemma_cut(a, b, n);
-    if works_on(b, k) {
-        lemma_blind_works(a, b, n, k);
-    }
-    lemma_starts_take(a, n);
-    lemma_starts_take(b, k);
-    if times_up(h, cfg, l, a.take(n)) {
-        lemma_up(h, cfg, l, m, a.take(n), b.take(k));
-    } else {
-        let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), s, app, c);
-        lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
-    }
-    assert(end_shown(h, cfg, m, b, k));
-}
-
 pub proof fn lemma_rest_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         alike(l, m, a, b),
-        failed_shut(h, cfg, l, a),
+        b.is_prefix_of(m.acts),
+        l.acts.len() > 0,
+        failed_moved(h, cfg, l, m, a),
     ensures
         failed_shut(h, cfg, m, b),
 {
     reveal(failed_shut);
-    let n = choose|n: int| #[trigger] end_shown(h, cfg, l, a, n);
-    lemma_rest_shown(h, cfg, l, m, a, b, n);
+    reveal(failed_moved);
+    let n = choose|n: int| #[trigger] shown_moves(h, cfg, l, m, a, n);
+    lemma_shown_carried(h, cfg, l, m, a, b, n);
     lemma_blind(h, a);
     lemma_blind(h, b);
 }
@@ -247,16 +228,19 @@ pub proof fn lemma_rest_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         alike(l, m, a, b),
-        end_known(h, cfg, l, a, at),
+        b.is_prefix_of(m.acts),
+        l.acts.len() > 0,
+        end_moves(h, cfg, l, m, a, at),
     ensures
         end_known(h, cfg, m, b, at),
 {
     reveal(end_known);
+    reveal(end_moves);
     if end_told(h, a, at) {
         lemma_rest_told(h, a, b, at);
     } else {
-        let n = choose|n: int| #[trigger] end_shown(h, cfg, l, a, n);
-        lemma_rest_shown(h, cfg, l, m, a, b, n);
+        let n = choose|n: int| #[trigger] shown_moves(h, cfg, l, m, a, n);
+        lemma_shown_carried(h, cfg, l, m, a, b, n);
     }
 }
 
@@ -293,34 +277,30 @@ pub proof fn lemma_rest_last(l: Life, m: Life)
     assert(strip(l.acts).drop_last() =~= strip(a) && strip(m.acts).drop_last() =~= strip(b));
 }
 
+/// Why the state was dropped, of two lives that are one, from the grounds as the run gives them.
 #[verifier::spinoff_prover]
-pub proof fn lemma_rest_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+pub proof fn lemma_rest_gone_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
-        same_life(l, m),
-        life_timed(h, l),
-        life_timed(h, m),
-        gone_known(h, cfg, l),
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        alike(l, m, a, b),
+        b.is_prefix_of(m.acts),
+        l.acts.len() > 0,
+        (exists|q: int| #[trigger] timed_out_at(h, cfg, l, a, q)) || gone_else(h, a, at) || moved_about(h, l) || failed_shut(h, cfg, l, a) && failed_moved(h, cfg, l, m, a),
     ensures
-        gone_known(h, cfg, m),
+        gone_for(h, cfg, m, b, at),
 {
     hide(timed_out_at);
     hide(moved_about);
-    if m.acts.len() > 0 && m.acts.last() is Gone {
-        let (a, b) = (l.acts.drop_last(), m.acts.drop_last());
-        let at = m.acts.last()->Gone_at;
-        lemma_rest_last(l, m);
-        assert(gone_for(h, cfg, l, a, at));
-        reveal(gone_for);
-        if exists|n: int| #[trigger] timed_out_at(h, cfg, l, a, n) {
-            let n = choose|n: int| #[trigger] timed_out_at(h, cfg, l, a, n);
-            lemma_timed(h, cfg, l, m, a, b, n);
-        } else if gone_else(h, a, at) {
-            lemma_rest_else(h, a, b, at);
-        } else if failed_shut(h, cfg, l, a) {
-            lemma_rest_failed(h, cfg, l, m, a, b);
-        } else {
-            lemma_moved(h, l, m);
-        }
+    reveal(gone_for);
+    if exists|q: int| #[trigger] timed_out_at(h, cfg, l, a, q) {
+        let q = choose|q: int| #[trigger] timed_out_at(h, cfg, l, a, q);
+        lemma_timed(h, cfg, l, m, a, b, q);
+    } else if gone_else(h, a, at) {
+        lemma_rest_else(h, a, b, at);
+    } else if moved_about(h, l) {
+        lemma_moved(h, l, m);
+    } else {
+        lemma_rest_failed(h, cfg, l, m, a, b);
     }
 }
 

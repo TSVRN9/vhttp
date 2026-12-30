@@ -330,6 +330,12 @@ impl ConnApi for Connection {
                 reveal(super::parts::wf_went);
                 assert(self.wf_went());
             }
+            if r is None && super::conn_table_stuck(self.view_spec()) {
+                let p = choose|p: PathId| #[trigger] super::owed_ch(self.view_spec(), p) > 0;
+                assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
+                Connection::lemma_counted(o);
+                assert(super::conn_table_stuck(o.view_spec()));
+            }
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();
@@ -781,6 +787,10 @@ impl ConnApi for Connection {
 
 /// P4D-PIPE: the key phase's reads (`ConnKpApi`); here because `ConnApi::view` is closed in this module.
 impl crate::api::p4d::ConnKpApi for Connection {
+    fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        self.table_stuck_b()
+    }
+
     fn largest_acked_1rtt(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
         proof {
             lemma_bridge_sent();

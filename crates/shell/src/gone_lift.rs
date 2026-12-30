@@ -184,7 +184,7 @@ proof fn lemma_kept_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// ... that ended for nothing it heard.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
+pub(crate) proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, a: Seq<Act>)
     requires
         one_clock(h),
         run_told(h, cfg, run, units, ls),
@@ -402,7 +402,7 @@ pub proof fn lemma_drop_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// `lemma_end_late` of a client that stayed at `x`.
 #[verifier::spinoff_prover]
-proof fn lemma_lasts_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, f: Seq<Act>)
+pub(crate) proof fn lemma_lasts_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, x: Addr, j: int, f: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

@@ -34,7 +34,7 @@ pub open spec fn begun(d: HsDone) -> bool {
 /// `told_held`, of a connection that is open; and once its handshake is complete it began to send the frame (RFC 9001 §4.1.2).
 pub open spec fn held(v: SpecConn) -> bool {
     v.v_phase_spec() is Open ==> {
-        &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
+        &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done)) && done_late(v.ld, v.hs.hs_done, v.live.complete)
         &&& set_held(v.ld, conn_out(v), conn_got(v))
         // RFC 9000 §5.1.2: what waits for its acknowledgment is on its way.
         &&& waits_held(v.ld, v.cids.peer_cids.retire_unacked_spec())
@@ -117,6 +117,7 @@ pub proof fn lemma_sat_held(v: SpecConn)
         held(v),
 {
     reveal(conn_ld_ok);
+    super::ld_once::lemma_lone_sat(v.ld, v.hs.hs_done);
     lemma_told_low(v.ld, v.hs.hs_done);
     if v.v_phase_spec() is Open {
         reveal(unmarked);
@@ -194,7 +195,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
         n.hs.hs_done is Sent ==> o.hs.hs_done is Sent,
         n.hs.hs_done is Acked ==> o.hs.hs_done is Acked,
         n.v_phase_spec() is Open ==> conn_ids_kept(o, n) || n.cids == o.cids,
-        n.hs.hs_done is Pending || n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete,
+        n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete || n.hs.hs_done is Pending && n.live.complete && !o.live.complete,
         n.v_phase_spec() is Open ==> crate::conn::streams_told(o.streams.streams, n.streams.streams),
         n.v_phase_spec() is Open && o.streams.streams is Some ==> n.streams.streams is Some,
         ({
@@ -216,6 +217,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
         reveal(ld_by);
     }
     if n.v_phase_spec() is Open {
+        lemma_gen_prefix(o.ld, n.ld);
         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
         lemma_tidy_still(o, n);
         if n.cids != o.cids {
@@ -292,6 +294,15 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
             lemma_told_pump(o.ld, n.ld, act, o.hs.hs_done);
             assert(low(o.ld.now_state())) by {
                 reveal(told_held);
+                reveal(told_kept);
+            }
+            assert(n.ld.grew(o.ld)) by {
+                reveal(LdRun::grew);
+                assert(n.ld.steps.subrange(0, o.ld.steps.len() as int) =~= o.ld.steps);
+            }
+            lemma_gen_prefix(o.ld, n.ld);
+            if n.ld.now_state().v.space_gen[2] == 0 {
+                lemma_late_pump(o.ld, o.hs.hs_done, o.live.complete);
             }
             lemma_set_pump(o.ld, n.ld, act, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
             lemma_waits_acked(o.ld, n.ld, act, o.cids, n.cids);
@@ -331,6 +342,7 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
     reveal(conn_took_logged);
     reveal(super::ld_from::ld_from);
     if n.v_phase_spec() is Open {
+        lemma_gen_prefix(o.ld, n.ld);
         lemma_told_on(o.ld, n.ld, o.hs.hs_done, n.hs.hs_done);
         crate::conn::lemma_streams_tidy(o, n);
         lemma_tidy_still(o, n);
@@ -357,6 +369,7 @@ pub proof fn lemma_unheld_rejects(v: SpecConn)
         !held(v),
 {
     reveal(told_held);
+    reveal(told_kept);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3

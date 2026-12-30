@@ -48,7 +48,7 @@ use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p9c::{close_carries, close_carries_at, close_frame_spec, closed_with};
 use quic::aead::SpecKeyPair;
-use quic::codes::AEAD_LIMIT_REACHED;
+use quic::codes::{AEAD_LIMIT_REACHED, INTERNAL_ERROR};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::cid::LOCAL_CID_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -163,11 +163,14 @@ pub proof fn lemma_close_dgram(old: SpecQuicServer, now: u64, new: SpecQuicServe
                 &&& !(c1.v_phase_spec() is Open) && c1.v_close_spec() == Some(a)
                 &&& r is Some ==> close_dgram_ok(i, l, a, out)
             }
+            &&& c0.v_phase_spec() is Open && !(c1.v_phase_spec() is Open) && c1.v_close_spec() == Some(
+                (false, INTERNAL_ERROR, Seq::<u8>::empty())) && r is Some ==> close_dgram_ok(
+                i, l, (false, INTERNAL_ERROR, Seq::<u8>::empty()), out)
         }),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, r is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some
         <==> dg is Some) && (dg matches Some(x) ==> r == Some(x.path));
@@ -750,7 +753,7 @@ pub proof fn lemma_end_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some
         <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));

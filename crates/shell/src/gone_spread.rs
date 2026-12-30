@@ -206,16 +206,6 @@ pub proof fn lemma_rank_less(f0: Seq<Act>, f1: Seq<Act>, v: int, w: int)
     assert(b.take(u) =~= s.take(u));
 }
 
-/// The first place after `f0` has none before it.
-pub proof fn lemma_rank_first(f0: Seq<Act>, f1: Seq<Act>)
-    requires
-        f0.len() <= f1.len(),
-    ensures
-        rank_in(f0, f1, f0.len() as int) == 0,
-{
-    assert(f1.skip(f0.len() as int).take(0) =~= Seq::<Act>::empty());
-}
-
 pub proof fn lemma_spread_intro(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>)
     requires
         f0.is_prefix_of(f1),

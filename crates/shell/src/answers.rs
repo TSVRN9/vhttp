@@ -21,6 +21,8 @@ use crate::taken::{lemma_added, lemma_prefix, took};
 #[cfg(verus_keep_ghost)]
 use crate::gone_told::run_told;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::woven::whole;
 use crate::token_table::*;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
@@ -324,7 +326,7 @@ pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>
 
 /// A token that a slot's connection registered is one the master's life was given.
 #[verifier::spinoff_prover]
-pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>)
+pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>) -> (r: (int, int))
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
@@ -344,6 +346,12 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
         ends_in_given(h, cfg, ls, run[k].hist.len() as int),
+        ({
+            let (j, e, n) = (r.0, r.1, run[k].hist.len() as int);
+            &&& 0 <= j < ls.len() && had_by(ls[j], n, e) && alive(h, ls, n).contains(j)
+            &&& reset_ok(h, ls[j].acts.take(e), n) || held_to(h, ls[j].acts.take(e), ev_data(h[n])) && crate::moved_over::over_moved(h, cfg, ls[j],
+                whole(run, units, ls)[j], e, n)
+        }),
 {
     hide(server_ok_run);
     let (s, w) = (run[k], led_of(run, units, k).0);
@@ -378,8 +386,10 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         assert(ends_in_token(h, ls, n));
     } else {
         crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+        crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k, c, j);
         assert(had_by(ls[j], n, e) && held_to(h, ls[j].acts.take(e), d));
     }
+    (j, e)
 }
 
 // =====================================================================================================================
@@ -512,17 +522,8 @@ proof fn lemma_answered_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
-    if let SpecRoute::Reset(c) = route_spec(old.route, d) {
-        if u is Datagram {
-            assert(unit_turn(old, u));
-            lemma_token_taken(h, cfg, run, units, ls, k, c, d);
-            lemma_answered_given(h, cfg, ls, at);
-            return;
-        }
-    }
     if route_spec(old.route, d) is Reset {
-        assert(unit_ok(old, u, new));
-        lemma_answered_past(h, cfg, ls, old, u, new, at);
+        lemma_answered_reset(h, cfg, run, units, ls, k, at);
         return;
     }
     lemma_answered_else(h, cfg, run, units, ls, k, at);
@@ -549,6 +550,195 @@ proof fn lemma_answered_past(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: Sp
     reveal(answered_ok);
 }
 
+/// ... of any other (`lemma_answered_else` with the history as a prefix: its equality with `h.take` is costly to show in a large context).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_moved_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, at: int)
+    requires
+        moved_pre(h, cfg, run, units, ls, ms, k, at),
+        !(route_spec(run[k].route, h[at]->Recv_bytes) is Reset),
+    ensures
+        crate::blind_recv::answered_body(h, cfg, ls, at),
+{
+    reveal(moved_pre);
+    assert(run[k + 1].hist =~= h.take(run[k + 1].hist.len() as int));
+    lemma_answered_else(h, cfg, run, units, ls, k, at);
+}
+
+/// ... of a datagram with a token of a connection's (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        1 <= at < h.len(),
+        h[at] is Recv,
+        route_spec(run[k].route, h[at]->Recv_bytes) is Reset,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
+    let c = route_spec(old.route, d)->Reset_0;
+    if u is Datagram {
+        assert(unit_turn(old, u));
+        let _ = lemma_token_taken(h, cfg, run, units, ls, k, c, d);
+        lemma_answered_given(h, cfg, ls, at);
+    } else {
+        assert(unit_ok(old, u, new));
+        lemma_answered_past(h, cfg, ls, old, u, new, at);
+    }
+}
+
+/// A token's route that no datagram's unit took is owed nothing (`lemma_dropped_initial`).
+#[verifier::spinoff_prover]
+proof fn lemma_starved_body(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        0 <= k < units.len(),
+        unit_ok(run[k], units[k], run[k + 1]),
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(units[k] is Datagram),
+        route_spec(run[k].route, ev_data(h[at])) is Reset,
+    ensures
+        crate::blind_recv::answered_body(h, cfg, ls, at),
+{
+    hide(route_spec);
+    let d = ev_data(h[at]);
+    lemma_dropped_initial(run[k], units[k], run[k + 1], d, ev_peer(h[at]), ev_now(h[at]));
+    crate::theorem::lemma_new_initial(run[k], d, ev_peer(h[at]));
+    lemma_initial_unanswered(d);
+}
+
+/// What `lemma_answered_moved`'s parts need, as one: matching each of them at a call is costly here.
+#[verifier::opaque]
+spec fn moved_pre(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, at: int) -> bool {
+    &&& run_told(h, cfg, run, units, ls)
+    &&& one_clock(h)
+    &&& server_ok_run(h, cfg, run, units)
+    &&& run_ok(h, cfg, run, units)
+    &&& lives_are(run, units, ls)
+    &&& forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j])
+    &&& ms == whole(run, units, ls)
+    &&& crate::blind_recv::both_timed(h, ls, ms)
+    &&& 1 <= at < h.len()
+    &&& h[at] is Recv
+    &&& 0 <= k < units.len()
+    &&& at == run[k].hist.len()
+    &&& at < run[k + 1].hist.len()
+    &&& run[k].hist.is_prefix_of(h)
+    &&& run[k + 1].hist.len() <= h.len()
+    &&& run[k + 1].hist.is_prefix_of(h)
+    &&& took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at]))
+}
+
+/// The same of each datagram, a token's end of it read by the whole lives `ms` (`blind_recv::recv_moved`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_answered_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        ms == whole(run, units, ls),
+        crate::blind_recv::both_timed(h, ls, ms),
+        1 <= at < h.len(),
+        h[at] is Recv,
+    ensures
+        ends_in_given(h, cfg, ms, at) || crate::blind_recv::answered_body(h, cfg, ls, at),
+{
+    hide(route_spec);
+    hide(server_ok_run);
+    let k = lemma_unit_at(h, cfg, run, units, at);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
+    assert(moved_pre(h, cfg, run, units, ls, ms, k, at)) by {
+        reveal(moved_pre);
+    }
+    lemma_answered_moved_at(h, cfg, run, units, ls, ms, k, at);
+}
+
+/// The unit that took up the datagram at `at`, and no more of `taken::lemma_added` than `lemma_answered_moved_at` needs (for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, at: int) -> (k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        1 <= at < h.len(),
+        h[at] is Recv,
+    ensures
+        0 <= k < units.len(),
+        at == run[k].hist.len(),
+        at < run[k + 1].hist.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist.is_prefix_of(h),
+        run[k + 1].hist.len() <= h.len(),
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+{
+    let k = lemma_added(h, cfg, run, units, at);
+    assert(run.len() == units.len() + 1) by {
+        reveal(run_ok);
+    }
+    lemma_prefix(h, cfg, run, units, k + 1);
+    assert(run[k].hist.is_prefix_of(h));
+    k
+}
+
+/// ... at the unit `k` that added it (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, at: int)
+    requires
+        moved_pre(h, cfg, run, units, ls, ms, k, at),
+    ensures
+        ends_in_given(h, cfg, ms, at) || crate::blind_recv::answered_body(h, cfg, ls, at),
+{
+    hide(route_spec);
+    assert(0 <= k < units.len() && at < h.len() && h[at] is Recv) by {
+        reveal(moved_pre);
+    }
+    if route_spec(run[k].route, h[at]->Recv_bytes) is Reset {
+        lemma_answered_moved_reset(h, cfg, run, units, ls, ms, k, at);
+    } else {
+        lemma_answered_moved_else(h, cfg, run, units, ls, ms, k, at);
+    }
+}
+
+/// ... of a datagram with a token of a connection's (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_moved_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, at: int)
+    requires
+        moved_pre(h, cfg, run, units, ls, ms, k, at),
+        route_spec(run[k].route, h[at]->Recv_bytes) is Reset,
+        0 <= k < units.len(),
+        at < h.len(),
+    ensures
+        ends_in_given(h, cfg, ms, at) || crate::blind_recv::answered_body(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    reveal(moved_pre);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let d = h[at]->Recv_bytes;
+    let c = route_spec(old.route, d)->Reset_0;
+    if u is Datagram {
+        assert(unit_turn(old, u));
+        let (j, e) = lemma_token_taken(h, cfg, run, units, ls, k, c, d);
+        crate::blind_recv::lemma_moved_token(h, cfg, ls, ms, at, j, e);
+    } else {
+        assert(unit_ok(old, u, new));
+        lemma_starved_body(h, cfg, run, units, ls, k, at);
+    }
+}
+
 /// The datagram that no token takes: its Version Negotiation packet, or its Stateless Reset.
 #[verifier::spinoff_prover]
 proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
@@ -567,6 +757,7 @@ proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         !(route_spec(run[k].route, ev_data(h[at])) is Reset),
     ensures
         answered_ok(h, cfg, ls, at),
+        crate::blind_recv::answered_body(h, cfg, ls, at),
 {
     lemma_version(h, cfg, run, units, k, at);
     lemma_reset(h, cfg, run, units, ls, k, at);
@@ -585,7 +776,7 @@ proof fn lemma_answered_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: in
 
 /// A datagram that the table takes by its token ends in one that a life was given (`lemma_lift_answered`, apart for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_token_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, d: Seq<u8>)
+proof fn lemma_token_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, d: Seq<u8>) -> (r: (int, int))
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
@@ -602,13 +793,19 @@ proof fn lemma_token_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         h[run[k].hist.len() as int] is Recv,
     ensures
         ends_in_given(h, cfg, ls, run[k].hist.len() as int),
+        ({
+            let (j, e, n) = (r.0, r.1, run[k].hist.len() as int);
+            &&& 0 <= j < ls.len() && had_by(ls[j], n, e) && alive(h, ls, n).contains(j)
+            &&& reset_ok(h, ls[j].acts.take(e), n) || held_to(h, ls[j].acts.take(e), ev_data(h[n])) && crate::moved_over::over_moved(h, cfg, ls[j],
+                whole(run, units, ls)[j], e, n)
+        }),
 {
     hide(server_ok_run);
     let old = run[k];
     lemma_tokens_tied(h, cfg, run, units, k);
     lemma_reset_held(old, d, c);
     assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
-    lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
+    lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16))
 }
 
 /// A unit that took a datagram and is no datagram's, at a token route: one starved of random bytes, past the token (`shell_route`).

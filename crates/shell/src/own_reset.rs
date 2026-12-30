@@ -4,6 +4,8 @@
 //! first. `reset_out.rs` has the datagram that names no connection. docs/areas/cl-recv.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::woven::whole;
+use crate::moved_over::over_moved;
 
 use crate::dropped::{slot_sound, slots_sound};
 use crate::exact::*;
@@ -60,9 +62,9 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
 /// Life `l`, there when the turn of `h[at]` began and when it came, and not over: if the datagram is a Stateless Reset for it, that ended it, or it
 /// takes no datagram from where this one came.
 #[verifier::opaque]
-pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
-        there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || (!takes_from(h, l.acts.take(m), ev_peer(h[at])) && exists|e: int| #[trigger]
+        there_by(h, l, at, m) && had_by(l, at, m) && (over_moved(h, cfg, l, y, m, at) || (!takes_from(h, l.acts.take(m), ev_peer(h[at])) && exists|e: int| #[trigger]
         brought(h, l, at, m, e)) || token_not(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
 }
 
@@ -71,9 +73,9 @@ pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> boo
 //# packet from a datagram is successfully processed.
 /// Every datagram of the history that names no other life: its life heard it as a Stateless Reset, unless the server processed a packet of it.
 #[verifier::opaque]
-pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_no_other(h, ls, at, j)
-        ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)
+        ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)
 }
 
 // ---- the connection ------------------------------------------------------------------------------------------------------
@@ -905,7 +907,7 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         0 <= j < ls.len(),
         names_no_other(h, ls, at, j),
     ensures
-        unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at),
+        unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], whole(run, units, ls)[j], at) || opened_by_one(ls, at),
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
@@ -927,7 +929,7 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         let m = w.ls[j].acts.len() as int;
         assert(there_by(h, ls[j], at, m));
         if !(s.slots[c].q.h3s.conn.v_phase_spec() is Open) {
-            crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+            crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k, c, j);
         } else if token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])) {
             if shut_out(s.slots[c], ev_peer(h[at])) {
                 // The table led it here, by the ID or by the token; either way the unit hears it from there.
@@ -1003,12 +1005,12 @@ pub proof fn lemma_all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
         lives_are(run, units, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
-        all_own_resets_heard(h, cfg, ls),
+        all_own_resets_heard(h, cfg, ls, whole(run, units, ls)),
 {
     hide(server_ok_run);
     reveal(all_own_resets_heard);
     assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_no_other(h, ls, at, j)
-        implies unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at) by {
+        implies unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], whole(run, units, ls)[j], at) || opened_by_one(ls, at) by {
         lemma_one_own(h, cfg, run, units, ls, at, j);
     }
 }

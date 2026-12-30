@@ -310,10 +310,19 @@ pub open spec fn cut_there(old: SpecServer, now: u64, new: SpecServer, c: ConnId
     exists|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
 }
 
+/// ... with every packet's frames done, as of a connection that TLS ended.
+pub open spec fn uncut(old: SpecServer, now: u64, new: SpecServer, c: ConnId, z: LdRun) -> bool {
+    cut_before(old, now, new, c, new.slots[c].q.log.len() as int, z)
+}
+
 /// A datagram of slot `c` ended its connection: recovery's history up to the packet that did. What that packet and those behind it
-/// brought recovers nothing (RFC 9000 §10.2).
+/// brought recovers nothing (RFC 9000 §10.2). Where every packet was done, it is the history after them all.
 pub open spec fn cut_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> LdRun {
-    choose|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
+    if exists|z: LdRun| #[trigger] uncut(old, now, new, c, z) {
+        choose|z: LdRun| #[trigger] uncut(old, now, new, c, z)
+    } else {
+        choose|z: LdRun| #[trigger] cut_history(old, now, new, c, z)
+    }
 }
 
 /// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. Of a transmit that ended the
