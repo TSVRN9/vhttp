@@ -49,10 +49,14 @@ use quic::api_spec::ld_fits::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_gone::given_up;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::homed;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_out::owing;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_ok, ld_step, makes_room, scarce, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::flying;
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
@@ -244,7 +248,8 @@ proof fn lemma_kept_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, 
 
 /// Item 3 of docs/areas/cl-lotfloor.md, at datagram `n` of a transmit: with the acts before it judged (`lemma_judged_weave_acts`
 /// of home_judged_life), every pair that persistent congestion saw there is persisted, or is of the 1-RTT space given up, unless the
-/// datagram is a probe or takes of the records kept for probes.
+/// datagram is a probe. One that takes of the records kept for probes is covered too: no record made room between its packets
+/// (`rooms_between`), so it passed the window that is nothing while a lost record waits.
 #[verifier::spinoff_prover]
 pub proof fn lemma_persisted_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, f: Seq<Act>, x: Addr)
     requires
@@ -253,7 +258,9 @@ pub proof fn lemma_persisted_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun
         f == weave(r, m, true, o, b, xs, n),
         judged_at(h, cfg, l, f, r, stop(r, true, o, xs, n), x),
         no_gap(pkts(h, f)),
-        xs[n] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && !takes_reserve(ps),
+        xs[n] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps),
+        homed(r, 0),
+        crate::rooms::rooms_between(h, r, o, b, xs),
     ensures
         (forall|to: Addr, i: int, j: int| #[trigger] seen_in_run(h, cfg, l, f, to, i, j) ==> persisted(h, f, to, i, j)
             || pkts(h, f)[i].k is OneRtt && given_up(r.at(stop(r, true, o, xs, n)), pkts(h, f)[i].k)) || probes(h, f) > 0 && can_probe(xs[n]->Sent_ps),
@@ -277,7 +284,9 @@ pub proof fn lemma_persisted_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun
         assert(!(r.steps[u].act->Sent_probe)) by {
             reveal(unprobing);
         }
-        lemma_sent_early(r, o, p, u);
+        assert(flying(ps).len() > 0);
+        lemma_no_room(h, r, o, b, xs, p, u, n);
+        lemma_fits_apart(r, o, p, u);
         assert(judged_all(h, cfg, l, f, r, p, x));
         lemma_judged_counted(h, cfg, l, f, r, p, x);
     } else {

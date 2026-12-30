@@ -21,13 +21,12 @@ floors only of a history that does; that nothing is left owing in it comes of `q
 ## Left
 1. What the pairs seen owe at each datagram sent, not only at views. Had: `lemma_judged_weave_acts` ensures `judged_at` of
    `weave(.., n)`, the acts in front of the unit's `n`th own act, and `paths_kept::lemma_persisted_sent` gives from it that at a
-   datagram that is no probe and takes none of the records kept for probes, the pairs seen before it are persisted (but those of
-   the 1-RTT space given up). Missing:
+   datagram that is no probe the pairs seen before it are persisted (but those of the 1-RTT space given up), for a transmit of a
+   client that stayed (`rooms_between`, `homed`). Datagrams that take of the records kept for probes (PATH_CHALLENGE,
+   HANDSHAKE_DONE) are covered: they pass the same window, which is nothing while a lost record waits (`cwnd_gate`), so the server
+   needs no change. Missing:
    - the run-level lemma that calls it, carried over the life as `paths_kept::lemma_kept_upto` carries `kept_act`, with
      `judged_at` from `home_judged_life`'s unit lemmas (`lemma_stopped`, then `lemma_judged_weave_acts`);
-   - datagrams that take of the records kept for probes (PATH_CHALLENGE, HANDSHAKE_DONE: `takes_reserve`). `lemma_fits` does not
-     give that no lost record waits there, and `window_left` of a life that stays excuses only probes. Not checked whether the
-     server can send one with a pair not yet persisted; if it can, the server is to be fixed, not the statement;
    - that the 1-RTT space given up has no datagram after it.
 2. With cl-lotarm's second arm of `lost_together`: take `persists_counted` out of `act_ok::window_left`.
 

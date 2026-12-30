@@ -795,7 +795,7 @@ proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map
 
 /// No record made room between a datagram's first packet and its last: a poll makes room before it sends (`rooms::rooms_between`).
 #[verifier::spinoff_prover]
-proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
+pub(crate) proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
     requires
         crate::rooms::rooms_between(h, r, o, b, xs),
         0 <= o <= p <= u < r.steps.len(),
