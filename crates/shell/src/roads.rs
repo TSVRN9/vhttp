@@ -31,6 +31,8 @@ use quic::api_spec::home_ids::home_ids;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::followed::{highest, rx_followed};
 use quic::api_spec::ld_run::LdRun;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::clamped;
 use quic::datagram::{PathId, SpecPlain};
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
@@ -1070,6 +1072,22 @@ proof fn lemma_off_led(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     lemma_off_woven(h, old, u, new, w, w2, c, b, xs);
 }
 
+
+/// The history a connection's life is woven by after the datagram that ended it goes on from the connection's.
+proof fn lemma_off_cut(old: SpecServer, now: u64, new: SpecServer, c: ConnId)
+    requires
+        cut_there(old, now, new, c),
+    ensures
+        old.slots[c].q.h3s.conn.ld.steps.len() <= cut_ld(old, now, new, c).steps.len(),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let z = cut_ld(old, now, new, c);
+    assert(cut_history(old, now, new, c, z));
+    let j = choose|j: int| #[trigger] cut_before(old, now, new, c, j, z);
+    quictls::api_spec::qs_ran::lemma_ran_grew(p.h3s.conn.ld, z, q.log.take(j), p.log.len(), clamped(now, p.h3s.conn.now));
+    reveal(LdRun::grew);
+}
+
 /// ... of a life whose slot is not open: only the unit's own acts are put on.
 #[verifier::spinoff_prover]
 proof fn lemma_off_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
@@ -1096,6 +1114,17 @@ proof fn lemma_off_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
         lemma_woven_no_path(r, new.slots[c].addrs, true, o, b, xs);
         lemma_off_goes_on(h, b, woven(r, new.slots[c].addrs, true, o, b, xs));
+    } else if led(w2, j) && u is Datagram && ending_unit(old, new, c) && cut_there(old, u->Datagram_now, new, c) {
+        // The datagram that ended it: recovery's steps are woven in up to the packet that did (`woven::whole_one`).
+        let now = u->Datagram_now;
+        lemma_off_cut(old, now, new, c);
+        let r = cut_ld(old, now, new, c);
+        let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+        assert(whole_next(old, u, new, w, w2, fs)[j] == woven(r, new.slots[c].addrs, false, o, b, xs)) by {
+            reveal(whole_next);
+        }
+        lemma_woven_no_path(r, new.slots[c].addrs, false, o, b, xs);
+        lemma_off_goes_on(h, b, woven(r, new.slots[c].addrs, false, o, b, xs));
     } else {
         let q = |y: Act| !(y is Path);
         assert(whole_next(old, u, new, w, w2, fs)[j] == put_all(b, xs)) by {
