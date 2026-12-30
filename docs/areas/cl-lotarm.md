@@ -61,6 +61,9 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
    - Only a transmit that evicts and then sends nothing may leave a list not `swept`. No look follows it before the window ends: no
      second eviction (`theorem_one_lot`), and no timer unit before a clock read, at an early transmit by `order::timers_first`, at a
      ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that.
+   - Had for that: `home_fired::lemma_looked_lot`, one lot's losses keep a swept list `looked`, given the step's `stands`. Not had:
+     `stands` at a poll's eviction step (the weave's prefix before its first `Sent`), and the run's invariant across the
+     schedule.
 2. `persists_counted` itself. The second arm is had from the run, under `sends_keep`: `home_tidy::lemma_tidy_upto`, then
    `home_look::lemma_seen_looked` turns `persistent_seen` of a life's whole acts into `home_judged::seen_in_run`, the form `home_excepted`
    and `home_lots` answer for. Item 1 takes that premise away.

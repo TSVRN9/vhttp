@@ -1068,6 +1068,62 @@ proof fn lemma_lost_ok(r: LdRun, w: int)
     assert(r.at(w + 1) == r.steps[w].to);
 }
 
+/// RFC 9002 §6.2.4: the lot that step `w` gives up keeps a swept list looked.
+#[verifier::spinoff_prover]
+proof fn lemma_looked_lot(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: LdRun, w: int, m: Map<PathId, Addr>, x: Addr)
+    requires
+        ld_ok(r),
+        0 <= w < r.steps.len(),
+        r.steps[w].act is Evicted,
+        stands(h, c, r, w, m, 0, x),
+        over(h, cfg, l, c),
+        crate::home_look::looked(h, cfg, l, c),
+        crate::home_look::swept(h, cfg, l, c),
+    ensures
+        crate::home_look::looked(h, cfg, l, c + step_acts(r.at(w), r.steps[w].act, r.steps[w].to, m)),
+{
+    let st = r.at(w);
+    let y = step_acts(st, r.steps[w].act, r.steps[w].to, m);
+    let k = r.steps[w].act->Evicted_k;
+    lemma_evicted_ok(r, w);
+    lemma_three(r, w);
+    assert(homebody(h, c, x) && apart_all(pkts(h, c)) && c.len() > 0 && (c[0] is Opened || c[0] is Refused)) by {
+        reveal(stands);
+    }
+    assert(y =~= lost_acts(k, st.fl[sp(k)], quic::api_spec::ld_run::evict_n(st, k), st.v.rtt, r.steps[w].act->Evicted_mad));
+    assert forall|u: int| 0 <= u < y.len() implies (#[trigger] y[u]) is Lost && exists|q: int| 0 <= q < pkts(h, c).len() && (#[trigger] pkts(h, c)[q]).k == y[u]->Lost_k
+        && pkts(h, c)[q].pn == y[u]->Lost_pn && pkts(h, c)[q].counts && !crate::decided::decided(c, y[u]->Lost_k, y[u]->Lost_pn) by {
+        let pn = st.fl[sp(k)][u].pn;
+        assert(holds(st.fl[sp(k)], pn));
+        let q = lemma_held_pkt(h, c, r, w, m, x, k, pn);
+    }
+    assert(homebody(h, c + y, x)) by {
+        reveal(homebody);
+        assert forall|u: int| 0 <= u < (c + y).len() implies home_act(h, #[trigger] (c + y)[u], x) by {
+            if u < c.len() {
+                assert((c + y)[u] == c[u]);
+            } else {
+                assert((c + y)[u] == y[u - c.len()]);
+            }
+        }
+    }
+    crate::home_look::lemma_looked_losses(h, cfg, l, c, y, x);
+}
+
+proof fn lemma_evicted_ok(r: LdRun, w: int)
+    requires
+        ld_ok(r),
+        0 <= w < r.steps.len(),
+        r.steps[w].act is Evicted,
+    ensures
+        quic::api_spec::ld_run::evicted_step(r.at(w), r.at(w + 1), r.steps[w].act->Evicted_k, r.steps[w].act->Evicted_mad),
+{
+    hide(quic::api_spec::ld_run::ready);
+    reveal(ld_ok);
+    assert(r.steps[w].act == r.steps[w].act);
+    assert(r.at(w + 1) == r.steps[w].to);
+}
+
 /// A packet in flight is one that the acts sent, counted, and of which they decided nothing.
 proof fn lemma_held_pkt(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, k: PacketKind, pn: u64) -> (j: int)
     requires
