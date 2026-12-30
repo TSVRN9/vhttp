@@ -9,7 +9,7 @@ use crate::api_spec::conn_vocab::unfold;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{
     conn_counted, conn_frames_judged, frame_retires_below, frames_run, gate_moves, given_by, lemma_given_at, lemma_given_run, packet_runs, packet_settles, packet_stops, packet_taken,
-    packets_from, recorded_as, rxq_of, RxQ,
+    packets_from, recorded_as, rxq_of, RxQ, frame_ends, frames_end,
 };
 #[allow(unused_imports)]
 use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
@@ -21,6 +21,10 @@ use crate::payload::frames_received;
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_conn::{conn_rx_logged, log_frames, packet_got, packets_got, rx_logged_by, rx_time};
+#[cfg(verus_keep_ghost)]
+use crate::rfc_cids::{gave, gives};
+#[cfg(verus_keep_ghost)]
+use crate::rfc_conn::{again_at, frames_of, gave_in, pkt_cut, pkt_retires_again, rx_of};
 #[cfg(verus_keep_ghost)]
 use crate::cid_went::gone_under;
 #[cfg(verus_keep_ghost)]
@@ -397,6 +401,96 @@ pub proof fn lemma_tokens_new(v: SpecConn)
     reveal(floor_told);
     reveal(rets_below);
     assert(log_frames(v.out_log) =~= Seq::<SpecFrame>::empty());
+}
+
+/// Frame `j` of packet `i` is among the frames of `l`.
+proof fn lemma_in_frames(l: Seq<RxPkt>, i: int, j: int) -> (m: int)
+    requires
+        0 <= i < l.len(),
+        0 <= j < l[i].p.frames.len(),
+    ensures
+        0 <= m < frames_of(rx_of(l)).len(),
+        frames_of(rx_of(l))[m] == l[i].p.frames[j],
+    decreases l.len(),
+{
+    let b = rx_of(l.drop_last());
+    if i == l.len() - 1 {
+        b.len() + j
+    } else {
+        assert(l.drop_last()[i] == l[i]);
+        lemma_in_frames(l.drop_last(), i, j)
+    }
+}
+
+/// A record of what was given is of an ID that `master`'s `gave` has, under its own number.
+proof fn lemma_recorded_gave(cs: Seq<u8>, q: crate::cid::PeerCids, l: Seq<RxPkt>, s: u64) -> (t: Option<Seq<u8>>)
+    requires
+        recorded_told(cs, q, l),
+        q.received_cids().dom().contains(s),
+    ensures
+        gave(cs, frames_of(rx_of(l)), s, q.received_cids()[s].0, t),
+{
+    reveal(recorded_told);
+    let c = q.received_cids()[s].0;
+    match q.received_cids()[s].1 {
+        Some(tk) => {
+            let (i, j) = choose|i: int, j: int| #[trigger] id_at(l, i, j, s, c, tk@);
+            let m = lemma_in_frames(l, i, j);
+            assert(gives(frames_of(rx_of(l))[m], s, c, tk@));
+            Some(tk@)
+        },
+        None => None,
+    }
+}
+
+/// An open connection that a datagram leaves Closed had its last packet's NEW_CONNECTION_ID repeat what the client had given.
+pub proof fn lemma_closed_again(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        tokens_given(o),
+        o.v_phase_spec() is Open,
+        n.v_phase_spec() is Closed,
+        conn_frames_judged(o, n, path, len, ps, err),
+        conn_rx_logged(o, n, path, len, now, ps, err),
+        forall|i: int| 0 <= i < ps.len() ==> plain_wf(#[trigger] ps[i]),
+    ensures
+        pkt_retires_again(o.hs.ids@.client_scid, n.rx_log),
+{
+    reveal(conn_frames_judged);
+    assert(ps.len() > 0);
+    reveal(conn_rx_logged);
+    let (v0, k, v, a) = choose|v0: SpecConn, k: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(o, n, path, len, now, ps, err, v0, k, v, a);
+    let (cs, l, t, sent, first) = (o.hs.ids@.client_scid, o.rx_log, rx_time(o, now), o.out_log.len(), ps[0].dcid);
+    assert(k < ps.len());
+    reveal(packet_stops);
+    reveal(frames_end);
+    let p = ps[k];
+    let (j, m) = choose|j: int, m: RxQ| #[trigger] frame_ends(rxq_of(v), p.kind, p.dcid, p.frames, j, m, None, false);
+    assert(rxq_of(v0) == rxq_of(o));
+    assert(v0.cids.peer_cids == o.cids.peer_cids) by { assert(rxq_of(v0).peer_cids == rxq_of(o).peer_cids); }
+    assert forall|i: int| 0 <= i < k implies plain_wf(#[trigger] ps.take(k)[i]) by {
+        assert(ps.take(k)[i] == ps[i]);
+    }
+    lemma_recorded_ran(cs, l, v0, path, len, t, sent, first, ps.take(k), v, a);
+    let x = RxPkt { path, now: t, sent, p };
+    let y = pkt_cut(x, j);
+    lemma_given_run(rxq_of(v), p.kind, p.dcid, p.frames.take(j), m);
+    assert(rxq_of(v).peer_cids == v.cids.peer_cids);
+    lemma_recorded_packet(cs, v.cids.peer_cids, l + a, y, m.peer_cids);
+    let l1 = n.rx_log;
+    assert(l1 =~= (l + a).push(x));
+    assert(l1.last() == x);
+    assert(l1.drop_last() =~= l + a);
+    let l2 = (l + a).push(y);
+    let f = p.frames[j];
+    let rc = m.peer_cids.received_cids();
+    assert(gave_in(cs, l2, f)) by {
+        let seq = f->NewConnectionId_seq;
+        let cid = f->NewConnectionId_cid;
+        let s = if rc.dom().contains(seq) { seq } else { choose|s: u64| #[trigger] rc.dom().contains(s) && rc[s].0 == cid };
+        let tk = lemma_recorded_gave(cs, m.peer_cids, l2, s);
+        assert(gave(cs, frames_of(rx_of(l2)), s, rc[s].0, tk));
+    }
+    assert(again_at(cs, l1, j));
 }
 
 /// The packet `x`, whose frames gave what is new.

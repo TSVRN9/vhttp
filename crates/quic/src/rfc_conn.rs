@@ -1029,6 +1029,8 @@ pub open spec fn conn_ends_last(old: SpecConn, new: SpecConn) -> bool {
     &&& !(old.v_phase_spec() is Open) ==> l1 == l0 && !(new.v_phase_spec() is Open) && conn_close_kept(old, new)
     &&& l0.len() <= l1.len() && l1.take(l0.len() as int) == l0
     &&& forall|i: int| l0.len() <= i < l1.len() && #[trigger] pkt_closes(l1[i]) ==> i == l1.len() - 1 && !(new.v_phase_spec() is Open)
+    // RFC 9000 §5.1.2: it is left with no ID to send with only by a packet that retires and repeats.
+    &&& old.v_phase_spec() is Open && new.v_phase_spec() is Closed ==> pkt_retires_again(old.hs.ids@.client_scid, l1)
 }
 
 /// The peer's CONNECTION_CLOSE is no frame that leaves the connection running.
@@ -1083,6 +1085,7 @@ pub proof fn lemma_ends_last(old: SpecConn, new: SpecConn, path: PathId, len: us
     requires
         conn_rx_logged(old, new, path, len, now, ps, err),
         conn_no_revival(old, new),
+        old.v_phase_spec() is Open && new.v_phase_spec() is Closed ==> pkt_retires_again(old.hs.ids@.client_scid, new.rx_log),
     ensures
         conn_ends_last(old, new),
 {
@@ -1130,6 +1133,27 @@ pub proof fn lemma_drained_closed(old: SpecConn, new: SpecConn, path: PathId, le
 /// The peer has us retire connection IDs with this packet.
 pub open spec fn pkt_retires(x: RxPkt) -> bool {
     exists|i: int| 0 <= i < x.p.frames.len() && crate::conn::retires(#[trigger] x.p.frames[i])
+}
+
+/// `f` gives a sequence number or a connection ID that the client had given by the packets `l`, its first being `cs`.
+pub open spec fn gave_in(cs: Seq<u8>, l: Seq<RxPkt>, f: SpecFrame) -> bool {
+    f matches SpecFrame::NewConnectionId { seq, cid, .. } && exists|s: u64, c: Seq<u8>, t: Option<Seq<u8>>|
+        #[trigger] gave(cs, frames_of(rx_of(l)), s, c, t) && (s == seq || c == cid)
+}
+
+/// Frame `j` of the last packet of `l` has us retire connection IDs and repeats a number or an ID given before it.
+pub open spec fn again_at(cs: Seq<u8>, l: Seq<RxPkt>, j: int) -> bool {
+    &&& 0 <= j < l.last().p.frames.len()
+    &&& crate::conn::retires(l.last().p.frames[j])
+    &&& gave_in(cs, l.drop_last().push(pkt_cut(l.last(), j)), l.last().p.frames[j])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# A sender MUST NOT send another NEW_CONNECTION_ID frame with a different
+//# sequence number for a connection ID it has sent.
+/// The last packet has us retire connection IDs with a frame that gives no new one: it repeats a number, or an ID.
+pub open spec fn pkt_retires_again(cs: Seq<u8>, l: Seq<RxPkt>) -> bool {
+    l.len() > 0 && exists|j: int| #[trigger] again_at(cs, l, j)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
@@ -1782,9 +1806,13 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
         rx_step_ok(old, new, error_code_v(err), j),
         conn_frames_lawful(old, new, error_code_v(err)),
         conn_tied(new),
+        new.v_phase_spec() is Closed ==> pkt_retires_again(old.hs.ids@.client_scid, new.rx_log),
 {
     lemma_rets_below(old);
     lemma_tokens_dgram(old, new, path, len, now, ps, err);
+    if new.v_phase_spec() is Closed {
+        crate::rfc_tokens::lemma_closed_again(old, new, path, len, now, ps, err);
+    }
     if ps.len() == 0 {
         lemma_dgram_tied_empty(old, new, path, len, now, ps, err);
         return None;
