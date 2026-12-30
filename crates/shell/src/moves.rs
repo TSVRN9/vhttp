@@ -20,6 +20,12 @@ use crate::compose::stretch;
 use crate::exact::{led_of, lives_are};
 use crate::fair::*;
 #[cfg(verus_keep_ghost)]
+use crate::dropped::{ended_ok, none_new, pump_quick, swept_out};
+#[cfg(verus_keep_ghost)]
+use crate::units::work_due;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
+#[cfg(verus_keep_ghost)]
 use crate::flushed::polls_end;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
@@ -58,9 +64,15 @@ pub open spec fn by_time(d: Duty) -> bool {
     d is Wake || d is Settle || d is Persist
 }
 
+/// Slot `c` holds a Closed connection at view `v`.
+pub open spec fn shut(v: SpecServer, c: ConnId) -> bool {
+    v.slots.contains_key(c) && v.slots[c].q.h3s.conn.v_phase_spec() is Closed
+}
+
 /// The server has `d` of slot `c` in hand at view `v`: the slot is queued, or its timer is due. All else a turn does before it ends.
+/// A Closed connection's end is owed by time and queued: its second pump drops it (`lemma_shut`).
 pub open spec fn keeps(v: SpecServer, c: ConnId, d: Duty) -> bool {
-    uses(d) && v.backlog.contains(c) || by_time(d) && slot_due(v, c, v.last_now)
+    uses(d) && v.backlog.contains(c) || by_time(d) && slot_due(v, c, v.last_now) || d is Wake && shut(v, c) && v.backlog.contains(c)
 }
 
 /// The event that follows view `k`.
@@ -502,6 +514,7 @@ proof fn lemma_timed(r: Run, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life
         ev_now(h[pos(r, y)]) < u64::MAX,
         debt_all(r, h, cfg, l, d, x, y),
         rests_all(r, h, cfg, ls, l, c, x, y),
+        d is Wake ==> forall|k: int| x <= k <= y && reads_at(r, k) ==> !shut(#[trigger] r.views[k], c),
     ensures
         waited(r, h, cfg, l, d, x, y) <= MAX_CONNS,
 {
@@ -540,6 +553,7 @@ proof fn lemma_not_owed(r: Run, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: L
         in_debt(h, cfg, l, pos(r, s), d),
         rests(h, cfg, ls, l, r.views[s], c),
         !slot_due(r.views[s], c, r.views[s].last_now),
+        !(d is Wake && shut(r.views[s], c)),
         ev_now(h[pos(r, x)]) <= r.views[s].last_now,
     ensures
         false,
@@ -647,6 +661,252 @@ proof fn lemma_queued(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d
                 lemma_one_more(0, q);
             }
         }
+    }
+}
+
+// =====================================================================================================================
+// A Closed connection's end (docs/rca/2026-12-29-closed-drained-one-entry-a-pump.md)
+// =====================================================================================================================
+
+/// The last step before `k` that read the clock: no turn after it, up to `k`.
+proof fn lemma_prev_read(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x: int, k: int) -> (p: int)
+    requires
+        over_all(r, h),
+        0 <= x < k <= r.ts.len(),
+        reads_at(r, x),
+    ensures
+        x <= p < k,
+        reads_at(r, p),
+        waited(r, h, cfg, l, d, p, k) <= 1,
+    decreases k - x,
+{
+    let p = if reads_at(r, k - 1) {
+        k - 1
+    } else {
+        lemma_prev_read(r, h, cfg, l, d, x, k - 1)
+    };
+    if p < k - 1 {
+        lemma_waited(r, h, cfg, l, d, p, k - 1, k);
+        lemma_step_in(r, h, k - 1);
+        assert(waited(r, h, cfg, l, d, k - 1, k) == 0) by {
+            assert(waited(r, h, cfg, l, d, k, k) == 0);
+        }
+    } else {
+        lemma_waited(r, h, cfg, l, d, p, k, k);
+    }
+    p
+}
+
+/// A slot that is there at every clock read up to `y` is there at every view up to it: a step that reads none takes none.
+proof fn lemma_present(r: Run, h: Seq<Ev>, c: ConnId, x: int, m: int, y: int)
+    requires
+        over_all(r, h),
+        0 <= x <= m <= y,
+        reads_at(r, y),
+        forall|k: int| x <= k <= y && reads_at(r, k) ==> (#[trigger] r.views[k]).slots.contains_key(c),
+    ensures
+        r.views[m].slots.contains_key(c),
+    decreases y - m,
+{
+    if !reads_at(r, m) {
+        lemma_present(r, h, c, x, m + 1, y);
+        assert(run_fair(r)) by {
+            reveal(over_all);
+        }
+        lemma_step(r, m);
+        assert(step_fair(r.views[m], r.nexts[m], r.ts[m], r.views[m + 1], r.nexts[m + 1]));
+        reveal(step_fair);
+        reveal(turn_tied);
+        reveal(aside_ok);
+        assert(!clocked(r.views[m], r.views[m + 1]));
+        assert(none_new(r.views[m], r.views[m + 1]));
+    }
+}
+
+/// While the slot stays, a Closed connection stays Closed, and `swept_out` once it is.
+proof fn lemma_shut_stays(r: Run, h: Seq<Ev>, c: ConnId, a: int, b: int)
+    requires
+        over_all(r, h),
+        0 <= a <= b <= r.ts.len(),
+        shut(r.views[a], c),
+        forall|m: int| a <= m <= b ==> (#[trigger] r.views[m]).slots.contains_key(c),
+    ensures
+        shut(r.views[b], c),
+        swept_out(r.views[a].slots[c].q) ==> swept_out(r.views[b].slots[c].q),
+    decreases b - a,
+{
+    if a < b {
+        lemma_shut_stays(r, h, c, a, b - 1);
+        let (u, v) = (r.views[b - 1], r.views[b]);
+        assert(run_fair(r)) by {
+            reveal(over_all);
+        }
+        lemma_step(r, b - 1);
+        assert(step_fair(u, r.nexts[b - 1], r.ts[b - 1], v, r.nexts[b - 1 + 1]));
+        assert(ended_ok(u, v)) by {
+            reveal(step_fair);
+        }
+        reveal(ended_ok);
+        assert(v.slots.contains_key(c) && u.slots.contains_key(c));
+    }
+}
+
+/// A Closed connection's slot is queued.
+proof fn lemma_shut_queued(v: SpecServer, c: ConnId)
+    requires
+        view_sound(v),
+        shut(v, c),
+    ensures
+        v.backlog.contains(c),
+{
+    assert(work_due(v.slots[c].q)) by {
+        reveal(work_due);
+        lemma_unfold_v_phase_spec(v.slots[c].q.h3s.conn);
+    }
+}
+
+/// The first clock read from `x` on at which slot `c` holds a Closed connection, if one up to `y` does.
+proof fn lemma_first_shut(r: Run, c: ConnId, x: int, y: int) -> (k: int)
+    requires
+        0 <= x <= y,
+    ensures
+        x <= k <= y + 1,
+        forall|m: int| x <= m < k && reads_at(r, m) ==> !shut(#[trigger] r.views[m], c),
+        k <= y ==> reads_at(r, k) && shut(r.views[k], c),
+    decreases y + 1 - x,
+{
+    if reads_at(r, x) && shut(r.views[x], c) {
+        x
+    } else if x == y {
+        y + 1
+    } else {
+        lemma_first_shut(r, c, x + 1, y)
+    }
+}
+
+/// A pump of a Closed connection that keeps its slot: it was not `swept_out`, and is.
+proof fn lemma_quick(r: Run, h: Seq<Ev>, c: ConnId, z: int)
+    requires
+        over_all(r, h),
+        0 <= z < r.ts.len(),
+        r.ts[z].pumped == Some(c),
+        shut(r.views[z], c),
+        r.views[z + 1].slots.contains_key(c),
+    ensures
+        !swept_out(r.views[z].slots[c].q),
+        swept_out(r.views[z + 1].slots[c].q),
+{
+    assert(run_fair(r)) by {
+        reveal(over_all);
+    }
+    lemma_step(r, z);
+    assert(step_fair(r.views[z], r.nexts[z], r.ts[z], r.views[z + 1], r.nexts[z + 1]));
+    reveal(step_fair);
+    reveal(turn_tied);
+    reveal(aside_ok);
+    assert(pump_quick(r.views[z], r.views[z + 1], c));
+}
+
+/// Two waits of the ring and the pump between them: from the clock read `k` at which the connection is Closed to `y`, at which
+/// its slot is still there.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_waits(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, k: int, y: int)
+    requires
+        over_all(r, h),
+        0 <= k <= y <= r.ts.len(),
+        shut(r.views[k], c),
+        forall|m: int| k <= m <= y ==> (#[trigger] r.views[m]).slots.contains_key(c),
+    ensures
+        waited(r, h, cfg, l, d, k, y) <= 2 * round(),
+{
+    assert(view_sound(r.views[k])) by {
+        reveal(over_all);
+    }
+    lemma_shut_queued(r.views[k], c);
+    let z = lemma_to_pump(r, h, cfg, l, c, d, k, y);
+    lemma_window(r, h, cfg, l, c, d, k, z);
+    if z < y {
+        lemma_shut_stays(r, h, c, k, z);
+        assert(r.views[z + 1].slots.contains_key(c));
+        lemma_quick(r, h, c, z);
+        lemma_shut_stays(r, h, c, z, z + 1);
+        assert(view_sound(r.views[z + 1])) by {
+            reveal(over_all);
+        }
+        lemma_shut_queued(r.views[z + 1], c);
+        let w = lemma_to_pump(r, h, cfg, l, c, d, z + 1, y);
+        if w < y {
+            lemma_shut_stays(r, h, c, z + 1, w);
+            assert(r.views[w + 1].slots.contains_key(c));
+            lemma_quick(r, h, c, w);
+        }
+        lemma_window(r, h, cfg, l, c, d, z + 1, y);
+        lemma_waited(r, h, cfg, l, d, k, z, y);
+        lemma_waited(r, h, cfg, l, d, z, z + 1, y);
+    }
+}
+
+/// Up to the clock read `k` at which the connection is first Closed, its end waits as any timer's work does.
+#[verifier::spinoff_prover]
+proof fn lemma_before_shut(r: Run, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, c: ConnId, d: Duty, x: int, y: int, k: int)
+    requires
+        over_all(r, h),
+        d is Wake,
+        c < MAX_CONNS,
+        reads_at(r, x) && reads_at(r, y) && x <= k <= y,
+        ev_now(h[pos(r, y)]) < u64::MAX,
+        debt_all(r, h, cfg, l, d, x, y),
+        rests_all(r, h, cfg, ls, l, c, x, y),
+        forall|m: int| x <= m < k && reads_at(r, m) ==> !shut(#[trigger] r.views[m], c),
+    ensures
+        waited(r, h, cfg, l, d, x, k) <= MAX_CONNS + 1,
+{
+    if k > x {
+        let p = lemma_prev_read(r, h, cfg, l, d, x, k);
+        assert(ev_now(h[pos(r, p)]) < u64::MAX) by {
+            lemma_step_in(r, h, p);
+            lemma_step_in(r, h, y);
+            assert(run_fair(r)) by {
+                reveal(over_all);
+            }
+            lemma_clock_up(r, p + 1, y + 1);
+        }
+        assert(debt_all(r, h, cfg, l, d, x, p)) by {
+            reveal(debt_all);
+        }
+        assert(rests_all(r, h, cfg, ls, l, c, x, p)) by {
+            reveal(rests_all);
+        }
+        lemma_timed(r, h, cfg, ls, l, c, d, x, p);
+        lemma_waited(r, h, cfg, l, d, x, p, k);
+    }
+}
+
+/// The turns with a good draw that pass while a connection's end is owed: a timer's work until it is Closed, then two waits of the ring.
+#[verifier::spinoff_prover]
+proof fn lemma_shut(r: Run, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, c: ConnId, d: Duty, x: int, y: int)
+    requires
+        over_all(r, h),
+        d is Wake,
+        c < MAX_CONNS,
+        reads_at(r, x) && reads_at(r, y) && x <= y,
+        ev_now(h[pos(r, y)]) < u64::MAX,
+        debt_all(r, h, cfg, l, d, x, y),
+        rests_all(r, h, cfg, ls, l, c, x, y),
+        forall|m: int| x <= m <= y && reads_at(r, m) ==> (#[trigger] r.views[m]).slots.contains_key(c),
+    ensures
+        waited(r, h, cfg, l, d, x, y) <= MAX_CONNS + 1 + 2 * round(),
+{
+    let k = lemma_first_shut(r, c, x, y);
+    if k > y {
+        lemma_timed(r, h, cfg, ls, l, c, d, x, y);
+    } else {
+        lemma_before_shut(r, h, cfg, ls, l, c, d, x, y, k);
+        assert forall|m: int| k <= m <= y implies (#[trigger] r.views[m]).slots.contains_key(c) by {
+            lemma_present(r, h, c, x, m, y);
+        }
+        lemma_shut_waits(r, h, cfg, l, c, d, k, y);
+        lemma_waited(r, h, cfg, l, d, x, k, y);
     }
 }
 
@@ -850,13 +1110,16 @@ proof fn lemma_few_turns(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j:
         !(d is NewId),
         uses(d) ==> done_in(t, h, cfg, ls, j, c, x, y, d),
         by_time(d) ==> ev_now(h[pos(t.r, y)]) < u64::MAX,
+        forall|m: int| x <= m <= y && reads_at(t.r, m) ==> (#[trigger] t.r.views[m]).slots.contains_key(c),
         b == rounds(cfg, d),
     ensures
         waited(t.r, h, cfg, ls[j], d, x, y) + 1 + 2 * MAX_CONNS <= stall_turns() * b,
 {
     let (r, l) = (t.r, ls[j]);
     lemma_one_round(cfg, d);
-    if by_time(d) {
+    if d is Wake {
+        lemma_shut(r, h, cfg, ls, l, c, d, x, y);
+    } else if by_time(d) {
         lemma_timed(r, h, cfg, ls, l, c, d, x, y);
     } else {
         lemma_owed_queued(r, h, cfg, ls, l, c, d, x, y);
@@ -900,6 +1163,14 @@ proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     }
     assert(uses(d) ==> done_in(t, h, cfg, ms, j, c, x, y, d)) by {
         reveal(done_soon);
+    }
+    assert forall|m: int| x <= m <= y && reads_at(t.r, m) implies (#[trigger] t.r.views[m]).slots.contains_key(c) by {
+        assert(leads(t.run, t.units, t.at[m], c, j));
+        assert(t.run[t.at[m]] == t.r.views[m]) by {
+            reveal(told_ok);
+            reveal(woven_at_ok);
+            reveal(over_all);
+        }
     }
     lemma_few_turns(t, h, cfg, ms, j, c, x, y, d, rounds(cfg, d));
 }

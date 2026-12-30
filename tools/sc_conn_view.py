@@ -345,7 +345,7 @@ PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_chals(r)', 'conn_accept_tp(r, first.dcid, local_tp)', 'conn_accept_ld(r, path, now)',
                'conn_accept_rx(r, path)', 'conn_accept_recs(r)'],
     'on_datagram': ['conn_paths_within(old, new, path)', 'conn_paths_fresh(old, new)', 'crate::api_spec::conn_paths::conn_chals_in(old, new, rand, first)', 'conn_spin_kept(old, new)', 'conn_moved_asked(old, new)', 'conn_probes_kept(old, new)'],
-    'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)', 'crate::api_spec::echoes::echoes_out(old, new, None)'],
+    'on_timeout': ['conn_paths_timer(old, new, rand)', 'conn_paths_timed(old, new)', 'crate::api_spec::echoes::echoes_out(old, new, None)'],
     'on_handshake_complete': ['conn_spin_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
                       # RFC 9000 §19.16: no ID that the client retired is given again.

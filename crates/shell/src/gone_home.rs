@@ -12,6 +12,7 @@ use crate::gone_told::{lemma_born_own, lemma_heard_own, lemma_who_back, run_told
 use crate::gone_lift::lift_from;
 use crate::home_rtt::{lemma_stayed_back, stayed};
 use crate::home_unit::acts_as;
+use quictls::api_spec::qs_view::SpecRand;
 #[cfg(verus_keep_ghost)]
 use crate::home_tally::lemma_hist_in;
 use crate::wrote::*;
@@ -73,6 +74,59 @@ proof fn lemma_addrs_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     assert(h.take(new.hist.len() as int)[n] == new.hist[n]);
 }
 
+/// A datagram delivered to a slot whose addresses are all the one it came from leaves them so.
+#[verifier::spinoff_prover]
+proof fn lemma_addrs_delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        delivered(old, c, d, from, now, rnd, new),
+        all_at(old.slots[c], from),
+    ensures
+        all_at(new.slots[c], from),
+{
+    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+        path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    assert forall|p: PathId| #[trigger] new.slots[c].addrs.contains_key(p) implies new.slots[c].addrs[p] == from by {
+        if p != path {
+            assert(old.slots[c].addrs.contains_key(p));
+        }
+    }
+}
+
+/// A datagram of the slot's in a life that stayed at `x` came from `x`.
+#[verifier::spinoff_prover]
+proof fn lemma_addrs_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr)
+    requires
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        u is Datagram,
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c),
+        old.slots.contains_key(c),
+        delivered(old, c, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who[c] == w.who[c],
+        stayed(h, w2, w2.who[c], x),
+        new.hist.is_prefix_of(h),
+    ensures
+        u->Datagram_from == x,
+{
+    hide(unit_ok);
+    lemma_heard_own(old, u, new, w, c);
+    reveal(stayed);
+    let n = old.hist.len() as int;
+    assert(w2.owner.contains_key(n) && w2.owner[n] == w2.who[c]);
+    assert(h.take(new.hist.len() as int)[n] == new.hist[n]);
+}
+
+/// Slots with the same addresses are at the same address.
+proof fn lemma_all_at_same(a: SpecSlot, b: SpecSlot, x: Addr)
+    requires
+        a.addrs == b.addrs,
+        all_at(a, x),
+    ensures
+        all_at(b, x),
+{
+}
+
 /// One that was there: it gets an address only from a datagram delivered to it, which is its life's.
 #[verifier::spinoff_prover]
 proof fn lemma_addrs_kept(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr)
@@ -88,23 +142,48 @@ proof fn lemma_addrs_kept(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     ensures
         all_at(new.slots[c], x),
 {
-    lemma_addrs_unit(old, u, new, c);
+    hide(all_at);  // (rlimit)
+    hide(unit_ok);
+    hide(world_ok);
     if new.slots[c].addrs != old.slots[c].addrs {
-        lemma_heard_own(old, u, new, w, c);
-        reveal(stayed);
-        let n = old.hist.len() as int;
-        assert(w2.owner.contains_key(n) && w2.owner[n] == w2.who[c]);
-        assert(h.take(new.hist.len() as int)[n] == new.hist[n]);
+        lemma_addrs_unit(old, u, new, c);
         let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(from == x);
-        let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-            path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
-        assert forall|p: PathId| #[trigger] new.slots[c].addrs.contains_key(p) implies new.slots[c].addrs[p] == x by {
-            if p != path {
-                assert(old.slots[c].addrs.contains_key(p));
-            }
-        }
+        lemma_addrs_from(h, old, u, new, w, w2, c, x);
+        lemma_addrs_delivered(old, c, d, from, now, rnd, new);
+    } else {
+        lemma_all_at_same(old.slots[c], new.slots[c], x);
     }
+}
+
+/// A slot there at two views in a row stays from one to the other (apart: asserted in the run's context it goes round).
+proof fn lemma_stays_two(run: Seq<SpecServer>, c: ConnId, i: int)
+    requires
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+    ensures
+        stays(run, c, i, i + 1),
+{
+}
+
+/// The run's first view has no slot.
+proof fn lemma_addrs_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+    ensures
+        !run[0].slots.contains_key(c),
+{
+    reveal(run_ok);
+    assert(run[0].slots =~= Map::empty());
+}
+
+/// A view's lives are the unit's step from those of the view before (apart: in the run's context this cost 10M).
+proof fn lemma_addrs_acts(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        0 < k,
+    ensures
+        acts_as(led_of(run, units, k).0, acts_next(run[k - 1], units[k - 1], run[k], led_of(run, units, k - 1).0)),
+{
+    reveal(led_next);
 }
 
 /// A slot of a life that stayed at `x` has no other address: each is one that a datagram delivered to it came from.
@@ -122,110 +201,24 @@ pub proof fn lemma_addrs_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     decreases k,
 {
     if k == 0 {
-        lemma_none_first(h, cfg, run, units, c);
-    } else if !run[k - 1].slots.contains_key(c) {
-        lemma_addrs_first(h, cfg, run, units, k - 1, c, x);
+        lemma_addrs_start(h, cfg, run, units, c);
     } else {
-        lemma_who_kept(h, cfg, run, units, k - 1, c);
-        lemma_addrs_back(h, cfg, run, units, k - 1, led_of(run, units, k).0.who[c], x);
-        lemma_addrs_home(h, cfg, run, units, k - 1, c, x);
-        lemma_addrs_on(h, cfg, run, units, k - 1, c, x);
+        let i = k - 1;
+        let (old, u, new) = (run[i], units[i], run[k]);
+        let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
+        lemma_led_step(h, cfg, run, units, i);
+        lemma_addrs_acts(run, units, k);
+        lemma_hist_in(h, cfg, run, units, k);
+        if !old.slots.contains_key(c) {
+            lemma_addrs_born(h, old, u, new, w, w2, c, x);
+        } else {
+            lemma_stays_two(run, c, i);
+            lemma_who_back(h, cfg, run, units, i, k, c);
+            lemma_stayed_back(h, old, u, new, w, w2, w.who[c], x);
+            lemma_addrs_home(h, cfg, run, units, i, c, x);
+            lemma_addrs_kept(h, old, u, new, w, w2, c, x);
+        }
     }
-}
-
-proof fn lemma_none_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId)
-    requires
-        run_ok(h, cfg, run, units),
-    ensures
-        !run[0].slots.contains_key(c),
-{
-    assert(run[0].slots =~= Map::empty());
-}
-
-/// The unit that makes the slot.
-#[verifier::spinoff_prover]
-proof fn lemma_addrs_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        !run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
-        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
-    ensures
-        all_at(run[i + 1].slots[c], x),
-{
-    lemma_addrs_step(h, cfg, run, units, i);
-    lemma_addrs_born(h, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, c, x);
-}
-
-/// A unit that keeps it: its life is the same one.
-#[verifier::spinoff_prover]
-proof fn lemma_who_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
-    ensures
-        led_of(run, units, i).0.who.contains_key(c),
-        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
-        0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
-{
-    assert(stays(run, c, i, i + 1));
-    lemma_who_back(h, cfg, run, units, i, i + 1, c);
-}
-
-/// ... which had stayed.
-#[verifier::spinoff_prover]
-proof fn lemma_addrs_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        0 <= j < led_of(run, units, i).0.ls.len(),
-        stayed(h, led_of(run, units, i + 1).0, j, x),
-    ensures
-        stayed(h, led_of(run, units, i).0, j, x),
-{
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    lemma_addrs_step(h, cfg, run, units, i);
-    lemma_stayed_back(h, run[i], units[i], run[i + 1], w, w2, j, x);
-}
-
-/// ... and it has no address but `x` after it.
-#[verifier::spinoff_prover]
-proof fn lemma_addrs_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
-        led_of(run, units, i).0.who.contains_key(c),
-        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
-        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
-        all_at(run[i].slots[c], x),
-    ensures
-        all_at(run[i + 1].slots[c], x),
-{
-    lemma_addrs_step(h, cfg, run, units, i);
-    lemma_addrs_kept(h, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, c, x);
-}
-
-/// What the three ask of a unit.
-#[verifier::spinoff_prover]
-proof fn lemma_addrs_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-    ensures
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            &&& unit_ok(run[i], units[i], run[i + 1])
-            &&& world_ok(run[i], w)
-            &&& grows(w.ls, w2.ls)
-            &&& acts_as(w2, acts_next(run[i], units[i], run[i + 1], w))
-        }),
-        run[i + 1].hist.is_prefix_of(h),
-{
-    lemma_led_step(h, cfg, run, units, i);
-    reveal(led_next);
-    lemma_hist_in(h, cfg, run, units, i + 1);
 }
 
 /// A life that stayed up to view `n` had stayed up to each view before.

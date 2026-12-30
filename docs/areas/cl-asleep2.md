@@ -51,6 +51,15 @@ Step 2 handed over at c2fd82b1e: shell whole on seed 0, its changed modules on s
 
 Step 3 handed over at d2acf6b6a: its changed modules and their direct users on seeds 1 to 4, shell whole on seed 0 but home_over (then fixed and checked by module), cargo test, the cheap gates (carryovers.sh complains only of the roadmap cell of phase cl-asleep2, the merge's to fill).
 
+## The packet counts of `unshown` (cl-asleep4-spent)
+The arm is now `count_of >= spent_count(k)` of a connection that is not `spent`, so of no spent one does the premise ask. `spent`'s 1-RTT arm
+was not too wide after all (2026-12-29: `pn_len_ok` stops at 2^31 before any acknowledgment; see the RCA's end). **Open:** that a connection which quic ended for want of a number is `spent`
+is not proved. `quic` ends one at `v_tx_live(k) && v_no_pn(k)`, which is what `spent` says, but `spent_all` keeps only the count of the log.
+To close it: (1) `quictls::ends` and `shell::gone` keep `v_no_pn(k)` of a space that was live, not `spent_all`; (2) for 1-RTT, quic's largest
+acknowledged number is named by an ACK frame of the life (`top_named`); (3) for Initial and Handshake, keys live in quic are not `discarded`
+by the acts, and `sealed` (datagrams) counts as many as the packets numbered. `master::gone::end_told` has the same arm and the same gap: it
+accepts the drop of a connection with 2^31 1-RTT packets sent, acknowledged or not.
+
 ## Step 4: more of a queued connection (handed over at aaf4f9182)
 Of an open connection whose client had not moved: HANDSHAKE_DONE while the table of packets sent holds any place, with the recovery queue empty
 (`again_duty`, was: below the probes reserve); the probes of a handshake not yet under way (`sent_duty`); its CRYPTO data, with the queue empty.

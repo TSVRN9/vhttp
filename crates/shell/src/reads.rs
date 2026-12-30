@@ -182,6 +182,13 @@ pub proof fn lemma_slot_took(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     }
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_took(old, d, from, now, rnd, new, c),
+        Unit::Told { c: c1, d, from, now } => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);
+            assert(c1 == c);
+            lemma_reads_reset(a, tail, now, b, ev);
+            none
+        },
         Unit::Timer { now, rnd } => {
             let (c1, ev) = choose|c1: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c1) && old.slots.contains_key(c1) && new.slots.contains_key(c1) && #[trigger] timeout_step(

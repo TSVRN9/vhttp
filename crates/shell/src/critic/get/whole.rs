@@ -914,7 +914,10 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         recovery_proved(h, cfg, ls),
 {
     hide(decided_once);
-    reveal(crate::stay_sent::windows_fit);
+    assert forall|j: int| 0 <= j < ls.len() implies #[trigger] ls[j] == ls[0] by {}
+    assert forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) implies crate::fits_run::all_fits(h, cfg, ls[j], x, ls[j].acts) by {
+        reveal(crate::stay_sent::windows_fit);
+    }
 }
 
 /// The proved clauses of the one life.

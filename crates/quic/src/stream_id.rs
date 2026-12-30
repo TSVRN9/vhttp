@@ -367,13 +367,14 @@ impl StreamIds {
                     c0.window_spec(),
                     c0.cap_spec(),
                     c0.pending_spec(),
+                    false,
                 )
             }),
     {
         if bidi {
-            self.peer_bidi.on_consumed(1);
+            self.peer_bidi.on_consumed(1, false);
         } else {
-            self.peer_uni.on_consumed(1);
+            self.peer_uni.on_consumed(1, false);
         }
     }
 

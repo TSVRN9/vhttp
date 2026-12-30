@@ -66,6 +66,41 @@ pub open spec fn gone_for(run: Seq<SpecServer>, units: Seq<Unit>, a: Seq<Act>, k
     ||| exists|m: int| 0 <= m <= k && #[trigger] went_at(run, units, m, k, c)
 }
 
+/// A slot of view `k` leads a life there.
+#[verifier::spinoff_prover]
+proof fn lemma_who_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+    ensures
+        led_of(run, units, k).0.who.contains_key(c),
+{
+    hide(server_ok_run);
+    lemma_led_heard(h, cfg, run, units, k);
+    assert(led_of(run, units, k).0.who.dom().contains(c)) by {
+        reveal(world_ok);
+    }
+}
+
+/// The unit at `i` of the run, and the history it adds to.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        unit_ok(run[i], units[i], run[i + 1]),
+        run[i].hist.is_prefix_of(run[i + 1].hist),
+{
+    hide(server_ok_run);
+    assert(unit_ok(run[i], units[i], run[i + 1])) by {
+        reveal(server_ok_run);
+    }
+    assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist);
+}
+
 /// By recursion over the views, to the one where the connection stopped being open.
 #[verifier::spinoff_prover]
 pub proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -81,40 +116,76 @@ pub proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     decreases k,
 {
     hide(server_ok_run);
-    lemma_led_heard(h, cfg, run, units, k);
     if k == 0 {
         reveal(server_ok_run);
         assert(false);
     }
     let i = k - 1;
-    let (old, u, new) = (run[i], units[i], run[k]);
-    crate::drained::lemma_unit_has(h, cfg, run, units, i);
-    assert(old.hist.is_prefix_of(new.hist)) by {
-        assert(run_ok(h, cfg, run, units));
-        assert(new.hist.take(old.hist.len() as int) == old.hist);
+    if run[i].slots.contains_key(c) && no_more(run[i].slots[c].q) {
+        lemma_who_there(h, cfg, run, units, i, c);
+        lemma_gone_why(h, cfg, run, units, i, c);
     }
+    lemma_gone_step(h, cfg, run, units, k, c);
+}
+
+/// `lemma_gone_why`'s step: what was so at view `k - 1` is carried, or the unit is why.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 < k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots.contains_key(c),
+        no_more(run[k].slots[c].q),
+        run[k - 1].slots.contains_key(c) && no_more(run[k - 1].slots[c].q) ==> gone_for(run, units, led_of(run, units, k - 1).0.ls[led_of(run, units, k - 1).0.who[c]].acts, k - 1, c),
+    ensures
+        gone_for(run, units, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, k, c),
+{
+    hide(server_ok_run);
+    let i = k - 1;
+    let (old, u, new) = (run[i], units[i], run[k]);
+    lemma_unit_at(h, cfg, run, units, i);
     if !old.slots.contains_key(c) {
         lemma_gone_new(run, units, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, i, c);
         return;
     }
-    crate::drain_told::lemma_unit_as(old, u, new, c);
-    lemma_led_heard(h, cfg, run, units, i);
-    assert(led_of(run, units, i).0.who.dom().contains(c));
+    lemma_gone_from(h, cfg, run, units, i, c);
+}
+
+/// The life that a slot there before and after leads only grows by the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_acts_grow(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+    ensures
+        stays(run, c, i, i + 1),
+        led_of(run, units, i).0.who.contains_key(c),
+        ({
+            let (w, w3) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            w.ls[w.who[c]].acts.is_prefix_of(w3.ls[w3.who[c]].acts)
+        }),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let k = i + 1;
+    lemma_who_there(h, cfg, run, units, i, c);
     assert(stays(run, c, i, k)) by {
         assert forall|m: int| i <= m <= k implies (#[trigger] run[m]).slots.contains_key(c) by {
             assert(m == i || m == k);
         }
     }
     lemma_who_back(h, cfg, run, units, i, k, c);
-    if no_more(old.slots[c].q) {
-        lemma_gone_why(h, cfg, run, units, i, c);
-    }
-    lemma_gone_next(h, cfg, run, units, i, c);
+    crate::drained::lemma_unit_has(h, cfg, run, units, i);
 }
 
-/// The step: from the view before, where the connection was there.
+/// ... for a slot there before the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_gone_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_gone_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -123,9 +194,57 @@ proof fn lemma_gone_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         no_more(run[i + 1].slots[c].q),
-        stays(run, c, i, i + 1),
-        led_of(run, units, i).0.who.contains_key(c),
+        unit_ok(run[i], units[i], run[i + 1]),
+        run[i].hist.is_prefix_of(run[i + 1].hist),
         no_more(run[i].slots[c].q) ==> gone_for(run, units, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, i, c),
+    ensures
+        gone_for(run, units, led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts, i + 1, c),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(unit_ok);
+    let k = i + 1;
+    lemma_acts_grow(h, cfg, run, units, i, c);
+    if no_more(run[i].slots[c].q) {
+        let (w, w3) = (led_of(run, units, i).0, led_of(run, units, k).0);
+        lemma_gone_kept(run, units, w.ls[w.who[c]].acts, w3.ls[w3.who[c]].acts, i, c);
+    } else {
+        lemma_gone_end(h, cfg, run, units, i, c);
+    }
+}
+
+/// ... carried: it drained or was over already.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_kept(run: Seq<SpecServer>, units: Seq<Unit>, x: Seq<Act>, y: Seq<Act>, i: int, c: ConnId)
+    requires
+        0 <= i,
+        stays(run, c, i, i + 1),
+        unit_ok(run[i], units[i], run[i + 1]),
+        run[i].hist.is_prefix_of(run[i + 1].hist),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        no_more(run[i].slots[c].q),
+        gone_for(run, units, x, i, c),
+        x.is_prefix_of(y),
+    ensures
+        gone_for(run, units, y, i + 1, c),
+{
+    crate::drain_told::lemma_unit_as(run[i], units[i], run[i + 1], c);
+    lemma_gone_carry(run, units, x, y, i, c);
+}
+
+proof fn lemma_gone_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        !no_more(run[i].slots[c].q),
+        no_more(run[i + 1].slots[c].q),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        unit_ok(run[i], units[i], run[i + 1]),
+        led_of(run, units, i + 1).0.who.contains_key(c),
         run[i].hist.is_prefix_of(run[i + 1].hist),
     ensures
         gone_for(run, units, led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts, i + 1, c),
@@ -133,27 +252,47 @@ proof fn lemma_gone_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(server_ok_run);
     let k = i + 1;
     let (old, u, new) = (run[i], units[i], run[k]);
-    crate::drained::lemma_unit_has(h, cfg, run, units, i);
-    crate::drain_told::lemma_unit_as(old, u, new, c);
-    lemma_led_heard(h, cfg, run, units, k);
-    lemma_led_heard(h, cfg, run, units, i);
-    lemma_who_back(h, cfg, run, units, i, k, c);
-    let (w, w3) = (led_of(run, units, i).0, led_of(run, units, k).0);
-    let (x, y) = (w.ls[w.who[c]].acts, w3.ls[w3.who[c]].acts);
-    assert(x.is_prefix_of(y));
-    if no_more(old.slots[c].q) {
-        lemma_gone_carry(run, units, x, y, i, c);
-    } else {
-        crate::drain_told::lemma_told_upto(h, cfg, run, units, k);
-        assert(crate::drain_told::told_drained(run[k], w3, c)) by {
-            reveal(crate::drain_told::all_told);
+    let w3 = led_of(run, units, k).0;
+    let y = w3.ls[w3.who[c]].acts;
+    assert(stays(run, c, i, k)) by {
+        assert forall|m: int| i <= m <= k implies (#[trigger] run[m]).slots.contains_key(c) by {
+            assert(m == i || m == k);
         }
-        if u is Datagram && old.slots[c].q.h3s.conn.v_phase_spec() is Open && !quietness::peer_closed(old.slots[c].q.h3s.conn,
-            new.slots[c].q.h3s.conn) && crate::drain_told::drained_reset(u, new.slots[c].q.h3s.conn) {
-            crate::drain_told::lemma_reset_at_unit(h, cfg, run, units, i, c);
-        }
-        lemma_gone_now(run, units, y, i, c);
     }
+    crate::drain_told::lemma_unit_as(old, u, new, c);
+    crate::drain_told::lemma_told_upto(h, cfg, run, units, k);
+    assert(crate::drain_told::told_drained(run[k], w3, c)) by {
+        reveal(crate::drain_told::all_told);
+    }
+    if u is Datagram && old.slots[c].q.h3s.conn.v_phase_spec() is Open && !quietness::peer_closed(old.slots[c].q.h3s.conn,
+        new.slots[c].q.h3s.conn) && crate::drain_told::drained_reset(u, new.slots[c].q.h3s.conn) {
+        crate::drain_told::lemma_reset_at_unit(h, cfg, run, units, i, c);
+    }
+    if u is Told && old.slots[c].q.h3s.conn.v_phase_spec() is Open {
+        lemma_told_quiet(run, units, i, c);
+    }
+    lemma_gone_now(run, units, y, i, c);
+}
+
+/// An open connection that a `Unit::Told` leaves not open drains quietly: only the slot told moves, by a token of an ID sent
+/// with on the path (RFC 9000 §10.3.1).
+#[verifier::spinoff_prover]
+proof fn lemma_told_quiet(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        0 <= i < units.len(),
+        units[i] is Told,
+        unit_ok(run[i], units[i], run[i + 1]),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        no_more(run[i + 1].slots[c].q),
+    ensures
+        quietness::quiet(run[i + 1].slots[c].q.h3s.conn),
+{
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (e, d, from, now) = (u->Told_c, u->Told_d, u->Told_from, u->Told_now);
+    assert(crate::told_token::told_step(old, e, d, from, now, new));
+    assert(e == c);
 }
 
 /// A datagram that drains an open connection without the client's CONNECTION_CLOSE ends in a token the client gave (RFC 9000 §10.3.1).
@@ -237,11 +376,13 @@ proof fn lemma_gone_now(run: Seq<SpecServer>, units: Seq<Unit>, y: Seq<Act>, i: 
         stays(run, c, i, i + 1),
         !no_more(run[i].slots[c].q),
         no_more(run[i + 1].slots[c].q),
-        crate::drain_told::moved_as(run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn, units[i] is Datagram, units[i] is Timer),
+        crate::drain_told::moved_as(run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn, units[i] is Datagram || units[i] is Told, units[i] is Timer),
         units[i] is Timer && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open && run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(
             run[i], units[i], run[i + 1], c),
         quietness::quiet(run[i + 1].slots[c].q.h3s.conn) && !peer_end(run[i + 1].slots[c].q.h3s.conn) ==> was_reset(y),
         unit_ok(run[i], units[i], run[i + 1]),
+        // a connection told of another's datagram drains by the token alone, and sends no close (`lemma_told_quiet`)
+        units[i] is Told && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open ==> quietness::quiet(run[i + 1].slots[c].q.h3s.conn),
         units[i] is Datagram && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open && !quietness::peer_closed(run[i].slots[c].q.h3s.conn,
             run[i + 1].slots[c].q.h3s.conn) && crate::drain_told::drained_reset(units[i], run[i + 1].slots[c].q.h3s.conn) ==> was_reset(y),
     ensures
@@ -284,7 +425,7 @@ proof fn lemma_gone_carry(run: Seq<SpecServer>, units: Seq<Unit>, x: Seq<Act>, y
         gone_for(run, units, x, i, c),
         x.is_prefix_of(y),
         no_more(run[i].slots[c].q),
-        crate::drain_told::moved_as(run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn, units[i] is Datagram, units[i] is Timer),
+        crate::drain_told::moved_as(run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn, units[i] is Datagram || units[i] is Told, units[i] is Timer),
     ensures
         gone_for(run, units, y, i + 1, c),
 {

@@ -53,14 +53,29 @@ pub proof fn lemma_datagram_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         assert(crate::theorem::half_at(s.hist, p.0, false, units[k]->Dropped_pool));
     }
     let r = p.0;
+    lemma_turn_tick(h, s.hist, r);
+    r
+}
+
+/// The turn that `p` is at is the tick of the event after `p`.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_tick(h: Seq<Ev>, p: Seq<Ev>, r: int)
+    requires
+        turn_at(p, r),
+        p.is_prefix_of(h),
+        p.len() < h.len(),
+        !(h[p.len() as int] is Clock),
+    ensures
+        tick_of(h, p.len() as int) == r - 1,
+{
+    let n = p.len() as int;
     assert forall|i: int| r - 1 < i <= n implies !(#[trigger] h[i] is Clock) by {
         if i < n {
-            assert(s.hist[i] == h[i]);
+            assert(p[i] == h[i]);
         }
     }
-    assert(s.hist[r - 1] == h[r - 1]);
+    assert(p[r - 1] == h[r - 1]);
     lemma_tick_at(h, r - 1, n);
-    r
 }
 
 /// A life begun before the turn, not gone, is there and a slot leads it.

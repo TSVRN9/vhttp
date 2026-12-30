@@ -355,7 +355,7 @@ proof fn lemma_rx_why(c0: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len:
 }
 
 /// One TLS feed.
-proof fn lemma_feed_why(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>) -> (code: u64)
+pub(crate) proof fn lemma_feed_why(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>) -> (code: u64)
     requires
         qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
         o.h3s.conn.v_phase_spec() is Open,
@@ -372,7 +372,7 @@ proof fn lemma_feed_why(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64
 
 /// TLS's step.
 #[verifier::spinoff_prover]
-proof fn lemma_tls_why(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> (code: u64)
+pub(crate) proof fn lemma_tls_why(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> (code: u64)
     requires
         qs_ensures_tls_step(o, n, now, r, max),
         o.h3s.conn.v_phase_spec() is Open,

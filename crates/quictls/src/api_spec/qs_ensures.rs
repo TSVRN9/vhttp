@@ -388,6 +388,12 @@ pub open spec fn qs_ensures_receive(old: SpecQuicServer, new: SpecQuicServer, d:
     &&& v_crypto_held_ok(new.v_conn_spec())
 }
 
+/// TLS is where the calls logged in `new` bring it, and `new` has not failed where `old` had not.
+pub open spec fn open_told(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    &&& crate::api_spec::qs_tls::fold_ok(new.log, new.tls)
+    &&& new.tls.hs.phase is Failed ==> old.tls.hs.phase is Failed
+}
+
 /// `QuicServer::tls_step`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `tls_step_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> bool {
@@ -401,6 +407,8 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     &&& tls_fed_by(old.tls, new.tls, r.tls)
     // Each call of TLS logged drew `r.tls`, and no packet is.
     &&& log_by(old.log, new.log, None, r.tls)
+    // A step that leaves the connection open has refused nothing: TLS is where the calls logged bring it, and has not failed.
+    &&& new.v_conn_spec().v_phase_spec() is Open && crate::api_spec::qs_tls::fold_ok(old.log, old.tls) ==> open_told(old, new)
     // No 1-RTT key survives a handshake that failed before completion (RFC 8446 §6).
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_keys_spec()[2] is None
     // After completion the 1-RTT keys stay, so a CONNECTION_CLOSE for a TLS failure goes
@@ -558,6 +566,10 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
     // RFC 9000 §10.2: with a backlog or without, what is left to free of an ended connection does not grow.
+    // Closed teardown: a pump leaves a Closed connection no 1-RTT records outside its teardown.
+    &&& old.v_conn_spec().v_phase_spec() is Closed ==> !quic::conn::v_rec_left(new.v_conn_spec())
+    // and h3 of a retired one ends the pump with no stream tracked.
+    &&& old.v_conn_spec().v_phase_spec() is Closed && old.v_conn_spec().v_closed_retired() ==> h3::api::h3_droppable(new.h3s.h3)
     &&& qs_left_kept(old, new)
     // A handshake once complete stays so.
     &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)
@@ -608,6 +620,8 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     // A handshake once complete stays so.
     &&& old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_conn_spec().v_live(PacketKind::OneRtt)
     &&& new.v_conn_spec().v_phase_spec() is Closed ==> new.v_conn_spec().v_closed_retired()
+    // Closed teardown: it frees the teardown whole, so only records can keep a retired one from being droppable.
+    &&& new.v_conn_spec().v_phase_spec() is Closed ==> !new.v_conn_spec().v_td_pending()
     // N9 (SCT-R10): no CID issued, none polled.
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     // One already retired takes no CID out of use.

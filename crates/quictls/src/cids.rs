@@ -418,6 +418,7 @@ pub proof fn lemma_pipe_cids(
         quic::api_spec::conn_paths::v_due_kept(o.conn, n.conn),
         rx_of_kp(o.conn, keys, kp, f, nn, d, now).0.packets.len() > 0 ==> quic::api_spec::conn_paths::v_due(n.conn),
 {
+    hide(pipe_mid);
     reveal(h3s_step_receive_kp);
     let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
     let w = pass_cx(o.conn, keys, nn, d, path, now, rand);

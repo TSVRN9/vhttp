@@ -36,6 +36,8 @@ use quictls::api_spec::qs_view::{tp_told, v_tls_going};
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
 use quictls::ended::{lemma_left, lemma_left_idle, lemma_left_measure, lemma_left_trans};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 
 verus! {
 
@@ -96,6 +98,29 @@ pub open spec fn ends_at(v: SpecServer, c: ConnId) -> bool {
 pub open spec fn tail_left(q0: SpecQuicServer, q: SpecQuicServer) -> bool {
     &&& qs_left_kept(q0, q)
     &&& conn_ended(q0) ==> q.v_conn_spec().v_closed_retired() && qs_swept(q)
+    &&& q0.v_conn_spec().v_phase_spec() is Closed ==> !q.v_conn_spec().v_td_pending()
+}
+
+/// Closed teardown: a retired Closed connection of which loss recovery holds nothing: the next pump drops it.
+pub open spec fn swept_out(q: SpecQuicServer) -> bool {
+    &&& q.v_conn_spec().v_phase_spec() is Closed
+    &&& q.v_conn_spec().v_closed_retired()
+    &&& quic::conn::v_rec_measure(q.v_conn_spec()) == 0
+}
+
+/// What a pump leaves of a Closed connection: retired, and no 1-RTT record outside its teardown.
+pub open spec fn retired_left(q: SpecQuicServer) -> bool {
+    &&& q.v_conn_spec().v_phase_spec() is Closed
+    &&& q.v_conn_spec().v_closed_retired()
+    &&& !quic::conn::v_rec_left(q.v_conn_spec())
+}
+
+/// A turn that pumped `c`, if `c` was Closed: its slot is gone, or it was not `swept_out` and now is. So the second pump
+/// at the latest drops a Closed slot.
+pub open spec fn pump_quick(a: SpecServer, b: SpecServer, c: ConnId) -> bool {
+    a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && b.slots.contains_key(c) ==> !swept_out(
+        a.slots[c].q,
+    ) && swept_out(b.slots[c].q)
 }
 
 /// `tail_left` of the calls `qs`: no one of them leaves more, and together they retire and sweep a closed connection (`tail_done`).
@@ -109,6 +134,7 @@ pub proof fn lemma_tail_left(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: S
     reveal(tail_left);
     reveal(tail_done);
     lemma_chain_left(names, qs, ts, c, qs.len() - 1);
+    lemma_unfold_v_phase_spec(qs[0].v_conn_spec());
 }
 
 proof fn lemma_chain_left(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, i: int)
@@ -237,7 +263,11 @@ pub proof fn lemma_left_kept_moved(a: SpecServer, b: SpecServer)
 /// A step that pumped `c`, if `c` had ended: less of it is left, or its slot is gone.
 #[verifier::opaque]
 pub open spec fn pump_less(a: SpecServer, b: SpecServer, c: ConnId) -> bool {
-    ends_at(a, c) && b.slots.contains_key(c) ==> conn_ended(b.slots[c].q) && left_rank(b.slots[c].q) < left_rank(a.slots[c].q)
+    &&& ends_at(a, c) && b.slots.contains_key(c) ==> conn_ended(b.slots[c].q) && left_rank(b.slots[c].q) < left_rank(a.slots[c].q)
+    // Closed teardown: the pump's step alone; the drain after it makes `pump_quick` of it (`lemma_quick_drained`).
+    &&& a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && b.slots.contains_key(c) ==> !swept_out(
+        a.slots[c].q,
+    ) && retired_left(b.slots[c].q)
 }
 
 /// `pump_less` of a unit that pumped `c` to `q1` (its whole tail behind it at `b`).
@@ -257,6 +287,35 @@ pub proof fn lemma_pump_less(a: SpecServer, q1: SpecQuicServer, b: SpecServer, c
     if ends_at(a, c) && b.slots.contains_key(c) {
         lemma_pump_rank(a.slots[c].q, q1, b.slots[c].q, now, r, ev, prog);
     }
+    if a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && b.slots.contains_key(c) {
+        lemma_pump_swept(a.slots[c].q, q1, b.slots[c].q, now, r, ev, prog);
+    }
+}
+
+/// A pump of a Closed connection (`q0` to `q1`) with the shell's calls after it (to `q2`), which did not drop its slot.
+proof fn lemma_pump_swept(q0: SpecQuicServer, q1: SpecQuicServer, q2: SpecQuicServer, now: u64, r: SpecRand, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(q0, now, r, q1, ev, prog),
+        tail_left(q1, q2),
+        slot_sound(q0) && slot_sound(q2),
+        q0.v_conn_spec().v_phase_spec() is Closed,
+        !crate::units_g::tail_view::drained(q2),
+    ensures
+        !swept_out(q0),
+        retired_left(q2),
+{
+    reveal(slot_sound);
+    reveal(tail_left);
+    lemma_left(q0, q1);
+    lemma_unfold_v_phase_spec(q0.v_conn_spec());
+    lemma_unfold_v_phase_spec(q1.v_conn_spec());
+    reveal(qs_left_kept);
+    assert(!quic::conn::v_rec_left(q1.v_conn_spec())) by {
+        reveal(pump_step);
+    }
+    if swept_out(q0) {
+        quictls::ended::lemma_pumped_out(q0, q1, q2, now, r, ev, prog);
+    }
 }
 
 /// One step of the run, for the connections that have ended: each stays ended with no more left of it, and waits in the
@@ -267,6 +326,9 @@ pub open spec fn ended_ok(a: SpecServer, b: SpecServer) -> bool {
         b.slots[c].q,
     ) <= left_rank(a.slots[c].q)
     &&& queued(b)
+    // Closed teardown: a slot that stays keeps a Closed connection so, and `swept_out` one so.
+    &&& forall|c: ConnId| #[trigger] b.slots.contains_key(c) && a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed
+        ==> b.slots[c].q.v_conn_spec().v_phase_spec() is Closed && (swept_out(a.slots[c].q) ==> swept_out(b.slots[c].q))
 }
 
 pub open spec fn queued(v: SpecServer) -> bool {
@@ -291,6 +353,66 @@ pub proof fn lemma_ended_ok(a: SpecServer, b: SpecServer)
     ) <= left_rank(a.slots[c].q) by {
         lemma_rank_kept(a, b, c);
     }
+    assert forall|c: ConnId| #[trigger] b.slots.contains_key(c) && a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed implies b.slots[c].q.v_conn_spec().v_phase_spec() is Closed && (swept_out(a.slots[c].q) ==> swept_out(b.slots[c].q)) by {
+        lemma_closed_kept(a, b, c);
+    }
+}
+
+/// A turn's first half, then `pump_quick` of the rest.
+pub proof fn lemma_pump_quick_before(a: SpecServer, b: SpecServer, z: SpecServer, c: ConnId)
+    requires
+        half_left(a, b),
+        pump_quick(b, z, c),
+    ensures
+        pump_quick(a, z, c),
+{
+    reveal(half_left);
+    if a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && z.slots.contains_key(c) {
+        assert(b.slots.contains_key(c));
+        lemma_closed_kept(a, b, c);
+    }
+}
+
+/// The pump's step `vt` to `v3`, then the drain of the slot's records (to `vm`) and the transmit (to `v4`).
+pub proof fn lemma_quick_drained(vt: SpecServer, v3: SpecServer, vm: SpecServer, v4: SpecServer, c: ConnId)
+    requires
+        pump_less(vt, v3, c),
+        left_kept(v3, vm) && none_new(v3, vm) && slots_sound(vm),
+        vm.slots.contains_key(c) ==> !quic::conn::v_has_records(vm.slots[c].q.v_conn_spec()),
+        left_kept(vm, v4) && none_new(vm, v4) && slots_sound(v4),
+    ensures
+        pump_quick(vt, v4, c),
+{
+    if vt.slots.contains_key(c) && vt.slots[c].q.v_conn_spec().v_phase_spec() is Closed && v4.slots.contains_key(c) {
+        assert(vm.slots.contains_key(c));
+        assert(v3.slots.contains_key(c));
+        reveal(pump_less);
+        lemma_closed_kept(v3, vm, c);
+        let q = vm.slots[c].q;
+        assert(slot_sound(q)) by {
+            reveal(slots_sound);
+        }
+        assert(swept_out(q)) by {
+            reveal(slot_sound);
+            reveal(quic::conn::conn_left_ok);
+        }
+        lemma_closed_kept(vm, v4, c);
+    }
+}
+
+/// A Closed connection stays so from `a` to `b`, `swept_out` if it was, and with the 1-RTT records moved if they were.
+proof fn lemma_closed_kept(a: SpecServer, b: SpecServer, c: ConnId)
+    requires
+        left_kept(a, b),
+        a.slots.contains_key(c) && b.slots.contains_key(c),
+        a.slots[c].q.v_conn_spec().v_phase_spec() is Closed,
+    ensures
+        b.slots[c].q.v_conn_spec().v_phase_spec() is Closed,
+        swept_out(a.slots[c].q) ==> swept_out(b.slots[c].q),
+        retired_left(a.slots[c].q) ==> retired_left(b.slots[c].q),
+{
+    reveal(left_kept);
+    reveal(qs_left_kept);
 }
 
 proof fn lemma_rank_kept(a: SpecServer, b: SpecServer, c: ConnId)
@@ -326,6 +448,10 @@ pub proof fn lemma_pump_less_then(a: SpecServer, b: SpecServer, z: SpecServer, c
     if ends_at(a, c) && z.slots.contains_key(c) {
         assert(b.slots.contains_key(c));
         lemma_rank_kept(b, z, c);
+    }
+    if a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && z.slots.contains_key(c) {
+        assert(b.slots.contains_key(c));
+        lemma_closed_kept(b, z, c);
     }
 }
 
@@ -372,6 +498,10 @@ pub proof fn lemma_pump_less_before(a: SpecServer, b: SpecServer, z: SpecServer,
     if ends_at(a, c) && z.slots.contains_key(c) {
         assert(b.slots.contains_key(c));
         lemma_rank_kept(a, b, c);
+    }
+    if a.slots.contains_key(c) && a.slots[c].q.v_conn_spec().v_phase_spec() is Closed && z.slots.contains_key(c) {
+        assert(b.slots.contains_key(c));
+        lemma_closed_kept(a, b, c);
     }
 }
 

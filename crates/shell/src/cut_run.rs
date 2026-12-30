@@ -57,6 +57,7 @@ proof fn lemma_cut_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     hide(unit_turn);
     hide(draws_once);
     lemma_cut_draws(run, units, n);
+    crate::told_token::lemma_follows_take(run, units, n);
     let (r, u) = cut(run, units, n);
     assert forall|i: int| 0 <= i < u.len() implies unit_turn(r[i], #[trigger] u[i]) by {
         assert(u[i] == units[i]);

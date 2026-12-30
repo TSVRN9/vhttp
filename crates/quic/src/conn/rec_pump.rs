@@ -375,6 +375,8 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             pump_report(old(self).rs.view()) is Some ==> final(self).rec_w() + 2 <= old(self).rec_w(),
+            // Closed teardown: the pump files no record.
+            crate::api::recovery::files_no_one_rtt(old(self).rs.view(), final(self).rs.view()),
             match r {
                 None => final(self).pend@ == old(self).pend@,
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
@@ -398,6 +400,11 @@ impl Connection {
         let now = self.rs.clock_val();
         let res = self.rs.pump_b(mad, now, Tracked(bud));
         proof {
+            o.rs.lemma_wf();
+            if pump_report(o.rs.view()) is Some {
+                crate::api::recovery_inv::lemma_live_counted(o.rs.view());
+            }
+            crate::api::recovery::lemma_pump_files_none(o.rs.view(), self.rs.view(), mad, now);
             self.rs.lemma_did_facts(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
             self.rs.lemma_did_one(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
             o.rs.lemma_wf();
@@ -557,6 +564,8 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             pump_report(old(self).rs.view()) is Some ==> final(self).rec_w() + 2 <= old(self).rec_w(),
+            // Closed teardown: the pump files no record.
+            crate::api::recovery::files_no_one_rtt(old(self).rs.view(), final(self).rs.view()),
             final(self).rx_measure() <= old(self).rx_measure(),
             super::rec_room::pump_round(old(self).rs, final(self).rs),
             crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().now_state().clock }),

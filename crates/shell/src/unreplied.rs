@@ -247,13 +247,13 @@ proof fn lemma_quiet_apart(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     }
     assert forall|id: u64| #[trigger] was_replied(z, id) implies was_replied(a, id) by {
         lemma_unsaid_read(a, b, id);
-        assert(z == b || exists|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j && z == b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, new))) by {
+        assert(z == b || exists|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j && z == b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new))) by {
             reveal(worlds_on);
             lemma_life_said(old, u, new, w, w2, j);
         }
         if z != b {
-            let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j && z == b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, new));
-            lemma_ended_said(conn_in(old, c), new.slots[c].q, b, taken_up(old, new), id);
+            let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j && z == b + said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new));
+            lemma_ended_said(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new), id);
         }
     }
     lemma_still_apart(a, z);

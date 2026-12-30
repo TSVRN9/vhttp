@@ -1189,6 +1189,7 @@ impl Connection {
             old(self).wf(),
             old(self).pend@ == pend_empty(),
             !old(self).recv(k).is_duplicate_spec(pn),
+            !old(self).recv(k).received_pns().contains(pn),
             pn <= PN_MAX,
             // RFC 9001 §4.9.1: a Handshake packet is recorded once the Initial space is discarded.
             k is Handshake ==> !old(self).live(PacketKind::Initial),
@@ -3391,7 +3392,8 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept_g(*old(self), 0) && final(self).pns_same(*old(self)) && final(self).rx_log == old(self).rx_log,
             old(bud).n() - final(bud).n() <= c_disc(),
-            Connection::rs_left(*old(self), *final(self)),
+            Connection::rs_base(*old(self), *final(self)),
+            !(old(self).phase_spec() is Closing && old(self).live(PacketKind::Initial)) ==> Connection::rs_left(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // G2: the datagram's frame, and the clock.

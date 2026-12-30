@@ -163,7 +163,7 @@ proof fn lemma_fed_len(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: Spec
 
 /// The feed's part: byte `n`, which waits, is read or `B_PUMP` nearer.
 #[verifier::spinoff_prover]
-proof fn lemma_given_feed(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level, n: nat)
+pub(crate) proof fn lemma_given_feed(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level, n: nat)
     requires
         waits_at(v0, l),
         rx_len(v0.tls, l) <= n,
@@ -188,7 +188,7 @@ proof fn lemma_given_feed(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicSe
 
 /// What follows the feed takes nothing back.
 #[verifier::spinoff_prover]
-proof fn lemma_given_rest(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+pub(crate) proof fn lemma_given_rest(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
     requires
         pump_refeed(v2, v3, now, r),
     ensures
@@ -215,83 +215,6 @@ pub proof fn lemma_given_few(v: SpecQuicServer, l: Level, n: nat)
 {
     reveal(all_waits);
     assert(waits_ok(v, l));
-}
-
-/// A pump through its steps' states, by TLS's record.
-#[verifier::spinoff_prover]
-proof fn lemma_given_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer,
-    v2: SpecQuicServer, v3: SpecQuicServer, l: Level, n: nat)
-    requires
-        pump_mid(old, now, r, new, ev, v1, v2, v3),
-        waits_at(old, l),
-        old.h3s.conn.v_phase_spec() is Open,
-        !(old.tls.wire.out is Alert),
-        got_to(old.log, l, n),
-        rx_len(old.tls, l) <= n,
-    ensures
-        rx_len(new.tls, l) > n || rx_len(new.tls, l) >= rx_len(old.tls, l) + B_PUMP,
-{
-    hide(waits_at);
-    hide(got_to);
-    hide(qs_kp_glue);
-    hide(conn_step_backlog_step);
-    lemma_given_feed(old, v1, v2, now, r, l, n);
-    lemma_given_rest(v2, v3, now, r);
-    assert(rx_len(v2.tls, l) <= rx_len(v3.tls, l));
-}
-
-/// A pump's log goes on.
-proof fn lemma_pump_log(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
-    requires
-        pump_step(old, now, r, new, ev, prog),
-    ensures
-        log_ext(old.log, new.log),
-{
-    hide(pump_mid);
-    hide(qs_ensures_pump_backlog);
-    reveal(pump_step);
-    reveal(log_by);
-}
-
-/// Its steps' states.
-#[verifier::spinoff_prover]
-proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
-    -> (v: (SpecQuicServer, SpecQuicServer, SpecQuicServer))
-    requires
-        pump_step(old, now, r, new, ev, prog),
-        new.h3s.conn.v_phase_spec() is Open,
-    ensures
-        old.h3s.conn.v_phase_spec() is Open,
-        pump_mid(old, now, r, new, ev, v.0, v.1, v.2),
-{
-    reveal(pump_step);
-    let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
-        pump_mid(old, now, r, new, ev, v1, v2, v3);
-    (v1, v2, v3)
-}
-
-/// **A pump**: byte `n`, which arrived in order before it, is read after it, or `B_PUMP` bytes nearer.
-#[verifier::spinoff_prover]
-pub proof fn lemma_given_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat),
-    l: Level, n: nat)
-    requires
-        pump_step(old, now, r, new, ev, prog),
-        all_waits(old),
-        all_waits(new),
-        new.h3s.conn.v_phase_spec() is Open,
-        got_to(old.log, l, n),
-        read_of(new.log, l).len() <= n,
-    ensures
-        read_of(new.log, l).len() >= read_of(old.log, l).len() + B_PUMP,
-{
-    hide(waits_at);
-    hide(pump_mid);
-    lemma_pump_log(old, now, r, new, ev, prog);
-    let (v1, v2, v3) = lemma_pump_parts(old, now, r, new, ev, prog);
-    reveal(all_waits);
-    assert(waits_ok(old, l) && waits_ok(new, l));
-    lemma_log_reads(old.log, new.log, l);
-    lemma_given_mid(old, now, r, new, ev, v1, v2, v3, l, n);
 }
 
 /// A log only grows, and what it says TLS read with it, and what arrived.
