@@ -1096,6 +1096,13 @@ proof fn lemma_off_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
         lemma_woven_no_path(r, new.slots[c].addrs, true, o, b, xs);
         lemma_off_goes_on(h, b, woven(r, new.slots[c].addrs, true, o, b, xs));
+    } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+        // The datagram that ended it: the history before the ending packet is woven in (`woven::whole_one`).
+        crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+        let z = cut_ld(old, u->Datagram_now, new, c);
+        let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+        lemma_woven_no_path(z, new.slots[c].addrs, false, o, b, xs);
+        lemma_off_goes_on(h, b, woven(z, new.slots[c].addrs, false, o, b, xs));
     } else {
         let q = |y: Act| !(y is Path);
         assert(whole_next(old, u, new, w, w2, fs)[j] == put_all(b, xs)) by {

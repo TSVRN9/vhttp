@@ -1126,4 +1126,25 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(reverts_to_close);
 }
 
+/// The two witnesses above together: what a late answer and a close said again on the last validated address are allowed.
+pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int,
+    ps: Seq<SpecOutPacket>, m: int)
+    requires
+        answered_by(x, d),
+        0 <= k < asks_sent_to(h, a, to).len(),
+        asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
+        asks_sent_to(h, a, to)[k].0 == d,
+        full ==> asks_sent_to(h, a, to)[k].1,
+        only_closes(ps),
+        Some(to) == last_valid(h, cfg, l, a, a.len()),
+        0 <= m < a.len(),
+        a[m] matches Act::Sent { at, ps: qs, .. } && only_closes(qs) && path_failed(h, cfg, l, a, ev_peer(h[at])),
+    ensures
+        answered_in(h, a.push(x), to, full),
+        reverts_to_close(h, cfg, l, a, to, ps),
+{
+    lemma_kept_answer_counts(h, a, x, to, d, full, k);
+    lemma_revert_allowed(h, cfg, l, a, to, ps, m);
+}
+
 } // verus!
