@@ -27,7 +27,7 @@ use quic::datagram::SpecOutDatagram;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::trans::{lemma_keeps_later_timers, lemma_polled_later};
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
+use quictls::api_spec::qs_kp::{qs_poll_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_cover, lemma_unfold_v_timers_later};
 #[cfg(verus_keep_ghost)]
@@ -232,7 +232,7 @@ proof fn lemma_aead_close_later(i: SpecQuicServer, m: SpecQuicServer, now: u64)
     requires
         now < u64::MAX,
         ready(i, now),
-        qs_aead_close(i, m, now),
+        qs_poll_close(i, m, now),
     ensures
         ready(m, now),
 {
@@ -277,11 +277,11 @@ proof fn lemma_transmit_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: O
     requires
         transmit_step(a, now, b, p, out),
     ensures
-        qs_aead_close(qs_updated(a, now, p is Some), m, now),
+        qs_poll_close(qs_updated(a, now, p is Some), m, now),
         qs_tx_kp(m, now, b, p, out),
 {
     reveal(transmit_step);
-    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
+    choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
 }
 
 /// The key update and the close, both.
@@ -290,7 +290,7 @@ proof fn lemma_open_later(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends:
         now < u64::MAX,
         a.v_conn_spec().v_pto_spec() > 0,
         ready(a, now),
-        qs_aead_close(qs_updated(a, now, sends), m, now),
+        qs_poll_close(qs_updated(a, now, sends), m, now),
     ensures
         ready(m, now),
 {

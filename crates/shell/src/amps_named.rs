@@ -217,13 +217,15 @@ proof fn lemma_turn_routes(s: SpecServer, u: Unit)
     hide(crate::theorem::drew_at);
 }
 
-/// A dropped datagram was routed as a new connection.
+/// A dropped datagram was routed as a new connection (`shell_route`: a reset token from an address that is not its connection's is
+/// passed by), so no ID of it leads to a slot.
 proof fn lemma_dropped_route(s: SpecServer, u: Unit, t: SpecServer)
     requires
         unit_ok(s, u, t),
         u is Dropped,
     ensures
-        route_spec(s.route, u->Dropped_d) is NewInitial,
+        shell_route(s, u->Dropped_d, u->Dropped_from) is NewInitial,
+        !(route_spec(s.route, u->Dropped_d) is Existing),
 {
     hide(crate::theorem::admitted_ok);
 }
@@ -289,7 +291,7 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         run[k].hist.is_prefix_of(h),
         routes_held(run[k]),
         units[k] is Datagram && units[k]->Datagram_d == ev_data(h[at]) && units[k]->Datagram_from == ev_peer(h[at])
-            || units[k] is Dropped && units[k]->Dropped_d == ev_data(h[at]) && route_spec(run[k].route, units[k]->Dropped_d) is NewInitial,
+            || units[k] is Dropped && units[k]->Dropped_d == ev_data(h[at]) && !(route_spec(run[k].route, units[k]->Dropped_d) is Existing),
 {
     hide(server_ok_run);
     hide(run_ok);
@@ -348,7 +350,7 @@ proof fn lemma_none_dropped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lives_are(run, units, ls),
         0 <= k < units.len(),
         units[k] is Dropped,
-        route_spec(run[k].route, units[k]->Dropped_d) is NewInitial,
+        !(route_spec(run[k].route, units[k]->Dropped_d) is Existing),
         routes_held(run[k]),
         run[k].cfg == cfg,
         run[k].hist.is_prefix_of(h),
@@ -407,7 +409,7 @@ proof fn lemma_goes_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 <= j < ls.len(),
         ticks_ok(h, ls[j]),
         0 <= k < units.len(),
-        units[k] is Datagram || units[k] is Dropped && route_spec(run[k].route, units[k]->Dropped_d) is NewInitial,
+        units[k] is Datagram || units[k] is Dropped && !(route_spec(run[k].route, units[k]->Dropped_d) is Existing),
         routes_held(run[k]),
         run[k].cfg == cfg,
         run[k].hist.is_prefix_of(h),
@@ -521,6 +523,35 @@ proof fn lemma_world(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_led_step(h, cfg, run, units, k);
 }
 
+/// ... once it is known to have reached that life's connection (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_given_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+        0 <= k < units.len(),
+        at == run[k].hist.len(),
+        units[k] is Datagram && units[k]->Datagram_d == ev_data(h[at]) && units[k]->Datagram_from == ev_peer(h[at]),
+        ev_peer(h[at]) == ev_peer(h[born(ls[j])]),
+        reached(run[k], led_of(run, units, k).0, units[k]->Datagram_d, c, j),
+        unit_ok(run[k], units[k], run[k + 1]),
+    ensures
+        led_of(run, units, k + 1).0.owner.contains_key(at),
+        led_of(run, units, k + 1).0.owner[at] == j,
+{
+    hide(unit_ok);
+    hide(run_ok);
+    hide(server_ok_run);
+    let (s, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    lemma_world(h, cfg, run, units, k);
+    lemma_slot_home(h, cfg, run, units, ls, k, j, c);
+    lemma_taken_in(s, u, new, w, c);
+    lemma_next_owner(run, units, k);
+}
+
 /// The unit that added a datagram which names a life, from the address the life began at, gave it that life.
 #[verifier::spinoff_prover]
 proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int)
@@ -548,12 +579,7 @@ proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(took);
     hide(server_ok_run);
     let c = lemma_taken_there(h, cfg, run, units, ls, k, j, at);
-    let (s, u, new) = (run[k], units[k], run[k + 1]);
-    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
-    lemma_world(h, cfg, run, units, k);
-    lemma_slot_home(h, cfg, run, units, ls, k, j, c);
-    lemma_taken_in(s, u, new, w, c);
-    lemma_next_owner(run, units, k);
+    lemma_given_there(h, cfg, run, units, ls, k, j, at, c);
 }
 
 /// Each such datagram is the life's: the one it began with, and each that names it.

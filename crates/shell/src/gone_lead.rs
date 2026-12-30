@@ -1414,6 +1414,7 @@ proof fn lemma_led_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
     ensures
         v == w.ls[j].acts.len(),
         !(unit is Observe),
+        !(unit is Transmit),
         forall|t: int| v <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
         forall|t: int| v <= t <= u ==> (#[trigger] w2.ls[j].acts[t]) is Opened && home_act(h, w2.ls[j].acts[t], x),
         ended_in(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, old.last_now, false),
@@ -1795,6 +1796,8 @@ pub open spec fn unit_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer
     x: Addr) -> bool {
     let q2 = put_all(q, b.subrange(v, u));
     &&& !(unit is Observe)
+    // it took a datagram, so wove no polls of its own
+    &&& !(unit is Transmit)
     &&& forall|t: int| v <= t < b.len() ==> !((#[trigger] b[t]) is Sent)
     &&& forall|t: int| v <= t <= u ==> (#[trigger] b[t]) is Opened && home_act(h, b[t], x)
     &&& ended_in(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, old.last_now, false)

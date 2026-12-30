@@ -320,7 +320,7 @@ proof fn lemma_blind_mute(b: Seq<Act>, g: Seq<Act>, p: int, n: int)
 
 /// A unit that takes no packet and pumps nothing makes no life hear.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_mute(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+pub proof fn lemma_unit_mute(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
     requires
         world_ok(old, r.0),
         unit_ok(old, u, new),
@@ -611,6 +611,101 @@ proof fn lemma_from_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_assembled(h, cfg, ts[j], ls[j], a0, f, x);
 }
 
+/// Why the state of `lemma_lift_timed`'s life was dropped, case by case as `lemma_gone_how_dry` tells it of `ts[j]` (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_lift_cases(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        one_clock(h),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ticks_ok(h, ts[j]),
+        one_address(h, ls[j], x),
+        alike(ts[j], ls[j], ts[j].acts.drop_last(), ls[j].acts.drop_last()),
+        !gone_else_unasked(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
+        !failed_shut(h, cfg, ts[j], ts[j].acts.drop_last()),
+        !asked_path(h, ls[j].acts.drop_last()),
+        ({
+            let (a, at) = (ts[j].acts.drop_last(), run[i].hist.len() as int);
+            ||| gone_else_dry(h, cfg, ts[j], a, at) && crate::gone_pn::else_dry_moved(h, cfg, ts[j], crate::woven::whole(run, units, ts)[j], a, at)
+            ||| spent(h, cfg, ts[j], a)
+            ||| moved_about(h, ts[j])
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+    ensures
+        gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
+{
+    let (l, m) = (ts[j], ls[j]);
+    let (a, g) = (l.acts.drop_last(), m.acts.drop_last());
+    let at = run[i].hist.len() as int;
+    reveal(lift_from);
+    if gone_else_dry(h, cfg, l, a, at) && crate::gone_pn::else_dry_moved(h, cfg, l, crate::woven::whole(run, units, ts)[j], a, at) {
+        lemma_dry_whole(h, cfg, run, units, ts, ls, j, x, i, c);
+    } else if spent(h, cfg, l, a) {
+        // its numbers closed it: the clause's own ground
+        lemma_rest_is_spent(h, cfg, l, m, a, g);
+        assert(gone_ok(h, cfg, m, g));
+    } else if moved_about(h, l) {
+        lemma_moved(h, l, m);
+        assert(false);
+    } else {
+        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+        assert(timed_slot(run, units, k, i, c));
+        lemma_from_timer(h, cfg, run, units, ts, ls, j, x, k, i, c);
+    }
+}
+
+/// Its one path was never asked, so none failed; nor did it send a challenge that could be open.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        ts[j].acts.len() > 0,
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        strip(ts[j].acts.drop_last()) == strip(ls[j].acts.drop_last()),
+    ensures
+        !failed_shut(h, cfg, ts[j], ts[j].acts.drop_last()),
+        !asked_path(h, ls[j].acts.drop_last()),
+{
+    let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
+    crate::gone_unasked::lemma_unfailed(h, cfg, run, units, ts, j, x);
+    if asked_path(h, g) {
+        lemma_asked_blind(h, g, a);
+        crate::gone_unasked::lemma_unsent_unasked(h, a);
+    }
+}
+
+/// The reason told of `ts[j]` is the whole life's too (the whole life is `ts[j]` with loss recovery's acts), so no unexcused one had it.
+#[verifier::spinoff_prover]
+proof fn lemma_dry_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        alike(ts[j], ls[j], ts[j].acts.drop_last(), ls[j].acts.drop_last()),
+        gone_else_dry(h, cfg, ts[j], ts[j].acts.drop_last(), run[i].hist.len() as int),
+        crate::gone_pn::else_dry_moved(h, cfg, ts[j], crate::woven::whole(run, units, ts)[j], ts[j].acts.drop_last(), run[i].hist.len() as int),
+        !asked_path(h, ls[j].acts.drop_last()),
+        !gone_else_unasked(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int),
+    ensures
+        false,
+{
+    let (l, m) = (ts[j], ls[j]);
+    let (a, g) = (l.acts.drop_last(), m.acts.drop_last());
+    let at = run[i].hist.len() as int;
+    assert(crate::woven::whole(run, units, ts)[j] == m && g.is_prefix_of(m.acts) && l.acts.len() > 0) by {
+        reveal(lift_from);
+        reveal(same_life);
+    }
+    lemma_rest_dry(h, cfg, l, m, a, g, at);
+}
+
 /// Of the whole life of a connection to `x` that no other ground than its time ended: `ts` are the lives, `ls` the same whole.
 #[verifier::spinoff_prover]
 proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
@@ -640,31 +735,8 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let at = run[i].hist.len() as int;
     lemma_unretired(h, cfg, run, units, ts, ls, j, x, i, c);
     lemma_gone_how_dry(h, cfg, run, units, ts, i, c);
-    // its one path was never asked, so none failed
-    crate::gone_unasked::lemma_unfailed(h, cfg, run, units, ts, j, x);
-    // nor did it send a challenge that could be open: the whole acts sent what the blind ones did
-    assert(!asked_path(h, g)) by {
-        if asked_path(h, g) {
-            lemma_asked_blind(h, g, a);
-            crate::gone_unasked::lemma_unsent_unasked(h, a);
-        }
-    }
-    if gone_else_dry(h, cfg, l, a, at) {
-        lemma_rest_dry(h, cfg, l, m, a, g, at);
-        assert(gone_else_unasked(h, cfg, m, g, at));
-        assert(false);
-    } else if spent(h, cfg, l, a) {
-        // its numbers closed it: the clause's own ground
-        lemma_rest_is_spent(h, cfg, l, m, a, g);
-        assert(gone_ok(h, cfg, m, g));
-    } else if moved_about(h, l) {
-        lemma_moved(h, l, m);
-        assert(false);
-    } else {
-        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-        assert(timed_slot(run, units, k, i, c));
-        lemma_from_timer(h, cfg, run, units, ts, ls, j, x, k, i, c);
-    }
+    lemma_lift_quiet(h, cfg, run, units, ts, ls, j, x, i, c);
+    lemma_lift_cases(h, cfg, run, units, ts, ls, j, x, i, c);
 }
 
 /// Every life of an account is so.

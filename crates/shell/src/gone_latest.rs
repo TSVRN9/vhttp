@@ -7,7 +7,7 @@ use crate::dropped::slot_sound;
 use crate::exact::led_of;
 use crate::blind_gone::*;
 use crate::gone_closed::{lemma_before, lemma_by_waited, lemma_end_first, lemma_over as lemma_over_gone, lemma_same_kept};
-use crate::gone_kept::{last_word, lemma_born_shut, lemma_ender, lemma_ender_like, lemma_ender_read, lemma_ender_who, lemma_ender_whole, lemma_mute_first, said_like, slight, unit_ended};
+use crate::gone_kept::{last_word, lemma_born_shut, lemma_ender, lemma_ender_like, lemma_ender_on, lemma_ender_read, lemma_ender_who, lemma_mute_first, said_like, slight, unit_ended};
 use crate::gone_lift::{lemma_drop_side, lemma_why_blind};
 use crate::client_reset::lemma_view_told;
 use crate::idled::{idled_at, lemma_idled};
@@ -650,7 +650,7 @@ pub(crate) proof fn lemma_late_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     assert(kept_for(h, cfg, z, g, false) == kept_for(h, cfg, z, f, false)) by {
         reveal(said_like);
     }
-    lemma_late_tls(h, cfg, z, e, f, g, xs, v);
+    lemma_late_tls(h, cfg, z, e, f, g, v);
     lemma_ender_read(h, cfg, run, units, ls, m, c, x, j, f);
     f
 }
@@ -688,33 +688,61 @@ pub(crate) proof fn lemma_late_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     ensures
         ({
             let xs = led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int);
+            let (f, g) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
             &&& forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t])
-            &&& whole_of(run, units, m + 1)[j] == put_all(whole_of(run, units, m)[j], xs)
+            // TLS is told nothing more: the acts are put there, or woven with a transmit's polls (`lemma_ender_on`)
+            &&& f.len() <= g.len() && g.take(f.len() as int) == f
+            &&& forall|t: int| f.len() <= t < g.len() ==> !((#[trigger] g[t]) is Tls)
+        }),
+{
+    hide(server_ok_run);
+    lemma_late_ender(h, cfg, run, units, m, i, c, v, j);
+    lemma_ender_on(h, cfg, run, units, m, c, j);
+    reveal(crate::home_full::goes_on);
+}
+
+/// Unit `m` as the one that ended it: what it added to the life is slight.
+#[verifier::spinoff_prover]
+proof fn lemma_late_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i <= units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        last_word(led_of(run, units, i).0.ls[j].acts, v, led_of(run, units, m).0.ls[j].acts.len()),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= m < units.len(),
+    ensures
+        run[m + 1].slots.contains_key(c),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.ls[j].acts.len() > 0,
+        ({
+            let xs = led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int);
+            forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t])
         }),
 {
     lemma_ender(h, cfg, run, units, m, i, c, v);
-    assert(run[m + 1].slots.contains_key(c));
     assert(led_of(run, units, m).0.ls[j].acts.len() > 0) by {
         lemma_idled(h, cfg, run, units, m);
         reveal(idled_at);
     }
-    lemma_ender_whole(h, cfg, run, units, m, c, j);
 }
 
 /// TLS was told nothing after act `v`.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_late_tls(h: Seq<Ev>, cfg: SpecConfig, z: Life, e: Seq<Act>, f: Seq<Act>, g: Seq<Act>, xs: Seq<Act>, v: int)
+pub(crate) proof fn lemma_late_tls(h: Seq<Ev>, cfg: SpecConfig, z: Life, e: Seq<Act>, f: Seq<Act>, g: Seq<Act>, v: int)
     requires
         0 <= v < g.len() <= e.len(),
         e.take(g.len() as int) == g,
-        g == put_all(f, xs),
-        forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t]),
+        f.len() <= g.len() && g.take(f.len() as int) == f,
+        forall|t: int| f.len() <= t < g.len() ==> !((#[trigger] g[t]) is Tls),
         e[v] is Sent,
         forall|t: int| v < t < e.len() ==> !heard_act(#[trigger] e[t]),
     ensures
         tls(h, cfg, z, f) == tls(h, cfg, z, e.take(v)),
 {
-    lemma_put_slight(f, xs);
     assert forall|t: int| v <= t < g.len() implies !((#[trigger] g[t]) is Tls) by {
         assert(g[t] == e[t]);
         if t > v {

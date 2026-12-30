@@ -960,39 +960,6 @@ pub(crate) proof fn lemma_tls_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     }
 }
 
-/// What a unit that ends a connection adds calls TLS no more.
-pub(crate) proof fn lemma_put_slight(f: Seq<Act>, xs: Seq<Act>)
-    requires
-        forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t]),
-    ensures
-        f.is_prefix_of(put_all(f, xs)),
-        forall|t: int| f.len() <= t < put_all(f, xs).len() ==> !((#[trigger] put_all(f, xs)[t]) is Tls),
-    decreases xs.len(),
-{
-    if xs.len() == 0 {
-        assert(f.take(f.len() as int) =~= f);
-    } else {
-        let ys = xs.drop_last();
-        assert forall|t: int| 0 <= t < ys.len() implies slight(#[trigger] ys[t]) by {
-            assert(ys[t] == xs[t]);
-        }
-        lemma_put_slight(f, ys);
-        let (g, y) = (put_all(f, ys), xs.last());
-        assert(slight(xs[xs.len() - 1]));
-        assert(!(moved(g, y) is Tls));
-        let r = put_all(f, xs);
-        assert(r == put(g, y));
-        assert(r.take(f.len() as int) =~= f) by {
-            assert(g.take(f.len() as int) =~= f);
-        }
-        assert forall|t: int| f.len() <= t < r.len() implies !((#[trigger] r[t]) is Tls) by {
-            if t < g.len() {
-                assert(r[t] == g[t]);
-            }
-        }
-    }
-}
-
 /// What `late_at` says of act `v` is of the acts without recovery's too.
 pub(crate) proof fn lemma_spoke_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires

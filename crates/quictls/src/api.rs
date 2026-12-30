@@ -923,7 +923,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     let q2 = sat_qs_inv(c2, t);
     let q2 = SpecQuicServer { h3s: h2, ..q };
     assert(h3s_step_transmit(q.h3s, q2.h3s, now, None));
-    assert(qs_aead_close(qs_updated(q, now, false), q, now));
+    assert(qs_poll_close(qs_updated(q, now, false), q, now));
     reveal(qs_tx_kp);
     assert(qs_tx_kp(q, now, q2, None, Seq::empty()));
     crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
@@ -1270,6 +1270,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         reveal(crate::api_spec::qs_link::taken_same);
     }
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
+    crate::api_spec::qs_drops::lemma_placed_none(old, d, path, now, r.conn, s1);
     quic::api_spec::ld_frames::lemma_idle_refl(c1.ld);
     quic::api_spec::conn_fed::lemma_fed_kept(c1, c1, None, 0);
     crate::qsg::kp::lemma_frames_refl(c1);

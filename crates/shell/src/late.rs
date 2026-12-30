@@ -173,7 +173,7 @@ pub open spec fn front_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
 }
 
 /// ... as recovery gave up the spaces that the acts discarded, and what waits was sent before.
-proof fn lemma_front_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int)
+pub proof fn lemma_front_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int)
     requires
         ld_ok(r),
         0 <= v < r.steps.len(),

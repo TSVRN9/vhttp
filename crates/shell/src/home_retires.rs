@@ -134,7 +134,9 @@ use quic::rec_link::store_link;
 use crate::acked_run::lemma_step_got;
 use crate::home_owed::*;
 #[cfg(verus_keep_ghost)]
-use crate::home_streams::{fed, lemma_clear, sent_all};
+use crate::home_streams::{lemma_clear_sent, sent_done};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::tp_rest;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -290,7 +292,7 @@ proof fn lemma_waiting_flies(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 proof fn lemma_retire_out(cfg: SpecConfig, q: SpecQuicServer, seq: u64) -> (u: Seq<u64>)
     requires
         crate::dropped::slot_sound(q),
-        fed(cfg, q),
+        tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@),
         q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.v_owed_clear(),
         q.tls.hs.phase is Complete,
@@ -303,7 +305,7 @@ proof fn lemma_retire_out(cfg: SpecConfig, q: SpecQuicServer, seq: u64) -> (u: S
 {
     let v = q.h3s.conn;
     lemma_slot_inv(q);
-    let _ = lemma_clear(cfg, q);
+    lemma_clear_sent(q);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_owed_clear(v);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
     reveal(quic::rfc_conn::q_tied);
@@ -326,7 +328,8 @@ proof fn lemma_retire_out(cfg: SpecConfig, q: SpecQuicServer, seq: u64) -> (u: S
 #[verifier::spinoff_prover]
 pub proof fn lemma_retires_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, seq: u64)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
+        tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@),
     ensures
         !owes_retire(h, cfg, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], seq),
 {

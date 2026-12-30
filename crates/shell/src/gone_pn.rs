@@ -18,11 +18,13 @@ use crate::heard::*;
 use crate::heard_step::*;
 use crate::lives::*;
 use crate::master::*;
+use crate::moved_over::{said_from, said_moved};
 use crate::numbers::nums;
 use crate::outs::*;
 use crate::slept::*;
 use crate::strip::*;
 use crate::theorem::*;
+use crate::woven::whole;
 use crate::wrote::*;
 use quic::api::conn::conn_inv;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
@@ -185,9 +187,46 @@ proof fn lemma_quietly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq
     }
 }
 
+/// `gone_else_dry`, with a reason that `m`, the life `l` with loss recovery's acts, has too (`moved_over::said_moved`).
+pub open spec fn else_dry_moved(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int) -> bool {
+    told_why(h, a, at) || (unproved(a) || numbers_out(h, a)) && said_moved(h, cfg, l, m, a)
+}
+
+/// `dry_told`, the same.
+pub open spec fn dry_told_moved(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int) -> bool {
+    told_end(h, a, at) || spent(h, cfg, l, a) || numbers_out(h, a) && said_moved(h, cfg, l, m, a)
+}
+
+/// A reason shown stays one as acts are added that open nothing.
+proof fn lemma_moved_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        !works_on(b, a.len() as int),
+    ensures
+        said_moved(h, cfg, l, m, a) ==> said_moved(h, cfg, l, m, b),
+{
+    hide(close_known);
+    reveal(said_moved);
+    if said_moved(h, cfg, l, m, a) {
+        let n = choose|n: int| #[trigger] said_from(h, cfg, l, m, a, n);
+        assert(b.take(n) =~= a.take(n));
+        assert(!works_on(b, n)) by {
+            assert forall|i: int| n <= i < b.len() implies !live_act(#[trigger] b[i]) by {
+                if i < a.len() {
+                    assert(a[i] == b[i]);
+                    assert(!works_on(a, n));
+                } else if live_act(b[i]) {
+                    assert(works_on(b, a.len() as int));
+                }
+            }
+        }
+        assert(said_from(h, cfg, l, m, b, n));
+    }
+}
+
 /// So what `dry_told` says of `a` it says of `b`, which sent only closes besides.
 #[verifier::spinoff_prover]
-proof fn lemma_dry_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, at2: int)
+proof fn lemma_dry_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, at2: int)
     requires
         a.is_prefix_of(b),
         forall|i: int| a.len() <= i < b.len() ==> !is_rx(#[trigger] b[i]),
@@ -196,8 +235,11 @@ proof fn lemma_dry_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<
     ensures
         dry_told(h, cfg, l, a, at) ==> dry_told(h, cfg, l, b, at2),
         shut_said(h, cfg, l, a) ==> shut_said(h, cfg, l, b),
+        dry_told_moved(h, cfg, l, m, a, at) ==> dry_told_moved(h, cfg, l, m, b, at2),
+        said_moved(h, cfg, l, m, a) ==> said_moved(h, cfg, l, m, b),
 {
     hide(close_known);
+    lemma_moved_on(h, cfg, l, m, a, b);
     lemma_quietly(h, cfg, l, a, b);
     if token_came(h, a, at) {
         let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
@@ -1414,30 +1456,82 @@ proof fn lemma_dry_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, m + 1).0.who.contains_key(c),
         ({
             let j = led_of(run, units, m + 1).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
+            &&& dry_told(h, cfg, ls[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
+            &&& dry_told_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
         }),
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
     }
-    let p = run[m].slots[c].q.h3s.conn;
     lemma_shut_on(h, cfg, run, units, ls, m, c);
     let j = led_of(run, units, m).0.who[c];
     let a0 = led_of(run, units, m).0.ls[j].acts;
     let a = led_of(run, units, m + 1).0.ls[j].acts;
-    let l = ls[j];
     crate::named::lemma_later(h, cfg, run, units, m, m + 1);
-    let (at0, at) = (run[m].hist.len() as int, run[m + 1].hist.len() as int);
-    lemma_dry_on(h, cfg, l, a0, a, at0, at);
-    if p.v_phase_spec() is Draining {
+    lemma_shut_there(h, cfg, run, units, ls, m, c);
+    lemma_dry_on(h, cfg, ls[j], whole(run, units, ls)[j], a0, a, run[m].hist.len() as int, run[m + 1].hist.len() as int);
+}
+
+/// ... which had them there: the client's close, or a close of ours, with its reason (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_shut_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining || run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        led_of(run, units, m).0.who.contains_key(c),
+        !retire_end(run[m].slots[c].q.h3s.conn),
+    ensures
+        ({
+            let j = led_of(run, units, m).0.who[c];
+            let a0 = led_of(run, units, m).0.ls[j].acts;
+            ||| told_end(h, a0, run[m].hist.len() as int)
+            ||| shut_said(h, cfg, ls[j], a0) && said_moved(h, cfg, ls[j], whole(run, units, ls)[j], a0)
+        }),
+{
+    if run[m].slots[c].q.h3s.conn.v_phase_spec() is Draining {
+        assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+            reveal(run_told);
+        }
         lemma_view_logs(h, cfg, run, units, ls, m, c);
         crate::over_why::lemma_state(h, cfg, run, units, ls, m, c);
     } else {
-        crate::over_why::lemma_closing_end(h, cfg, run, units, ls, m, c);
-        assert(a0.take(a0.len() as int) =~= a0);
-        assert(shut_from(h, cfg, l, a0, a0.len() as int));
-        assert(shut_said(h, cfg, l, a0));
+        lemma_closing_said(h, cfg, run, units, ls, m, c);
     }
+}
+
+/// A closing connection's reason is one its acts show, and the whole life's too (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_closing_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        led_of(run, units, m).0.who.contains_key(c),
+    ensures
+        ({
+            let j = led_of(run, units, m).0.who[c];
+            let a0 = led_of(run, units, m).0.ls[j].acts;
+            &&& shut_said(h, cfg, ls[j], a0)
+            &&& said_moved(h, cfg, ls[j], whole(run, units, ls)[j], a0)
+        }),
+{
+    let j = led_of(run, units, m).0.who[c];
+    let a0 = led_of(run, units, m).0.ls[j].acts;
+    let l = ls[j];
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls) && lives_told(h, cfg, ls)) by {
+        reveal(run_told);
+    }
+    crate::over_why::lemma_closing_end(h, cfg, run, units, ls, m, c);
+    assert(a0.take(a0.len() as int) =~= a0);
+    crate::shut_silent::lemma_moves_from(h, cfg, run, units, ls, m, c, a0, a0.len() as int);
+    assert(shut_from(h, cfg, l, a0, a0.len() as int));
+    assert(said_from(h, cfg, l, whole(run, units, ls)[j], a0, a0.len() as int));
+    reveal(said_moved);
 }
 
 /// What a view's reasons were they are at the next, of a connection closed for good.
@@ -1452,13 +1546,15 @@ proof fn lemma_dry_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         led_of(run, units, m).0.who.contains_key(c),
         ({
             let j = led_of(run, units, m).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, m).0.ls[j].acts, run[m].hist.len() as int)
+            &&& dry_told(h, cfg, ls[j], led_of(run, units, m).0.ls[j].acts, run[m].hist.len() as int)
+            &&& dry_told_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, m).0.ls[j].acts, run[m].hist.len() as int)
         }),
     ensures
         led_of(run, units, m + 1).0.who.contains_key(c),
         ({
             let j = led_of(run, units, m + 1).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
+            &&& dry_told(h, cfg, ls[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
+            &&& dry_told_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
         }),
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
@@ -1469,7 +1565,7 @@ proof fn lemma_dry_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let a0 = led_of(run, units, m).0.ls[j].acts;
     let a = led_of(run, units, m + 1).0.ls[j].acts;
     crate::named::lemma_later(h, cfg, run, units, m, m + 1);
-    lemma_dry_on(h, cfg, ls[j], a0, a, run[m].hist.len() as int, run[m + 1].hist.len() as int);
+    lemma_dry_on(h, cfg, ls[j], whole(run, units, ls)[j], a0, a, run[m].hist.len() as int, run[m + 1].hist.len() as int);
 }
 
 /// Why slot `c` is closed for good at view `i`, its close not held back and its timer not fired: what its logs say, or numbers that
@@ -1489,7 +1585,8 @@ proof fn lemma_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
         led_of(run, units, i).0.who.contains_key(c),
         ({
             let j = led_of(run, units, i).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
+            &&& dry_told(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
+            &&& dry_told_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
         }),
     decreases i,
 {
@@ -1551,7 +1648,8 @@ proof fn lemma_dry_last(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, m + 1).0.who.contains_key(c),
         ({
             let j = led_of(run, units, m + 1).0.who[c];
-            dry_told(h, cfg, ls[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
+            &&& dry_told(h, cfg, ls[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
+            &&& dry_told_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, m + 1).0.ls[j].acts, run[m + 1].hist.len() as int)
         }),
 {
     let p = run[m].slots[c].q.h3s.conn;
@@ -1603,6 +1701,7 @@ pub proof fn lemma_gone_how_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         ({
             let j = led_of(run, units, i).0.who[c];
             ||| gone_else_dry(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
+                && else_dry_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
             ||| spent(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
             ||| moved_about(h, ls[j])
             ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
@@ -1657,6 +1756,7 @@ proof fn lemma_how_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ({
             let j = led_of(run, units, i).0.who[c];
             ||| gone_else_dry(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
+                && else_dry_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
             ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
         }),
 {
@@ -1761,6 +1861,9 @@ pub proof fn lemma_rest_dry(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         alike(l, m, a, b),
         gone_else_dry(h, cfg, l, a, at),
+        else_dry_moved(h, cfg, l, m, a, at),
+        b.is_prefix_of(m.acts),
+        l.acts.len() > 0,
     ensures
         gone_else_dry(h, cfg, m, b, at),
 {
@@ -1774,20 +1877,47 @@ pub proof fn lemma_rest_dry(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
             lemma_asked_blind(h, a, b);
         }
     } else {
-        if unproved(a) {
-            lemma_unproved_blind(a, b);
-        }
-        let n = choose|n: int| #[trigger] shut_from(h, cfg, l, a, n);
-        let k = lemma_cut(a, b, n);
-        if works_on(b, k) {
-            lemma_blind_works(a, b, n, k);
-        }
-        lemma_starts_take(a, n);
-        lemma_starts_take(b, k);
-        let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), s, app, c);
-        lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
-        assert(shut_from(h, cfg, m, b, k));
+        lemma_rest_shut(h, cfg, l, m, a, b, at);
     }
+}
+
+/// `lemma_rest_dry` of a connection whose close nothing told (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_rest_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        alike(l, m, a, b),
+        gone_else_dry(h, cfg, l, a, at),
+        else_dry_moved(h, cfg, l, m, a, at),
+        b.is_prefix_of(m.acts),
+        l.acts.len() > 0,
+        !told_why(h, a, at),
+        pkts(h, a) == pkts(h, b),
+    ensures
+        gone_else_dry(h, cfg, m, b, at),
+{
+    if unproved(a) {
+        lemma_unproved_blind(a, b);
+    }
+    lemma_said_carried(h, cfg, l, m, a, b);
+}
+
+/// A reason that `m` has too, shown of the acts `b` of `m` (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_said_carried(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        alike(l, m, a, b),
+        b.is_prefix_of(m.acts),
+        l.acts.len() > 0,
+        said_moved(h, cfg, l, m, a),
+    ensures
+        shut_said(h, cfg, m, b),
+{
+    reveal(said_moved);
+    let n = choose|n: int| #[trigger] said_from(h, cfg, l, m, a, n);
+    let k = crate::moved_over::lemma_reason_carried(h, cfg, l, m, a, b, n);
+    assert(shut_from(h, cfg, m, b, k));
 }
 
 /// And so is `master::spent`.

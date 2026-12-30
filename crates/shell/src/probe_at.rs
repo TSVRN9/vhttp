@@ -121,7 +121,7 @@ pub open spec fn owes_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServ
 }
 
 /// The unit's acts are the datagrams it sent.
-proof fn lemma_acts_sent(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_acts_sent(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         world_ok(old, w),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -250,7 +250,7 @@ proof fn lemma_tx_unfired(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// What the view before a unit has of the slot.
 #[verifier::spinoff_prover]
-proof fn lemma_owes_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_owes_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),

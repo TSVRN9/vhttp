@@ -111,7 +111,7 @@ pub proof fn lemma_over_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -131,7 +131,7 @@ pub proof fn lemma_transmit_log(old: SpecQuicServer, now: u64, new: SpecQuicServ
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     lemma_over_closed(i, m, now);
 }
@@ -199,7 +199,7 @@ proof fn lemma_dry_parts(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -296,10 +296,10 @@ proof fn lemma_dry_closed(a: SpecConn, b: SpecConn, c: SpecConn, now: u64, dg: O
     assert(a.v_no_pn(k));
 }
 
-/// The close an AEAD limit makes: from open to closing.
+/// The glue's close before a poll: from open to closing.
 proof fn lemma_over_closed(i: SpecQuicServer, m: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(i, m, now),
+        qs_poll_close(i, m, now),
         numbered(i.h3s.conn),
     ensures
         numbered(m.h3s.conn),

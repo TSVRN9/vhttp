@@ -377,6 +377,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::teardown_pending Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::largest_acked_1rtt Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::pto Unsupported
+none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::table_stuck Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_release_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_release_body_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_reset_b Unsupported
@@ -412,7 +413,6 @@ none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_walk Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
-none quic::conn::cids::<impl quic::conn::Connection>::walk_stale Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
@@ -444,7 +444,6 @@ none quic::conn::rec_room::rs_relose Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::admit_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
-none quic::conn::rx::<impl quic::conn::Connection>::close_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::close_on_error Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::gate_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_arrived_b Unsupported
@@ -470,7 +469,6 @@ none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Uns
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_new_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
-none quic::conn::rx_frames::<impl quic::conn::Connection>::restale_cids Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::settle_ids Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
 none quic::conn::rx_gone::<impl quic::conn::Connection>::drop_initial_b Unsupported
@@ -770,7 +768,7 @@ none quic::route::table::RouteTable::reset_part Unsupported
 none quic::route::table::RouteTable::tok_owner Unsupported
 none quic::route::table::drain_cids Unsupported
 none quic::route::table::drain_toks Unsupported
-none quic::route::table::vn_part UnpaidCycle
+none quic::route::table::past_token UnpaidCycle
 none quic::send_stream::SendStream::ack_piece_b Unsupported
 none quic::send_stream::SendStream::close_slots_b Unsupported
 none quic::send_stream::SendStream::drop_prefix_b Unsupported

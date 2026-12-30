@@ -911,13 +911,16 @@ pub proof fn lemma_gate_first(c: SpecConn, path: PathId, len: usize, p: SpecPlai
     lemma_unfold_v_gate_spec(c, path, len, p);
 }
 
-/// The packets a run marks fit the client's first, and the run keeps the client's IDs.
+/// The packets a run marks fit the client's first, a Handshake packet among them came on the handshake's path, and the run keeps the
+/// client's IDs and that path.
 pub proof fn lemma_marks_first_fit(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
         marks_run(v, path, len, first, ps, took, v2),
     ensures
         v2.hs.ids == v.hs.ids,
+        v2.hs.hs_path == v.hs.hs_path,
         forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> first_fits(v, len, ps[i]),
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake ==> path == v.hs.hs_path,
     decreases ps.len(),
 {
     reveal(marks_run);
@@ -926,12 +929,19 @@ pub proof fn lemma_marks_first_fit(v: SpecConn, path: PathId, len: usize, first:
         let m = choose|m: SpecConn| marks_run(v, path, len, first, qs, t, m) && #[trigger] packet_runs(m, path, len, first, p, v2)
             && took.last() == packet_taken(m, path, len, first, p);
         lemma_marks_first_fit(v, path, len, first, qs, t, m);
-        assert(v2.hs.ids == m.hs.ids) by {
+        assert(v2.hs.ids == m.hs.ids && v2.hs.hs_path == m.hs.hs_path) by {
             reveal(packet_runs);
             reveal(gate_moves);
         }
         if packet_taken(m, path, len, first, p) {
             lemma_gate_first(m, path, len, p);
+            lemma_unfold_v_gate_spec(m, path, len, p);
+        }
+        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake implies path == v.hs.hs_path by {
+            if i < t.len() {
+                assert(t[i]);
+                assert(qs[i] == ps[i]);
+            }
         }
         assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies first_fits(v, len, ps[i]) by {
             if i < t.len() {

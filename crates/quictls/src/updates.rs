@@ -350,7 +350,7 @@ proof fn lemma_went_more(o: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer
 /// AEAD_LIMIT_REACHED's close keeps the key phase and the log.
 proof fn lemma_close_same(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(a, b, now),
+        qs_aead_close(a, b, now) || qs_poll_close(a, b, now),
     ensures
         b.kp == a.kp,
         b.log == a.log,
@@ -600,7 +600,7 @@ pub proof fn lemma_transmit_shape(old: SpecQuicServer, now: u64, new: SpecQuicSe
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, true);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, Some(p), out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, Some(p), out);
     reveal(qs_tx_kp);
     let l = new.h3s.conn.v_out_log().last();
     assert(v_transmit_ok(m.h3s.conn, new.h3s.conn, l));
@@ -614,7 +614,7 @@ pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, 
         quic::api::conn::conn_inv(old.h3s.conn),
         crate::api_spec::qs_link::rx_pkts(old.h3s.conn) == got_pkts(old.log),
         old.h3s.conn.v_live(PacketKind::OneRtt) ==> !old.h3s.conn.v_live(PacketKind::Initial) && !old.h3s.conn.v_live(PacketKind::Handshake),
-        qs_aead_close(old, m0, now),
+        qs_poll_close(old, m0, now),
         m.h3s == m0.h3s,
         qs_tx_kp(m, now, new, r, out),
     ensures
@@ -632,7 +632,7 @@ pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, 
 /// AEAD_LIMIT_REACHED's close keeps the spaces.
 proof fn lemma_close_live(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(a, b, now),
+        qs_poll_close(a, b, now),
     ensures
         b.h3s.conn.v_live(PacketKind::OneRtt) == a.h3s.conn.v_live(PacketKind::OneRtt),
         b.h3s.conn.v_live(PacketKind::Initial) ==> a.h3s.conn.v_live(PacketKind::Initial),
@@ -745,7 +745,7 @@ pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicSe
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     lemma_close_same(i, m, now);
     reveal(qs_tx_kp);
     if p is Some && new.kp is Some {
@@ -758,6 +758,24 @@ pub proof fn lemma_transmit_early(old: SpecQuicServer, now: u64, new: SpecQuicSe
         }
         lemma_sealed_early(ps, m.keys, m.kp->Some_0);
     }
+    if kp_low(old.kp) {
+        lemma_transmit_went(old, now, new, p, out);
+        lemma_low_sent(old.kp, i.kp, new.kp, match p {
+            Some(_) => Some(new.h3s.conn.v_out_log().last().packets),
+            None => None,
+        });
+    }
+}
+
+/// An update that is not acknowledged keeps `kp_low` over a transmit: the record stays, and the generation does not fall.
+proof fn lemma_low_sent(a: Option<SpecKeyPhase>, v: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, ps: Option<Seq<SpecOutPacket>>)
+    requires
+        kp_low(a),
+        tx_early(a, b, ps),
+        tx_went(a, v, b, ps),
+    ensures
+        kp_low(b),
+{
 }
 
 /// `transmit`.
@@ -777,7 +795,7 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     lemma_close_same(i, m, now);
     lemma_went_sealed(m, now, new, p, out);

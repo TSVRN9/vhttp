@@ -53,6 +53,12 @@ verus! {
 /// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`. All of that is of an Open
 /// connection; one that is Closing holds no CONNECTION_CLOSE back but for the limits on it (RFC 9000 §8.1, §10.2.1).
 /// Its loss recovery stands where its history does.
+/// Every handshake space in use can number a packet more (RFC 9001 §6.6: the poll closes a connection one of whose spaces cannot).
+#[verifier::opaque]
+pub open spec fn hs_numbers_left(c: SpecConn) -> bool {
+    forall|k: PacketKind| !(k is OneRtt) && #[trigger] c.v_live(k) ==> c.v_sent(k).next_pn_spec() < quic::conn::pn_end(k)
+}
+
 #[verifier::opaque]
 pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     let c = q.v_conn_spec();
@@ -62,6 +68,9 @@ pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     &&& c.v_paths_out()
     &&& c.v_close_out()
     &&& c.v_phase_spec() is Open ==> c.rs == Some(c.ld.now_state().v)
+    // row echo-held-records: the glue closed where a PATH_RESPONSE was owed over a full table
+    &&& !quic::conn::conn_table_stuck(c)
+    &&& c.v_phase_spec() is Open ==> hs_numbers_left(c)
 }
 
 /// What a turn begins from, that waited as `slept` says and then read the clock: no connection holds output it may send, every
@@ -85,6 +94,12 @@ pub open spec fn slot_flushed(s: SpecServer, c: ConnId) -> bool {
 #[verifier::opaque]
 pub open spec fn slot_sent(s: SpecServer, c: ConnId) -> bool {
     s.slots.contains_key(c) && owes_none(s.slots[c].q) && slot_sound(s.slots[c].q)
+}
+
+/// ... with nothing in recovery's queue, so it sent again all it had to.
+#[verifier::opaque]
+pub open spec fn slot_counted(s: SpecServer, c: ConnId) -> bool {
+    slot_sent(s, c) && !quic::api::recovery::rec_has_backlog(s.slots[c].q.h3s.conn.ld.now_state().v)
 }
 
 /// ... and its timer is armed, not due, and no earlier than `until`: for all that waits for time, a wait until then could begin.
@@ -127,6 +142,21 @@ pub proof fn lemma_sent_slot(s: SpecServer, slept: Option<Option<u64>>, c: ConnI
     reveal(slots_sound);
     reveal(slot_waited);
     reveal(slot_sent);
+}
+
+/// An open one with no work left has nothing in recovery's queue.
+pub proof fn lemma_flushed_counted(s: SpecServer, c: ConnId)
+    requires
+        slot_flushed(s, c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        slot_counted(s, c),
+{
+    reveal(slot_flushed);
+    reveal(slot_sent);
+    reveal(slot_counted);
+    reveal(owes_none);
+    reveal(crate::units::work_due);
 }
 
 /// One with no work left has.
@@ -236,6 +266,29 @@ pub open spec fn settled(r: Run) -> bool {
         }
 }
 
+/// A poll that found nothing to send and left the connection open: every handshake space in use has a number left.
+#[verifier::spinoff_prover]
+proof fn lemma_spent_numbers(a: SpecConn, b: SpecConn, now: u64)
+    requires
+        quic::api_spec::conn_step::conn_step_poll_transmit(a, b, now, None),
+        quic::api_spec::p4d_pipe::pn_inv(b),
+        b.v_phase_spec() is Open,
+    ensures
+        hs_numbers_left(b),
+{
+    reveal(quic::api_spec::conn_step::conn_step_poll_transmit);
+    reveal(hs_numbers_left);
+    reveal(quic::api_spec::p4d_pipe::pn_inv);
+    assert forall|k: PacketKind| !(k is OneRtt) && #[trigger] b.v_live(k) implies b.v_sent(k).next_pn_spec() < quic::conn::pn_end(k) by {
+        assert(a.v_phase_spec() is Open);
+        lemma_unfold_v_live(a, k);
+        lemma_unfold_v_live(b, k);
+        assert(a.v_live(k));
+        assert(b.v_sent(k).next_pn_spec() <= quic::conn::pn_end(k));
+        assert(b.v_sent(k).next_pn_spec() == a.v_sent(k).next_pn_spec());
+    }
+}
+
 /// The transmit poll that found nothing to send leaves nothing that may go.
 proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     requires
@@ -248,6 +301,14 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     reveal(h3s_step_transmit);
     reveal(owes_none);
     lemma_unfold_v_phase_spec(b.v_conn_spec());
+    // row echo-held-records: stuck after the poll, it was before it, and the glue would have closed
+    let u = quictls::api_spec::qs_kp::qs_updated(a, now, false);
+    let m = choose|m: SpecQuicServer| #[trigger] quictls::api_spec::qs_kp::qs_poll_close(u, m, now) && qs_tx_kp(m, now, b, None, Seq::empty());
+    assert(!quic::conn::conn_table_stuck(m.h3s.conn));
+    assert(!quic::conn::conn_table_stuck(b.h3s.conn));
+    if b.v_conn_spec().v_phase_spec() is Open {
+        lemma_spent_numbers(m.h3s.conn, b.h3s.conn, now);
+    }
 }
 
 /// Nor does the poll of the CID updates after it.
@@ -262,6 +323,16 @@ proof fn lemma_swept_none(a: SpecQuicServer, b: SpecQuicServer)
     reveal(owes_none);
     let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
     lemma_polled_quiet(a.v_conn_spec(), b.v_conn_spec(), Seq::empty(), out);
+    // nor does it change what a full table with a PATH_RESPONSE owed reads
+    let (x, y) = (a.h3s.conn, b.h3s.conn);
+    lemma_unfold_v_phase_spec(x);
+    lemma_unfold_v_phase_spec(y);
+    assert forall|p: quic::datagram::PathId| #[trigger] quic::conn::owed_ch(y, p) == quic::conn::owed_ch(x, p) by {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(x, p);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(y, p);
+    }
+    assert(!quic::conn::conn_table_stuck(y));
+    reveal(hs_numbers_left);
 }
 
 proof fn lemma_flushed_none(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)

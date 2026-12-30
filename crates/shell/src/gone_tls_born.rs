@@ -11,6 +11,7 @@ use crate::gone_kept::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
 use crate::gone_tls::*;
+use crate::woven::lemma_strip_cat;
 use crate::gone_told::*;
 use crate::h3_told::is_said;
 use crate::heard::*;
@@ -603,6 +604,7 @@ proof fn lemma_no_turn(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1: S
     ensures
         false,
 {
+    hide(tls);
     reveal(turn_added);
     let a = l.acts.drop_last();
     assert forall|v: int| f0.len() <= v < e implies !((#[trigger] a[v]) is Tls) by {

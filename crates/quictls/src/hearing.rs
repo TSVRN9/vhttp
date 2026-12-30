@@ -102,6 +102,19 @@ proof fn lemma_open_on(m: SpecConn, c: SpecConn, now: u64, dg: Option<quic::data
     lemma_unfold_v_live(m, PacketKind::OneRtt);
 }
 
+/// A datagram sent by a connection that is not open after it is a close alone.
+pub proof fn lemma_sent_open(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        p is Some ==> new.h3s.conn.v_phase_spec() is Open || quic::conn::only_close(last_dgram(new)),
+{
+    hide(quic::api_spec::conn_step::conn_step_poll_transmit);
+    let (m, dg) = lemma_recs_transmit(old, now, new, p, out);
+    lemma_polled_last(m, new.h3s.conn, now, dg);
+    lemma_open_on(m, new.h3s.conn, now, dg);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_live_on(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
@@ -114,7 +127,7 @@ proof fn lemma_live_on(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Op
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (dg matches Some(
         x) ==> p == Some(x.path));
     lemma_open_on(m.h3s.conn, new.h3s.conn, now, dg);

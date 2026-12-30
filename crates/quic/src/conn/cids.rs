@@ -1658,7 +1658,7 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
             self.peer_cids.lemma_wf();
@@ -2173,6 +2173,16 @@ impl Connection {
                 s0.paths.lemma_wf();
                 self.paths.lemma_wf();
                 assert(s0.paths.index_spec(q) is Some);
+                assert(crate::path::takes(s0.paths.path(q), data) && self.paths.state_spec(q) is Validated);
+                assert forall|p: PathId| #[trigger] self.paths.has(p) && crate::path::answers(self.paths.path(p), data) implies crate::path::out_too(s0.paths, p, data) by {
+                    if p != q {
+                        assert(self.paths.path(p) == s0.paths.path(p));
+                        assert(s0.paths.has(p) && crate::path::answers(s0.paths.path(p), data));
+                        assert(crate::path::answers(s0.paths.path(q), data));
+                    } else {
+                        assert(crate::path::answers(s0.paths.path(q), data));
+                    }
+                }
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
                     if p != q {
                         assert(self.paths.path(p) == s0.paths.path(p));
@@ -3158,6 +3168,8 @@ proof fn lemma_part_op_le(p: SendStream)
 fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -3204,6 +3216,8 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
 fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -3652,6 +3666,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -3668,6 +3683,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4007,6 +4023,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4023,6 +4040,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {

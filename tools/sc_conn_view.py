@@ -334,7 +334,8 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'on_handsh
 # RFC 9000 §10.2: of the ops a turn starts with, the closing or draining period they begin ends after the turn.
 for _op in ('close', 'on_datagram', 'on_reset_candidate'):
     ENDED_STEP[_op] += ['conn_shut_now(old, new)']
-REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)']
+# row echo-held-records: a poll that sends nothing fills no table (the glue closes for a full one before it polls)
+REC_STEP['poll_transmit'] = ['conn_ld_sent(old, new, r is None)', 'r is None && crate::conn::conn_table_stuck(new) ==> crate::conn::conn_table_stuck(old)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole. `echoes_out` (RFC 9000 §8.2.2,
 # api_spec/echoes.rs): the PATH_CHALLENGEs still to answer; conn/api_impl.rs has it from the invariant (`lemma_step_echoes`).
 PATHS_STEP = {
@@ -356,7 +357,7 @@ HS_STEP = {
     'on_datagram': ['crate::api_spec::crypto_log::hs_moved_by(old, new, packets)'],
     # RFC 9000 §4: what we may send starts from the client's transport parameters, which stand once known.
     'on_peer_params': ['peer_tp_stands(old, new)'],
-    'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)'],
+    'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)', 'crate::api_spec::crypto_log::spaces_unrevived(old, new)'],
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
