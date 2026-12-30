@@ -177,12 +177,13 @@ Left:
   drawn before (`id_draw_repeated`), a live client's first ID or one this turn's datagram brings (`client_id_drawn`). Both excuses
   cover it; no behaviour change and no RCA.
   - The record (done): `server::serve_again` notes a redraw left due as a `Unit::Deferred` of the turn's pool as drawn, where that
-    pool holds a bad candidate (`theorem::some_bad`, `server::lemma_left_due`). `unit_step` of `Deferred` now also admits `some_bad`
-    for `starved`; either way `new == old`.
-  - Still to show: a skip always has `some_bad` (the record is made only then). With no timer served the pool is the one drawn, so
+    pool's second part holds a bad candidate (`theorem::spare_bad`, `server::lemma_left_due`; the first part's may be the turn's own
+    timer's, no repeat). `unit_step` of `Deferred` now also admits `spare_bad` for `starved`; either way `new == old`.
+  - Still to show: a skip always has `spare_bad` (the record is made only then). With no timer served the pool is the one drawn, so
     the bad candidate of its second part is one of it. With another slot's timer served that part is fresh (`lemma_again_after`).
-  - Then count it in `redue` as a refusal is (`short` after a `Deferred` with `some_bad`): `unheard_since` from it, and
-    `lemma_unheard_repeats` gives the excuse from `bad_cand`.
+  - Then count it in `redue` as a refusal is (`short` after a `Deferred` with `spare_bad`), apart from a timer's: a bad candidate that is a client's ID gives
+    `client_id_drawn` only, so this mark serves only where `may_leave` is allowed (`lives_asleep` asking `asleep_ok_in`): `unheard_since` from it, and
+    `lemma_unheard_repeats` gives the excuse from `bad_cand` (`turn_lives::lemma_table_known` is at a turn's first view; this is mid-turn).
   - Then `short ==> unheard_since` at every turn boundary (not inside a turn: the datagram arms before `serve_again`). `run_ok` asks
     it at the clock read, `server.rs` keeps it over `turn` and `part`. For a slot not touched in the turn the unit leaves `q` as it was;
     for the touched one `serve_again` serves or skips whatever is due, and `v_due_kept` says one not due was short, unheard, before.

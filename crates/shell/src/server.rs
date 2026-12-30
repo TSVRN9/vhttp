@@ -3835,7 +3835,7 @@ proof fn lemma_left_due(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, p
     reveal(at_draw);
     let q = choose|q: int| #[trigger] crate::draws::draw_by(v.hist, run, units, q, 2, p, m);
     let p0 = choose|p0: Seq<u8>| crate::theorem::half_at(v.hist, q, true, p0) && #[trigger] crate::theorem::drawn_pool(p, p0);
-    if crate::theorem::some_bad(p0, v.route) {
+    if crate::theorem::spare_bad(p0, v.route) {
         assert(pool_drawn(v.hist, p0));
         assert(admitted_ok(v, v));
         lemma_quiet_same(v.hist);
