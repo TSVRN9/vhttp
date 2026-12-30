@@ -644,6 +644,27 @@ pub proof fn lemma_ranges_apart(s: SpecServer, w: World, tk: IdPlaces, b: int)
     }
 }
 
+/// `lemma_unit_id_place`, of an act the run had.
+#[verifier::spinoff_prover]
+proof fn lemma_old_id_place(old: SpecServer, new: SpecServer, w: World, f: World, j: int, i: int, k: int)
+    requires
+        old.hist.is_prefix_of(new.hist),
+        0 <= j < w.ls.len(),
+        ids_placed(old.hist, w.ls[j]),
+        j < f.ls.len(),
+        grows(w.ls, f.ls),
+        0 <= i < w.ls[j].acts.len(),
+        i < f.ls[j].acts.len(),
+        f.ls[j].acts[i] matches Act::Sent { ps, .. } && 0 <= k < ps.len(),
+    ensures
+        ids_placed_in(new.hist, f.ls[j], f.ls[j].acts[i]->Sent_ps[k]),
+{
+    let ps = f.ls[j].acts[i]->Sent_ps;
+    assert(life_grows(w.ls[j], f.ls[j]));
+    assert(w.ls[j].acts[i] == f.ls[j].acts.take(w.ls[j].acts.len() as int)[i]);
+    lemma_id_places_later(old.hist, new.hist, w.ls[j], f.ls[j], ps[k]);
+}
+
 /// Packet `k` of act `i` of life `j` after one unit: the unit sent it, or an earlier one did.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_id_place(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, f: World, tk: IdPlaces, b: int, j: int, i: int, k: int)
@@ -670,9 +691,7 @@ proof fn lemma_unit_id_place(old: SpecServer, u: Unit, new: SpecServer, w: World
     let ps = f.ls[j].acts[i]->Sent_ps;
     assert(w2.ls[j].acts[i] == f.ls[j].acts[i]);
     if j < w.ls.len() && i < w.ls[j].acts.len() {
-        assert(life_grows(w.ls[j], f.ls[j]));
-        assert(w.ls[j].acts[i] == f.ls[j].acts.take(w.ls[j].acts.len() as int)[i]);
-        lemma_id_places_later(old.hist, new.hist, w.ls[j], f.ls[j], ps[k]);
+        lemma_old_id_place(old, new, w, f, j, i, k);
     } else {
         let (c, m) = choose|c: ConnId, m: int| #[trigger] logged_since(old, new, c, m, at, ps) && w2.who.contains_key(c) && w2.who[c] == j;
         assert(logged_since(old, new, c, m, at, ps));

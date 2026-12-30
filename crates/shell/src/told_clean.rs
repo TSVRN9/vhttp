@@ -62,6 +62,38 @@ pub open spec fn pumps_kept(old: SpecServer, u: Unit, new: SpecServer, w: World,
     }
 }
 
+/// `lemma_moved_takes`, of a pump.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_takes(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, i: int, at: int)
+    requires
+        u is Pump,
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        0 <= j < moved_next(old, u, new, w).ls.len(),
+        (if j < w.ls.len() { w.ls[j].acts.len() } else { 0 }) <= i < moved_next(old, u, new, w).ls[j].acts.len(),
+        takes(moved_next(old, u, new, w).ls[j].acts[i], at),
+    ensures
+        pumps_kept(old, u, new, w, j, at),
+{
+    hide(unit_ok);
+    reveal(moved_next);
+    let m = moved_next(old, u, new, w);
+    let x = m.ls[j].acts[i];
+
+            let c = pumped(old, u, new).0;
+            assert(w.who.contains_key(c) && old.slots.contains_key(c)) by {
+                reveal(unit_ok);
+                crate::home_unit::lemma_pumped_is(old, u, new);
+                assert(w.who.dom().contains(c));
+            }
+            let (a, b) = (old.slots[c].q.log, new.slots[c].q.log);
+            let l = w.ls[w.who[c]];
+            let s = stash_ix(old.hist, w.owner, w.who[c], old.slots[c]);
+            lemma_log_takes(b, a.len() as int, b.len() as int, s, draw_ix(old.hist), l.acts.len());
+            assert(j == w.who[c]);
+            assert(x == heard_more(l, a, b, s, draw_ix(old.hist))[i - l.acts.len()]);
+        }
+
 /// What a unit did to the connections takes the datagram it received, or the one that a pump's connection kept.
 #[verifier::spinoff_prover]
 proof fn lemma_moved_takes(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, i: int, at: int)
@@ -100,18 +132,7 @@ proof fn lemma_moved_takes(old: SpecServer, u: Unit, new: SpecServer, w: World, 
             }
         },
         Unit::Pump { .. } => {
-            let c = pumped(old, u, new).0;
-            assert(w.who.contains_key(c) && old.slots.contains_key(c)) by {
-                reveal(unit_ok);
-                crate::home_unit::lemma_pumped_is(old, u, new);
-                assert(w.who.dom().contains(c));
-            }
-            let (a, b) = (old.slots[c].q.log, new.slots[c].q.log);
-            let l = w.ls[w.who[c]];
-            let s = stash_ix(old.hist, w.owner, w.who[c], old.slots[c]);
-            lemma_log_takes(b, a.len() as int, b.len() as int, s, draw_ix(old.hist), l.acts.len());
-            assert(j == w.who[c]);
-            assert(x == heard_more(l, a, b, s, draw_ix(old.hist))[i - l.acts.len()]);
+            lemma_pump_takes(old, u, new, w, j, i, at);
         },
         Unit::Transmit { slot, now } => {
             assert(w.who.contains_key(slot)) by {
@@ -833,20 +854,34 @@ proof fn lemma_apart_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     hide(unit_ok);
     hide(dispatch_ok);
     hide(world_ok);
-    assert(w.who.contains_key(c) && w.who[c] == x.who[c]) by {
-        reveal(moved_next);
-        reveal(world_ok);
-    }
-    assert(old.slots.contains_key(c) && new.slots.contains_key(c)) by {
-        reveal(world_ok);
-        assert(w.who.dom().contains(c));
-        assert(x.who.dom().contains(c));
-    }
+    lemma_apart_same(old, u, new, w, x, c);
     lemma_apart_prefix(old, u, new);
     if keeps_new(old, u, new, c) {
         lemma_apart_new(old, u, new, w, c);
     }
     lemma_apart_owned(old, u, new, w);
+}
+
+/// The connection is the unit's life's before and after.
+#[verifier::spinoff_prover]
+proof fn lemma_apart_same(old: SpecServer, u: Unit, new: SpecServer, w: World, x: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        world_ok(new, x),
+        x.who == moved_next(old, u, new, w).who,
+        x.who.contains_key(c),
+        x.who[c] < w.ls.len(),
+    ensures
+        w.who.contains_key(c) && w.who[c] == x.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+{
+    assert(w.who.contains_key(c) && w.who[c] == x.who[c]) by {
+        reveal(moved_next);
+        reveal(world_ok);
+    }
+    reveal(world_ok);
+    assert(w.who.dom().contains(c));
+    assert(x.who.dom().contains(c));
 }
 
 /// A unit only adds to the history.

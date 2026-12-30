@@ -2590,6 +2590,28 @@ proof fn lemma_told_ok(v: SpecServer, j: ConnId, d: Seq<u8>, from: Addr, now: u6
     }
 }
 
+/// The `Told` pushed on the run follows its datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_told_follows(run: Seq<SpecServer>, units: Seq<Unit>, j: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, i: int, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        0 <= i < units.len(),
+        units[i] == (Unit::Datagram { d, from, now, rnd }),
+        crate::told_token::tell_due(run[i], d, from, run[i + 1]) == Some(j),
+        forall|k: int| i < k < units.len() ==> #[trigger] units[k] is Slot,
+    ensures
+        crate::told_token::told_follows(run.push(new), units.push(Unit::Told { c: j, d, from, now }), units.len() as int),
+{
+    hide(crate::told_token::tell_due);
+    let (run1, units1, k) = (run.push(new), units.push(Unit::Told { c: j, d, from, now }), units.len() as int);
+    reveal(crate::told_token::told_follows);
+    assert(run1[i] == run[i] && run1[i + 1] == run[i + 1] && units1[i] == units[i]);
+    assert forall|m: int| i < m < k implies #[trigger] units1[m] is Slot by {
+        assert(units1[m] == units[m]);
+    }
+    assert(crate::told_token::told_follows_at(run1, units1, k, i));
+}
+
 /// The `Told` unit of connection `j`, which the datagram unit at `i` left due, pushed on the run.
 #[verifier::spinoff_prover]
 proof fn lemma_told_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, j: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, i: int, new: SpecServer)
@@ -2606,15 +2628,10 @@ proof fn lemma_told_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         explained(new, run.push(new), units.push(Unit::Told { c: j, d, from, now })),
         none_drew(run, units, run.push(new), units.push(Unit::Told { c: j, d, from, now })),
 {
-    hide(step_ok);
-    hide(crate::told_token::tell_due);
     let u = Unit::Told { c: j, d, from, now };
     lemma_explained_len(v, run, units);
     let (run1, units1) = (run.push(new), units.push(u));
-    assert(crate::told_token::told_follows(run1, units1, units.len() as int)) by {
-        reveal(crate::told_token::told_follows);
-        assert(crate::told_token::told_follows_at(run1, units1, units.len() as int, i));
-    }
+    lemma_told_follows(run, units, j, d, from, now, rnd, i, new);
     lemma_explained_push(v, run, units, u, new);
     lemma_told_drew(run, units, run1, units1, v, u, new);
 }

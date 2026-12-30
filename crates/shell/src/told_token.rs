@@ -137,24 +137,6 @@ proof fn lemma_tail_had(c: ConnId, vs: Seq<SpecServer>, k: int)
     }
 }
 
-/// A transmit of such a connection sends nothing.
-pub proof fn lemma_silent_sends_none(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
-    requires
-        sent_ok(old, c, now, new),
-        silent(old.slots[c].q),
-    ensures
-        new.hist == old.hist,
-{
-    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
-    if new.hist.len() > old.hist.len() {
-        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, 0));
-        let e = new.hist[old.hist.len() as int];
-        quictls::closing::lemma_close_dgram(chain[0], now, chain[1], Some(paths[0]), e->Sent_bytes);
-        assert(false);
-    }
-    assert(new.hist =~= new.hist.take(old.hist.len() as int));
-}
-
 /// Unit `i` is the datagram unit that the `Told` at `k` follows.
 pub open spec fn told_follows_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int) -> bool {
     units[k] matches Unit::Told { c, d, from, now } && units[i] is Datagram && units[i]->Datagram_d == d && units[i]->Datagram_from == from
