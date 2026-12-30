@@ -25,6 +25,8 @@ pub mod cut_short;
 pub mod decided;
 pub mod debt;
 pub mod drops;
+#[cfg(verus_keep_ghost)]
+pub mod early_answer;
 pub mod ended;
 pub mod ends;
 pub mod exact;

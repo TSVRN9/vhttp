@@ -895,11 +895,19 @@ pub open spec fn came_from(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, t: int) -> 
     a[i] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && t <= time_of(h, a.take(i + 1))
 }
 
-/// Act `n` sent `x` a PATH_CHALLENGE whose answer has come (`answered`), or has not.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# Path validation succeeds when a PATH_RESPONSE frame is received that
+//# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// Act `n` sent `x` a PATH_CHALLENGE whose answer has come (`answered`), or has not: a PATH_RESPONSE with its data got after it
+/// (`answers_since`). One got before it was sent answers nothing (docs/rca/2026-12-30-an-answer-before-its-challenge.md).
 pub open spec fn challenged(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: bool) -> bool {
     a[n] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|i: int| 0 <= i < frames_of(0, x, ps).len() && ((
-    #[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d) && (times_in(frames_in(h, a), SpecFrame::PathResponse(d)) > 0)
-        == answered)
+    #[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d) && answers_since(h, a, n, d) == answered)
+}
+
+/// The acts after the first `n` got a PATH_RESPONSE with data `d`.
+pub open spec fn answers_since(h: Seq<Ev>, a: Seq<Act>, n: int, d: Seq<u8>) -> bool {
+    times_in(frames_in(h, a), SpecFrame::PathResponse(d)) > times_in(frames_in(h, a.take(n)), SpecFrame::PathResponse(d))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5

@@ -47,18 +47,12 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// `e`, put after the acts `b`, says nothing new of the path to `x`: it opens no packet, names no path, and a challenge it sends `x`
-/// has no answer among the frames got already. (The spec counts a PATH_RESPONSE that came before its challenge went out; only data
-/// drawn twice makes one: open row in docs/areas/cl-recpaths5.md.)
+/// `e`, put after the acts `b`, says nothing new of the path to `x`: it opens no packet and names no path. (A challenge it sends
+/// is unanswered: an answer counts from the challenge on.)
 pub open spec fn quiet(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr) -> bool {
     match e {
         Act::Opened { .. } | Act::Refused { .. } | Act::Path { .. } | Act::Dropped { .. } => false,
         Act::Tick { at } => time_of(h, b) <= ev_now(h[at]),
-        Act::Sent { at, ps, .. } => ev_peer(h[at]) == x ==> forall|i: int|
-            0 <= i < frames_of(0, x, ps).len() ==> ((#[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d) ==> times_in(
-                frames_in(h, b),
-                SpecFrame::PathResponse(d),
-            ) == 0),
         _ => true,
     }
 }
@@ -249,14 +243,10 @@ proof fn lemma_quiet_unanswered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, i: int
     let a = b.push(e);
     lemma_quiet_frames(h, b, e, x);
     if i == b.len() {
-        assert(a[i] == e);
-        let ps = e->Sent_ps;
-        let k = choose|k: int| 0 <= k < frames_of(0, x, ps).len() && ((#[trigger] frames_of(0, x, ps)[k]).f matches SpecFrame::PathChallenge(d)
-            && (times_in(frames_in(h, a), SpecFrame::PathResponse(d)) > 0) == true);
-        assert(frames_of(0, x, ps)[k].f is PathChallenge);
+        assert(a[i] == e && a.take(i) =~= b);
         assert(false);
     } else {
-        assert(a[i] == b[i]);
+        assert(a[i] == b[i] && a.take(i) =~= b.take(i));
     }
 }
 
@@ -339,7 +329,7 @@ proof fn lemma_quiet_keeps(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, n: int)
         challenged(h, b.push(e), n, x, false),
 {
     lemma_quiet_frames(h, b, e, x);
-    assert(b.push(e)[n] == b[n]);
+    assert(b.push(e)[n] == b[n] && b.push(e).take(n) =~= b.take(n));
 }
 
 proof fn lemma_failed_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
@@ -404,15 +394,7 @@ pub proof fn lemma_quiet_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 
 /// `e` is quiet after any acts that got the frames `got`: it is no clock read either.
 pub open spec fn calm(h: Seq<Ev>, got: Seq<Fr>, e: Act, x: Addr) -> bool {
-    match e {
-        Act::Opened { .. } | Act::Refused { .. } | Act::Path { .. } | Act::Dropped { .. } | Act::Tick { .. } => false,
-        Act::Sent { at, ps, .. } => ev_peer(h[at]) == x ==> forall|i: int|
-            0 <= i < frames_of(0, x, ps).len() ==> ((#[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d) ==> times_in(
-                got,
-                SpecFrame::PathResponse(d),
-            ) == 0),
-        _ => true,
-    }
+    !(e is Opened || e is Refused || e is Path || e is Dropped || e is Tick)
 }
 
 /// `a` is `b` and calm acts after it.
@@ -1046,15 +1028,6 @@ proof fn lemma_transmit_path(old: SpecServer, slot: ConnId, now: u64, new: SpecS
     }
 }
 
-/// Open (row in docs/areas/cl-recpaths5.md): what the unit `k` put after the acts of `c`'s life is calm for the path `c` is on, that
-/// is, no PATH_CHALLENGE it sent there has a response among the frames the life had got.
-pub open spec fn sends_calm(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
-    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
-    let j = w.who[c];
-    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    forall|i: int| 0 <= i < xs.len() ==> calm(h, frames_in(h, whole_of(run, units, k)[j]), #[trigger] xs[i], road(run[k], c))
-}
-
 /// The road step, of a transmit.
 #[verifier::spinoff_prover]
 pub proof fn lemma_road_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -1068,7 +1041,6 @@ pub proof fn lemma_road_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         run[k].slots.contains_key(c),
         run[k].slots[c].q.h3s.conn.paths.paths.has(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
         open_one(run, units, k, c) ==> road_view(h, cfg, ls, run, units, k, c),
-        sends_calm(h, run, units, k, c),
     ensures
         road_view(h, cfg, ls, run, units, k + 1, c),
 {
@@ -1084,6 +1056,23 @@ pub proof fn lemma_road_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     lemma_view_calm(h, cfg, ls, run, units, k, c, led_of(run, units, k).0.who[c]);
 }
 
+/// A transmit appends datagrams sent to a life, if anything.
+proof fn lemma_transmit_sends(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+    requires
+        u is Transmit,
+        acts_as(w2, acts_next(old, u, new, w)),
+        0 <= j < w.ls.len(),
+    ensures
+        forall|i: int| 0 <= i < w2.ls[j].acts.skip(w.ls[j].acts.len() as int).len() ==> (#[trigger] w2.ls[j].acts.skip(w.ls[j].acts.len() as int)[i])
+            is Sent,
+{
+    reveal(acts_next);
+    reveal(moved_next);
+    let v = acts_next(old, u, new, w);
+    assert(j < v.ls.len());
+    assert(w2.ls[j].acts == v.ls[j].acts);
+}
+
 /// ... whose whole acts grew by calm ones.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -1091,9 +1080,9 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
+        units[k] is Transmit,
         open_one(run, units, k + 1, c),
         run[k].slots.contains_key(c),
-        sends_calm(h, run, units, k, c),
     ensures
         open_one(run, units, k, c),
         led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
@@ -1111,6 +1100,7 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let j = w.who[c];
     let b = whole_of(run, units, k)[j];
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_transmit_sends(old, u, new, w, w2, j);
     lemma_whole_calm(h, old, u, new, c, b, xs, road(old, c));
 }
 

@@ -122,6 +122,7 @@ proof fn lemma_challenged_more(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, i: int, x: 
     requires
         0 <= i < b.len(),
         a[i] == b[i],
+        a.take(i) == b.take(i),
         forall|f: SpecFrame| times_in(frames_in(h, a), f) >= #[trigger] times_in(frames_in(h, b), f),
     ensures
         challenged(h, b, i, x, true) ==> challenged(h, a, i, x, true),
@@ -192,6 +193,7 @@ proof fn lemma_unanswered_less(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, n: int, x: 
     hide(frames_in);
     assert forall|i: int| n < i < b.len() implies !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t) by {
         assert(a[i] == b[i]);
+        assert(a.take(i) =~= b.take(i));
         lemma_challenged_more(h, b, a, i, x);
         lemma_came_same(h, b, a, i, x, t);
         assert(!challenged(h, a, i, x, true) && !came_from(h, a, i, x, t));

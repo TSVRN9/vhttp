@@ -145,7 +145,7 @@ proof fn lemma_tick_silent(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, at: int, x: Add
 {
     lemma_tick_frames(h, b, at, x);
     if i < b.len() {
-        assert(a[i] == b[i] && a.take(i + 1) =~= b.take(i + 1));
+        assert(a[i] == b[i] && a.take(i) =~= b.take(i) && a.take(i + 1) =~= b.take(i + 1));
     } else {
         assert(a[i] == (Act::Tick { at }));
     }
