@@ -310,7 +310,7 @@ proof fn lemma_failed_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
 }
 
 /// So the connection stays on `x`.
-proof fn lemma_calm_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Seq<Act>)
+pub proof fn lemma_calm_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Seq<Act>)
     requires
         0 < b.len(),
         b.is_prefix_of(a),

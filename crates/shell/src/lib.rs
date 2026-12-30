@@ -341,6 +341,8 @@ pub mod road_upto;
 #[cfg(verus_keep_ghost)]
 pub mod road_held;
 #[cfg(verus_keep_ghost)]
+pub mod road_dgram;
+#[cfg(verus_keep_ghost)]
 pub mod road_units;
 #[cfg(verus_keep_ghost)]
 pub mod rtts_step;

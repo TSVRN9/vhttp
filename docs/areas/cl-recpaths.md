@@ -346,16 +346,17 @@ Not done, so `gone_excused` keeps `!one_address`:
 - the TLS and birth arms (`gone_tls`, born connections), which read `rtt(x)`;
 - the proof at the views of `paths_told`, `on_the_road` and `stays`.
 
-## `road_step` of a datagram that moves the connection (recpaths6; not started)
+## `road_step` of a datagram (recpaths6; `shell/road_dgram.rs`)
 
-`roads::lemma_roads_told` gives, of each packet of the unit that moves a connection (`follows`), that the server is on its address
-(`led_there`), or shut it out and a `Path` act says where it is. Split the unit's acts after the last such packet: `current_path` there is the
-server's road, and the rest is what `road_units` keeps the road over (it type-checks and is merged).
+`lemma_road_datagram` carries `road_view` over a datagram unit, moving or not, from a view where the server's path is the acts' and they do
+not hold it failed. No converse of `followed::rx_followed` is needed: only the last packet a datagram adds can be 1-RTT
+(`paths_heard::lemma_dg_short`), so only it can move the connection, and where it does not say where the server went `pathed` puts a `Path`
+act after it. The rest is `calm_road` before that packet and `road_units::lemma_calm_road` after it.
 
-Missing, of every datagram: the converse. Nothing proves that receiving a datagram changes the active path only for a 1-RTT packet that is the
-newest and does more than probe (RFC 9000 §9.3, "only changes"). The code does so (`conn/cids.rs` `after_one_rtt` migrates on `non_probing`
-and `recv_1.largest() == pn` only), so it is an `ensures` to carry: `after_one_rtt`, its caller in `conn/rx.rs`, the datagram loop, beside
-`followed::rx_followed`, then `quictls` and the shell. `road_step` of a datagram that moves nothing needs it too.
+Still asked of the caller, so not closed:
+- a datagram that changes the server's path opens some packet (no lemma says it yet);
+- the server's path at the view after is one it holds (`paths.has(active)`), as `road_units` asks at the view before;
+- the view before where the acts hold the path failed (`road_view`'s second arm) is not covered: it goes with `dg_left`.
 
 ## Open: a close held back after a packet that has us retire IDs, several addresses (row mm-rec-paths)
 
@@ -370,7 +371,8 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 
 | Open | Where it is asked | Who |
 |---|---|---|
-| `road_step` of moving datagrams, timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
+| `road_step` of timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
+| `road_step` of datagrams: the three premises above | `road_dgram` | recpaths6 |
 | `open_carried`: a pump of a slot not known sound (above); a datagram outside `heard_case` and `new_case` | `rtts_step`, `paths_all` | recpaths6 |
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
