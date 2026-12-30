@@ -586,7 +586,7 @@ proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// A datagram whose token the table does not lead to, but a connection takes (`token_owner`): it ends in one that its life was given.
 #[verifier::spinoff_prover]
-proof fn lemma_owner_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+pub(crate) proof fn lemma_owner_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),

@@ -156,7 +156,7 @@ proof fn lemma_datagram_ended(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
         new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
-        !(route_spec(old.route, d) is Reset) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
+        !(shell_route(old, d, from) is Reset) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
     ensures
         unit_ended(old.slots[c].q, new.slots[c].q, now, false),
         deaf(old.slots[c].q.log, new.slots[c].q.log),
