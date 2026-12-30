@@ -33,6 +33,29 @@ Ruling, relayed by the reviewing session as approved by the owner: a HANDSHAKE_D
   could not move.
 - The ways on are in row echo-held-records.
 
+## Keeping the last record does not work (cl-goneshut-done, 2026-12-30)
+
+The idea, with no close: while `hs_done` is `Pending`, no packet without HANDSHAKE_DONE takes the last free record. Read off the code and the
+statement; no code was changed, and no run or proof shows that the server reaches the first state.
+
+1. 1,023 records are in use. The HANDSHAKE_DONE was declared lost, and the window of the current path, to address A, is full.
+2. A packet of probing frames alone brings a PATH_CHALLENGE from address B (the current path stays A). B has a window of its own
+   (`cc[path_slot]`), so `may_reach` holds.
+   - A server that keeps the record sleeps with the echo owed: refused (`critic::held_bytes::lemma_echo_waits_for_table_rejects`). The table
+     is not full, so no ground to close.
+3. So it sends the PATH_RESPONSE, in the last record. Then a packet from B that migrates the connection, with no ACK frame (a PING). The new
+   current path has an open window, and `migrate` keeps every record (`rs_kept`): 1,024 in use, HANDSHAKE_DONE owed, `may_fly`.
+   - No record is free and no echo is owed, so no ground to close: refused (`lemma_done_waits_for_table_rejects`).
+
+Keeping the record only while the HANDSHAKE_DONE could go at once gives the same history. More records kept only move it down.
+
+**What else takes the last record**: probes of 1-RTT carry an owed HANDSHAKE_DONE, so they do no harm; data stops at `N_DATA`; a
+CONNECTION_CLOSE is not recorded. Path datagrams are the one taker that does not carry it.
+
+**Not tried**: put an owed HANDSHAKE_DONE in every path datagram too. Step 2 then sends both in the one record, nothing is kept and nothing
+is closed. It sends a frame that is not a probing one (RFC 9000 §9.1) to an address the connection is not on, which needs a ruling; and it
+needs, in quic, that a record is free when `hs_done` turns `Pending`.
+
 ## Where it is proved
 
 - Every close of INTERNAL_ERROR in a datagram of every life is known from the acts: `tabled::lemma_tabled` (induction over the run;
