@@ -612,3 +612,8 @@ that met) are not covered.
 Checked: `quick.sh quic` (whole, seed 0); `quic/path`, `quic/api_spec::path_run`, `quic/conn/cids.rs` seeds 0-4 with `dev.sh`;
 `quick.sh` on `shell/{amps,mtu_acts,paths_valid,home_used,home_full,home_room,chal_wait,chal_due}`; `cargo test --workspace`;
 textgate. Whole `shell` not run here.
+
+`chal_due::lemma_wait_over` is the shell half: where the connection has served its due timers and the statement's wait for an act
+is over, the path's history ended that challenge after its `Asked` (`ended_after`: given up, replaced once over, or answered), or
+it went short of 1200 bytes on a path an earlier answer validated. No caller yet. Owed for `dg_left`'s failed arms: an answer in
+the history is one the acts count (`taken_for`); an expiry moves the server where the acts go (recpaths5's road step).

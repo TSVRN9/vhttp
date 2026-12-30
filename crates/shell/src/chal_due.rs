@@ -10,6 +10,11 @@ use crate::master::*;
 use crate::theorem::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::datagram::{PathId, SpecOutPacket};
+use quic::path::{expired, Paths};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_run::{lemma_still_waits, path_ran};
+#[cfg(verus_keep_ghost)]
+use quic::lifecycle::{spec_sat3, spec_sat_add};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_heard::tr;
@@ -168,6 +173,56 @@ pub proof fn lemma_act_asked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     let n2 = choose|n2: int| #[trigger] asks_at(h, a, n2, tr(c.paths.paths, p)[s]->Asked_data@, m[p]) && waits_until(h, cfg, l, a.take(n2),
         ev_now(h[a[n2]->Sent_at]), m[p]) == tr(c.paths.paths, p)[s]->Asked_now + 3 * tr(c.paths.paths, p)[s]->Asked_pto_us;
     assert(n2 == n);
+    s
+}
+
+/// Since the challenge asked at `s` of `t` its history has its end: it was given up, replaced once its time was over, or answered.
+pub open spec fn ended_after(t: Seq<AmpEv>, s: int) -> bool {
+    exists|e: int| s < e < t.len() && ((#[trigger] t[e]) is Expired || t[e] is Started || (t[e] matches AmpEv::Answered(x) && x == t[s]->Asked_data))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// ... and where the connection has served its due timers (`wake::timers_run`: path `p`'s deadline has not passed at `now`)
+/// while the statement's wait for act `n` has: the history ended that challenge, or it went short of 1200 bytes and an earlier
+/// answer validated the path (§8.2.1).
+pub proof fn lemma_wait_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>, p: PathId, n: int, d: Seq<u8>,
+    now: u64) -> (s: int)
+    requires
+        chal_told(h, cfg, l, a, c.paths.paths, m),
+        asks_told(h, a, c, m),
+        c.paths.paths.wf(),
+        c.paths.paths.has(p),
+        m.contains_key(p),
+        asks_at(h, a, n, d, m[p]),
+        forall|n2: int| #[trigger] asks_at(h, a, n2, d, m[p]) ==> n2 == n,
+        now < u64::MAX,
+        !expired(c.paths.paths.path(p), now),
+        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), m[p]) <= now,
+    ensures
+        ({
+            let t = tr(c.paths.paths, p);
+            &&& 0 <= s < t.len()
+            &&& t[s] is Asked && t[s]->Asked_data@ == d
+            &&& ended_after(t, s) || !t[s]->Asked_padded && c.paths.paths.path(p).state is Validated
+        }),
+{
+    let ps = c.paths.paths;
+    ps.lemma_wf();
+    ps.lemma_val(p);
+    let y = ps.path(p);
+    assert(ps.ever(p));
+    let s = lemma_act_asked(h, cfg, l, a, c, m, p, n, d);
+    let t = tr(ps, p);
+    assert(quic::path::path_ok(y));
+    assert(t == y.amp_trace);
+    if !ended_after(t, s) {
+        reveal(path_ran);
+        assert forall|e: int| s < e < t.len() implies (#[trigger] t[e] matches AmpEv::Expired { now, .. } ==> now < spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))) by {}
+        assert forall|e: int| s < e < t.len() implies (#[trigger] t[e] matches AmpEv::Started { now, .. } ==> now < spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))) by {}
+        assert forall|e: int| s < e < t.len() implies (#[trigger] t[e] matches AmpEv::Answered(x) ==> x != t[s]->Asked_data) by {}
+        lemma_still_waits(t, s);
+    }
     s
 }
 
