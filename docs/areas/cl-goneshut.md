@@ -301,6 +301,11 @@ frames) under `log_cut`; `gone_took::lemma_stands_on`.
 Checked: `quick.sh` on `shell/{gone_lead,gone_spaced,gone_idle}` and `quictls/qsg::heard_lead`; seeds 0-4 by `dev.sh` of `gone_lead`,
 `gone_spaced` (dearest: `lemma_left_say`, 71.5% of 8M on seed 3; `lemma_call_close` is split, it was at 93%). Not run: a whole crate, ct-check.
 
+Checked at dd2862081 (TLS bytes before the packet, `gone_fed`; a shutdown's close held back, `gone_halt`): `quick.sh` on the new modules,
+the changed ones and their direct users (22 modules of `shell`), seeds 0-4 of `gone_{fed,halt,first,lead,stop,held,still,woken,idle}` by
+`dev.sh` (every fn under 8M), the cheap gates and `cargo test --workspace`. Not run: a whole crate, ct-check, `closes`, `mutants`; no
+run is exhibited that satisfies `closed_halted`.
+
 ## Gates that earlier hand-overs did not run
 
 `ready.sh`'s gates `conn-view`, `closes` and `mutants` pass on phase-srv-int and failed here (`scripts/quick.sh MODULE` runs none of
