@@ -20,6 +20,7 @@ use crate::heard_step::act_of;
 use crate::lives::led;
 use crate::wrote::leader;
 use crate::road_upto::{lemma_active_address, road_view};
+use crate::road_held::{all_hold, holds_active, lemma_hold_upto};
 use crate::roads::{lemma_road_facts, road_facts};
 use crate::strip::is_rec;
 use crate::why_run::{all_led, lemma_led_known};
@@ -652,7 +653,7 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         open_one(run, units, k + 1, c),
         whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len() > 0,
         run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
-        run[k + 1].slots[c].q.h3s.conn.paths.paths.has(run[k + 1].slots[c].q.h3s.conn.paths.paths.active_spec()),
+        all_hold(run[k + 1]),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
@@ -682,6 +683,10 @@ proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(run.len() == units.len() + 1) by {
         reveal(run_ok);
     }
+    assert(run[k + 1].slots.contains_key(c));
+    assert(holds_active(run[k + 1].slots[c].q)) by {
+        reveal(all_hold);
+    }
     lemma_active_address(h, cfg, run, units, k + 1, c);
     assert(on_road(old, new, c));
     let q = new.slots[c].q.h3s.conn;
@@ -706,7 +711,6 @@ pub proof fn lemma_road_datagram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         hears(run[k], units[k], run[k + 1], c),
         open_one(run, units, k, c),
         open_one(run, units, k + 1, c),
-        run[k + 1].slots[c].q.h3s.conn.paths.paths.has(run[k + 1].slots[c].q.h3s.conn.paths.paths.active_spec()),
         road_view(h, cfg, ls, run, units, k, c),
         ({
             let j = led_of(run, units, k).0.who[c];
@@ -737,6 +741,10 @@ pub proof fn lemma_road_datagram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     let b = whole_of(run, units, k)[j];
     let (from, to) = (road(run[k], c), road(run[k + 1], c));
     lemma_view_address(h, cfg, ls, run, units, k, c);
+    assert(run.len() == units.len() + 1) by {
+        reveal(run_ok);
+    }
+    lemma_hold_upto(h, cfg, run, units, k + 1);
     let a = lemma_unit_pathed(h, cfg, run, units, k, c);
     let g = whole_of(run, units, k + 1)[j];
     lemma_pathed_on(run[k + 1].hist, h, cfg, ls[j], b, a, from, to, g);

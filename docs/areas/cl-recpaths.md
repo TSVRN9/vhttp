@@ -355,7 +355,6 @@ act after it. The rest is `calm_road` before that packet and `road_units::lemma_
 
 Still asked of the caller, so not closed:
 - a datagram that changes the server's path opens some packet (no lemma says it yet);
-- the server's path at the view after is one it holds (`paths.has(active)`), as `road_units` asks at the view before;
 - the view before where the acts hold the path failed (`road_view`'s second arm) is not covered: it goes with `dg_left`.
 
 ## Open: a close held back after a packet that has us retire IDs, several addresses (row mm-rec-paths)
@@ -372,7 +371,7 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | Open | Where it is asked | Who |
 |---|---|---|
 | `road_step` of timers that fail a validation, pump, transmit and slot units (`road_upto`, `road_held`) | `lemma_road_rtts` | recpaths5 |
-| `road_step` of datagrams: the three premises above | `road_dgram` | recpaths6 |
+| `road_step` of datagrams: the two points above | `road_dgram` | recpaths6 |
 | `open_carried`: a pump of a slot not known sound (above); a datagram outside `heard_case` and `new_case` | `rtts_step`, `paths_all` | recpaths6 |
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
