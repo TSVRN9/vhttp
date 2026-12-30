@@ -151,29 +151,52 @@ pub enum PathWhy {
 /// Event `e` of a step at `now`, for the reason `w`.
 pub open spec fn why_ok(w: PathWhy, e: AmpEv, now: u64, rand: Seq<u8>) -> bool {
     match e {
-        AmpEv::Started { data, now: t } => t == now && drawn(rand, data) && !(w is Timer),
+        // (the timer's challenge is held to its draw by `conn_paths::conn_timer_chals`, which the timer's step gives)
+        AmpEv::Started { data, now: t } => t == now && (w is Timer || drawn(rand, data)),
         AmpEv::Answered(x) => w == PathWhy::Response(x),
         AmpEv::Expired { now: t, pto_us } => t == now && w == PathWhy::Timer(pto_us),
         _ => false,
     }
 }
 
-/// From `a` to `b` no path came or went, and each event is `w`'s.
+/// No path answers for data that it did not, and one validated still is.
+pub open spec fn chals_held(a: Paths, b: Paths) -> bool {
+    forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, q), crate::conn::known_path(b, q))
+}
+
+/// From `a` to `b` no path came or went, and each event is `w`'s. The timer only abandons (RFC 9000 §8.2.4: `chals_held`).
 #[verifier::opaque]
 pub open spec fn paths_step(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<u8>) -> bool {
     &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> why_ok(w, #[trigger] tr(b, q)[n], now, rand)
+    &&& w is Timer ==> chals_held(a, b)
 }
 
 pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<u8>)
     requires
         tr_same(a, b),
+        w is Timer ==> chals_held(a, b),
     ensures
         paths_step(a, b, w, now, rand),
 {
     reveal(paths_step);
     reveal(tr_same);
+}
+
+/// What a packet could start, the timer may (RFC 9000 §8.2.1's second validation), where it left every answer as it was (`chals_held`).
+pub proof fn lemma_step_timed(a: Paths, b: Paths, pto_us: u64, now: u64, rand: Seq<u8>, rand2: Seq<u8>)
+    requires
+        paths_step(a, b, PathWhy::Packet, now, rand),
+        chals_held(a, b),
+    ensures
+        paths_step(a, b, PathWhy::Timer(pto_us), now, rand2),
+{
+    reveal(paths_step);
+    let w = PathWhy::Timer(pto_us);
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies why_ok(w, #[trigger] tr(b, q)[n], now, rand2) by {
+        assert(why_ok(PathWhy::Packet, tr(b, q)[n], now, rand));
+    }
 }
 
 /// One event `e` on `id`.
@@ -183,12 +206,20 @@ pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy
         kept(a, b, id),
         b.amp_trace(id) == a.amp_trace(id).push(e),
         why_ok(w, e, now, rand),
+        w is Timer ==> crate::conn::chal_same(a.path(id), b.path(id)),
     ensures
         paths_step(a, b, w, now, rand),
 {
     reveal(paths_step);
     assert forall|q: PathId| q != id implies #[trigger] tr(b, q) == tr(a, q) by {
         assert(b.path(q) == a.path(q));
+    }
+    if w is Timer {
+        assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, q), crate::conn::known_path(b, q)) by {
+            if q != id {
+                assert(b.path(q) == a.path(q));
+            }
+        }
     }
 }
 
@@ -217,6 +248,12 @@ pub proof fn lemma_step_trans(a: Paths, b: Paths, c: Paths, w1: PathWhy, w2: Pat
     }
     assert forall|q: PathId| #[trigger] c.ever(q) == a.ever(q) by {
         assert(b.ever(q) == a.ever(q));
+    }
+    if w is Timer {
+        assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, q), crate::conn::known_path(c, q)) by {
+            assert(crate::conn::chal_same(crate::conn::known_path(a, q), crate::conn::known_path(b, q)));
+            assert(crate::conn::chal_same(crate::conn::known_path(b, q), crate::conn::known_path(c, q)));
+        }
     }
 }
 
@@ -708,7 +745,8 @@ pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
 /// else in the datagram. A poll that sent nothing did nothing to any path.
 #[verifier::opaque]
 pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    match r {
+    &&& b.active_spec() == a.active_spec()
+    &&& match r {
         None => tr_same(a, b),
         Some(d) => {
             let (t, u, fs) = (tr(a, d.path), tr(b, d.path), path_frames(d));

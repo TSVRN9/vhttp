@@ -167,7 +167,7 @@ proof fn lemma_last_awaited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
 
 /// Of the packets `xs`, the last of `k` that is ack-eliciting and outstanding.
 #[verifier::spinoff_prover]
-proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
+pub proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
     ensures
         match last_eliciting(h, cfg, l, a, xs, k) {
             Some(x) => exists|i: int| 0 <= i < xs.len() && #[trigger] xs[i] == x && x.k == k && x.eliciting && outstanding(h, cfg, l, a, x) && forall|j: int|

@@ -135,6 +135,24 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
     assert_eq!(c.phase(), Phase::Closed);
 }
 
+/// A first close that the amplification limit held back goes once later datagrams raise the limit, undecryptable ones too (RFC 9000 §10.2.1).
+#[test]
+fn a_held_back_first_close_goes_later() {
+    let first = PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first, 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.close(7, true, b"", 1, Tracked::assume_new());
+    let sent_close = |c: &mut Connection, now| sent(c, now).iter().any(|(_, p)| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. })));
+    assert!(!sent_close(&mut c, 1), "nothing counted yet: no room for a close");
+    // nothing opened in this one, and still too little
+    c.on_datagram_b(0, 5, vec![], None, 2, &rnd(2), true, Tracked::assume_new());
+    assert!(!sent_close(&mut c, 2));
+    c.on_datagram_b(0, 100, vec![], None, 3, &rnd(3), true, Tracked::assume_new());
+    assert!(sent_close(&mut c, 3));
+}
+
 /// RFC 9000 §8.1: "receipt of a packet protected with Handshake keys confirms that the peer successfully processed an Initial packet. Once an
 /// endpoint has successfully processed a Handshake packet from the peer, it can consider the peer address to have been validated." So does the
 /// server for the packet it closes for: a client that used up what it may be sent hears why.
@@ -210,4 +228,25 @@ fn a_late_close_for_an_unsent_ack_restarts_the_period() {
     let end = c.next_timeout().unwrap();
     assert!(!closes(&sent(&mut c, 101_000)).is_empty());
     assert_eq!(c.next_timeout(), Some(end + 100_000));
+}
+
+/// RFC 9000 §10.3.1: a Stateless Reset drains a connection that was closing too, and a draining endpoint sends nothing more (§10.2.2). So a
+/// close still held back by the amplification limit (§8.1, on a path the client moved to) never goes, although the client's later datagrams,
+/// its reset among them, would have raised the limit (docs/areas/cl-asleep4.md).
+#[test]
+fn a_reset_drops_a_close_held_back_on_a_new_path() {
+    let (mut c, ids) = open();
+    take(&mut c, 0, &L0, 0, vec![new_cid(1, D1)], 1_000);
+    sent(&mut c, 1_000);
+    // the client moves with a small datagram: what the server answers there takes all the limit allows
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: ids[0].clone(), scid: vec![], token: vec![], pn: 1, frames: vec![Frame::Ping] };
+    c.on_datagram_b(1, 40, vec![p], None, 2_000, &rnd(11), true, Tracked::assume_new());
+    assert_eq!(c.active_path(), 1);
+    assert!(sent(&mut c, 2_000).iter().any(|(q, _)| *q == 1), "D1 is used: its reset token is one to take");
+    c.close(0x100, true, &[0; 60], 3_000, Tracked::assume_new());
+    assert_eq!(c.phase(), Phase::Closing);
+    assert_eq!(closes(&sent(&mut c, 3_000)), Vec::<PathId>::new(), "no room for the close");
+    c.on_reset_candidate(&[1; 16], 1, 4_000);
+    assert_eq!(c.phase(), Phase::Draining);
+    assert_eq!(closes(&sent(&mut c, 4_000)), Vec::<PathId>::new());
 }

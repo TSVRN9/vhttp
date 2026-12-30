@@ -813,6 +813,27 @@ impl Connection {
             && crate::api_spec::ld_frames::ld_frames(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp)
     }
 
+    /// Frame `j` of packet `i`, taken: what recovery and the paths did (`api_spec::ld_resp::frame_moved`).
+    pub(super) proof fn lemma_frame_moved(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int, j: int)
+        requires
+            Connection::rx_frame_work(a, b, e, cx, i, j, true),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            b.paths.ids() == a.paths.ids(),
+            a.paths.wf(),
+            b.paths.wf(),
+            paths_took(a.paths, b.paths, a.hs_path, cx.path, seq![cx.packets[i].frames[j]]),
+            cx.packets[i].frames[j] matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(a.ld_run(), b.ld_run(), a.paths, b.paths, y),
+        ensures
+            crate::api_spec::ld_resp::frame_moved(a.ld_run(), b.ld_run(), a.paths, b.paths, a.hs_path, cx.path, (cx.packets[i].kind, cx.packets[i].frames[j]), cx.now, cx.tp),
+    {
+        reveal(Connection::rx_frame_work);
+        reveal(Connection::rx_work);
+        crate::api_spec::ld_frames::lemma_frame_did(a.rec_st(), b.rec_st(), e, cx, i, j);
+        crate::api_spec::path_reset::lemma_heard_grew(a.paths, b.paths, e, a.hs_path, cx, false);
+        crate::api_spec::ld_resp::lemma_stays_validated(a.paths, b.paths);
+    }
+
     pub(super) proof fn lemma_upto_nil(a: Connection, cx: RxCx, i: int)
         ensures
             Connection::rx_frames_upto(a, a, Seq::<RxRecEv>::empty(), cx, i, 0),
@@ -1113,6 +1134,8 @@ impl Connection {
             crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
             crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, iset![cx.packets[i]]),
             b.amp_grew(a),
+            // RFC 9000 §12.4: the connection moved, so the datagram has a 1-RTT packet (`stays`).
+            has_short(cx.packets),
         ensures
             Connection::rx_after_work(a, c, e.push(Connection::rx_late_move(cx, i)), cx, i),
     {
@@ -1329,6 +1352,22 @@ impl Connection {
         crate::api_spec::ld_frames::lemma_frames_nil(b.ld_run(), c.ld_run(), e, cx.now, cx.tp);
         crate::api_spec::ld_frames::lemma_frames_cat(a.ld_run(), b.ld_run(), c.ld_run(), x, e, cx.now, cx.tp);
         assert(x + e =~= x);
+    }
+
+    /// The frames moved frame by frame, then the record: `ld_resp::pkt_moved` of the whole.
+    pub(super) proof fn lemma_after_pkt(a: Connection, b: Connection, c: Connection, path: PathId, e2: Seq<RxRecEv>, cx: RxCx, i: int, fs: Seq<SpecFrame>, now: u64)
+        requires
+            Connection::rx_after_work(b, c, e2, cx, i),
+            crate::api_spec::ld_resp::frames_moved(a.ld_run(), b.ld_run(), a.paths, b.paths, a.hs_path, path, cx.packets[i].kind, fs, now, a.peer_ack_tp_spec()),
+            paths_took(b.paths, c.paths, b.hs_path, path, Seq::empty()),
+            b.hs_path == a.hs_path,
+            c.paths.ids() == b.paths.ids(),
+        ensures
+            crate::api_spec::ld_resp::pkt_moved(a.ld_run(), c.ld_run(), a.paths, c.paths, a.hs_path, path, cx.packets[i].kind, fs, now, a.peer_ack_tp_spec()),
+    {
+        reveal(Connection::rx_after_work);
+        crate::api_spec::ld_frames::lemma_idle_did(b.rec_st(), c.rec_st(), e2, cx);
+        crate::api_spec::ld_resp::lemma_pkt_moved(a.ld_run(), b.ld_run(), c.ld_run(), a.paths, b.paths, c.paths, a.hs_path, path, cx.packets[i].kind, fs, now, a.peer_ack_tp_spec());
     }
 
     /// The frames, all handled, then the record: the record is owed by the frames' ACK events (RFC 9000 §13.1).

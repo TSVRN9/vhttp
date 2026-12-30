@@ -1,0 +1,156 @@
+# cl-recpaths5: `gone_kept` and `gone_took` over several paths
+
+Rows e5-deadlines, mm-rec-paths: the first arm of `gone_excused` (`!one_address`). Branch from phase-cl-recpaths4.
+
+## Proved (`shell/gone_paths.rs`)
+
+- `lemma_paths_kept`: `master::gone_kept` of a life whatever addresses its client used. It reads no path at the end: the time is counted
+  from the view that ended the connection, where the server's probe timeout is the longest of its paths'.
+- `lemma_first_active`: at a clock read, a connection whose handshake is not complete is on path 0, whose address is that of the life's
+  first datagram. A held close of a moved client goes by that address's count until then.
+
+Premises of `lemma_paths_kept` that no run gives yet (the walk's to prove, then the wiring is one call):
+
+| Premise | What it says | From |
+|---|---|---|
+| `rtts_told` | at every open view each path of the slot has the acts' round trip | `paths_run::rtt_view` of phase-cl-recpaths-walk, the same text as `rtt_as` |
+| `ends_road` | a unit that ends a connection begins and ends with `current_path` among the addresses the slot knew before it | the road: the walk's `m[w] == current_path`, open |
+| `never_held`, of a moved client | no clock read found its close held back | open, see below |
+
+At one address all three hold. Nothing is wired into `master.rs`.
+
+## Proved (`shell/gone_paths_took.rs`)
+
+- `lemma_paths_took`: `master::gone_took` of a life whatever addresses its client used, from the three premises above and `cuts_told`:
+  after a datagram that ended a connection, the slot has a path whose round trip is the acts' with some first frames of the closing
+  packet (`ended_for` is the least over those cuts, and the packet's ACKs may lower a round trip), for the address the connection was
+  on before or after that packet. Only a datagram ends a connection by a packet (`lemma_unit_any`). No run gives `cuts_told` yet.
+
+## Left
+
+- `rtts_told`, `ends_road`, `cuts_told`, `never_held` from a run; then `master.rs` takes `lemma_paths_kept` and `lemma_paths_took` for
+  lives at several addresses.
+- `never_held` (a close held back at an address the server moved to and had not validated). No statement in `master.rs` changes for it:
+  `gone::holds_back` takes quic's `CLOSE_BARE_MAX`. (a) is proved: `gone_paths::lemma_held_bare`.
+  (b) and (c), read on paper, no counterexample found, nothing proved. "Sent nothing on the new path" is too strong: a probed path can
+  have spent its budget on PATH_RESPONSEs. What holds it up is that the datagram that moves the server onto a path adds three times its
+  length (29 bytes at least) to that path's budget, and every send there afterwards carries the owed PATH_CHALLENGE (`asked_ever`).
+  So one quic invariant of the path set covers both: the active path, not validated and never challenged, has `CLOSE_BARE_MAX` of
+  budget. Still to check while proving it: a challenge owed again after its expiry, and a failed validation moving back (to a
+  validated path, as far as read). The shell then needs "never challenged" from `!asked_ever` over the run.
+
+## Who has what (2026-12-29, 07:30)
+
+- `rtts_told`: recpaths, `paths_run::lemma_paths_views` (phase-cl-recpaths-walk 5f42ba0f0), still under its own hypotheses
+  (quiet_windows, dg_held, open_carried, lasting_views). Keep it a premise; do not prove it again.
+- `ends_road`: ours. Nobody has road == current_path (recpaths' `dg_held`) at any view: pathact and quits both said no. quits will not
+  start it. Not started. `act_ok`'s `to == current_path` has a refused run after a connection ends (docs/areas/cl-pathact.md, "For the
+  integrator", item 5), so prove it of open views and the ending unit only.
+- `cuts_told`: ours; needs recpaths' per-packet round trips (`paths_packet`, `paths_unit`).
+
+## ends_road and road == current_path: what reading the code shows (nothing proved)
+
+1. `gone_paths::ends_road` is too strong for one history. quic moves to a new path only while the connection is still open after the
+   datagram (`conn/rx.rs`, "Phase::Open && active() != before"), and `woven::whole_one` writes no `Act::Path` for a unit that ended the
+   connection. So a datagram from a new address that both would move the connection and ends it leaves `current_path` of the whole
+   acts at the new address and the server's road at the old one, and the new address need not be among the slot's addresses before the
+   unit, which `road_at` asks. This is the invariant's "the last act closes" exception. The fix is in our proof, not the statement:
+   `lemma_paths_late` has to take the new path from the view after (never sampled: a fresh path's round trip on both sides).
+2. The invariant at open views is not independent of the walk. In a unit that opens no packet the server's road changes only by a
+   failed validation, and `current_path` follows by `path_failed`, whose deadline is `waits_until` over the acts' own PTOs. So
+   "fell back iff path_failed" needs the acts' round trips to be the server's (`rtts_told`), while the walk assumes the road
+   (`dg_held`): one joint induction, not two lemmas one after the other. pathact's fixed deadlines (a34efbb58) are not on this branch.
+   Units that open packets have `roads::roads_told` and `pathed::pathed`, up to the `path_failed` arm.
+3. pathact (not checked here): a34efbb58 stores each challenge's deadline at send (in the Asked event), in the same form as
+   `waits_until`, so (2) needs the two estimates to agree at the send view only; the induction with the walk is still needed. It also
+   names premise (2) of `shell::mtu_acts::lemma_too_small` (`waits_until(..) <= Asked_now + spec_sat3(Asked_pto_us)` for the padded
+   challenge's send) as ours "per the coordinator"; no such assignment has reached this session.
+
+## The road step (`shell/road_upto.rs`: statements and the induction only)
+
+- `road_view` allows the path the acts already hold failed: `ticks_ok` puts each clock read in the acts, so after the read that passes a
+  challenge's deadline `current_path` has fallen back while the server has not yet run the connection's timers. Plain equality at every
+  open view (the first text, 7ca4e97b2) is false there. Read, not proved.
+- The step cannot be proved on this base: `path::expired` recomputes the wait when the timer runs (`quic/src/path.rs`), so the
+  server's deadline is not the acts'. It needs pathact's stored deadline (a34efbb58, phase-cl-pathact), which is neither here nor in
+  phase-srv-int.
+
+Proved of the road step: `road_upto::lemma_road_observe` (a clock read, random bytes, the DF result, the stop: every connection open
+after it keeps `road_view`), with
+`lemma_tick_road` under it (one tick keeps the path, failed or not). Left: the other unit kinds; births next.
+
+At `lemma_road_observe`: `dev.sh shell/road_upto` seeds 0-4; `quick.sh` on `shell/{road_upto,roads,away}` (the last two only for
+visibility changes); `cargo test --workspace`; textgate, comment_gate.
+
+`road_upto::lemma_road_stayed`: at any view, a connection whose client has stayed at one address (`home_rtt::stayed`) has
+`road_view`, with no induction. Its premise `paths.has(active)` is not yet proved at a view. A connection just born is such a one;
+that `stayed` holds of it is not yet proved either. So the road step proper is left for connections whose client has moved.
+
+## Taking the fixed challenge deadlines: tried 2026-12-29, both aborted
+
+- Merge of `origin/claude/http3-master-theorem-hg99jh` (e01bdc3bb, batch 11 and pathact): 7 files conflict, resolvable, but then
+  `quictls` does not compile: recpaths' additions that this branch carries (`quictls/src/qsg/paths.rs`, the `choose` over `pipe_mid`)
+  are on the passes before batch 11. recpaths' port branches do not contain batch 11 (b73046202) either.
+- Merge of pathact's a34efbb58 alone: the change is not one commit; its branch conflicts in quic (conn_paths, cids, rx_ev, timers),
+  shell (gone, gone_first, gone_lift, master/gone, outs, rest_credit, shut_ticks), mutants and docs.
+- So item (4) of the road step (a path that fails validation) waits for a head that has both the walk and the deadlines. Births and
+  the datagram, pump, transmit and slot units do not use them.
+
+## Checked
+
+At 610ebdc7b: `quick.sh` on `shell/{gone_paths,gone_tied,gone_lift,gone_moved,gone_waited,gone_first,gone_held,gone_stop,gone_tls,gone_closed,gone_idle,home_end,slept,home_fired,home_new,gone_home,born_shut}` (seed 0); `gone_paths` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, stub-gate, deps-gate, exec-callers, gates-wired, comment_gate. Red: proof-callers on the count over `MAX_UNCALLED` alone, carryovers on docs/roadmap.md (as before this branch). Not run: seeds of the other modules, a whole crate, ct-check.
+
+At the `gone_took` handover: `quick.sh` on `shell/{gone_paths_took,gone_paths,gone_first,home_end}` (seed 0); `gone_paths_took` by `dev.sh` on seeds 0-4; `cargo test --workspace`; textgate, escape-gate, comment_gate.
+
+At the quic half of the close bound: `quick.sh` on `quic/{conn,conn::tx_close,conn::tx_build,conn::bridge,api_spec::conn_vocab,api_spec::conn_vocab::unfold,api_spec::conn_vocab::trans}`, `quictls/qsg::went`, `shell/gone_held` (seed 0); `cargo test --workspace`; textgate, comment_gate. Not run: further seeds.
+
+At the `holds_back` bound: `quick.sh` on `shell/{gone,gone_tied,gone_held,gone_kept,gone_paths,gone_pn,gone_told,shut_ticks,shut_silent,over_why}`
+(seed 0); `gone_pn::lemma_dry_step` by `dev.sh` on seeds 0-2; `cargo test --workspace`. `lemma_dry_step` was at 117% before this branch's
+changes to quic and `gone.rs` (seen by `dev.sh` with them reverted to a86a06318); it is at 10% now.
+
+At `lemma_held_bare`: `quick.sh` on `shell/{gone_paths,gone_paths_took}` (seed 0); the lemma by `dev.sh` on seeds 0-4; `cargo test
+--workspace`; textgate, comment_gate.
+
+At 96e60ba76 (road_held, births, road_upto's split): `quick.sh` on the modules changed and their direct users (the quictls modules,
+`quic/{h3s_send,h3s_own,h3_server_api,conn::cids}`, `shell/{road_upto,road_held,amps,compose,heard_step,replies,wake,gone_paths,
+gone_paths_took,roads,away,amps_named,paths_born}`) on seeds 0-4; `cargo test --workspace`; textgate, comment_gate (both at cc55bfe45,
+which differs by one verifier attribute). Later commits add docs and `road_units.rs`, not yet in lib.rs.
+
+## The round-trip step (`shell/rtts_step.rs`)
+
+`rtts_step::lemma_rtts_step` gives `rtts_step` from `server_ok_run`, `tps_as` of the last view, `quiet_windows_upto` and
+`open_carried_upto` of the whole run, and `dg_left`. The road of a delivered datagram's packets (`roads_kept`) is read off
+`road_view` at the view before it. Open in `dg_left`, per datagram:
+- no answer is lost (`answers_kept`; `pkt_kept` of the 1-RTT packet);
+- the acts before each of its packets have the connection where the acts before the datagram had it (not shown: that the packets before
+  the last are not 1-RTT, and that no path's validation deadline passes at the datagram's own time);
+- `road_view`'s second case: a path the acts hold failed, whose timers the server has not run. `receive` is not shown to run them
+  first, so this is assumed to be the path the acts are on.
+`quiet_windows_upto`, `open_carried_upto` (new paths, pumps of a kept datagram) stay as in `cl-recpaths.md`.
+
+## Active path held, and births (2026-12-29)
+
+- `road_held::lemma_hold_upto`: at every view each slot's connection holds its active path (`holds_active`), from `run_ok` alone. It needed
+  strengthened specs: `timeout_step` ensures `trs_lawful`; the shell's calls (`send_response`, `send_body`, `goaway`, `end`, `retire`) and the
+  reset candidate ensure the paths unchanged.
+- `road_held::lemma_born_road`: a connection's first unit gives `road_view` at the view after it.
+
+## Road step, units that change no path (`shell/road_units.rs`)
+
+`quiet` / `calm` acts keep `road_view`; recovery's (`lemma_run_calm`) and HTTP/3's (`lemma_said_calm`) are calm. Proved of a Slot,
+Part, Deferred or Dropped unit (`lemma_road_shell`), and of a Timer that leaves the path (`lemma_road_said`, which asks that the road be
+unchanged). Left of road_step here: Transmit (its sent challenges, the open row below) and a Timer that fails the path.
+Checked at f4b1aba5b: `quick.sh shell/{road_units,road_held,road_upto}` seeds 0-4, `rtts_step` seed 0, `cargo test --workspace`, textgate,
+comment_gate. proof-callers is red on `lemma_held_bare`, `lemma_paths_took`, `lemma_rtts_step`, four stale lines and MAX_UNCALLED.
+
+## Open row: an answer got before its challenge was sent
+
+`master::challenged(.., answered = true)` asks only that a PATH_RESPONSE with the challenge's bytes is among `frames_in(a)`, earlier
+ones included, and no premise stops one life drawing the same 8 bytes twice (`draws_apart` speaks of two lives). Such a run: the acts
+hold the path to `x` failed, the server has not yet run its timers, and it sends `x` a challenge whose bytes a response already held.
+`path_failed(.., x)` then turns false and `road_view` does not hold. The quiet units (`shell/road_units.rs`, `quiet`) ask that a sent
+challenge has no response among the frames got: that condition is open. How an answer counts for a challenge is pathact's definition
+(being changed with the owner's approval).
+pathact (2026-12-29, their change not landed yet): `answered_in` and `carried_full` will count a response only after its challenge's Sent
+act; `challenged(.., true)`, which `path_failed` uses, stays unordered. Ordering it would be a further change of the statement, for the
+coordinator or owner to rule on.

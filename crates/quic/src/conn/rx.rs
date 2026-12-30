@@ -501,6 +501,8 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the path's slot on `rs`.
             ok ==> Connection::rx_add_work(*old(self), *final(self), seq![RxRecEv::AddPath(path)], cx),
             ok ==> crate::api_spec::ld_frames::ld_idle(old(self).ld_run(), final(self).ld_run()),
+            // RFC 9002 A.1: the path's estimator is started, and no other.
+            ok ==> crate::api_spec::ld_resp::gap_path(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, path),
             final(self).peer_tp == old(self).peer_tp,
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
@@ -514,6 +516,7 @@ impl Connection {
         self.count_recv(path, n);
         proof {
             crate::api_spec::ld_frames::lemma_idle_one(b0.ld_run(), b1.ld_run(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
+            assert(b1.ld_run().steps[b0.ld_run().steps.len() as int].act == crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
             assert(self.peer_tp == b0.peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_dgram_frame_trans(b0, b1, *self);
             self.lemma_grew_trans(b1, b0);
@@ -1289,6 +1292,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            final(self).amp_grew(*old(self)),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
             // 0x1000 of the cap is left to the caller (`pipeline::receive_b`: the reset tokens compared).
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + 0x1000 <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
@@ -1627,6 +1631,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            final(self).amp_grew(*old(self)),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + 0x1000 <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
@@ -1964,6 +1969,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
+            final(self).amp_grew(*old(self)),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
@@ -2062,6 +2068,8 @@ impl Connection {
             } else {
                 Connection::lemma_work_pass(sc, *self, cx);
             }
+            assert(sc.amp_grew(*old(self)));
+            self.lemma_grew_trans(sc, *old(self));
             Connection::lemma_work_stays(sc, *self, cx);
         }
     }
@@ -2981,6 +2989,7 @@ impl Connection {
             c.took_one(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, Some(true)),
     {
+        reveal(Connection::recv_moved);
         Connection::lemma_one_from(o, c, e, cx, i);
         Connection::lemma_in_pre(o, b, c, p@, true);
         Connection::lemma_admit_took(o, b, c, path, p@, true);
@@ -2990,6 +2999,14 @@ impl Connection {
         assert(Connection::cut_one(o, c, p@, true)) by { Connection::lemma_dgram_frame_keys(o, c); }
         Connection::lemma_one_taken(o, b, c, c, path, len, first, p, r, Some(true));
         Connection::lemma_one(o, c, path, len, first, p@, true);
+        // The packet is recorded.
+        if p.kind is Handshake {
+            assert(c.recv(p.kind).grew_by(b.recv(p.kind), p.pn, b.now));
+            assert(c.recv(p.kind).received_pns() == b.recv(p.kind).received_pns().insert(p.pn));
+            assert(b.recv(p.kind).received_pns().insert(p.pn).contains(p.pn));
+            assert(c.recv(PacketKind::Handshake).received_pns().contains(p.pn));
+            assert(c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty());
+        }
     }
 
     /// A packet's refusal, from `o` to `b`, then the close it makes (`close_internal`, from `b` to `c`): what `on_gated_one_b`
@@ -3071,7 +3088,7 @@ impl Connection {
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
         ensures
-            c.took_one(o, path, len, first, p@),
+            c.took_mid(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
     {
         reveal(Connection::initial_gone);
@@ -3106,7 +3123,7 @@ impl Connection {
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
         ensures
-            c.took_one(o, path, len, first, p@),
+            c.took_mid(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
             !(c.phase_spec() is Open) && !(c.phase_spec() is Closing),
     {
@@ -3352,6 +3369,11 @@ impl Connection {
         if r.is_err() || !matches!(self.lc.phase(), Phase::Open) {
             let ghost b3 = *self;
             let ghost a3 = bud.asked();
+            proof {
+                if hs && !old(self).live(PacketKind::Initial) {
+                    Connection::lemma_hs_before(*old(self));
+                }
+            }
             self.shut_gated_b(r, may, hs, Tracked(bud), Ghost(*old(self)), Ghost(b2), Ghost(p0), Ghost(path), Ghost(datagram_len), Ghost(first), Ghost(e_add), Ghost(e1), Ghost(cx), Ghost(i));
             proof { Connection::lemma_asks_ended(*old(self), old(bud).asked(), b2, a2, b3, a3, *self, bud.asked(), p0@); }
             return None;
@@ -3478,6 +3500,8 @@ impl Connection {
             old(self).slack(path),
             plain_wf(p@),
             !old(self).recv(p.kind).is_duplicate_spec(p.pn),
+            // Row mm-rec-paths: the gate lets an Initial or Handshake packet by on the handshake's path alone.
+            !(p.kind is OneRtt) ==> path == old(self).hs_path,
             p.kind is OneRtt ==> old(self).complete,
             old(self).live(p.kind),
             old(self).crypto_room(frames_crypto(p@.frames)),
@@ -3488,6 +3512,8 @@ impl Connection {
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> Connection::packet_took(*old(self), *final(self), path, p@, true)
                 && final(self).got(*old(self), p.kind, p@.frames) && Connection::recv_moved(*old(self), *final(self), p.kind, p.pn, crate::payload::frames_elicit(p@.frames)),
+            // Row mm-rec-paths: recovery and the paths moved frame by frame, then as the packet's record does (api_spec/ld_resp.rs).
+            r is Ok && final(self).phase_spec() is Open ==> crate::api_spec::ld_resp::pkt_moved(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, old(self).hs_path, path, p.kind, p@.frames, now, old(self).peer_ack_tp_spec()),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -3586,6 +3612,9 @@ impl Connection {
             Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
             assert(self.peer_tp == old(self).peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_idle_one(*old(self), *self, k, pn);
+            Connection::lemma_after_pkt(*old(self), s1, *self, path, e2, cx, i, p@.frames, now);
+            assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
+            assert(self.hs_path == old(self).hs_path) by { reveal(Connection::dgram_frame); }
             self.lemma_home_ids();
             Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
             assert(self.records_only(*old(self), true, k, pn)) by { reveal(Connection::records_only); }
@@ -3981,6 +4010,8 @@ impl Connection {
             final(self).close_carried(r),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> packet_refused(old(self).out_log(), cx.packets[i], c),
+            // Row mm-rec-paths: every frame taken, recovery and the paths moved frame by frame (api_spec/ld_resp.rs).
+            r is Ok && final(self).phase_spec() is Open ==> crate::api_spec::ld_resp::frames_moved(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, old(self).hs_path, path, k, frames_view(frames@), now, old(self).peer_ack_tp_spec()),
             // T4: each frame's verdict, in order, up to the first that ends the connection (frame_stop.rs).
             Connection::frames_judged(*old(self), *final(self), k, dcid@, frames_view(frames@), r),
             // N9: the CIDs issued are `rand`'s.
@@ -3998,12 +4029,15 @@ impl Connection {
             reveal(parts::wf_parts);
             Connection::lemma_frames_took_nil(*self, path, frames_view(fs));
             lemma_frames_none(self.rxq(), k, dcid@, frames_view(fs));
+            crate::api_spec::ld_resp::lemma_moved_nil(self.ld_run(), self.paths, self.hs_path, path, k, frames_view(fs), now, cx.tp);
         }
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         for f in it: frames
             invariant
                 crate::api_spec::mem_ask::sized() ==> bud.asked() + self.open_ask() <= old(bud).asked() + old(self).open_ask() + frames_ask(frames_view(fs), it.index() as int),
                 Connection::rx_frames_upto(*old(self), *self, evs, cx, i, it.index() as int),
+                crate::api_spec::ld_resp::frames_moved(old(self).ld_run(), self.ld_run(), old(self).paths, self.paths, old(self).hs_path, path, k, frames_view(fs).take(it.index() as int), now, cx.tp),
+                self.peer_ack_tp_spec() == old(self).peer_ack_tp_spec(),
                 Connection::frames_took(*old(self), *self, path, frames_view(fs), it.index() as int),
                 frames_run(old(self).rxq(), k, dcid@, frames_view(fs).take(it.index() as int), self.rxq()),
                 old(self).paths.has(path),
@@ -4069,6 +4103,11 @@ impl Connection {
                 Connection::lemma_frame_onto(*old(self), s0, *self, frames_view(fs), x, rand@, packets_frames(cx.packets));
                 if r is Ok && self.phase_spec() is Open {
                     Connection::lemma_frames_took_step(*old(self), s0, *self, path, frames_view(fs), x);
+                    assert(s0.paths.wf() && self.paths.wf()) by {
+                        reveal(parts::wf_parts);
+                    }
+                    Connection::lemma_frame_moved(s0, *self, e2, cx, i, x);
+                    crate::api_spec::ld_resp::lemma_moved_push(old(self).ld_run(), s0.ld_run(), self.ld_run(), old(self).paths, s0.paths, self.paths, old(self).hs_path, path, k, frames_view(fs), x, now, cx.tp);
                 }
             }
             if let Err(c) = &r {
@@ -4189,6 +4228,8 @@ impl Connection {
                 && kept(old(self).paths, final(self).paths, path),
             // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
             f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
+            // Row mm-rec-paths: ... and what it did to the paths and recovery together (api_spec/ld_resp.rs).
+            f@ matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -4340,6 +4381,8 @@ impl Connection {
                 && kept(old(self).paths, final(self).paths, path),
             // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
             f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
+            // Row mm-rec-paths: ... and what it did to the paths and recovery together (api_spec/ld_resp.rs).
+            f@ matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -4538,6 +4581,8 @@ impl Connection {
                     && crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
             // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
             f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
+            // Row mm-rec-paths: ... and what it did to the paths and recovery together (api_spec/ld_resp.rs).
+            f@ matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(old(self).ld_run(), final(self).ld_run(), old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,

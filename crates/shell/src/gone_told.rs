@@ -306,6 +306,16 @@ pub proof fn lemma_token_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     assert(frames_in(h, a)[m].f is NewConnectionId);
 }
 
+/// `master::end_told` without the client's asking us to retire connection IDs, which ends a connection only where it has two paths
+/// (`gone::retire_end`).
+pub open spec fn end_kept(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    ||| closed_by_us(h, a) is Some
+    ||| last_close(frames_in(h, a)) is Some
+    ||| token_came(h, a, at)
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+    ||| asked_path(h, a)
+}
+
 /// The reasons that a connection's logs give are the acts'.
 pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     requires
@@ -314,6 +324,7 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
     ensures
         end_told(h, a, at),
+        !retire_end(c) ==> end_kept(h, a, at),
 {
     reveal(logs_as);
     reveal(end_told);
@@ -368,6 +379,7 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
         peer_end(c) || token_end(h.take(at), c),
     ensures
         end_told(h, b, at2),
+        end_kept(h, b, at2),
 {
     lemma_in_quiet(h, a, b);
     reveal(logs_as);

@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_assign_bare, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_home_first, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_part, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_assign_bare, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_home_first, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_part, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, has_short, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, other_takes, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, resp_landed, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, spin_for, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -197,6 +197,10 @@ impl SpecConn {
         self.v_phase_spec() is Closing ==> {
             &&& self.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.v_closes() == 0 ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.live.complete && (self.v_close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                &&& self.lc.lc.may_send_spec(CLOSE_BARE_MAX) ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_BARE_MAX
+                &&& self.v_closes() == 0 ==> self.v_budget_at(self.paths.paths.active_spec()) < CLOSE_BARE_MAX
+            }
         }
     }
 
@@ -550,6 +554,10 @@ impl SpecConn {
             || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
         // The Initial space ends with the first Handshake packet processed, whatever became of the connection, and with nothing else.
         &&& self.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
+        // One Handshake packet processed is recorded, or the one that closed the connection validated the handshake's path.
+        &&& took_hs(ps, took) && self.v_phase_spec() is Open ==> self.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+        &&& took_hs(ps, took) && self.v_phase_spec() is Closing ==> self.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+            || self.paths.paths.state_spec(self.hs.hs_path) is Validated
         // one recorded stays so, and of the packets processed only the last may be missing: the one that ended the connection
         &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] self.v_recv(k).received_pns().contains(pn)
         &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> self.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
@@ -571,6 +579,8 @@ impl SpecConn {
         &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
         // RFC 9000 §10.1: the idle timer restarts if one was processed, and only then.
         &&& self.lc.idle == idle_after(o.lc.idle, took.contains(true), self.now)
+        // Row mm-rec-paths: ... and both, packet after packet (api_spec/ld_resp.rs).
+        &&& crate::api_spec::ld_resp::dgram_moved(o.ld, self.ld, o.paths.paths, self.paths.paths, o.hs.hs_path, path, ps, took, self.now, self.v_peer_ack_tp_spec())
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
@@ -1586,6 +1596,8 @@ pub open spec fn v_rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId,
     &&& n.v == o.v
     &&& n.ld == o.ld
     &&& i < packets.len()
+    // RFC 9000 §12.4: either way the datagram has a 1-RTT packet.
+    &&& has_short(packets)
     &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
         || j == rx_frames_len(packets, i) + 2
 }

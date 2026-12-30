@@ -155,6 +155,10 @@ pub proof fn lemma_unfold_v_close_out(this: SpecConn)
             this.v_phase_spec() is Closing ==> {
                 &&& this.lc.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
                 &&& this.v_closes() == 0 ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+                &&& this.live.complete && (this.v_close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                    &&& this.lc.lc.may_send_spec(CLOSE_BARE_MAX) ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_BARE_MAX
+                    &&& this.v_closes() == 0 ==> this.v_budget_at(this.paths.paths.active_spec()) < CLOSE_BARE_MAX
+                }
             }
         }),
 {
@@ -612,6 +616,9 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) ==> o.v_recv(k).received_pns().contains(pn)
                 || o.v_phase_spec() is Open && took_pn(ps, took, k, pn)
             &&& this.v_live(PacketKind::Initial) == (o.v_live(PacketKind::Initial) && !took_hs(ps, took))
+            &&& took_hs(ps, took) && this.v_phase_spec() is Open ==> this.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+            &&& took_hs(ps, took) && this.v_phase_spec() is Closing ==> this.v_recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty()
+                || this.paths.paths.state_spec(this.hs.hs_path) is Validated
             &&& forall|k: PacketKind, pn: u64| o.v_recv(k).received_pns().contains(pn) ==> #[trigger] this.v_recv(k).received_pns().contains(pn)
             &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> this.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
         }),
@@ -632,6 +639,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
                 && ps[i].pn == ps[j].pn)
             &&& crate::api_spec::ld_frames::ld_frames(o.ld, this.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), this.now, this.v_peer_ack_tp_spec())
             &&& this.lc.idle == idle_after(o.lc.idle, took.contains(true), this.now)
+            &&& crate::api_spec::ld_resp::dgram_moved(o.ld, this.ld, o.paths.paths, this.paths.paths, o.hs.hs_path, path, ps, took, this.now, this.v_peer_ack_tp_spec())
         }),
 {
     reveal(SpecConn::v_dgram_took);
@@ -1944,6 +1952,7 @@ pub proof fn lemma_unfold_v_rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path
             &&& n.v == o.v
             &&& n.ld == o.ld
             &&& i < packets.len()
+            &&& has_short(packets)
             &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
                 || j == rx_frames_len(packets, i) + 2
         }),

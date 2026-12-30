@@ -136,6 +136,9 @@ impl Connection {
     {
         let w: int = if !l1 && li && lh { 1 } else { 0 };
         assert(d.packets[w].kind == top_live(li, lh, l1));
+        if li && !l1 {
+            assert(d.packets[0].kind is Initial);
+        }
     }
 
     /// The datagram of `close_packets` for `close_spaces`' spaces is `close_tx`.
@@ -478,6 +481,8 @@ impl Connection {
             forall|i: int| 0 <= i < d@.packets.len() ==> out_packet_sized(#[trigger] d@.packets[i]),
             forall|i: int| 0 <= i < d@.packets.len() ==> self.close_built(#[trigger] d@.packets[i], spaces[i]),
             out_datagram_len(d@) <= CLOSE_PACKET_MAX * 2,
+            spaces.len() == 1 && spaces[0] is OneRtt && (self.close_spec() matches Some(c) && c.2.len() == 0) ==> out_datagram_len(d@)
+                <= CLOSE_BARE_MAX,
     {
         let s = d@.packets;
         assert forall|i: int| 0 <= i < s.len() implies out_packet_sized(#[trigger] s[i]) by {
@@ -492,6 +497,24 @@ impl Connection {
                 requires
                     s.len() <= 2,
             ;
+        }
+        if spaces.len() == 1 && spaces[0] is OneRtt && (self.close_spec() matches Some(c) && c.2.len() == 0) {
+            let c = self.close_spec()->Some_0;
+            let p = s[0];
+            assert(self.close_built(p, spaces[0]));
+            let g = close_frame_spec(c.0, c.1, c.2, PacketKind::OneRtt);
+            assert(p.frames =~= seq![g]);
+            assert(g->ConnectionClose_reason.len() == 0);
+            assert(frame_wf(g)) by {
+                assert(out_packet_wf(p, self.sent(spaces[0]).largest_acked_spec()));
+            }
+            lemma_close_len(g);
+            assert(seq![g] =~= Seq::<SpecFrame>::empty().push(g));
+            lemma_frames_bytes_push(Seq::<SpecFrame>::empty(), g);
+            assert(packets_len(s.drop_last()) == 0) by {
+                assert(s.drop_last() =~= Seq::<SpecOutPacket>::empty());
+            }
+            assert(s.last() == p);
         }
     }
 
@@ -637,6 +660,11 @@ impl Connection {
             proof {
                 assert(n <= CLOSE_DATAGRAM_MAX) by { assert(CLOSE_PACKET_MAX * 2 == CLOSE_DATAGRAM_MAX); }
                 self.lc.lemma_may_send(n, CLOSE_DATAGRAM_MAX);
+                if self.complete && (self.close_spec() matches Some(c) && c.2.len() == 0) {
+                    assert(spaces@.len() == 1 && spaces@[0] is OneRtt);
+                    assert(n <= CLOSE_BARE_MAX);
+                    self.lc.lemma_may_send(n, CLOSE_BARE_MAX);
+                }
             }
             return None;
         }

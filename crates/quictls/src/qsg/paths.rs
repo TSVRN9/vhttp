@@ -22,7 +22,7 @@ use quic::api_spec::h3s_compose::{h3s_step_pump};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout};
+use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate, conn_step_on_timeout};
 use quic::datagram::PathId;
 use tls::flight::Level;
 #[allow(unused_imports)]
@@ -53,6 +53,8 @@ use h3::message::SpecResponse;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::passes::{lemma_passes_keep, open_next_kp, pass_at, passes, PassCx};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_pipe::rfc_unprotect_kp;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::pass_cx;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::accept_cx;
@@ -64,6 +66,11 @@ use quic::api_spec::conn_step::conn_step_pass;
 use crate::cids::{accept_rx, lemma_accept_by};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::SpecKeyPhase;
+
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::path_slot;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_begun::{lemma_begun_datagram, lemma_begun_grew, lemma_begun_pass, slot_begun};
 
 verus! {
 
@@ -85,7 +92,7 @@ pub proof fn lemma_kept_trans(a: SpecConn, b: SpecConn, c: SpecConn)
 /// `qs_paths` of a step that kept the connection's paths and the stash.
 pub proof fn lemma_qs_paths_same(o: SpecQuicServer, n: SpecQuicServer)
     requires
-        conn_paths_kept(o.h3s.conn, n.h3s.conn),
+        forall|q: PathId| #[trigger] n.h3s.conn.paths.paths.has(q) == o.h3s.conn.paths.paths.has(q),
         n.stash == o.stash,
     ensures
         qs_paths_same(o, n),
@@ -255,7 +262,7 @@ proof fn lemma_passes_within(o: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: 
 }
 
 /// `receive`'s pipeline pass (`h3s_step_receive_kp`): at most its path more.
-proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
+pub(crate) proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
     s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp,
@@ -458,7 +465,9 @@ pub proof fn lemma_paths_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
         && quic::api_spec::h3s_compose::h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     reveal(h3s_step_pump);
-    lemma_kept_trans(old.h3s.conn, m.conn, new.h3s.conn);
+    assert forall|q: PathId| #[trigger] new.h3s.conn.paths.paths.has(q) == old.h3s.conn.paths.paths.has(q) by {
+        assert(new.h3s.conn.paths.paths.has(q) == m.conn.paths.paths.has(q));
+    }
     lemma_qs_paths_same(old, new);
 }
 
@@ -556,6 +565,186 @@ pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
     assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies qs_paths_same(old, new) by {
         lemma_qs_paths_same(old, new);
     }
+}
+
+// ---- a path added has its recovery slot (row mm-rec-paths) -----------------------------------------------------------
+
+/// `receive`'s refeed added its path: loss recovery began its slot, and nothing after forgets it.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_refeed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer)
+    requires
+        s2.h3s.conn.rs is Some,
+        !s2.h3s.conn.paths.paths.has(path),
+        h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh),
+        exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true,
+            feed_max(d), ok, w, wb),
+        s3.h3s.conn.paths.paths.has(path),
+    ensures
+        slot_begun(s3.h3s.conn.ld, path_slot(path)),
+{
+    let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3,
+        Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+    assert(v_fed_kept(s3.h3s.conn, s2b.h3s.conn));
+    assert(s2b.h3s.conn.paths.paths.has(path));
+    let (c0, c1) = (s2.h3s.conn, s2b.h3s.conn);
+    reveal(h3s_step_refeed_kp);
+    let rx = rx_of_kp(c0, seq![None, None, s2.keys[2]], s2.kp, s2.failed_lh, qs_nn(s2), d, now).0;
+    assert(c1 != c0);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c0, path);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c1, path);
+    lemma_begun_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, r.refeed);
+    crate::qsg::recs::lemma_recs_feed(s2b, s3, now, r, feed_max(d));
+    crate::qsg::recs::lemma_on_grew(c1, s3.h3s.conn);
+    lemma_begun_grew(c1.ld, s3.h3s.conn.ld, path_slot(path));
+}
+
+/// `receive`'s end forgets no slot, and adds no path.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        new.h3s.conn.paths.paths.has(path),
+    ensures
+        s3.h3s.conn.paths.paths.has(path),
+        new.h3s.conn.ld.grew(s3.h3s.conn.ld),
+{
+    crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
+    let m = SpecQuicServer { stash: new.stash, ..s3c };
+    lemma_settle_paths(m, new, Seq::empty(), ev);
+    assert(new.h3s.conn.paths.paths.has(path) == m.h3s.conn.paths.paths.has(path));
+    assert(m.h3s.conn.paths.paths.has(path) == s3c.h3s.conn.paths.paths.has(path));
+    crate::qsg::recs::lemma_recs_closed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    crate::qsg::recs::lemma_on_grew(s3.h3s.conn, new.h3s.conn);
+}
+
+/// A datagram that `receive` added its path for left that path a recovery slot.
+#[verifier::spinoff_prover]
+pub proof fn lemma_begun_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_step(old, d, path, now, r, new, ev),
+        !old.h3s.conn.paths.paths.has(path),
+        new.h3s.conn.paths.paths.has(path),
+    ensures
+        slot_begun(new.h3s.conn.ld, path_slot(path)),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_begun_end(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    crate::qsg::recs::lemma_recs_piped(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    quic::api_spec::conn_on::lemma_on_some(old.h3s.conn, s2.h3s.conn);
+    crate::qsg::recs::lemma_recs_refed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let z = path_slot(path);
+    if s1.h3s.conn.paths.paths.has(path) {
+        lemma_begun_first(old, d, path, now, r.conn, s1);
+        assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
+        assert(crate::qsg::recs::recs_on(s1, s2));
+        crate::qsg::recs::lemma_on_grew(s1.h3s.conn, s2.h3s.conn);
+        crate::qsg::recs::lemma_on_grew(s2.h3s.conn, s3.h3s.conn);
+        lemma_begun_grew(s1.h3s.conn.ld, s2.h3s.conn.ld, z);
+        lemma_begun_grew(s2.h3s.conn.ld, s3.h3s.conn.ld, z);
+    } else {
+        assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
+        assert(!s2.h3s.conn.paths.paths.has(path));
+        if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
+            quic::payload::PacketKind::OneRtt) {
+            lemma_begun_refeed(s2, d, path, now, r, s2b, s3);
+        } else {
+            assert(s3 == s2);
+        }
+    }
+    lemma_begun_grew(s3.h3s.conn.ld, new.h3s.conn.ld, z);
+}
+
+/// One further pass keeps an added path begun, and one that adds it begins it.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_one(w: PassCx, a: SpecConn, y: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn)
+    requires
+        pass_at(w, a, y, k, g, b),
+        a.rs is Some,
+        a.paths.paths.has(w.path) ==> slot_begun(a.ld, path_slot(w.path)),
+    ensures
+        b.rs is Some,
+        b.paths.paths.has(w.path) ==> slot_begun(b.ld, path_slot(w.path)),
+{
+    hide(rfc_unprotect_kp);
+    let r = open_next_kp(w, y, k, g);
+    let z = path_slot(w.path);
+    quic::api_spec::ld_marks::lemma_rs_pass(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    quic::api_spec::conn_on::lemma_on_pass(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    crate::qsg::recs::lemma_on_grew(a, b);
+    if a.paths.paths.has(w.path) {
+        lemma_begun_grew(a.ld, b.ld, z);
+    } else if b.paths.paths.has(w.path) {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(a, w.path);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(b, w.path);
+        lemma_begun_pass(a, b, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+    }
+}
+
+/// The datagram's first pass added its path, and the passes and the reset after it keep it.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_passes(c0: SpecConn, w: PassCx, m: SpecConn, ps: Seq<quic::datagram::SpecPlain>, error: Option<(u64, quic::datagram::SpecPlain)>, off: nat,
+    kp: Option<SpecKeyPhase>, f: nat, c1: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat, c2: SpecConn, tail: Option<Seq<u8>>)
+    requires
+        c0.rs is Some,
+        conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, ps, error, w.now, w.rand),
+        passes(w, m, off, kp, f, c1, kp1, f1),
+        match tail {
+            Some(t) => quic::api_spec::conn_step::conn_step_on_reset_candidate(c1, c2, t, w.now),
+            None => c2 == c1,
+        },
+        !c0.paths.paths.has(w.path),
+        c2.paths.paths.has(w.path),
+    ensures
+        slot_begun(c2.ld, path_slot(w.path)),
+{
+    hide(passes);
+    hide(pass_at);
+    hide(rfc_unprotect_kp);
+    let z = path_slot(w.path);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c0, w.path);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(m, w.path);
+    quic::api_spec::ld_path::lemma_on_datagram_path(c0, m, w.path, w.d.len() as usize, ps, error, w.now, w.rand);
+    if m.paths.paths.has(w.path) {
+        lemma_begun_datagram(c0, m, w.path, w.d.len() as usize, ps, error, w.now, w.rand);
+    }
+    let inv = |x: SpecConn| x.rs is Some && (x.paths.paths.has(w.path) ==> slot_begun(x.ld, z));
+    assert forall|a: SpecConn, y: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, y, k, g, b) implies inv(b) by {
+        lemma_begun_one(w, a, y, k, g, b);
+    }
+    lemma_passes_keep(w, m, off, kp, f, c1, kp1, f1, inv);
+    if tail is Some {
+        quic::api_spec::conn_on::lemma_on_kept(c1, c2);
+        crate::qsg::recs::lemma_on_grew(c1, c2);
+        lemma_begun_grew(c1.ld, c2.ld, path_slot(w.path));
+    }
+}
+
+/// `receive`'s pipeline pass added its path.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_first(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp,
+            s1.failed_lh),
+        !old.h3s.conn.paths.paths.has(path),
+        s1.h3s.conn.paths.paths.has(path),
+    ensures
+        slot_begun(s1.h3s.conn.ld, path_slot(path)),
+{
+    hide(rx_of_kp);
+    hide(passes);
+    reveal(h3s_step_receive_kp);
+    let (c0, c2) = (old.h3s.conn, s1.h3s.conn);
+    let x = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now);
+    let w = pass_cx(c0, old.keys, qs_nn(old), d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, s1.kp, s1.failed_lh);
+    lemma_begun_passes(c0, w, m, x.0.packets, x.0.error, x.0.end, x.1, x.2, c1, s1.kp, s1.failed_lh, c2, x.0.reset_tail);
 }
 
 } // verus!

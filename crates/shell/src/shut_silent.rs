@@ -21,6 +21,7 @@ use crate::slept::{lemma_went_on, went_on};
 use crate::still::*;
 use crate::strip::*;
 use crate::theorem::*;
+use crate::woven::whole;
 use crate::turn_lives::{lemma_slot_ticks, leads, ticks_all};
 use crate::wrote::{lemma_led_heard, lemma_led_step, leader};
 use quic::api_spec::numbered::spent_count;
@@ -53,11 +54,16 @@ pub open spec fn went_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
 /// Why a connection may be over at `h[at]`, its life having done `a`, though its acts neither end it (`master::ending`) nor let it lapse: a
 /// reset token came once its own close was held back; its last packet retired the IDs it had to send with; a space has no packet number, or
 /// its key no use, left; a challenge has no answer; or it went `still`, for the idle timeout or for a close that no RFC demands.
+/// Retiring IDs ends a connection only where it has two paths (`gone::retire_end`), so never one of a client that had stayed.
+///
+/// Of the packet counts only those that do not make it `master::spent` (which is `ending`): quic ends a connection once a number needs more
+/// than four bytes (RFC 9000 §17.1), and `spent_count` says no more of 1-RTT than that 2^31 packets went, not that none of them was
+/// acknowledged; nor of Initial and Handshake that their keys were still there.
 #[verifier::opaque]
 pub open spec fn unshown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| token_came(h, a, at)
-    ||| told_retire(a)
-    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+    ||| told_retire(a) && !(exists|x: Addr| #[trigger] stayed_till(h, l, a, at, x))
+    ||| (exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)) && !spent(h.take(at), cfg, l, a)
     ||| asked_path(h, a)
     ||| exists|n: int| #[trigger] went_still(h, cfg, l, a, n)
 }
@@ -432,7 +438,7 @@ proof fn lemma_time_up(h: Seq<Ev>, a: Seq<Act>, n: int)
 
 /// What a view has of the acts of slot `c`'s life.
 #[verifier::spinoff_prover]
-proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -484,7 +490,7 @@ proof fn lemma_timed_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         ({
             let w = led_of(run, units, k).0;
             let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-            end_told(h, a, run[k].hist.len() as int) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
+            end_kept(h, a, run[k].hist.len() as int) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
         }),
 {
     hide(server_ok_run);
@@ -557,7 +563,8 @@ pub proof fn lemma_over_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         ({
             let w = led_of(run, units, k).0;
             let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-            end_told(h, a, run[k].hist.len() as int) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
+            end_kept(h, a, run[k].hist.len() as int) || end_told(h, a, run[k].hist.len() as int) && retire_end(run[k].slots[c].q.h3s.conn)
+                || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
         }),
 {
     hide(server_ok_run);
@@ -634,7 +641,8 @@ proof fn lemma_logs_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         ({
             let w = led_of(run, units, k).0;
-            end_told(h, w.ls[w.who[c]].acts, run[k].hist.len() as int)
+            let (a, n) = (w.ls[w.who[c]].acts, run[k].hist.len() as int);
+            end_told(h, a, n) && (!retire_end(run[k].slots[c].q.h3s.conn) ==> end_kept(h, a, n))
         }),
 {
     hide(server_ok_run);
@@ -680,7 +688,7 @@ proof fn lemma_still_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     k
 }
 
-proof fn lemma_within_alike(a: Seq<Act>, b: Seq<Act>, n: int)
+pub(crate) proof fn lemma_within_alike(a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         strip(a) == strip(b),
         all_within(a, n),
@@ -759,21 +767,26 @@ proof fn lemma_shut_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
         alike(l, m, a, b),
         all_within(b, n),
-        end_told(h, a, n) || exists|p: int| #[trigger] over_still(h, cfg, l, a, p),
+        end_kept(h, a, n) || end_told(h, a, n) && !(exists|x: Addr| #[trigger] stayed_till(h, m, b, n, x)) || exists|p: int| #[trigger] over_still(
+            h, cfg, l, a, p),
     ensures
         ending(h.take(n), cfg, m, b) || lapsed(h.take(n), cfg, m, b) || unshown(h, cfg, m, b, n),
 {
     let g = h.take(n);
     lemma_close_at(h, g, b);
     lemma_folds_then(h, g, cfg, m, b);
+    let told = end_kept(h, a, n) || end_told(h, a, n) && !(exists|x: Addr| #[trigger] stayed_till(h, m, b, n, x));
     if closed_by_us(h, b) is Some || last_close(frames_in(h, b)) is Some {
-    } else if end_told(h, a, n) {
+    } else if told && !spent(g, cfg, m, b) {
+        assert(end_told(h, a, n)) by {
+            reveal(end_told);
+        }
         lemma_rest_told(h, a, b, n);
         assert(unshown(h, cfg, m, b, n)) by {
             reveal(end_told);
             reveal(unshown);
         }
-    } else {
+    } else if !told {
         let p = choose|p: int| #[trigger] over_still(h, cfg, l, a, p);
         let q = lemma_still_alike(h, cfg, l, m, a, b, p);
         lemma_still_so(h, g, cfg, m, b, q);
@@ -793,6 +806,7 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         same_lives(ls, ms),
+        ms == whole(run, units, ls),
         ticks_all(h, ls),
         0 <= j < ms.len(),
         life_timed(h, ls[j]),
@@ -831,21 +845,27 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
     lemma_within_alike(a, b, n);
     lemma_over_still(h, cfg, run, units, ls, k, c);
+    // a client that had stayed gave the connection one path
+    assert forall|x: Addr| #[trigger] stayed_till(h, m, b, n, x) implies !retire_end(run[k].slots[c].q.h3s.conn) by {
+        crate::uses_rest::lemma_acts_now(h, cfg, run, units, ls, ms, k, c, j);
+        crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, k, j, x);
+        crate::gone_home::lemma_one_path(h, cfg, run, units, k, c, x);
+    }
     lemma_shut_so(h, cfg, l, m, a, b, n);
 }
 
-/// What is ending, or lapsed, owes nothing of what it received.
+/// What is ending, lapsed, or without a path, has nothing left to do but close, and wake for it.
 #[verifier::spinoff_prover]
-proof fn lemma_over_owes_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+pub proof fn lemma_over_owes_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
-        ending(h, cfg, l, a) || lapsed(h, cfg, l, a),
-        d is Tls || d is Read || d is Fin || d is Reply,
+        ending(h, cfg, l, a) || lapsed(h, cfg, l, a) || no_path(h, cfg, l, a),
+        !(d is Wake || d is Close),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
 }
 
-/// **So a connection that is over, and not `unshown`, owes nothing of what it received**, at any clock read.
+/// **So a connection that is over, and not `unshown`, owes nothing but its close, and to wake**, at any clock read.
 #[verifier::spinoff_prover]
 pub proof fn lemma_shut_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, until: Option<u64>, d: Duty)
     requires
@@ -853,6 +873,7 @@ pub proof fn lemma_shut_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lives_are(run, units, ls),
         crate::outs::lives_told(h, cfg, ls),
         same_lives(ls, ms),
+        ms == whole(run, units, ls),
         ticks_all(h, ls),
         0 <= j < ms.len(),
         life_timed(h, ls[j]),
@@ -864,7 +885,7 @@ pub proof fn lemma_shut_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         h[run[k].hist.len() as int] is Clock,
         !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
         !unshown(h, cfg, ms[j], until_tick(ms[j], run[k].hist.len() as int)->0, run[k].hist.len() as int),
-        d is Tls || d is Read || d is Fin || d is Reply,
+        !(d is Wake || d is Close),
     ensures
         ({
             let n = run[k].hist.len() as int;

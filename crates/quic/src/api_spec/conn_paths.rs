@@ -9,6 +9,7 @@ use super::conn_view::SpecConn;
 use super::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::rec_limited;
+use crate::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{chals_from, chals_same};
 use crate::datagram::{PathId, SpecOutDatagram};
@@ -36,6 +37,35 @@ pub proof fn lemma_conn_paths(v: SpecConn)
 pub open spec fn conn_paths_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) == old.paths.paths.has(q)
     &&& conn_chals_kept(old, new)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To ensure that the path MTU is large enough, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// The timer starts at most one challenge, from the first challenge slice of `rand`, and only on a path that its fall back moved the
+/// connection to (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
+pub open spec fn conn_timer_chals(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
+    &&& chals_from(old.paths.paths, new.paths.paths, rand, 0, 1)
+    &&& forall|q: PathId| #[trigger] new.paths.paths.chals(q) != old.paths.paths.chals(q) ==> q == new.paths.paths.active_spec() && q
+        != old.paths.paths.active_spec()
+}
+
+/// The timer keeps the paths held, and starts no challenge but that one.
+pub open spec fn conn_paths_timer(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
+    &&& forall|q: PathId| #[trigger] new.paths.paths.has(q) == old.paths.paths.has(q)
+    &&& conn_timer_chals(old, new, rand)
+}
+
+/// A step that started none is one the timer may take.
+pub proof fn lemma_kept_timer(old: SpecConn, new: SpecConn, rand: Seq<u8>)
+    requires
+        conn_paths_kept(old, new),
+    ensures
+        conn_paths_timer(old, new, rand),
+{
+    crate::conn::lemma_chals_kept(old.paths.paths, new.paths.paths, rand, 0);
+    crate::conn::lemma_chals_ext(old.paths.paths, new.paths.paths, old.paths.paths, new.paths.paths, rand, 0, 1);
 }
 
 /// A step holds at most path `p` more, and every path it held.
@@ -424,8 +454,8 @@ pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOut
     &&& (r matches Some(d) ==> super::path_heard::asked_pto(old.paths.paths, new.paths.paths, d.path, conn_chal_pto(old, d.path)))
 }
 
-/// What the timer did to the paths' histories: it only abandoned validations, each at least three PTOs after its
-/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4).
+/// What the timer did to the paths' histories: it abandoned validations, each at least three PTOs after its
+/// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4), and started at most the one of `conn_timer_chals`.
 pub open spec fn conn_paths_timed(old: SpecConn, new: SpecConn) -> bool {
     super::path_heard::paths_step(old.paths.paths, new.paths.paths, super::path_heard::PathWhy::Timer(old.v_pto_spec()), new.now, Seq::empty())
 }
@@ -439,11 +469,16 @@ pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bo
 //# This can happen due to insufficient application data
 //# or flow control limits.
 /// A poll that sends nothing leaves the active path marked application limited iff its window is underutilized; and so its history says.
+/// Every path's controller but `q`'s is marked application limited.
+pub open spec fn others_limited(v: SpecRecovery, q: PathId) -> bool {
+    forall|p: PathId| #[trigger] v.cc.contains_key(p) && p != q ==> v.cc[p].app_limited
+}
+
 pub open spec fn conn_limited(new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r is None && new.lc.lc.phase_spec() is Open ==> new.rs is Some && rec_limited(
         new.rs->0,
         path_slot(new.paths.paths.active_spec()),
-    ) && new.ld.now_state().v == new.rs->0
+    ) && new.ld.now_state().v == new.rs->0 && others_limited(new.rs->0, path_slot(new.paths.paths.active_spec()))
 }
 
 /// `sent` are the parameters `tp`, but for the three connection IDs and the reset token, which are each connection's own.

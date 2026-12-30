@@ -54,7 +54,7 @@ pub proof fn lemma_addrs_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
 
 /// The slot a unit made.
 #[verifier::spinoff_prover]
-proof fn lemma_addrs_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_addrs_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c),

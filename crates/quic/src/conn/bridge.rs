@@ -296,6 +296,16 @@ pub(super) proof fn lemma_bridge_closes()
     }
 }
 
+/// `v_close_spec` is `close_spec` on the view.
+pub(super) proof fn lemma_bridge_close_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec() by {
+        lemma_unfold_v_close_spec(cn.view_spec());
+    }
+}
+
 /// `v_close_out` is `close_out` on the view.
 pub(super) proof fn lemma_bridge_close_out()
     ensures
@@ -304,6 +314,7 @@ pub(super) proof fn lemma_bridge_close_out()
     lemma_bridge_phase_spec();
     lemma_bridge_budget_at();
     lemma_bridge_closes();
+    lemma_bridge_close_spec();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_close_out()] #![trigger cn.close_out()] cn.view_spec().v_close_out() == cn.close_out() by {
         lemma_unfold_v_close_out(cn.view_spec());
     }
@@ -317,16 +328,6 @@ pub(super) proof fn lemma_bridge_close_sent()
     lemma_bridge_closes();
     assert forall|cn: Connection, o: Connection, n: nat| #![trigger cn.view_spec().v_close_sent(o.view_spec(), n)] #![trigger cn.close_sent(o, n)] cn.view_spec().v_close_sent(o.view_spec(), n) == cn.close_sent(o, n) by {
         lemma_unfold_v_close_sent(cn.view_spec(), o.view_spec(), n);
-    }
-}
-
-/// `v_close_spec` is `close_spec` on the view.
-pub(super) proof fn lemma_bridge_close_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec() by {
-        lemma_unfold_v_close_spec(cn.view_spec());
     }
 }
 
@@ -2244,7 +2245,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_ld_timed(old.view_spec(), new.view_spec()),
         conn_ended_less(old.view_spec(), new.view_spec()),
         conn_owed_kept(old.view_spec(), new.view_spec()),
-        conn_paths_kept(old.view_spec(), new.view_spec()),
+        conn_paths_timer(old.view_spec(), new.view_spec(), rand@),
         conn_paths_timed(old.view_spec(), new.view_spec()),
         crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), None),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),

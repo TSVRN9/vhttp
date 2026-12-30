@@ -64,6 +64,9 @@ use quic::rfc_conn::{marked_pkts, rx_time};
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use tls::flight::Level;
 
+#[cfg(verus_keep_ghost)]
+use crate::glue::TlsCall;
+
 verus! {
 
 /// The packets of the datagram `d` that open under the keys `o` holds, in order.
@@ -503,11 +506,20 @@ pub proof fn lemma_placed_none(o: SpecQuicServer, d: Seq<u8>, path: PathId, now:
         o.keys.len() == 3,
         s1.h3s.conn.rx_log == o.h3s.conn.rx_log,
         s1.log == o.log,
+        s1.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
     ensures
         rx_placed(o, s1, d, path, now, rand),
+        super::qs_ran::conn_moved(o.h3s.conn, s1.h3s.conn, o.log, s1.log, path),
 {
     reveal(rx_placed);
     let c0 = o.h3s.conn;
+    if s1.h3s.conn.v_phase_spec() is Open {
+        let (m, c1, kp1, f1) = lemma_pass_mid(o, d, path, now, rand, s1);
+        let r = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+        let w = pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);
+        crate::qsg::logrx::lemma_pass_cx_at(c0, o.keys, qs_nn(o), d, path, now, rand);
+        lemma_moved_none_of(w, c0, r.0, r.1, r.2, m, c1, s1.h3s.conn, kp1, f1, o.log);
+    }
     if c0.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD {
         let (m, c1, kp1, f1) = lemma_pass_mid(o, d, path, now, rand, s1);
         lemma_walk_by(o, d, now);
@@ -524,6 +536,24 @@ pub proof fn lemma_placed_none(o: SpecQuicServer, d: Seq<u8>, path: PathId, now:
         assert(got_places(s1.log) =~= got_places(o.log) + marked_off(walk_offs(o, d, now), took));
         assert(placed_mid(o, s1, d, path, now, rand, m, c1, kp1, f1));
     }
+}
+
+/// ... and recovery and the paths moved by a gap at most.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_none_of(w: quic::api_spec::passes::PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<quic::api_spec::p4d::SpecKeyPhase>,
+    f: nat, m: SpecConn, c1: SpecConn, c2: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat, a: Seq<TlsCall>)
+    requires
+        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+        c2.rx_log == c0.rx_log,
+        c0.v_phase_spec() is Open,
+    ensures
+        super::qs_ran::conn_moved(c0, c2, a, a, w.path),
+{
+    hide(conn_step_on_datagram);
+    hide(quic::api_spec::passes::passes);
+    hide(conn_step_on_reset_candidate);
+    hide(super::qs_ran::conn_moved);
+    crate::qsg::logrx::lemma_receive_dropped(c0, w, rx.packets, rx.error, m, rx.end, kp, f, c1, kp1, f1, rx.reset_tail, c2, a);
 }
 
 proof fn lemma_none_marked(offs: Seq<nat>, took: Seq<bool>)

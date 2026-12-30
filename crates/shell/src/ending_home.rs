@@ -350,7 +350,7 @@ proof fn lemma_ending_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 }
 
 /// The chain of the unit's states, from a connection with a history.
-proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -682,6 +682,35 @@ proof fn lemma_split_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_ends_shape(h, old, u, new, w, w2, fs, j);
 }
 
+/// The woven acts, cut after the first `k` of them, which take all the steps there are (split from `lemma_ending_split` for the
+/// rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_split_put(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, k: int)
+    requires
+        0 <= o <= r.steps.len(),
+        0 <= k <= xs.len(),
+        forall|v: int| 0 <= v < xs.len() ==> !is_rec(#[trigger] xs[v]),
+        k == 0 ==> o == r.steps.len(),
+        k > 0 ==> stop(r, true, o, xs.take(k), k) == r.steps.len(),
+    ensures
+        woven(r, addrs, true, o, b, xs) == put_all(woven(r, addrs, true, o, b, xs.take(k)), xs.skip(k)),
+        k == 0 ==> woven(r, addrs, true, o, b, xs) == put_all(b, xs),
+{
+    let (zs, us) = (xs.take(k), xs.skip(k));
+    assert(zs + us =~= xs);
+    assert forall|v: int| 0 <= v < us.len() implies !is_rec(#[trigger] us[v]) by {
+        assert(us[v] == xs[k + v]);
+    }
+    if k == 0 {
+        assert(zs =~= Seq::<Act>::empty() && us =~= xs);
+        lemma_nth_in(r, o, zs);
+        lemma_woven_shut(r, addrs, o, b, zs, us);
+        lemma_woven_none(r, addrs, o, b);
+    } else {
+        lemma_woven_shut(r, addrs, o, b, zs, us);
+    }
+}
+
 /// The life that a transmit ended: the one its last open datagram left, then closes. With none sent while open, the closes join the life before.
 pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (y: Rec)
     requires
@@ -734,17 +763,8 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         assert(xs[v] is Sent);
     }
     let k = if y.n <= m { 0 } else { y.n - m };
-    let (zs, us) = (xs.take(k), xs.skip(k));
-    assert(zs + us =~= xs);
-    assert forall|v: int| 0 <= v < us.len() implies !is_rec(#[trigger] us[v]) by {
-        assert(us[v] == xs[k + v]);
-    }
     if y.n <= m {
         assert(r == e.ld);
-        assert(zs =~= Seq::<Act>::empty() && us =~= xs);
-        lemma_nth_in(r, o, zs);
-        lemma_woven_shut(r, addrs, o, b, zs, us);
-        lemma_woven_none(r, addrs, o, b);
     } else {
         assert(r == y.r);
         assert(addrs == old.slots[c].addrs) by {
@@ -752,8 +772,8 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         }
         assert(addrs == y.addrs);
         lemma_split_open(h, cfg, run, units, i, c, y);
-        lemma_woven_shut(r, addrs, o, b, zs, us);
     }
+    lemma_split_put(r, addrs, o, b, xs, k);
     y
 }
 
