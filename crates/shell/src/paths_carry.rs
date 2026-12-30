@@ -9,6 +9,8 @@ use crate::paths_q::queue_ok;
 #[cfg(verus_keep_ghost)]
 use crate::paths_q_ack::{age_ok, flying_ok, lemma_queue_as, lemma_queue_ok_as, queued};
 use crate::decided::{agrees, all_judged, decided};
+#[cfg(verus_keep_ghost)]
+use crate::decided::lemma_agrees_as;
 use crate::exact::*;
 use crate::fits_run::roaded;
 use crate::home_rtt::tps_as;
@@ -22,7 +24,7 @@ use crate::paths_win::win_all;
 #[cfg(verus_keep_ghost)]
 use crate::paths_home::same_cwnd;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{last_opened, lemma_last_opened, lemma_pathed_judged, lemma_turned_decided, lemma_turned_frames, lemma_turned_last, on_road, pathed, road, turned};
+use crate::pathed::{lemma_turned_judged, last_opened, lemma_last_opened, lemma_pathed_judged, lemma_turned_decided, lemma_turned_frames, lemma_turned_last, on_road, pathed, road, turned};
 use crate::recs::{flights, recs_told, tied};
 use crate::theorem::*;
 use crate::woven::*;
