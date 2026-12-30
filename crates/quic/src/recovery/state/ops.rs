@@ -180,41 +180,71 @@ impl Recovery {
             self.probe_first = Some(k);
         }
         proof {
-            Self::lemma_v_frame(old(self), self);
-            Self::lemma_parts_frame(old(self), self);
-            let o = old(self).v();
-            assert(self.v().probes_owed =~= Seq::new(
-                3,
-                |j: int|
-                    if (j == sp(k) || others@[j]) && o.space_gen[j] == 0 {
-                        1nat
-                    } else {
-                        o.probes_owed[j]
-                    },
-            ));
-            lemma_pres_small(o, self.v(), k, 0, None, false, others@);
+            Self::lemma_pto_fired(old(self), self, k, others@);
         }
     }
 
-    pub fn set_app_limited(&mut self, q: PathId, limited: bool, Tracked(b): Tracked<&mut Budget>)
+    /// What `on_pto_fired` changed is `rec_step_pto_fired`, and `parts_ok` is kept: its proof, apart from the body, for its budget.
+    proof fn lemma_pto_fired(old: &Recovery, new: &Recovery, k: PacketKind, others: Seq<bool>)
+        requires
+            old.wf_r(),
+            others.len() == 3,
+            *new == (Recovery { pto_count: new.pto_count, probes_owed: new.probes_owed, probe_first: new.probe_first, ..*old }),
+            new.pto_count == if old.pto_count < MAX_PTO_SHIFT { (old.pto_count + 1) as u32 } else { old.pto_count },
+            new.probes_owed@.len() == 3,
+            forall|j: int|
+                0 <= j < 3 ==> #[trigger] new.probes_owed@[j] == if (j == sp(k) || others[j]) && old.space_gen@[j] == 0 {
+                    1u8
+                } else {
+                    old.probes_owed@[j]
+                },
+            new.probe_first == if old.space_gen@[sp(k) as int] == 0 { Some(k) } else { old.probe_first },
+        ensures
+            new.wf_r(),
+            rec_step_pto_fired(old.v(), new.v(), k, others),
+    {
+        lemma_rec_cost_values();
+        Self::lemma_v_frame(old, new);
+        Self::lemma_parts_frame(old, new);
+        let o = old.v();
+        assert(new.v().probes_owed =~= Seq::new(
+            3,
+            |j: int|
+                if (j == sp(k) || others[j]) && o.space_gen[j] == 0 {
+                    1nat
+                } else {
+                    o.probes_owed[j]
+                },
+        ));
+        lemma_pres_small(o, new.v(), k, 0, None, false, others);
+    }
+
+    /// Slot `i`'s path marked application limited or not.
+    fn limit_slot(&mut self, i: usize, limited: bool, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_r(),
-            old(self).v().cc.contains_key(q),
-            old(b).n() >= x_rec(0),
+            i < old(self).n,
+            old(b).n() >= 1,
         ensures
             final(self).wf_r(),
-            rec_step_app_limited(old(self).v(), final(self).v(), q, limited),
-            old(b).n() - final(b).n() <= x_rec(0),
+            final(self).n == old(self).n,
+            final(self).slots@.len() == old(self).slots@.len(),
+            forall|j: int| 0 <= j < old(self).slots@.len() ==> (#[trigger] final(self).slots@[j]).id == old(self).slots@[j].id,
+            rec_step_app_limited(old(self).v(), final(self).v(), old(self).slots@[i as int].id, limited),
+            old(b).n() - final(b).n() <= 1,
             final(b).asked() <= old(b).asked(),
     {
         proof {
             lemma_rec_cost_values();
         }
         tick(Tracked(b), 1);
-        let i = self.find(q, Tracked(b));
+        let ghost q = old(self).slots@[i as int].id;
         let mut x = self.slots[i];
         x.cc.set_app_limited(limited);
         self.slots[i] = x;
+        proof {
+            old(self).lemma_slot(i as int);
+        }
         proof {
             let o = old(self).v();
             old(self).lemma_slot(i as int);
@@ -229,6 +259,110 @@ impl Recovery {
             lemma_pres_small(o, self.v(), PacketKind::Initial, q, None, limited, seq![false, false, false]);
             Self::lemma_parts_slot(old(self), self, i as int, x);
         }
+    }
+
+    /// Every path but `on` marked application limited. O(paths).
+    pub fn lapse(&mut self, on: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_lapse(old(self).v(), final(self).v(), on),
+            old(b).n() - final(b).n() <= MAX_PATHS,
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        let n = self.n;
+        let mut i: usize = 0;
+        proof {
+            self.lemma_wf_slots();
+        }
+        while i < n
+            invariant
+                self.wf_r(),
+                self.n == n == old(self).n,
+                n <= MAX_PATHS,
+                i <= n,
+                self.slots@.len() == old(self).slots@.len(),
+                n <= self.slots@.len(),
+                forall|j: int| 0 <= j < self.slots@.len() ==> (#[trigger] self.slots@[j]).id == old(self).slots@[j].id,
+                self.v() == (SpecRecovery { cc: self.v().cc, ..old(self).v() }),
+                self.v().cc.dom() == old(self).v().cc.dom(),
+                forall|j: int|
+                    0 <= j < n ==> {
+                        let q = (#[trigger] old(self).slots@[j]).id;
+                        self.v().cc[q] == if j < i && q != on {
+                            SpecPathCc { app_limited: true, ..old(self).v().cc[q] }
+                        } else {
+                            old(self).v().cc[q]
+                        }
+                    },
+                old(b).n() - b.n() <= i,
+                b.asked() <= old(b).asked(),
+                x_rec(0) >= MAX_PATHS,
+                old(b).n() >= x_rec(0),
+            decreases n - i,
+        {
+            proof {
+                self.lemma_slot(i as int);
+                self.lemma_wf_slots();
+            }
+            if self.slots[i].id != on {
+                let ghost w = *self;
+                self.limit_slot(i, true, Tracked(b));
+                proof {
+                    assert(self.v().cc.dom() =~= w.v().cc.dom());
+                    assert forall|j: int| 0 <= j < n && j != i implies (#[trigger] old(self).slots@[j]).id != old(self).slots@[i as int].id by {
+                        w.lemma_wf_slots();
+                        if j < i {
+                            assert(w.slots@[j].id != w.slots@[i as int].id);
+                        } else {
+                            assert(w.slots@[i as int].id != w.slots@[j].id);
+                        }
+                    }
+                }
+            } else {
+                proof {
+                    assert forall|j: int| 0 <= j < n && j != i implies (#[trigger] old(self).slots@[j]).id != old(self).slots@[i as int].id by {
+                        if j < i {
+                            assert(self.slots@[j].id != self.slots@[i as int].id);
+                        } else {
+                            assert(self.slots@[i as int].id != self.slots@[j].id);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof {
+            let (o, v) = (old(self).v(), self.v());
+            assert forall|q: PathId| #[trigger] o.cc.contains_key(q) implies v.cc[q] == lapsed(o.cc, on)[q] by {
+                old(self).lemma_key(q);
+            }
+            assert(v.cc =~= lapsed(o.cc, on));
+        }
+    }
+
+    pub fn set_app_limited(&mut self, q: PathId, limited: bool, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(self).v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_app_limited(old(self).v(), final(self).v(), q, limited),
+            old(b).n() - final(b).n() <= MAX_PATHS + 1,
+            old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        let i = self.find(q, Tracked(b));
+        self.limit_slot(i, limited, Tracked(b));
     }
 
     /// `sb` from slot `i`'s bytes.

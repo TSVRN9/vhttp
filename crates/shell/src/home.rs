@@ -416,7 +416,7 @@ proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     }
 }
 
-proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|j: int| 0 <= j < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[j]) is Persist,
     decreases n,

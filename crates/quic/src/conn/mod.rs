@@ -1306,6 +1306,10 @@ impl Connection {
         self.phase_spec() is Closing && !self.pn_out() ==> {
             &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.complete && (self.close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                &&& self.lc.may_send_spec(CLOSE_BARE_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+                &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+            }
         }
     }
 
@@ -1477,7 +1481,7 @@ impl Connection {
     }
 
     closed spec fn wf_solo(&self) -> bool {
-        parts::wf_solo(self.paths.ids(), self.complete, self.hs_path)
+        parts::wf_solo(self.paths, self.complete, self.hs_path)
     }
 
     closed spec fn wf_dcids(&self) -> bool {
@@ -2261,6 +2265,17 @@ impl Connection {
     // Reading and re-establishing parts (design §8.1 form C): a part's body is in a fn's context only where that fn
     // reveals it or calls one of these.
     // -------------------------------------------------------------------------
+
+    /// RFC 9000 §8.1, for row mm-rec-paths: a Handshake packet recorded, the handshake's path is validated.
+    proof fn lemma_hs_seen_validated(c: Connection)
+        requires
+            c.wf(),
+            c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty(),
+        ensures
+            c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(parts::wf_epoch);
+    }
 
     /// `wf_parts`'s body, for the fns that read several of its conjuncts.
     proof fn lemma_parts_facts(c: Connection)

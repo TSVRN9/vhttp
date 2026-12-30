@@ -152,7 +152,7 @@ proof fn lemma_rec_home(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, x: Addr)
 }
 
 /// When the last of the acts' packets in flight left.
-proof fn lemma_last_flight(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_last_flight(h: Seq<Ev>, a: Seq<Act>)
     requires
         flights(h, a).len() > 0,
         forall|m: int| 0 <= m < flights(h, a).len() ==> elic((#[trigger] flights(h, a)[m]).p),
@@ -336,7 +336,7 @@ pub open spec fn on_time(fs: Seq<Flown>, t: u64) -> bool {
 
 /// What is detected waits as its verdict says, and what waited does as before.
 #[verifier::spinoff_prover]
-proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
+pub proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -385,7 +385,7 @@ proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
 }
 
 /// Where nothing is detected.
-proof fn lemma_told_on(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
+pub proof fn lemma_told_on(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -850,7 +850,7 @@ pub proof fn lemma_starts_flights(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq
 }
 
 /// The steps that belong to act `n - 1` of `xs` come after its first packet, if it sent any in flight.
-proof fn lemma_clocked(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_clocked(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         even(h, r, o, b),
@@ -916,7 +916,7 @@ proof fn lemma_clocked_at(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, x
 }
 
 /// ... and those after the last act.
-proof fn lemma_clocked_end(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
+pub proof fn lemma_clocked_end(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         even(h, r, o, b),

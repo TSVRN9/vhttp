@@ -414,6 +414,34 @@ pub open spec fn first_ok(d: Seq<u8>, rx: SpecRx) -> bool {
     &&& rx.end < d.len() ==> d.len() <= MAX_UDP_PAYLOAD && rx.error is Some && packet_at(d, rx.end) && !has_short(rx.packets)
 }
 
+/// Only a walk that reached the datagram's end has a 1-RTT packet, whatever the keys (RFC 9000 §12.2).
+pub proof fn lemma_first_short(w: PassCx, kp: Option<SpecKeyPhase>, f: nat)
+    ensures
+        ({
+            let o = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+            o.0.end < w.d.len() ==> !has_short(o.0.packets)
+        }),
+{
+    lemma_from_short(w, 0, kp, f);
+}
+
+/// So of a further pass.
+pub proof fn lemma_next_short(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
+    ensures
+        ({
+            let r = open_next_kp(w, off, kp, f);
+            has_short(r.0) ==> r.4 == w.d.len()
+        }),
+{
+    hide(rfc_unprotect_kp);
+    let b = w.d.skip(off as int);
+    super::walk_order::lemma_short_last(b, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+    let r = open_next_kp(w, off, kp, f);
+    if has_short(r.0) {
+        let i = choose|i: int| 0 <= i < r.0.len() && (#[trigger] r.0[i]).kind is OneRtt;
+    }
+}
+
 /// With no key phase.
 pub proof fn lemma_first_none(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>)
     requires

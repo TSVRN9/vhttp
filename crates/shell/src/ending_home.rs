@@ -350,7 +350,7 @@ proof fn lemma_ending_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 }
 
 /// The chain of the unit's states, from a connection with a history.
-proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

@@ -2,7 +2,7 @@
 //! `CLOSE_DATAGRAM_MAX` of budget on its path (`gone::holds_back`), the path counts as sent what the acts sent (`amps`) and as received no less
 //! than what the statement counts (`amps_named`), so no datagram of 1200 bytes may go there (`master::may_answer`). Of a client that stayed at
 //! one address. A closing connection with no close sent took no Handshake packet, be it the one that closed it (`quic` would have the path
-//! validated, `held::lemma_held_back`), and a client that stayed answers no challenge: so it has not proved its address.
+//! validated, `held::lemma_held_back`), and a client that stayed answers no challenge: so its address is unvalidated.
 #![allow(unused_imports)]
 use tls::flight::Level;
 use quic::datagram::SpecOutDatagram;
@@ -57,7 +57,7 @@ pub open spec fn hs_taken(q: SpecQuicServer) -> bool {
 }
 
 /// The connection of `q` closes, has sent no close and can number one (row close-dry-held: one that cannot is left in the premise), and by the acts until the clock read `h[n]` its client stayed at one address. (The
-/// bytes condition is of a connection with no Handshake packet, where the client has not proved its address: no more than 2^64 bytes go to
+/// bytes condition is of a connection with no Handshake packet, where the client's address is unvalidated: no more than 2^64 bytes go to
 /// such an address, and `quic`'s limit holds there all the same. One that took a Handshake packet is not met at a clock read at all.)
 pub open spec fn close_held(q: SpecQuicServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& q.h3s.conn.v_phase_spec() is Closing && q.h3s.conn.v_closes() == 0 && !q.h3s.conn.v_pn_dry()
@@ -538,7 +538,7 @@ proof fn lemma_came_blind(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, n: nat,
 }
 
 /// The server is where its client stayed.
-proof fn lemma_at_home(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, n: int, x: Addr)
+pub(crate) proof fn lemma_at_home(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         0 <= n <= h.len(),
         stayed_till(h, z, a, n, x),
@@ -608,6 +608,72 @@ proof fn lemma_view_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_first_act(h, ls[j], z, n);
 }
 
+/// What `told_ok` gives of the run and of life `j`.
+#[verifier::spinoff_prover]
+proof fn lemma_held_told_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        0 <= j < ms.len(),
+    ensures
+        over_all(t.r, h),
+        woven_at_ok(t),
+        server_ok_run(h, cfg, t.run, t.units),
+        lives_are(t.run, t.units, ls),
+        same_lives(ls, ms),
+        ticks_all(h, ls),
+        life_timed(h, ms[j]) && life_timed(h, ls[j]),
+        crate::strip::same_life(ls[j], ms[j]),
+        0 <= j < ls.len(),
+        t.r.views.len() == t.r.ts.len() + 1,
+{
+    hide(life_timed);
+    let (run, units) = (t.run, t.units);
+    assert(over_all(t.r, h) && woven_at_ok(t) && server_ok_run(h, cfg, run, units) && lives_are(run, units, ls) && same_lives(ls, ms) && ticks_all(h, ls)
+        && life_timed(h, ms[j]) && life_timed(h, ls[j])) by {
+        reveal(told_ok);
+        reveal(same_lives);
+    }
+    assert(crate::strip::same_life(ls[j], ms[j]) && 0 <= j < ls.len()) by {
+        reveal(same_lives);
+    }
+    assert(t.r.views.len() == t.r.ts.len() + 1) by {
+        reveal(over_all);
+    }
+}
+
+/// What the run is at the clock read `t.at[k]`.
+#[verifier::spinoff_prover]
+proof fn lemma_held_clock(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
+    requires
+        over_all(t.r, h),
+        woven_at_ok(t),
+        server_ok_run(h, cfg, t.run, t.units),
+        t.r.views.len() == t.r.ts.len() + 1,
+        reads_at(t.r, k),
+    ensures
+        run_ok(h, cfg, t.run, t.units),
+        t.run[t.at[k]] == t.r.views[k],
+        clock_next(t.run, t.units, t.at[k]),
+        t.run[t.at[k]].hist.len() == pos(t.r, k),
+        0 <= pos(t.r, k) < h.len() && h[pos(t.r, k)] is Clock,
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
+    let v = t.r.views[k];
+    lemma_step_in(t.r, h, k);
+    lemma_clock_unit(t, h, cfg, k);
+    assert(run[i] == v) by {
+        reveal(woven_at_ok);
+    }
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert(0 <= n < h.len() && h[n] is Clock && run[i].hist.len() == n) by {
+        reveal(over_all);
+    }
+}
+
 /// The view at the clock read `t.at[k]` is the run's before the unit of that read.
 #[verifier::spinoff_prover]
 proof fn lemma_held_run(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int)
@@ -629,31 +695,8 @@ proof fn lemma_held_run(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms:
         t.run[t.at[k]].hist.len() == pos(t.r, k),
         0 <= pos(t.r, k) < h.len() && h[pos(t.r, k)] is Clock,
 {
-    hide(life_timed);
-    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
-    let v = t.r.views[k];
-    assert(over_all(t.r, h) && woven_at_ok(t) && server_ok_run(h, cfg, run, units) && lives_are(run, units, ls) && same_lives(ls, ms) && ticks_all(h, ls)
-        && life_timed(h, ms[j]) && life_timed(h, ls[j])) by {
-        reveal(told_ok);
-        reveal(same_lives);
-    }
-    assert(crate::strip::same_life(ls[j], ms[j]) && 0 <= j < ls.len()) by {
-        reveal(same_lives);
-    }
-    assert(t.r.views.len() == t.r.ts.len() + 1) by {
-        reveal(over_all);
-    }
-    lemma_step_in(t.r, h, k);
-    lemma_clock_unit(t, h, cfg, k);
-    assert(run[i] == v) by {
-        reveal(woven_at_ok);
-    }
-    assert(run_ok(h, cfg, run, units)) by {
-        reveal(server_ok_run);
-    }
-    assert(0 <= n < h.len() && h[n] is Clock && run[i].hist.len() == n) by {
-        reveal(over_all);
-    }
+    lemma_held_told_of(t, h, cfg, ls, ms, j);
+    lemma_held_clock(t, h, cfg, k);
 }
 
 /// What the view at the clock read `t.at[k]` is to the run.

@@ -558,6 +558,31 @@ pub proof fn lemma_receive_error(
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_receive_error_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
+/// ... from the call's middle states.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_error_mid(
+    old: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    new: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    s3: SpecQuicServer,
+    s3c: SpecQuicServer,
+)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        old.v_conn_spec().v_phase_spec() is Open,
+    ensures
+        receive_error_ok(old, d, path, now, new),
+{
     lemma_after_pipe(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_receive_first(old, d, path, now, r, new, s1);
     lemma_receive_refeeds(old, d, path, now, r, new, ev);

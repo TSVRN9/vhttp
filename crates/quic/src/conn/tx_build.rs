@@ -610,6 +610,17 @@ impl Connection {
                 reveal(kept);
             }
         }
+        proof {
+            assert(p1.path(q).state == s0.paths.path(q).state) by {
+                reveal(kept);
+            }
+            p1.lemma_wf();
+            assert(p1.has(q)) by {
+                reveal(kept);
+            }
+            assert(path_ok(p1.path(q)));
+            crate::api_spec::home_ids::lemma_proven(p1.path(q));
+        }
         if let Some(y) = self.paths.take_challenge(q, padded, now, pto) {
             let f = Frame::PathChallenge(y);
             let ghost g = f@;
@@ -1559,6 +1570,7 @@ impl Connection {
             r is Some ==> c == n,
             r is None ==> Connection::marked(n, c),
             r is None && c.phase_spec() is Open ==> crate::api::recovery::rec_limited(c.rs.view(), path_slot(c.paths.active_spec())),
+            r is None && c.phase_spec() is Open ==> crate::api_spec::conn_paths::others_limited(c.rs.view(), path_slot(c.paths.active_spec())),
             c.rs.ld().now_state().v == c.rs.view(),
         ensures
             crate::api_spec::conn_step::frame_poll_transmit(o.view_spec(), c.view_spec()),
@@ -1611,6 +1623,7 @@ impl Connection {
             r is Some ==> c == n,
             r is None ==> Connection::marked(n, c),
             r is None && c.phase_spec() is Open ==> crate::api::recovery::rec_limited(c.rs.view(), path_slot(c.paths.active_spec())),
+            r is None && c.phase_spec() is Open ==> crate::api_spec::conn_paths::others_limited(c.rs.view(), path_slot(c.paths.active_spec())),
             n.local_cids.sent_spec() == m.local_cids.sent_spec() + match r {
                 Some(d) => ids_of(sent_frames(d@.packets)),
                 None => Seq::empty(),

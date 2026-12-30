@@ -813,3 +813,32 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - **`as nat` of a difference that may be negative says nothing**: a cost passed to a lemma goes as `int`.
 - **A pinned fn near the cap, or a file mutant patches touch.** `rfc-quantity` hashes a pinned fn with its attributes and callees. `#[verifier::spinoff_prover]` on an unpinned neighbour verified before it in the module changes its shared solver:
   `quic` `recv_stream::lemma_recv_anchor` 8.2M to 4.7M by it on `lemma_polled_split`. Try two or three neighbours and keep one `scripts/rfc-quantity.sh` accepts. Written on the fn's own line, it moves no line (else `scripts/mutants.sh rekey`).
+
+## From cl-recpaths
+- **Every obligation after some point fails, `assert` of an `ensures` just assumed included**: something assumed diverges, and `--profile` shows nothing (a few hundred
+  cheap instantiations). Bisect with `assume(false)`, then with `assert(x); assume(false)`. In `shell::paths_counted` the ones found were a `reveal(accounts_woven)`
+  inside a gathering fn, an open `forall` spec in a callee's `ensures` (`all_taken`: `hide` it) and an `ensures` over `whole(..)[j]` with a prefix of `whole_of(..)[j]`.
+  What got through: each in a lemma of its own over abstract `Life`/`Seq<Act>`, and the end stated at the last view, where no prefix or transfer is needed.
+- **An open spec over a run's view in an `ensures` can cost the whole rlimit, with `server_ok_run` hidden and nothing wrong** (`shell::paths_run`): a five-line
+  induction stood at 150% until the view (`rtt_view`) was `#[verifier::opaque]`, revealed where its body is used. It showed as rlimit only, and `assume(false)`
+  in either branch alone changed nothing.
+- **A lemma that reads `0 <= o` from `starts_at` must `reveal` it**: without it every later precondition fails and the error search then shows as rlimit.
+
+
+## From cl-recpaths5 (2026-12-29)
+- A lemma at 150% with few quantifier instantiations (`--profile`) is usually one fact the solver cannot get, not a big proof: put
+  `assume(false)` after each statement in turn (bisect) to find the call whose precondition is missing.
+- If a trivial `assert` then fails only after a callee's ensures with a `forall`, make that `forall` an opaque spec and reveal it
+  where it is used.
+- A lemma that needs an open `run_ok` for its callees only: keep the caller on an opaque `run_told` and open it in the callees
+  (`unit_ok`'s `forall` cost 2.9M per instantiation here).
+- `hide` is not free: on `road_upto`'s thin callers, hiding `current_path`, `path_failed`, `led_of`, `whole_of` took a lemma with no
+  work to 70-150% of the limit, and with every `hide` gone the module verified at 26% at most. Try without first.
+- A `choose` or `exists` over a long body with a nested `forall` (here `path_failed`'s) is order-sensitive: fine in `dev.sh` seed 0,
+  over in `quick.sh` or seed 1. Name the body as an opaque predicate, and get the witness by contradiction
+  (`if !goal { assert forall|n| <body of the premise's exists> implies false }`).
+- A recursive spec fn in a hypothesis or in a callee's requires (`current_path(..) == x`) can cost the whole rlimit in a lemma that only
+  passes it along: name it as an opaque predicate and reveal it where it is proved and used.
+- An `ensures` under a `let` block cost three times the same clauses written out (102% against 47%). When asserts of each clause pass and the
+  postcondition does not, write the clauses out.
+- Items added to a module can push an unrelated, stable lemma of it over on two seeds. Put the new family in a module of its own.

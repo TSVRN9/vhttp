@@ -128,7 +128,62 @@ pub(crate) proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>
 {
 }
 
-/// Acts that take nothing in and send nothing but a close leave the closing period as it was.
+/// The road: from the first `k` acts on the connection stays on the path it was on then, and does not forget it. Of a connection to one
+/// address it is so (`lemma_home_stays`); of one that moved it says that nothing after its last live act took it elsewhere.
+#[verifier::opaque]
+pub open spec fn stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int) -> bool {
+    &&& forall|n: int| k <= n <= a.len() ==> current_path(h, cfg, l, #[trigger] a.take(n)) == current_path(h, cfg, l, a.take(k))
+    &&& forall|v: int| k <= v < a.len() ==> #[trigger] a[v] != (Act::Dropped { to: current_path(h, cfg, l, a.take(k)) })
+}
+
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_home_stays(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, k: int, x: Addr)
+    requires
+        0 < k <= a.len(),
+        homebody(h, a, x),
+        a[0] is Opened || a[0] is Refused,
+    ensures
+        stays(h, cfg, m, a, k),
+{
+    reveal(stays);
+    assert forall|n: int| k <= n <= a.len() implies current_path(h, cfg, m, #[trigger] a.take(n)) == x by {
+        let f = a.take(n);
+        assert(homebody(h, f, x)) by {
+            lemma_home_take(h, f, a, x);
+        }
+        assert(f[0] == a[0]);
+        lemma_home_path(h, cfg, m, f, x);
+    }
+    assert(current_path(h, cfg, m, a.take(k)) == x);
+    assert forall|v: int| k <= v < a.len() implies #[trigger] a[v] != (Act::Dropped { to: x }) by {
+        reveal(homebody);
+        assert(home_act(h, a[v], x));
+    }
+}
+
+/// Acts that take nothing in and send nothing but a close leave the closing period as it was, while the path stays.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_kept_stays(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, k: int, n: int)
+    requires
+        0 < k <= n <= a.len(),
+        stays(h, cfg, m, a, k),
+        forall|v: int| k <= v < a.len() ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls),
+    ensures
+        kept_for(h, cfg, m, a.take(n), false) == kept_for(h, cfg, m, a.take(k), false),
+{
+    let (b, f) = (a.take(k), a.take(n));
+    let x = current_path(h, cfg, m, b);
+    assert(current_path(h, cfg, m, f) == x && (forall|v: int| k <= v < a.len() ==> #[trigger] a[v] != (Act::Dropped { to: x }))) by {
+        reveal(stays);
+    }
+    crate::gone_moved::lemma_moved_still(h, cfg, m, a, k, n, x);
+    assert(three_ptos(h, cfg, m, f) == three_ptos(h, cfg, m, b)) by {
+        lemma_three(h, cfg, m, f, x);
+        lemma_three(h, cfg, m, b, x);
+    }
+}
+
+/// ... of a connection to one address.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_same_kept(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, k: int, n: int, x: Addr)
     requires
@@ -139,21 +194,8 @@ pub(crate) proof fn lemma_same_kept(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq
     ensures
         kept_for(h, cfg, m, a.take(n), false) == kept_for(h, cfg, m, a.take(k), false),
 {
-    let (b, f) = (a.take(k), a.take(n));
-    lemma_still(h, cfg, m, a, k, n, x);
-    assert(current_path(h, cfg, m, f) == x && current_path(h, cfg, m, b) == x) by {
-        assert(homebody(h, f, x) && homebody(h, b, x)) by {
-            lemma_home_take(h, f, a, x);
-            lemma_home_take(h, b, a, x);
-        }
-        assert(f[0] == a[0] && b[0] == a[0]);
-        lemma_home_path(h, cfg, m, f, x);
-        lemma_home_path(h, cfg, m, b, x);
-    }
-    assert(three_ptos(h, cfg, m, f) == three_ptos(h, cfg, m, b)) by {
-        lemma_three(h, cfg, m, f, x);
-        lemma_three(h, cfg, m, b, x);
-    }
+    lemma_home_stays(h, cfg, m, a, k, x);
+    lemma_kept_stays(h, cfg, m, a, k, n);
 }
 
 /// ... or by the round trip as it was after that packet's datagram, which is no shorter (`lasted_at`).
@@ -248,14 +290,15 @@ pub(crate) proof fn lemma_no_later(h: Seq<Ev>, m: Life, n: int, k: int)
     lemma_time_on(h, m, n, k);
 }
 
-/// The wait for the client had run out (`waited_at`).
-pub(crate) proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
+/// The wait for the client had run out (`waited_at`), and the path stayed.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_waited_stays(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int)
     requires
         one_clock(h),
         clocked(h, m),
         m.acts.len() > 1,
-        homebody(h, m.acts.drop_last(), x),
         0 <= s < n <= m.acts.len() - 1,
+        stays(h, cfg, m, m.acts.drop_last(), s + 1),
         forall|v: int| s + 1 <= v < m.acts.len() - 1 ==> !live_act(#[trigger] m.acts.drop_last()[v]) && !(m.acts.drop_last()[v] is Tls),
         waited_at(h, cfg, m, m.acts.drop_last(), n),
     ensures
@@ -264,8 +307,31 @@ pub(crate) proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int
     let a = m.acts.drop_last();
     lemma_no_later(h, m, n, a.len() as int);
     assert(a.take(a.len() as int) =~= a);
-    assert(a[0] == m.acts[0]);
-    lemma_gone_late(h, cfg, m, a, n, x);
+    let x = current_path(h, cfg, m, a.take(s + 1));
+    assert(current_path(h, cfg, m, a.take(n)) == x && current_path(h, cfg, m, a.take(a.len() as int)) == x && (forall|v: int|
+        s + 1 <= v < a.len() ==> #[trigger] a[v] != (Act::Dropped { to: x }))) by {
+        reveal(stays);
+    }
+    crate::gone_moved::lemma_moved_late(h, cfg, m, a, n);
+}
+
+/// ... of a connection to one address.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_by_waited(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
+    requires
+        one_clock(h),
+        clocked(h, m),
+        m.acts.len() > 1,
+        homebody(h, m.acts.drop_last(), x),
+        m.acts.drop_last()[0] is Opened || m.acts.drop_last()[0] is Refused,
+        0 <= s < n <= m.acts.len() - 1,
+        forall|v: int| s + 1 <= v < m.acts.len() - 1 ==> !live_act(#[trigger] m.acts.drop_last()[v]) && !(m.acts.drop_last()[v] is Tls),
+        waited_at(h, cfg, m, m.acts.drop_last(), n),
+    ensures
+        gone_ok(h, cfg, m, m.acts.drop_last()),
+{
+    lemma_home_stays(h, cfg, m, m.acts.drop_last(), s + 1, x);
+    lemma_waited_stays(h, cfg, m, s, n);
 }
 
 /// Of the whole life of a connection to `x`, its clock reads in order.
@@ -289,7 +355,9 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
     lemma_took_it(h, cfg, m, s);
-    lemma_packet_cases(h, cfg, m, s, x);
+    lemma_before(h, m, x);
+    lemma_home_stays(h, cfg, m, a, s + 1, x);
+    lemma_packet_cases(h, cfg, m, s);
 }
 
 /// `took_whole` of that packet.
@@ -311,11 +379,11 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
 
 /// The three ways `gone_took` leaves it.
 #[verifier::spinoff_prover]
-proof fn lemma_packet_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
+proof fn lemma_packet_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
         one_clock(h),
         clocked(h, m),
-        one_address(h, m, x),
+        stays(h, cfg, m, m.acts.drop_last(), s + 1),
         m.acts.len() > 0 && m.acts.last() is Gone,
         packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
         ({
@@ -328,19 +396,18 @@ proof fn lemma_packet_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Add
     let a = m.acts.drop_last();
     assert(took_far(a, s) && ending(h, cfg, m, a.take(s + 1)));
     assert(forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0)));
-    lemma_before(h, m, x);
     lemma_last_open(h, cfg, m, a, s);
     if lasted_for(h, cfg, m, a, s + 1) {
         lemma_by_lasted_for(h, cfg, m, a, s);
     } else if exists|n: int| #[trigger] waited_at(h, cfg, m, a, n) {
         let n = choose|n: int| #[trigger] waited_at(h, cfg, m, a, n);
         assert(0 <= n <= a.len() && !works_on(a, n));
-        lemma_by_waited(h, cfg, m, s, n, x);
+        lemma_waited_stays(h, cfg, m, s, n);
     } else {
         let n = choose|n: int| #[trigger] lasted_at(h, cfg, m, a, n);
         assert(0 <= n <= a.len() && !works_on(a, n));
         lemma_no_later(h, m, s + 1, n);
-        lemma_same_kept(h, cfg, m, a, s + 1, n, x);
+        lemma_kept_stays(h, cfg, m, a, s + 1, n);
         lemma_by_lasted_at(h, cfg, m, a, s, n);
     }
 }
@@ -436,11 +503,11 @@ proof fn lemma_sent_time(h: Seq<Ev>, a: Seq<Act>, i: int, n: int)
 
 /// `lasted_at` of a connection that we closed.
 #[verifier::spinoff_prover]
-proof fn lemma_ours_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, at: int, x: Addr)
+proof fn lemma_ours_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, at: int)
     requires
         one_clock(h),
         clocked(h, m),
-        one_address(h, m, x),
+        stays(h, cfg, m, m.acts.drop_last(), s + 1),
         m.acts.len() > 1,
         ({
             let a = m.acts.drop_last();
@@ -452,7 +519,6 @@ proof fn lemma_ours_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int,
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let a = m.acts.drop_last();
-    lemma_before(h, m, x);
     assert forall|i: int, j: int| 0 < i <= j <= a.len() implies time_of(h, #[trigger] a.take(i)) <= time_of(h, #[trigger] a.take(j)) by {
         if j < m.acts.len() {
             assert(a.take(i) =~= m.acts.take(i) && a.take(j) =~= m.acts.take(j));
@@ -473,8 +539,8 @@ proof fn lemma_ours_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int,
         }
     }
     assert(kept_for(h, cfg, m, a.take(e), false) == kept_for(h, cfg, m, a.take(n), false)) by {
-        lemma_same_kept(h, cfg, m, a, s + 1, e, x);
-        lemma_same_kept(h, cfg, m, a, s + 1, n, x);
+        lemma_kept_stays(h, cfg, m, a, s + 1, e);
+        lemma_kept_stays(h, cfg, m, a, s + 1, n);
     }
     lemma_ended_by(h, cfg, m, a, e, n);
 }
@@ -539,15 +605,17 @@ pub proof fn lemma_gone_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
     assert(spoke_last(a, s));
     assert(exists|s: int| #[trigger] spoke_last(a, s));
-    lemma_ours_cases(h, cfg, m, s, x);
+    lemma_before(h, m, x);
+    lemma_home_stays(h, cfg, m, a, s + 1, x);
+    lemma_ours_cases(h, cfg, m, s);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_ours_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
+proof fn lemma_ours_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     requires
         one_clock(h),
         clocked(h, m),
-        one_address(h, m, x),
+        stays(h, cfg, m, m.acts.drop_last(), s + 1),
         m.acts.len() > 0 && m.acts.last() is Gone,
         server_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s),
         ({
@@ -560,7 +628,6 @@ proof fn lemma_ours_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     assert(spoke_last(a, s));
     assert(0 <= s < a.len() && live_act(a[s]));
-    lemma_before(h, m, x);
     lemma_quiet_after(a, s);
     assert forall|n: int| 0 <= n <= a.len() && !#[trigger] works_on(a, n) implies s < n by {
         if n <= s {
@@ -570,12 +637,51 @@ proof fn lemma_ours_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
     if exists|n: int| #[trigger] waited_at(h, cfg, m, a, n) {
         let n = choose|n: int| #[trigger] waited_at(h, cfg, m, a, n);
         assert(0 <= n <= a.len() && !works_on(a, n));
-        lemma_by_waited(h, cfg, m, s, n, x);
+        lemma_waited_stays(h, cfg, m, s, n);
     } else {
         let n = choose|n: int| #[trigger] lasted_at(h, cfg, m, a, n);
         assert(0 <= n <= a.len() && !works_on(a, n));
-        lemma_ours_lasted(h, cfg, m, s, n, at, x);
+        lemma_ours_lasted(h, cfg, m, s, n, at);
     }
+}
+
+/// A connection that may have moved, ended by a packet of the client's: the premise is the road from that packet on.
+#[verifier::spinoff_prover]
+pub proof fn lemma_moved_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life)
+    requires
+        one_clock(h),
+        clocked(h, m),
+        m.acts.len() > 0 && m.acts.last() is Gone,
+        crate::gone_first::took_whole(h, cfg, m),
+        closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
+        forall|s: int| #[trigger] packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s) ==> stays(h, cfg, m, m.acts.drop_last(), s + 1),
+    ensures
+        gone_ok(h, cfg, m, m.acts.drop_last()),
+{
+    let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
+    let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
+    lemma_took_it(h, cfg, m, s);
+    lemma_packet_cases(h, cfg, m, s);
+}
+
+/// ... and by a close of ours.
+#[verifier::spinoff_prover]
+pub proof fn lemma_moved_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life)
+    requires
+        one_clock(h),
+        clocked(h, m),
+        m.acts.len() > 0 && m.acts.last() is Gone,
+        gone_kept(h, cfg, m),
+        closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
+        forall|s: int| #[trigger] server_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s) ==> stays(h, cfg, m, m.acts.drop_last(), s + 1),
+    ensures
+        gone_ok(h, cfg, m, m.acts.drop_last()),
+{
+    let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
+    let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
+    assert(spoke_last(a, s));
+    assert(exists|s: int| #[trigger] spoke_last(a, s));
+    lemma_ours_cases(h, cfg, m, s);
 }
 
 } // verus!

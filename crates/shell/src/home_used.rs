@@ -333,7 +333,7 @@ pub open spec fn slot_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 
 /// How the burst count goes from `a` to `b`, by any unit.
 #[verifier::spinoff_prover]
-proof fn lemma_burst_of(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
+pub proof fn lemma_burst_of(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, b: Seq<Act>)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -484,7 +484,7 @@ proof fn lemma_spent_right(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// What the unit's acts sent, whole or not.
-proof fn lemma_unit_flights(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+pub proof fn lemma_unit_flights(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -629,7 +629,7 @@ proof fn lemma_unit_burst_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_burst_of(h, old, u, new, w, w2, c, b);
 }
 
-proof fn lemma_hushed_deaf(r: LdRun, z: int)
+pub proof fn lemma_hushed_deaf(r: LdRun, z: int)
     requires
         hushed(r, z),
     ensures

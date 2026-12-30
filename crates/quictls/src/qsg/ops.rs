@@ -1038,6 +1038,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(qs_kp_timeout(v0, self.view(), now));
             self.lemma_few();
+            assert(quic::api_spec::conn_fed::trs_lawful(self.view().v_conn_spec())) by {
+                reveal(quic::api::conn::conn_inv);
+            }
             lemma_timeout_composes(v0, now, rand@, self.view(), ev@);
         }
         ev

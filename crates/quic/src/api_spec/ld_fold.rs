@@ -22,6 +22,8 @@ pub enum RecEv {
     Sample { q: PathId, latest: u64, delay: u64, now: u64 },
     /// Whether path `q`'s window is underused.
     Limited { q: PathId, on: bool },
+    /// Every path's window but `on`'s marked underused.
+    Lapse { on: PathId },
     /// Packet `r` declared acknowledged.
     Acked { r: SpecRecord },
     /// Packet `r` declared lost at `now`.
@@ -40,6 +42,7 @@ pub open spec fn window_ev(c: SpecPathCc, q: PathId, e: RecEv) -> SpecPathCc {
     match e {
         RecEv::Start { q: p, again } if p == q => cc_init(if again { (c.epoch + 1) as u32 } else { 0 }),
         RecEv::Limited { q: p, on } if p == q => SpecPathCc { app_limited: on, ..c },
+        RecEv::Lapse { on } if on != q => SpecPathCc { app_limited: true, ..c },
         RecEv::Acked { r } if r.path == q => window(cc_on_acked(c, r)),
         RecEv::Lost { r, now } if r.path == q => window(cc_on_lost(c, r, now)),
         //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
@@ -88,6 +91,7 @@ pub open spec fn act_evs(v: SpecRecovery, act: LdAct) -> Seq<RecEv> {
         LdAct::Path { q } => seq![RecEv::Start { q, again: false }],
         LdAct::Reset { q } => seq![RecEv::Start { q, again: true }],
         LdAct::Limited { q } => seq![RecEv::Limited { q, on: under_used(v, q) }],
+        LdAct::Lapse { on } => seq![RecEv::Lapse { on }],
         LdAct::Sample { k, r, ack_delay, mad, now } => seq![
             RecEv::Sample { q: r.path, latest: sub0(now, r.time), delay: rtt_ack_delay(k, ack_delay, mad), now },
         ],

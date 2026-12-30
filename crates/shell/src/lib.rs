@@ -157,9 +157,73 @@ pub mod paths_home;
 #[cfg(verus_keep_ghost)]
 pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
+pub mod paths_fits;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fits_run;
+#[cfg(verus_keep_ghost)]
+pub mod paths_run;
+#[cfg(verus_keep_ghost)]
+pub mod paths_carry;
+#[cfg(verus_keep_ghost)]
+pub mod paths_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_all;
+#[cfg(verus_keep_ghost)]
+pub mod paths_born;
+#[cfg(verus_keep_ghost)]
+pub mod paths_cc;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_ack;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_weave;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_met;
+#[cfg(verus_keep_ghost)]
+pub mod paths_met_run;
+#[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
+pub mod paths_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod paths_load;
+#[cfg(verus_keep_ghost)]
+pub mod paths_calm;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fated;
+#[cfg(verus_keep_ghost)]
+pub mod paths_walk;
+#[cfg(verus_keep_ghost)]
+pub mod paths_win;
+#[cfg(verus_keep_ghost)]
+pub mod paths_resp;
+#[cfg(verus_keep_ghost)]
+pub mod paths_agree;
+#[cfg(verus_keep_ghost)]
+pub mod paths_view;
+#[cfg(verus_keep_ghost)]
+pub mod paths_packet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_unit;
+#[cfg(verus_keep_ghost)]
+pub mod paths_pto;
+#[cfg(verus_keep_ghost)]
+pub mod paths_lasting;
+#[cfg(verus_keep_ghost)]
+pub mod paths_valid;
+#[cfg(verus_keep_ghost)]
+pub mod paths_wide;
+#[cfg(verus_keep_ghost)]
 pub mod paths_counted;
+#[cfg(verus_keep_ghost)]
+pub mod paths_heard;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fresh;
+#[cfg(verus_keep_ghost)]
+pub mod paths_pumped;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
@@ -276,6 +340,18 @@ pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
 pub mod gone_home;
 #[cfg(verus_keep_ghost)]
+pub mod gone_paths;
+#[cfg(verus_keep_ghost)]
+pub mod road_upto;
+#[cfg(verus_keep_ghost)]
+pub mod road_held;
+#[cfg(verus_keep_ghost)]
+pub mod road_units;
+#[cfg(verus_keep_ghost)]
+pub mod rtts_step;
+#[cfg(verus_keep_ghost)]
+pub mod gone_paths_took;
+#[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
 pub mod gone_late;
@@ -324,6 +400,8 @@ pub mod gone_pn;
 pub mod quits_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_waited;
+#[cfg(verus_keep_ghost)]
+pub mod gone_moved;
 #[cfg(verus_keep_ghost)]
 pub mod open_until;
 #[cfg(verus_keep_ghost)]

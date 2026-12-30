@@ -64,6 +64,10 @@ use quic::ack_track::ack_delay_field;
 #[allow(unused_imports)]
 use quic::api::recovery::BURST;
 #[cfg(verus_keep_ghost)]
+use quic::api::recovery::loss_delay_spec;
+#[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
 #[allow(unused_imports)]
 use quic::codes::*;
@@ -145,12 +149,34 @@ pub open spec fn is_turning(x: Act) -> bool {
     x is Tick || x is Opened || x is Sent
 }
 
+/// Of an `Acked` of a client that does not stay, what is not proved (carryover mm-rec-paths): its space is in use, and the last packet opened acknowledged it.
+/// That it left, counts and was not decided before is `decided_once`'s.
+pub open spec fn acked_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(y) ==> !discarded(h, cfg, l, a, k) && fated(h, cfg, l, a, y) == Some(false)
+}
+
+/// ... and of a `Lost`: its space is in use, the round trip it names is the one it was lost by, and why it was (`master::lost_ok`).
+pub open spec fn lost_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(x) ==> !discarded(h, cfg, l, a, k) && est == est_lost(h, cfg, l, a, x, x.to) && {
+        ||| fated(h, cfg, l, a, x) == Some(true)
+        ||| fated(h, cfg, l, a, x) is None && overtaken(
+            x,
+            top_named(frames_in(h, a), k),
+            time_of(h, a),
+            loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
+        )
+        ||| fated(h, cfg, l, a, x) is None && x.eliciting && exists|j: PacketKind| #[trigger] unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j)
+    }
+}
+
 /// Of loss recovery's acts: what is not proved (carryover mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     let a = l.acts.take(n);
     match l.acts[n] {
-        Act::Acked { .. } | Act::Lost { .. } | Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
+        Act::Acked { k, pn } => stays(h, l) || acked_rest(h, cfg, l, a, k, pn),
+        Act::Lost { k, pn, est } => stays(h, l) || lost_rest(h, cfg, l, a, k, pn, est),
+        Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
         // of a client that does not stay, a count that does not grow the window is proved (`paths_counted`)
         Act::Counted { grow, .. } => grow ==> stays(h, l),
         _ => true,
@@ -216,7 +242,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::client_reset::acts_reset(h, cfg, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
     &&& crate::gone_idle::gone_timed(h, cfg, l)
-    &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l) && counts_right(h, cfg, l)
+    &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l) && counts_right(h, cfg, l) && decided_once(h, l)
     &&& crate::quits_told::quits_told(h, cfg, l)
     &&& resets_unreplied(l)
     &&& crate::linked_all::sent_hushed(h, l.acts)
@@ -1437,14 +1463,71 @@ proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
-        verdict_left(h, cfg, l, n),
-        stays(h, l) ==> ruled(h, cfg, l, n),
+        ruled(h, cfg, l, n),
         l.acts[n] is Lost,
     ensures
         lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
 {
     reveal(ruled);
+}
+
+/// What a `Lost` act needs, of a client that does not stay.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        decided_once(h, l),
+        verdict_left(h, cfg, l, n),
+        !stays(h, l),
+        l.acts[n] is Lost,
+    ensures
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
+{
+    let (a, k, pn, est) = (l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est);
+    assert(decides_new(h, a, l.acts[n]));
+    assert(lost_rest(h, cfg, l, a, k, pn, est)) by {
+        reveal(verdict_left);
+    }
+    lemma_lost_of(h, cfg, l, a, k, pn, est);
+}
+
+proof fn lemma_lost_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
+    requires
+        decides_new(h, a, Act::Lost { k, pn, est }),
+        lost_rest(h, cfg, l, a, k, pn, est),
+    ensures
+        lost_ok(h, cfg, l, a, k, pn, est),
+{
+    lemma_found_is(pkts(h, a), k, pn);
+}
+
+/// What an `Acked` act needs, of a client that does not stay.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        decided_once(h, l),
+        verdict_left(h, cfg, l, n),
+        !stays(h, l),
+        l.acts[n] is Acked,
+    ensures
+        ack_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Acked_k, l.acts[n]->Acked_pn),
+{
     reveal(verdict_left);
+    reveal(ack_fine);
+    assert(decides_new(h, l.acts.take(n), l.acts[n]));
+    lemma_found_is(pkts(h, l.acts.take(n)), l.acts[n]->Acked_k, l.acts[n]->Acked_pn);
+}
+
+/// The packet found is the one asked for.
+proof fn lemma_found_is(xs: Seq<Pkt>, k: PacketKind, pn: u64)
+    ensures
+        find_pkt(xs, k, pn) matches Some(y) ==> y.k == k && y.pn == pn,
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_found_is(xs.drop_last(), k, pn);
+    }
 }
 
 /// What a `Counted` act needs.
@@ -1568,10 +1651,106 @@ proof fn lemma_is_persist(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_arm_acked(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        verdict_left(h, cfg, l, n),
+        decided_once(h, l),
+        stays(h, l) ==> ruled(h, cfg, l, n),
+        l.acts[n] is Acked,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    reveal(act_fine);
+    if stays(h, l) {
+        lemma_was_acked(h, cfg, l, n);
+    } else {
+        lemma_moved_acked(h, cfg, l, n);
+    }
+    lemma_is_acked(h, cfg, l, l.acts.take(n), l.acts[n]->Acked_k, l.acts[n]->Acked_pn);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_arm_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        verdict_left(h, cfg, l, n),
+        decided_once(h, l),
+        stays(h, l) ==> ruled(h, cfg, l, n),
+        l.acts[n] is Lost,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    if stays(h, l) {
+        lemma_was_lost(h, cfg, l, n);
+    } else {
+        lemma_moved_lost(h, cfg, l, n);
+    }
+    reveal(act_fine);
+    lemma_is_lost(h, cfg, l, n);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_arm_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        verdict_left(h, cfg, l, n),
+        counts_right(h, cfg, l),
+        stays(h, l) ==> ruled(h, cfg, l, n) && grows_met(h, cfg, l),
+        l.acts[n] is Counted,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    let k = l.acts[n]->Counted_k;
+    let pn = l.acts[n]->Counted_pn;
+    let grow = l.acts[n]->grow;
+    assert(to_count(h, cfg, l, l.acts.take(n), k, pn));
+    if grow {
+        assert(stays(h, l)) by {
+            reveal(verdict_left);
+        }
+        lemma_was_counted(h, cfg, l, n);
+    } else {
+        lemma_count_let(h, cfg, l, l.acts.take(n), k, pn, grow);
+    }
+    reveal(act_fine);
+    lemma_is_counted(h, cfg, l, l.acts.take(n), k, pn, grow);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_arm_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        0 < n < l.acts.len(),
+        !(l.acts[n - 1] is Gone),
+        verdict_left(h, cfg, l, n),
+        stays(h, l) ==> ruled(h, cfg, l, n) && probes_let(h, cfg, l),
+        l.acts[n] is Pto || l.acts[n] is Persist,
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    assert(stays(h, l)) by {
+        reveal(verdict_left);
+    }
+    reveal(act_fine);
+    if l.acts[n] is Pto {
+        lemma_was_due(h, cfg, l, n);
+        reveal(probe_fine);
+        lemma_is_pto(h, cfg, l, l.acts.take(n), l.acts[n]->Pto_k);
+    } else {
+        lemma_was_persist(h, cfg, l, n);
+        lemma_is_persist(h, cfg, l, n);
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
+        decided_once(h, l),
         verdict_left(h, cfg, l, n),
         counts_right(h, cfg, l),
         stays(h, l) ==> ruled(h, cfg, l, n) && probes_let(h, cfg, l) && grows_met(h, cfg, l),
@@ -1579,35 +1758,14 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    if l.acts[n] is Lost {
-        lemma_was_lost(h, cfg, l, n);
-    }
-    reveal(verdict_left);
-    reveal(act_fine);
-    match l.acts[n] {
-        Act::Acked { k, pn } => {
-            lemma_was_acked(h, cfg, l, n);
-            lemma_is_acked(h, cfg, l, l.acts.take(n), k, pn);
-        },
-        Act::Lost { .. } => lemma_is_lost(h, cfg, l, n),
-        Act::Counted { k, pn, grow } => {
-            assert(to_count(h, cfg, l, l.acts.take(n), k, pn));
-            if grow {
-                lemma_was_counted(h, cfg, l, n);
-            } else {
-                lemma_count_let(h, cfg, l, l.acts.take(n), k, pn, grow);
-            }
-            lemma_is_counted(h, cfg, l, l.acts.take(n), k, pn, grow);
-        },
-        Act::Pto { k } => {
-            lemma_was_due(h, cfg, l, n);
-            reveal(probe_fine);
-            lemma_is_pto(h, cfg, l, l.acts.take(n), k);
-        },
-        _ => {
-            lemma_was_persist(h, cfg, l, n);
-            lemma_is_persist(h, cfg, l, n);
-        },
+    if l.acts[n] is Acked {
+        lemma_arm_acked(h, cfg, l, n);
+    } else if l.acts[n] is Lost {
+        lemma_arm_lost(h, cfg, l, n);
+    } else if l.acts[n] is Counted {
+        lemma_arm_counted(h, cfg, l, n);
+    } else {
+        lemma_arm_probe(h, cfg, l, n);
     }
 }
 
@@ -1751,6 +1909,7 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             lemma_ruled(h, cfg, l, n);
         }
         reveal(life_had);
+        assert(decided_once(h, l));
         lemma_verdict_arm(h, cfg, l, n);
     }
 }
@@ -2008,9 +2167,11 @@ proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     ensures
         burst_fits(h, cfg, y.whole()[j]),
         lost_counted(h, cfg, y.whole()[j]),
+        decided_once(h, y.whole()[j]),
         counts_right(h, cfg, y.whole()[j]),
 {
     reveal(accounted_by);
+    crate::judged_run::lemma_decided_proved(h, cfg, y.run, y.units, y.ls);
     assert(y.ls.len() == y.whole().len()) by {
         reveal(same_lives);
     }

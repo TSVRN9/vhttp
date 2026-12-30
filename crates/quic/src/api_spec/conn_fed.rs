@@ -99,6 +99,261 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& n == 0 || !(path matches Some(p) && b.paths.paths.has(p)) ==> crate::conn::conn_owed_kept(a, b)
     // a Handshake packet came on the handshake's path, which stays (RFC 9000 §8.1, §9)
     &&& hs_fed(a, b)
+    // RFC 9000 §8.2.3: what the PATH_RESPONSEs logged did to the challenges, of a connection still open
+    &&& b.v_phase_spec() is Open ==> takes_fed(a, b)
+}
+
+/// A packet logged after `a`'s has a PATH_RESPONSE with the data `d`.
+pub open spec fn got_resp(a: SpecConn, b: SpecConn, d: [u8; 8]) -> bool {
+    exists|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@)
+}
+
+/// Each path is as `chal_same` has it (no new challenge is taken for, and none validated is so no more), and a PATH_RESPONSE
+/// logged whose data a path still answers for validated that path, unless another had the same data. The handshake's path
+/// stays, and every Handshake packet logged came on it (RFC 9000 §8.1).
+#[verifier::opaque]
+pub open spec fn takes_fed(a: SpecConn, b: SpecConn) -> bool {
+    &&& b.hs.hs_path == a.hs.hs_path
+    &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake ==> b.rx_log[k].path == a.hs.hs_path
+    &&& forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), b.paths.paths.path(q))
+    &&& forall|q: PathId, d: [u8; 8]| b.paths.paths.has(q) && #[trigger] crate::path::takes(b.paths.paths.path(q), d) && got_resp(a, b, d)
+        ==> b.paths.paths.state_spec(q) is Validated || crate::conn::other_takes(a.paths.paths, q, d)
+}
+
+/// A step that logged nothing and left the paths.
+proof fn lemma_takes_kept(a: SpecConn, b: SpecConn)
+    requires
+        b.hs.hs_path == a.hs.hs_path,
+        b.rx_log == a.rx_log,
+        b.paths.paths == a.paths.paths,
+    ensures
+        takes_fed(a, b),
+{
+    reveal(takes_fed);
+}
+
+/// A step that logged nothing, whose paths are as `chal_same` has them.
+proof fn lemma_takes_quiet(a: SpecConn, b: SpecConn)
+    requires
+        b.hs.hs_path == a.hs.hs_path,
+        b.rx_log == a.rx_log,
+        forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), b.paths.paths.path(q)),
+    ensures
+        takes_fed(a, b),
+{
+    reveal(takes_fed);
+}
+
+/// A send that sent nothing (RFC 9000 §8.2.1): the histories are as they were, and a path's challenges are told by its history.
+pub proof fn lemma_takes_unsent(a: SpecConn, b: SpecConn)
+    requires
+        b.hs.hs_path == a.hs.hs_path,
+        b.rx_log == a.rx_log,
+        a.paths.paths.wf(),
+        b.paths.paths.wf(),
+        super::path_heard::tr_same(a.paths.paths, b.paths.paths),
+        forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q),
+    ensures
+        takes_fed(a, b),
+{
+    reveal(super::path_heard::tr_same);
+    let (x, y) = (a.paths.paths, b.paths.paths);
+    assert forall|q: PathId| #[trigger] y.has(q) implies crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)) by {
+        x.lemma_wf();
+        y.lemma_wf();
+        assert(x.has(q));
+        assert(x.ever(q) && y.ever(q));
+        assert(tr(y, q) == tr(x, q));
+        assert(crate::path::path_ok(x.path(q)) && crate::path::path_ok(y.path(q)));
+        assert(super::path_run::val_of(x.path(q)) == super::path_run::val_of(y.path(q))) by {
+            reveal(super::path_run::path_ran);
+        }
+    }
+    lemma_takes_quiet(a, b);
+}
+
+/// Stretch after stretch: `m` is between.
+proof fn lemma_takes_trans(a: SpecConn, m: SpecConn, b: SpecConn)
+    requires
+        takes_fed(a, m),
+        takes_fed(m, b),
+        a.rx_log.len() <= m.rx_log.len() <= b.rx_log.len(),
+        b.rx_log.take(m.rx_log.len() as int) == m.rx_log,
+        forall|q: PathId| #[trigger] a.paths.paths.has(q) ==> m.paths.paths.has(q),
+        forall|q: PathId| #[trigger] m.paths.paths.has(q) ==> b.paths.paths.has(q),
+    ensures
+        takes_fed(a, b),
+{
+    reveal(takes_fed);
+    let (x, y, z) = (a.paths.paths, m.paths.paths, b.paths.paths);
+    assert forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake implies b.rx_log[k].path == a.hs.hs_path by {
+        if k < m.rx_log.len() {
+            assert(b.rx_log.take(m.rx_log.len() as int)[k] == b.rx_log[k]);
+            assert(m.rx_log[k] == b.rx_log[k]);
+        }
+    }
+    assert forall|q: PathId| #[trigger] z.has(q) implies crate::conn::chal_same(crate::conn::known_path(x, q), z.path(q)) by {
+        assert(crate::conn::chal_same(crate::conn::known_path(y, q), z.path(q)));
+        if y.has(q) {
+            assert(crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)));
+        }
+    }
+    assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::takes(z.path(q), d) && got_resp(a, b, d)
+        implies z.state_spec(q) is Validated || crate::conn::other_takes(x, q, d) by {
+        assert(crate::conn::chal_same(crate::conn::known_path(y, q), z.path(q)));
+        assert(crate::path::takes(crate::conn::known_path(y, q), d));
+        assert(y.has(q));
+        assert(crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)));
+        let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
+        if k < m.rx_log.len() {
+            assert(b.rx_log.take(m.rx_log.len() as int)[k] == b.rx_log[k]);
+            assert(answers(m.rx_log[k], d@));
+            assert(got_resp(a, m, d));
+            if !crate::conn::other_takes(x, q, d) {
+                assert(y.state_spec(q) is Validated);
+            }
+        } else {
+            assert(got_resp(m, b, d));
+            if !(z.state_spec(q) is Validated) {
+                assert(crate::conn::other_takes(y, q, d));
+                let r = choose|r: PathId| r != q && y.has(r) && #[trigger] crate::path::takes(y.path(r), d);
+                assert(crate::conn::chal_same(crate::conn::known_path(x, r), y.path(r)));
+                assert(crate::path::takes(crate::conn::known_path(x, r), d));
+                assert(x.has(r));
+                assert(crate::path::takes(x.path(r), d));
+            }
+        }
+    }
+}
+
+/// A packet marked is one of those taken, with its frames.
+proof fn lemma_marked_taken(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, k: int, f: SpecFrame)
+    requires
+        0 <= k < crate::rfc_conn::marked_pkts(path, now, sent, ps, took).len(),
+        crate::rfc_conn::marked_pkts(path, now, sent, ps, took)[k].p.frames.contains(f),
+    ensures
+        crate::conn::taken_frames(ps, took).contains(f),
+    decreases took.len(),
+{
+    let n = took.len() - 1;
+    let a = crate::rfc_conn::marked_pkts(path, now, sent, ps, took.drop_last());
+    let t = crate::conn::taken_frames(ps, took.drop_last());
+    if k < a.len() {
+        lemma_marked_taken(path, now, sent, ps, took.drop_last(), k, f);
+        let i = choose|i: int| 0 <= i < t.len() && t[i] == f;
+        assert(crate::conn::taken_frames(ps, took)[i] == f);
+    } else {
+        let fs = ps[n].frames;
+        let i = choose|i: int| 0 <= i < fs.len() && fs[i] == f;
+        assert(crate::conn::taken_frames(ps, took)[t.len() + i] == f);
+    }
+}
+
+/// The gate passes a Handshake packet on the handshake's path alone, and moves nothing of the handshake's.
+proof fn lemma_marks_hs(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+    requires
+        crate::conn::marks_run(v, path, len, first, ps, took, v2),
+    ensures
+        v2.hs == v.hs,
+        took.len() == ps.len(),
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake ==> path == v.hs.hs_path,
+    decreases ps.len(),
+{
+    reveal(crate::conn::marks_run);
+    if ps.len() > 0 {
+        let m = choose|m: SpecConn| crate::conn::marks_run(v, path, len, first, ps.drop_last(), took.drop_last(), m) && #[trigger] crate::conn::packet_runs(
+            m, path, len, first, ps.last(), v2) && took.last() == crate::conn::packet_taken(m, path, len, first, ps.last());
+        lemma_marks_hs(v, path, len, first, ps.drop_last(), took.drop_last(), m);
+        assert(v2.hs == m.hs) by {
+            reveal(crate::conn::packet_runs);
+            reveal(crate::conn::gate_moves);
+        }
+        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake implies path == v.hs.hs_path by {
+            if i < took.len() - 1 {
+                assert(took.drop_last()[i] == took[i] && ps.drop_last()[i] == ps[i]);
+            } else {
+                super::conn_vocab::unfold::lemma_unfold_v_gate_spec(m, path, len, ps.last());
+            }
+        }
+    }
+}
+
+/// ... so of the packets marked of a datagram that left the connection open.
+proof fn lemma_marked_hs(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        b.v_phase_spec() is Open,
+        crate::conn::conn_marked(a, b, path, len, ps, error, took),
+    ensures
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake ==> path == a.hs.hs_path,
+{
+    reveal(crate::conn::conn_marked);
+    if a.v_phase_spec() is Open && ps.len() > 0 {
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(a, path, len, v0)
+            && #[trigger] crate::conn::marks_from(v0, path, len, ps, n, v, b, error, took) && crate::conn::err_new(a, b, len, ps, n, error, took);
+        lemma_marks_hs(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v);
+        assert(v0.hs.hs_path == a.hs.hs_path);
+        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake implies path == a.hs.hs_path by {
+            assert(i < n);
+            assert(took.take(n)[i] == took[i] && ps.take(n)[i] == ps[i]);
+        }
+    }
+}
+
+/// A packet marked is one of those taken, of its kind.
+proof fn lemma_marked_at(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, k: int)
+    requires
+        0 <= k < crate::rfc_conn::marked_pkts(path, now, sent, ps, took).len(),
+    ensures
+        ({
+            let x = crate::rfc_conn::marked_pkts(path, now, sent, ps, took)[k];
+            x.path == path && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && x.p == ps[i]
+        }),
+    decreases took.len(),
+{
+    let n = took.len() - 1;
+    let a = crate::rfc_conn::marked_pkts(path, now, sent, ps, took.drop_last());
+    if k < a.len() {
+        lemma_marked_at(path, now, sent, ps, took.drop_last(), k);
+        let i = choose|i: int| 0 <= i < took.drop_last().len() && #[trigger] took.drop_last()[i] && a[k].p == ps[i];
+        assert(took[i]);
+    } else {
+        assert(took[n]);
+    }
+}
+
+/// `takes_fed` of a datagram's work, from what the connection says of the frames it took.
+proof fn lemma_takes_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        b.v_dgram_took(a, path, ps, took),
+        crate::rfc_conn::conn_took_logged(a, b, path, len, now, ps, error, took),
+        b.v_phase_spec() is Open,
+        b.hs == a.hs,
+    ensures
+        takes_fed(a, b),
+{
+    super::conn_vocab::unfold::lemma_unfold_v_dgram_took(b, a, path, ps, took);
+    assert(crate::conn::conn_marked(a, b, path, len, ps, error, took) && b.rx_log == a.rx_log + crate::rfc_conn::marked_pkts(path,
+        crate::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took)) by {
+        reveal(crate::rfc_conn::conn_took_logged);
+    }
+    lemma_marked_hs(a, b, path, len, ps, error, took);
+    let (x, z) = (a.paths.paths, b.paths.paths);
+    let fs = crate::conn::taken_frames(ps, took);
+    crate::conn::lemma_took_landed(x, z, a.hs.hs_path, path, fs);
+    reveal(takes_fed);
+    reveal(crate::conn::resp_landed);
+    assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::takes(z.path(q), d) && got_resp(a, b, d)
+        implies z.state_spec(q) is Validated || crate::conn::other_takes(x, q, d) by {
+        let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
+        let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());
+        assert(b.rx_log[k] == crate::rfc_conn::marked_pkts(path, t, sent, ps, took)[k - a.rx_log.len()]);
+        lemma_marked_taken(path, t, sent, ps, took, k - a.rx_log.len(), SpecFrame::PathResponse(d@));
+    }
+    assert forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake implies b.rx_log[k].path == a.hs.hs_path by {
+        let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());
+        assert(b.rx_log[k] == crate::rfc_conn::marked_pkts(path, t, sent, ps, took)[k - a.rx_log.len()]);
+        lemma_marked_at(path, t, sent, ps, took, k - a.rx_log.len());
+    }
 }
 
 /// What backs `e` from `n` on backs it in the whole log.
@@ -163,7 +418,8 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         a.now <= b.now,
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
-        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && b.hs.hs_path == a.hs.hs_path,
+        b.hs.hs_path == a.hs.hs_path,
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
         crate::conn::conn_owed_kept(a, b),
         n == 0 || !(path matches Some(p) && b.paths.paths.has(p)),
     ensures
@@ -174,6 +430,7 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
     assert(super::conn_counted::counted_fed(a, b, path, n)) by {
         reveal(super::conn_counted::counted_fed);
     }
+    lemma_takes_kept(a, b);
     reveal(conn_fed);
     lemma_chals_still(a, b);
     assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
@@ -230,6 +487,12 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         conn_fed(a, c, path, n + m),
 {
     reveal(conn_fed);
+    if c.v_phase_spec() is Open {
+        assert(b.v_phase_spec() is Open) by {
+            reveal(super::echoes::echoes_fed);
+        }
+        lemma_takes_trans(a, b, c);
+    }
     lemma_chals_trans(a, b, c);
     super::echoes::lemma_echoes_trans(a, b, c);
     assert(hs_fed(a, c)) by {
@@ -327,6 +590,11 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
 {
     super::echoes::lemma_echoes_quiet(a, b);
     lemma_hs_still(a, b);
+    assert forall|q: PathId| #[trigger] b.paths.paths.has(q) implies crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), b.paths.paths.path(q)) by {
+        reveal(paths_step);
+        assert(crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), crate::conn::known_path(b.paths.paths, q)));
+    }
+    lemma_takes_quiet(a, b);
     reveal(conn_fed);
     reveal(crate::conn::conn_rec_kept);
     reveal(paths_step);
@@ -446,6 +714,9 @@ pub proof fn lemma_fed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, 
         reveal(crate::conn::conn_rec_kept);
     }
     let cx = crate::conn::RxCx { path, packets, now: b.v_now_spec(), tp: a.v_peer_ack_tp_spec(), at: a.paths.paths.active_spec(), len: len as nat, rand };
+    if b.v_phase_spec() is Open {
+        lemma_takes_datagram(a, b, path, len, now, packets, error, took);
+    }
     lemma_fed_heard(a, b, len, error, now, took, evs, w.hs, cx, first);
 }
 
@@ -469,6 +740,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
         !(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids(),
         first && a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> crate::conn::recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
+        b.v_phase_spec() is Open ==> takes_fed(a, b),
     ensures
         conn_fed(a, b, Some(cx.path), if first || !a.paths.paths.ever(cx.path) { len as nat } else { 0 }),
 {
@@ -716,7 +988,7 @@ pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram
         Some(d) => a.out_log.push(d),
         None => a.out_log,
     }) && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
-        && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
+        && (forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)) && b.hs.hs_path == a.hs.hs_path
 }
 
 pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOutDatagram>)
@@ -739,6 +1011,30 @@ pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOu
 }
 
 // ---- What a path's history keeps.
+
+/// RFC 9000 §8.1: once a Handshake packet was processed, the address of the handshake's path is validated (in `conn_inv`).
+#[verifier::opaque]
+pub open spec fn hs_validated(c: SpecConn) -> bool {
+    (exists|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake) ==> crate::amp::validated_in(tr(c.paths.paths, c.hs.hs_path))
+}
+
+/// ... which follows from what the connection keeps.
+pub proof fn lemma_hs_validated(c: SpecConn)
+    requires
+        crate::api_spec::road::road_ok(c),
+        c.v_phase_spec() is Open ==> crate::api_spec::acks::got_tied(c),
+    ensures
+        c.v_phase_spec() is Open ==> hs_validated(c),
+{
+    reveal(crate::api_spec::road::road_ok);
+    reveal(hs_validated);
+    if c.v_phase_spec() is Open && exists|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake {
+        let k = choose|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake;
+        super::acks::lemma_got_at(c, k);
+        super::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::Handshake);
+        assert(c.spaces.recv_h.received_pns().contains(c.rx_log[k].p.pn));
+    }
+}
 
 /// Every path's history is within the limit at every point, and each event was allowed when it happened; the connection has its recovery, and
 /// its path table keeps its invariant (each path is what its history made of it, `Paths::lemma_wf`; no slot refuses an ID unused, `lemma_next_used`).

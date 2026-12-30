@@ -273,6 +273,30 @@ pub proof fn lemma_one_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
 }
 
+/// The same of any life that stayed up to view `i`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stayed_unretired(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i <= units.len(),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c),
+        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+    ensures
+        crate::gone_pn::unretired(run, c, i),
+{
+    lemma_led_heard(h, cfg, run, units, i);
+    let j = led_of(run, units, i).0.who[c];
+    reveal(crate::gone_pn::unretired);
+    assert forall|m: int| 0 <= m <= i && #[trigger] stays(run, c, m, i) implies !retire_end(run[m].slots[c].q.h3s.conn) by {
+        assert(stays(run, c, i, i));
+        lemma_who_back(h, cfg, run, units, m, i, c);
+        lemma_stayed_to(h, cfg, run, units, m, i, j, x);
+        lemma_one_path(h, cfg, run, units, m, c, x);
+    }
+}
+
 /// So no view of its slot was ended by retiring IDs, which takes a second path.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unretired(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
