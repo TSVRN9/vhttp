@@ -10,6 +10,14 @@ endpoint SHOULD discard all connection state"). One conjunct, the negation of `g
 end (`lemma_close_before_end_rejects`), not owed at it (`lemma_close_owed_after_end_rejects`). The critic lemmas that show a close
 owed now ask that the end is not over. No server change, and no case left the premise by this alone: it narrows what is owed.
 
+## Checked
+
+Seeds 0-4, in one `cargo verus focus` run per seed (rlimit 4) of `shell/critic`, `critic::{drops, debt, held, clauses, ends, fixed,
+close_over, premises}`, `uses_close`, `uses_held`, `uses_rest`, `assembly` and `master::progress`: all pass, the dearest 5.3M
+(`critic::debt::lemma_close_debt`, which needs its `hide(end_at)`). `cargo test -p shell`; `textgate`, `proof-callers`,
+`conflict-markers`, `stub-gate`, `check-quotes`, `duvet`, `clean-tree`. `carryovers` fails on the roadmap's cl-rulings row, not
+touched here. No crate was run whole.
+
 ## Not done, and what each needs (by reading; nothing here was tried in proof)
 
 ### 2. `Close` with none sent, client stayed
