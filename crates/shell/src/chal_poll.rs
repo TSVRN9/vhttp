@@ -54,6 +54,7 @@ pub proof fn lemma_send_open(c: SpecQuicServer, now: u64, d: SpecQuicServer, p: 
         ({
             let (s, dg) = r;
             &&& conn_paths_sent(s, d.h3s.conn, Some(dg))
+            &&& quic::api_spec::conn_paths::conn_paths_kept(s, d.h3s.conn)
             &&& dg.path == p
             &&& d.h3s.conn.v_out_log().last() == dg
             &&& s.paths.paths == c.h3s.conn.paths.paths

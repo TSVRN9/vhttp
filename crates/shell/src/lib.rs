@@ -364,7 +364,8 @@ pub mod paths_join;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod calm_road;
-// `master::waits_until` against the connection's `conn_chal_pto`, at a view (row mm-rec-paths).
+// No validation on a path is over when the connection sends (rows mm-late-answer, mm-rec-paths).
+pub mod served_paths;
 #[cfg(verus_keep_ghost)]
 pub mod chal_wait;
 #[cfg(verus_keep_ghost)]
