@@ -18,6 +18,7 @@ use crate::blind::lemma_blind_owed;
 use crate::dropped::slot_sound;
 use crate::exact::*;
 use crate::master::*;
+use quic::api::recovery::N_DATA;
 use crate::moves::*;
 use crate::moves::rests;
 use crate::no_reply_lost::{cut_off, lemma_reply_kept, reply_kept};

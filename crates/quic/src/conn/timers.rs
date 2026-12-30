@@ -3446,6 +3446,8 @@ impl Connection {
             final(self).lc.phase_spec() is Open ==> forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==>
                 final(self).now < expiry(final(self).paths.path(q)),
     {
+        // Proved by a lemma each; their bodies are not read here.
+        hide(Connection::timed_out);
         let ghost o = *self;
         if now > self.now {
             self.now = now;
