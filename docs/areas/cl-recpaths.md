@@ -428,9 +428,9 @@ Left:
    changes `response_data`, the one-path `ensures` of `on_response` and the history of last validated paths. Not done: no test,
    no RCA.
 
-Ruling asked and not yet acted on (docs/rca/2026-12-30-one-answer-two-challenged-paths.md): RFC 9000 §8.2.3 has an answer
-validate every path whose challenge had its data. The server validates the first. The fix restates the one-path `ensures`
-from `on_response` to `shell` `paths_resp`; avoiding the draw instead needs a wider excuse.
+Ruled (2026-12-30): data two paths would take validates neither (RFC 9000 §8.2.1); this replaces the fix sketched in
+(3). `master::last_valid` takes the address of a packet's last PATH_RESPONSE (done). The rest is not: see the RCA
+(docs/rca/2026-12-30-one-answer-two-challenged-paths.md) for the answered data that a path must also keep.
 
 ## `dg_left` item 2: why nothing of it is handed over yet (2026-12-30)
 

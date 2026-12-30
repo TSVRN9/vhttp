@@ -25,3 +25,13 @@
   they must be restated over the set of taking paths: `on_path_response`'s `newly_validated(q) <==> r == Some(q)`,
   `on_path_response_v`'s `<==> r.1 == Some(q)` and `p != q ==> path(p)` unchanged, and `on_path_response_rec_b`'s "at most one
   path validated" (`q1 == q2`), which one `RxRecEv::Validated` a frame rests on. The last is a removal, not a restatement.
+- **Ruled** (coordinator): data that two paths would take associates with no one challenge (RFC 9000 §8.2.1), so it validates
+  neither: `on_response` takes an answer only where one path takes it, `master::answer_counts` asks that no other address has a
+  challenge with that data that still counts, every `ensures` of `cids.rs` stays, and `master::last_valid` takes the address of
+  the last PATH_RESPONSE frame of a packet in place of a `choose`.
+- **Done**: `last_valid` (`master::answer_frame`).
+- **Left, and what it needs beyond the ruling's words**: a path drops a challenge once its answer is taken while it is the one out
+  (`answered_path`), and `answer_counts` still counts it. Data of an answered challenge of path A, drawn again for path B, would
+  then be taken by B alone, though the statement has two addresses counting it. A path has to keep answered data in `past`,
+  marked spent: seen when takers are counted, validating nothing. Then `on_response`, `response_data` and its converse,
+  `answer_counts`, and the `shell` proofs over them (`counted`, `paths_resp`, `paths_agree`).
