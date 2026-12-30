@@ -333,7 +333,7 @@ proof fn lemma_handed_event(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
 
 /// A connection that may still send after a unit could before it: no phase goes back.
 #[verifier::spinoff_prover]
-proof fn lemma_counted_before(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_counted_before(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),

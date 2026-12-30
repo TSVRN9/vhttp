@@ -563,7 +563,7 @@ pub proof fn lemma_led_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// The server forgets no path: a life with a slot gave no address up.
 #[verifier::spinoff_prover]
-proof fn lemma_none_dropped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_none_dropped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

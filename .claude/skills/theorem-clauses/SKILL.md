@@ -367,3 +367,9 @@ and the critic lemmas that build an address from nothing then need it to share `
   server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
 - **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
   response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.
+
+## From cl-gonemoved2
+- **"Given up, so taken" may be read of a promise.** A path holds a client's ID from when it is heard; "no unused ID is left" counted it as in use though nothing went
+  under it, and the server closed silently (docs/rca/2026-12-30-reserved-id-counted-as-taken.md). Ask of each "taken" whether the thing was used or only set aside.
+- **One `quick.sh` at a time, or each with its own `QUICK_OUT`.** Two at once on one target gave failures with no error ("0 checks replayed, 0 new"): run seeds in one
+  script, in turn. A submodule is named `CRATE/conn::cids`; `conn/cids` reads as a function.

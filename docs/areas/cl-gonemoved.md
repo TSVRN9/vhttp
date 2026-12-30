@@ -1,0 +1,99 @@
+# `cl-gonemoved`: `Gone` of a client that moved (premise `acts_allowed`)
+
+Branch `phase-cl-gonemoved`, on `phase-cl-recpaths6` (c5530dba9). **`gone_idle::gone_excused` is unchanged: it still has `!one_address`.**
+The arms below are proved over premises that no lemma yet gives for a client that moved.
+
+## Proved (`shell/gone_road.rs`), whatever addresses the client used
+
+| Lemma | Arm | Its premises on the road |
+|---|---|---|
+| `lemma_road_timer` | a timer of ours closed it | `stays` from the unit that ran the timer out; `timed_slot` |
+| `lemma_road_stop` | a server asked to stop closed it | `stays(s+1)` at every `stop_close_at(s)`; a moved slot was never held back (`never_held`) |
+| `lemma_road_ours` | our close went out after a datagram we sent | as `gone_moved`'s arms |
+| `lemma_road_held` | our close was held back and never sent, whatever the packet asked | `stays(s+1)`, `held_on_path`; `cuts_told` |
+| `lemma_views_rtts` | | `view_told` at every open view gives `gone_paths::rtts_told` |
+
+All also ask `gone_paths::rtts_told` and `ends_road`.
+
+The held close after a packet that has us retire IDs (`cl-recpaths.md`, "Open") is closed: `gone_paths_took::lemma_held_one`. A connection a
+clock read found holding its close back was not forgotten at once, so it was kept from the packet on; with nothing sent after the packet,
+the end is tied to it whatever the addresses (`gone_lift::lemma_drop_side_quiet`), with no `never_held`.
+
+## Not proved
+
+- `cuts_told` (of `gone_paths_took`) comes from no run yet.
+- `rtts_told` comes from the views only under `dg_held` and `open_carried` (`paths_run::lemma_paths_views`); `stays` and `ends_road` also need
+  `road_upto::road_step`. All three are `cl-recpaths`' open items.
+- `gone_road::lemma_road_timed` (from `gone_pn::lemma_how_unheld`) gives a timer-closed slot of a moved client that was never found holding
+  back; it asks `unretired` of the slot, which `gone_home::lemma_unretired` proves of one address only.
+- The TLS and birth arms (`closed_by_tls`, `closed_at_birth`): they read `rtt(x)` through `home_rtt::stayed`, which asks every datagram of the life to
+  come from `x`. A moved client needs that chain (`gone_tls`, `born_shut`) restated over the current path. Where the handshake failed, the
+  current path is still the first (`gone_paths::lemma_first_active`), so `x` is that address; what does not carry over is the estimate: `home`'s
+  lemmas (`lemma_home_path`, `lemma_home_take`, `lemma_home_push`) take every datagram from `x`. `rtts_at` of the views may replace them.
+- Retired IDs (`unretired`) come from `gone_home::lemma_unretired`, of one address.
+
+## Narrowed: closed by its first packet
+
+`gone_excused` no longer excuses a connection that its first packet closed (`closed_at_birth`) for having several addresses. Nothing about
+addresses is needed there: the current path of a one-act life is that packet's address by definition, the slot was made and ended by one
+unit, and a view's TLS and acts are read without "stayed at one address" (`gone_tls::lemma_viewed`, `home_unit::lemma_before_unit_tls`).
+The same two lemmas are what the TLS arm needs first; what it still takes from one address is the round trip (`home`).
+
+## cl-gonemoved3: a close held back on a later path (done)
+
+Ruled: in `master::close_fits` and nowhere else, an address other than the one the life began at counts from the first datagram of it in
+which a packet opened (that datagram whole), after its path was last forgotten (`limits::bytes_close`); quinn and ngtcp2 count a new path
+from the datagram that makes it, RFC 9000 §8.1 counts every datagram attributed to the connection. The limit is unchanged, and
+`critic::cut_short::lemma_room_since_opened_rejects` shows a close with room by that count is still refused.
+
+`room_told` now covers closing connections; `amps_named::lemma_held_owned` gives the lives of datagrams from any address of the client's;
+`later_room::lemma_unfit` (moved from `gone_held`) takes the active path `pa`. `gone_road::lemma_road_held` no longer asks the path to be
+the first: it asks `held_on_path` (every view holding the close back has the current path as its active one; opaque) and `stays`, and is
+weaker than before. A path evicted after `MAX_PATHS` needs no excuse: the server forgets no path yet (`Act::Dropped` is never written).
+
+### The TLS arm (done, over its road premise)
+
+`gone_tls::lemma_moved_tls`: a connection that a failed handshake ended meets `master::gone_ok`, whatever addresses the client used, both
+when it was there before the unit that failed and when its first datagram made and closed it. Its lemmas are under 8M rlimit on seeds 0-4
+(`gone_tls`, highest 7.5M). It asks `rtts_told`, `tls_road` and
+`moved_about ==> never_held`. No premise of one address is left (`lemma_newborn_tls`, `lemma_born_mild` needed it only to show the
+estimate still the initial one, which `lemma_mild_any` shows of any address).
+
+`tls_road` (opaque): before the unit in which TLS fails, the slot had a path to `current_path` of the acts at the failure. It is the
+road's to give, as `gone_paths::road_at` is, and `road_step` alone does not: `road_upto` speaks of open views, and the failure is inside
+the closing unit. Row cl-gonemoved-tls-road. The arm has no caller until it is there (`proof-callers`, already red at `MAX_UNCALLED`).
+
+### (3) and (4), not done: what was found
+
+- `cuts_told`: the round trips of the views come from `paths_run::lemma_paths_views`, under `dg_held` and `open_carried`, and every
+  lemma of that weave is of a unit after which the connection is open (`paths_heard::dg_case`, `open_led(run, units, i + 1, c)`).
+  `cut_seen` speaks of the unit that closes it, after the first `f` frames of the packet. It takes a closing-unit case of `paths_unit`,
+  over premises recpaths has not discharged. For a closing packet without an ACK, `tls_rtt::lemma_end_rtt_at` already keeps the
+  round trip; that is not enough for `cuts_told`, which is of every ending datagram.
+- `no_path`: the two cases of row cl-gonemoved-stranded are of the code, not only of the proof. `master::no_path` is not to be loosened,
+  so `rewrite_active` (crates/quic/src/conn/cids.rs) would have to take back an ID two paths share under which neither sent
+  (`take_held_back` does it for one holder only, `never_under`), and reuse one for `same_id` addresses.
+
+## cl-gonemoved2
+
+**Retiring under a moved client.** A server bug: an ID reserved for a path nothing was sent to was taken for one in use, and the connection
+closed silently (docs/rca/2026-12-30-reserved-id-counted-as-taken.md; `Path::lone`). The statement's side is row cl-gonemoved-stranded.
+
+**The statement, ruled.** `master::close_fits` counts `bytes_since`: what came from the address since its path was last forgotten
+(`Act::Dropped`), as `challenges_to` does. The server never forgets a path yet (`evict_for_new` has no caller), so nothing it does
+changes. `critic::cut_short::lemma_room_since_forgotten_rejects`.
+
+**Not started by cl-gonemoved2.** The TLS arm of a moved client, and `cuts_told` from a run: both stand as in "Not proved" above.
+For the TLS arm, what reads one address is `gone_tls::{lemma_before_call, lemma_after_there, lemma_est_same, lemma_mild_rtt}`
+(`stayed`, `homebody`); `rtts_at` of the views gives the first path's round trip in their place, so the lemma will ask `rtts_told`
+and `road_step`, as `gone_road`'s do.
+
+Seeds 0-4 pass for `quic` `path`, `conn::{hist, cids, rx, tx_commit, accept, close, tx_went, tx_build, stream_count, timers, rx_gone,
+rx_frames}` and `shell` `master::{limits, progress}`, `critic::cut_short`, `gone_held`, `gone_road`. `proof-callers` is red at
+`MAX_UNCALLED` as on the branch this one began from.
+
+## Checked
+
+`scripts/quick.sh shell/MOD` passes on seeds 0-4 for `gone_road`, `gone_held`, `gone_paths`, `gone_paths_took`, `gone_first`, `gone_kept`,
+`gone_lift`, `gone_tied`, `gone_pn`, `gone_idle`, `gone_stop`; `cargo test --workspace`, `textgate` and the comment gate pass.
+Red: `proof-callers` (the new arms have no caller until the road premises are proved).

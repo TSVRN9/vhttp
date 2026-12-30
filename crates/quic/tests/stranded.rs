@@ -169,3 +169,24 @@ fn an_ack_after_the_move_keeps_the_threshold_of_the_path_it_arrived_under() {
     assert_eq!(t.c.active_path(), 1, "the NEW_CONNECTION_ID moved the connection");
     assert!(sends(&mut t, now).iter().all(|&(_, again)| !again), "the first packet was declared lost by the other path's threshold");
 }
+
+/// The only ID left is held by a path that nothing was sent to: its datagram only probed, and was acknowledged on the active path.
+/// No datagram went under the ID, so §9.5 binds it to no address, and the connection goes on with it where its validated path is.
+#[test]
+fn takes_back_an_id_that_nothing_went_under() {
+    let mut t = open();
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: other, scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 1, D2)] };
+    t.pn += 1;
+    t.c.on_datagram_b(1, 1200, vec![p], None, 3_000, &rnd(77), true, Tracked::assume_new());
+    while let Some(d) = t.c.poll_transmit_b(3_000, Tracked::assume_new()) {
+        assert_eq!(d.path, 0, "nothing goes to the probing address");
+    }
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()), "but an ID is reserved for it");
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+    assert_eq!(t.c.path_dcid(1), None);
+}

@@ -1061,6 +1061,33 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
     assert(a.now <= run[m].last_now);
 }
 
+/// `lemma_kept_first` of a unit that did not forget the connection at once, whatever its packet asked.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_kept_first_open(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        0 <= m < units.len(),
+        unit_ok(run[m], units[m], run[m + 1]),
+        !(units[m] is Observe),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        over_ok(run, units, m, c),
+        over_ok(run, units, m + 1, c),
+        ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed),
+    ensures
+        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[m + 1].hist, run[m + 1].last_now,
+            drained(since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None)), run[m + 1].slots[c].q.h3s.conn),
+{
+    let (a, b) = (run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn);
+    assert(run[m + 1].last_now == run[m].last_now);
+    lemma_since_next(run, units, m, c);
+    reveal(state_told);
+    reveal(ended_in);
+    assert(a.now <= run[m].last_now);
+}
+
 proof fn lemma_drained_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, t: Option<int>, n: Option<nat>)
     requires
         0 <= i < units.len(),
