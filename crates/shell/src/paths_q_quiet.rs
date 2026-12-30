@@ -193,7 +193,11 @@ pub proof fn lemma_quiet_win(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_at_o(h, cfg, ls[j], e, r, m, tx, b, t, xs);
     lemma_woven_ok(h, r, m, tx, o, b, xs);
     let a = whole_of(run, units, i + 1)[j];
-    assert(a == woven(r, m, tx, o, b, xs));
+    let w = woven(r, m, tx, o, b, xs);
+    assert(a == strayed(run[i], units[i], run[i + 1], c, w));
+    assert(win_all(h, w, r.now_state(), m) && queue_ok(h, w, r.now_state(), m));
+    lemma_strayed_same(h, cfg, ls[j], run[i], units[i], run[i + 1], c, w);
+    lemma_strayed_views(h, cfg, ls[j], run[i], units[i], run[i + 1], c, w, r.now_state(), m);
     assert(win_all(h, a, r.now_state(), m) && queue_ok(h, a, r.now_state(), m));
     assert(win_at(h, run, units, i + 1, c)) by {
         reveal(win_at);

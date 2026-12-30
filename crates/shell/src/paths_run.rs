@@ -852,7 +852,7 @@ pub proof fn lemma_quiet_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
             let b = whole_of(run, units, i)[j];
             &&& quiet_at(h, e, r, m, units[i] is Transmit, b, xs)
-            &&& whole_of(run, units, i + 1)[j] == woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs)
+            &&& whole_of(run, units, i + 1)[j] == strayed(run[i], units[i], run[i + 1], c, woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs))
             &&& xs == led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int)
         }),
 {
@@ -891,9 +891,10 @@ proof fn lemma_quiet_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         starts_at(h, r, tx, o, b, xs, m),
         b.len() > 0,
         forall|v: int| 0 <= v < xs.len() ==> flat(#[trigger] xs[v]),
-        whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(r, m, tx, o, b, xs), b.len() as int),
+        whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]] == strayed(run[i], units[i], run[i + 1], c,
+            crate::fits_run::roaded(run[i], run[i + 1], c, woven(r, m, tx, o, b, xs), b.len() as int)),
     ensures
-        whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]] == woven(r, m, tx, o, b, xs),
+        whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]] == strayed(run[i], units[i], run[i + 1], c, woven(r, m, tx, o, b, xs)),
 {
     hide(woven);
     let (old, new) = (run[i], run[i + 1]);
@@ -997,6 +998,7 @@ pub proof fn lemma_quiet_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     let b = whole_of(run, units, i)[j];
     reveal(rtt_view);
     lemma_quiet_rtt_told(h, cfg, ls[j], e, r, m, units[i] is Transmit, b, xs);
+    crate::paths_carry::lemma_strayed_same(h, cfg, ls[j], run[i], units[i], run[i + 1], c, woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs));
 }
 
 } // verus!

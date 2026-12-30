@@ -404,6 +404,33 @@ pub proof fn lemma_queue_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, s: LdState, t:
     }
 }
 
+/// `lemma_queue_as` of the queue alone, the recovery state the same.
+pub proof fn lemma_queue_ok_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, s: LdState, m: Map<PathId, Addr>)
+    requires
+        queue_ok(h, a, s, m),
+        pkts(h, b) == pkts(h, a),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) == is_acked(a, k, pn),
+        forall|p: PathId, e: u32, x: Pkt| m.contains_key(p) && s.v.cc.contains_key(p) && m[p] == x.to && find_pkt(pkts(h, a), x.k, x.pn) is Some
+            && #[trigger] age_ok(h, a, s, p, e, x) ==> age_ok(h, b, s, p, e, x),
+    ensures
+        queue_ok(h, b, s, m),
+{
+    assert forall|g: Fate| #[trigger] of_queue(h, a, s, m, g) implies of_queue(h, b, s, m, g) by {
+        let r = g.r;
+        let xs = pkts(h, a);
+        let x = choose|x: int| 0 <= x < xs.len() && (#[trigger] xs[x]).k == space_kind(g.space) && xs[x].counts && rec_at(r, xs[x], m) && xs[x].size as u64
+            == r.size && xs[x].probe == r.path_datagram && (r.epoch == s.v.cc[r.path].epoch) == !too_old(h, a, xs[x]);
+        lemma_find(xs, xs[x].k, xs[x].pn);
+        assert(age_ok(h, a, s, r.path, r.epoch, xs[x]));
+    }
+    assert(queue_told(b, s));
+    assert forall|bi: int, z: int|
+        0 <= bi < s.v.backlog.len() && 0 <= z < s.v.backlog[bi].records.len() && live(s.v, rec_fate(s.v.backlog, bi, z)) implies of_queue(h, b, s, m,
+            #[trigger] rec_fate(s.v.backlog, bi, z)) by {
+        assert(of_queue(h, a, s, m, rec_fate(s.v.backlog, bi, z)));
+    }
+}
+
 /// The steps an ACK frame takes are frame steps.
 proof fn lemma_ack_steps(a: LdRun, b: LdRun, k: PacketKind, x: SpecAck, at: u64, tp: AckTp)
     requires

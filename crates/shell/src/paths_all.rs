@@ -234,7 +234,7 @@ pub proof fn lemma_quiet_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             let b = whole_of(run, units, i)[j];
             &&& quiet_from(h, b, t, r, e.steps.len() as int, m)
             &&& r.at(e.steps.len() as int) == e.now_state()
-            &&& whole_of(run, units, i + 1)[j] == b + t
+            &&& whole_of(run, units, i + 1)[j] == strayed(run[i], units[i], run[i + 1], c, b + t)
         }),
 {
     hide(server_ok_run);
@@ -255,7 +255,8 @@ pub proof fn lemma_quiet_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         reveal(starts_at);
     }
     let a2 = whole_of(run, units, i + 1)[j];
-    assert(a2 == woven(r, m, tx, o, b, xs));
+    assert(a2 == strayed(run[i], units[i], run[i + 1], c, woven(r, m, tx, o, b, xs)));
+    lemma_strayed_same(h, cfg, arbitrary(), run[i], units[i], run[i + 1], c, woven(r, m, tx, o, b, xs));
     lemma_woven_tail(h, r, m, tx, o, b, xs);
     let t = choose|t: Seq<Act>| #[trigger] still_shut(t) && woven(r, m, tx, o, b, xs) == b + t;
     lemma_ledger_at(h, cfg, run, units, i, c);
@@ -313,6 +314,7 @@ pub proof fn lemma_quiet_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     let b = whole_of(run, units, i)[j];
     let a = b + t;
     let s = r.now_state();
+    lemma_strayed_same(h, cfg, ls[j], run[i], units[i], run[i + 1], c, a);
     assert(view_all(h, cfg, ls[j], b, e.now_state(), m)) by {
         reveal(carried);
     }
@@ -334,6 +336,8 @@ pub proof fn lemma_quiet_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         }
     }
     lemma_quiet_spaces(h, cfg, ls[j], b, t, r, e.steps.len() as int, m);
+    assert(view_all(h, cfg, ls[j], a, s, m));
+    lemma_strayed_views(h, cfg, ls[j], run[i], units[i], run[i + 1], c, a, s, m);
     lemma_carried_make(h, cfg, ls, run, units, i + 1, c);
 }
 
