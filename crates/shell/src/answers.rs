@@ -27,6 +27,8 @@ use crate::wrote::*;
 use quic::api_spec::conn_api::route_spec;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
+use quic::rfc_tokens::has_token;
+#[cfg(verus_keep_ghost)]
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quic::route::{find_key, reset_of};
@@ -35,7 +37,7 @@ use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_version_negotiation}
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_credit::plain_frames;
 #[cfg(verus_keep_ghost)]
-use quictls::drawn::draws_of;
+use quictls::drawn::{draws_of, token_given};
 
 verus! {
 
@@ -296,6 +298,29 @@ pub proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int)
     } else {
         (a.len() - 1, i - n)
     }
+}
+
+/// A token the connection's log has is in one of the packets its life opened.
+pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
+    requires
+        told_by(h, chains, l, log),
+        token_given(log, t),
+    ensures
+        0 <= x.0 < l.acts.len(),
+        l.acts[x.0] matches Act::Opened { at, p, .. } && 0 <= at < h.len() && 0 <= x.1 < p.frames.len() && has_token(p.frames[x.1], t),
+{
+    crate::credit::lemma_in_log(h, chains, l, log);
+    let g = frames_in(h, l.acts);
+    let i = choose|i: int| 0 <= i < plain_frames(quictls::api_spec::qs_acts::got_pkts(log)).len() && has_token(
+        #[trigger] plain_frames(quictls::api_spec::qs_acts::got_pkts(log))[i],
+        t,
+    );
+    assert(bare(g)[i] == g[i].f);
+    let x = lemma_frame_from(h, l.acts, i);
+    reveal(told_by);
+    reveal(acts_in);
+    assert(l.acts[x.0] is Opened);
+    x
 }
 
 /// A token that a slot's connection registered is one the master's life was given.

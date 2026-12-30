@@ -23,3 +23,9 @@ G1 and G2 are one in the proofs: `given_elsewhere` without `given_to_another`. T
 
 1. Bug (G2): docs/rca/2026-12-30-token-of-the-other-lost.md. `theorem::shell_route` and `units_g::dgram` ask the owners' set of every datagram that names no
    connection ID of ours and that the table's connection does not take.
+2. Proof (G1, G2): `reset_out` and `own_reset` excuse a life only by `master::given_to_another`. Where another connection takes the datagram, its slot was given
+   the token with an ID it sent to at that address (`reset_out::lemma_slot_given`, over `quic::rfc_tokens::lemma_held_given_on`), which is that excuse.
+   `resets_left::reset_corner` is now `!(names_nobody || names_no_other(j))`.
+3. `answers` takes a datagram that a later owner takes to `ends_in_given` (`tokens_here::lemma_taken_here`), so no answer is owed for it.
+
+The route table's own account at every view (`token_lives::lemma_tokens_given`) has no caller now; `tools/proof-uncalled.txt` says why it stays.

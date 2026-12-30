@@ -352,6 +352,7 @@ pub mod record;
 pub mod shut;
 pub mod slot_paths;
 pub mod token_table;
+pub mod tokens_room;
 pub mod id_table;
 pub mod answers;
 pub mod begun;
@@ -487,6 +488,9 @@ pub mod second_out;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod tokens_here;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod token_lives;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod reset_out;
