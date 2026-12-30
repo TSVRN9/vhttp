@@ -12,6 +12,15 @@ Takes over from cl-asleep4 (`docs/areas/cl-asleep4.md`, merged here with phase-s
   is narrower by it; no other statement changed. `gone_told::end_kept` is `end_told` without that arm, and `lemma_over_still` gives it
   unless the connection has `retire_end`.
 
+- **The width half of `owes_wide`'s tie, over the whole run** (`paths_wide::lemma_paths_wide`): at every view, a path the server holds to
+  carry 1200 bytes (`mtu_ok`) has its address `carried_full` by the life's acts. Two parts: `quic` `path_run::lemma_wide_shown` (the
+  event in the path's history that showed it: the handshake, or the answer to a challenge that went padded), and `amps::ev_at`, which
+  now says of a padded challenge's event that a datagram of 1200 bytes took it to the address (`amps::asked_full`).
+  Not used by `unshown` yet. What it leaves of `owes_wide`: through an answered padded challenge, `carried_full` contradicts "every
+  challenge to `x` was narrow"; through a Handshake packet from `x` it does not. That case needs a path the handshake validated to have
+  had no narrow challenge.
+- `gone_home` under the cap (every `hide` out of `lemma_addrs_from` and `lemma_addrs_home`; seeds 0-4, largest 7.76M).
+
 ## Open
 
 - **`owes_wide` of a client that moved.** No lemma yet. phase-cl-recpaths5 (00881ffac) is merged.
@@ -26,11 +35,11 @@ Takes over from cl-asleep4 (`docs/areas/cl-asleep4.md`, merged here with phase-s
   2. Sent: `q` has no owed challenge (`v_paths_out`, where `may_reach` and `tracked < N_DATA` make `path_fits` true: that tie is not
      there). `v_paths_out` also asks `path_fits` of `cwnd` and the burst, which `room_on` states of the acts.
   3. Validated: an answered `x` has `q` validated (`paths_valid::lemma_paths_same`, but where `answers_kept` fails).
-  4. Width: `q.mtu_ok` implies `carried_full(x)`; a challenge `q` waits on went to `x` in an act, padded as `q` has it. No lemma.
+  4. Width: proved but for the Handshake case above; a challenge `q` waits on padded went out (`path_run::lemma_wide_asked`).
   5. The second validation: `q` active is `path_unprobed` only if no 1-RTT packet without a PATH_RESPONSE came from `x` since the
      answer (`came_after`). quic has the step (`conn_paths::conn_probes_kept`: unprobed only with both probe draws spent) and
      `after_one_rtt`'s ensures; nothing carries it to the datagram or the run.
-  Each of 4 and 5 is a walk over every unit kind, of the size of `paths_valid`.
+  5 is a walk over every unit kind, of the size of `paths_valid`.
 - **`told_retire` of a moved client.** The next narrowing is cl-asleep4's: the last packet's NEW_CONNECTION_ID repeats a sequence number
   received before (or 0, which no frame need have brought). A new number brings an unused ID, so nothing strands. It needs: `conn_inv`,
   `received_cids` is within 0 and the numbers of the NEW_CONNECTION_ID frames of `rx_log`; the frame step, a `strand_active` comes only
@@ -41,11 +50,8 @@ Takes over from cl-asleep4 (`docs/areas/cl-asleep4.md`, merged here with phase-s
 
 ## Open after the merge of phase-cl-recpaths5 (up to its tip with the new-path datagram's `rtts_step`)
 
-- **Over the cap, `shell::gone_home`:** `lemma_addrs_home` 9.04M and `lemma_addrs_from` 8.42M on seed 0 (both verify at rlimit 4).
-  `gone_home.rs` came with phase-cl-goneshut and this branch did not edit it; whether it was under the cap before the merge was not
-  measured. `dev.sh` does not predict their cost (an edit it measured 17% cheaper left `quick.sh`'s figure as it was).
-- **`proof-callers` red:** `lemma_paths_took`, `lemma_road_transmit` and `lemma_rtts_step` have no caller and are not listed, and
-  tools/proof-uncalled.txt is over MAX_UNCALLED. All recpaths'.
+- **`proof-callers` red:** `lemma_held_bare`, `lemma_paths_took`, `lemma_road_transmit` and `lemma_rtts_step` have no caller and are not listed, and
+  tools/proof-uncalled.txt has a stale line and is over MAX_UNCALLED. All recpaths'. `paths_wide::lemma_paths_wide` and `lemma_wide_asked` are listed, waiting for their caller.
 
 ## Checked
 

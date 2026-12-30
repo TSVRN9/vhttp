@@ -113,3 +113,5 @@ shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the view
 shell::lemma_tab_step_lasting	persistent congestion over several paths; waits for paths_told at the views (row mm-rec-paths)
 quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
 shell::lemma_road_shell	the road step of the shell's own calls and the minor units; road_step, still to prove, takes it (row mm-path-act)
+shell::lemma_paths_wide	width half of the tie owes_wide of a moved client needs; its caller waits for the second validation half (row mm-path-act)
+quic::lemma_wide_asked	a padded challenge out went out; the same caller (row mm-path-act)
