@@ -174,3 +174,12 @@ that this act is allowed, which is part of the road step of a failing timer.
 `quictls::pkts_run::lemma_pump_short`.
 Of a slot that keeps nothing too.
 Checked at dcc2f70fc: `quick.sh quictls/{one_short,pkts_run} shell/road_dgram` seeds 0-4, `cargo test --workspace`, textgate, comment_gate.
+
+## For the join (recpaths7)
+
+- **The statement changed** (coordinator's ruling): `path_ok` has a second arm, `master::reverts_past` — after a failed validation an `Act::Path`
+  may go past a validated address there is no ID for, to the newest validated one with an ID (RFC 9000 §9.3.2, §9.5). Refusals in
+  `critic::lawful`. `woven::whole_one` appends that act in the timer's unit (`woven::strayed`), so `fits_run::lemma_open_any`,
+  `paths_run::lemma_quiet_facts` and `paths_all::lemma_quiet_start` state the unit's acts through `strayed(..)`.
+- **`gone_closed`**: `lemma_gone_packet` and `lemma_moved_packet` were over the limit before this change too; fixed as your 111af380c does.
+  `paths_kept.rs`, `road_units.rs` and `woven.rs` conflict with `phase-cl-recpaths7` at 127e3b00c.
