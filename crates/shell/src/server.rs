@@ -2729,6 +2729,7 @@ fn backlog_step<'a, U: Units<'a>>(
         r.3@.mid == final(u).view().backlog,
         flush_over(run@, units@, r.1@, r.2@, r.0),
         timer_kept(old(u).view(), now, r.0, final(u).view()),
+        others_kept(old(u).view(), r.0, final(u).view()),
         r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, 0),
@@ -3020,6 +3021,7 @@ fn tell_sweep<'a, U: Units<'a>, I: Io>(
         ring_kept(v3.backlog, final(u).view().backlog),
         cids_fewer(old(u).view().route, final(u).view().route),
         now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> !slot_due(final(u).view(), j as u64, now),
+        now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> ready(final(u).view().slots[j as u64].q, now),
         old(b).n() - final(b).n() <= crate::units_g::costs::x_silent(),
         U::capped() ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_silent_sweep(),
 {
@@ -3100,6 +3102,7 @@ fn tell_after<'a, U: Units<'a>, I: Io>(
         cids_fewer(old(u).view().route, final(u).view().route),
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> !slot_due(final(u).view(), j as u64, now),
+        now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> ready(final(u).view().slots[j as u64].q, now),
         old(b).n() - final(b).n() <= crate::units_g::costs::x_told() + crate::units_g::costs::x_silent(),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_told_all(),
 {
@@ -3366,16 +3369,16 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
-        at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
+        at_draw(old(u).view().hist, run@, units@, 2, p, old(pool)@),
         tokens_synced(old(u).view()),
-        old(b).n() >= x_half_max(),
+        old(b).n() >= x_datagram(MAX_RECV as nat, n_max()),
         len <= MAX_RECV,
         dgrams_next@ || old(u).view().backlog.len() == 0,
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
         ran(run@, units@, r.1@, r.2@, Some(r.3@)),
-        at_draw(final(u).view().hist, r.1@, r.2@, 2, p, old(pool)@),
+        at_draw(final(u).view().hist, r.1@, r.2@, 3, p, old(pool)@),
         told_kept(old(u).view(), final(u).view()),
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -3395,6 +3398,12 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
         flush_over(run@, units@, r.1@, r.2@, r.0),
         timer_kept(old(u).view(), now, r.0, final(u).view()),
         r.3@.ask == ask@,
+        r.3@.pumped is None,
+        others_kept(old(u).view(), r.0, final(u).view()),
+        U::capped() && route_spec(old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
+            + quic::api_spec::mem_ask::m_vn(),
+        forall|c: ConnId| #[trigger] old(u).view().slots.contains_key(c) && route_spec(old(u).view().route, rx@.subrange(0, len as int))
+            == quic::route::SpecRoute::Existing(c) ==> (r.0 matches Some(x) ==> x == c),
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, len as nat),
         r.0 matches Some(c) && old(u).view().slots.contains_key(c) ==> cids_after(old(u).view().route, final(u).view().route, old(pool)@),
@@ -3405,6 +3414,7 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
             &&& unit_left((old(u).view(), final(u).view()), (rx@.take(len as int), from, now), r.5@, r.0, (r.1@, r.2@), units@.len() as int, r.3@, (j, path))
             &&& old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(len as nat, old(u).view().size)
             &&& U::capped() ==> final(b).asked() + m_told_all() <= old(b).asked() + m_datagram(len as nat)
+            &&& !(route_spec(old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation)
         },
 {
     let ghost v2 = u.view();
@@ -3501,6 +3511,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         // RFC 9000 §10.3.1: what it left is swept, but for the slot left to transmit
         flush_over(run@, units@, r.1@, r.2@, r.0),
         timer_kept(old(u).view(), now, r.0, final(u).view()),
+        quiet_kept(old(u).view(), now, r.0, final(u).view()),
         r.3@.ask == ask@,
         r.3@.pumped is None,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
@@ -3526,6 +3537,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         proof {
             lemma_grew_same(u.view().backlog);
             lemma_kept_grew(u.view().backlog, u.view().backlog);
+            lemma_quiet_of(v2, now, t, u.view());
         }
         return (t, Ghost(rt), Ghost(ut), Ghost(tn));
     };
@@ -3566,7 +3578,7 @@ fn told_half<'a, U: Units<'a>, I: Io>(
             &&& explained(v3, rt@, ut@)
             &&& ran(run@, units@, rt@, ut@, Some(tn))
             &&& flush_over(run@, units@, rt@, ut@, t)
-            &&& at_draw(v3.hist, rt@, ut@, 2, p.0, p.1)
+            &&& at_draw(v3.hist, rt@, ut@, 3, p.0, p.1)
             // the datagram's unit, its tail behind it
             &&& ut@.len() > units@.len() && rt@[units@.len() as int] == v2
             &&& ut@[units@.len() as int] == (Unit::Datagram { d: d@, from, now, rnd })
@@ -3599,10 +3611,11 @@ fn told_half<'a, U: Units<'a>, I: Io>(
             let v5 = final(u).view();
             &&& explained(v5, r.0@, r.1@)
             &&& ran(run@, units@, r.0@, r.1@, Some(tn))
-            &&& at_draw(v5.hist, r.0@, r.1@, 2, p.0, p.1)
+            &&& at_draw(v5.hist, r.0@, r.1@, 3, p.0, p.1)
             &&& flush_over(run@, units@, r.0@, r.1@, t)
             &&& told_kept(v2, v5)
             &&& timer_kept(v2, now, t, v5)
+            &&& quiet_kept(v2, now, t, v5)
             &&& unit_tied(v2, now, p.1, tn, t, v5)
             &&& (t matches Some(c) ==> v5.slots.contains_key(c))
             &&& (t matches Some(c) && v2.slots.contains_key(c) ==> cids_after(v2.route, v5.route, p.1))
@@ -3626,6 +3639,7 @@ fn told_half<'a, U: Units<'a>, I: Io>(
     let ghost v5 = u.view();
     proof {
         lemma_dgram_told((v2, v3, v5), (run@, units@), (rt@, ut@), (run2, units2), t, tc, j as u64, now, tn, p, d@, from, len);
+        lemma_quiet_told(v2, v3, v5, now, t, j as u64);
     }
     (Ghost(run2), Ghost(units2))
 }
@@ -3676,7 +3690,7 @@ proof fn lemma_dgram_told(
         none_drew(rt.0, rt.1, r2.0, r2.1),
         flush_over(r0.0, r0.1, rt.0, rt.1, t),
         r2.1.len() > 1 && swept_at(r2.0, r2.1, r2.1.len() - 2, j),
-        at_draw(v.1.hist, rt.0, rt.1, 2, p.0, p.1),
+        at_draw(v.1.hist, rt.0, rt.1, 3, p.0, p.1),
         t == Some(tc) || t is None,
         t != Some(j),
         t matches Some(c) ==> v.1.slots.contains_key(c),
@@ -3700,7 +3714,7 @@ proof fn lemma_dgram_told(
         now < u64::MAX && ready(v.1.slots[j].q, now) ==> !slot_due(v.2, j, now),
     ensures
         ran(r0.0, r0.1, r2.0, r2.1, Some(tn)),
-        at_draw(v.2.hist, r2.0, r2.1, 2, p.0, p.1),
+        at_draw(v.2.hist, r2.0, r2.1, 3, p.0, p.1),
         flush_over(r0.0, r0.1, r2.0, r2.1, t),
         told_kept(v.0, v.2),
         timer_kept(v.0, now, t, v.2),
@@ -3715,7 +3729,7 @@ proof fn lemma_dgram_told(
     lemma_flush_swept(r0.0, r0.1, v3, rt.0, rt.1, v5, r2.0, r2.1, t, j);
     lemma_quiet_same(v3.hist);
     lemma_kept_draw(v3.hist, rt.0, rt.1, v3.hist, r2.0, r2.1);
-    lemma_draw_on(v3.hist, rt.0, rt.1, v3.hist, r2.0, r2.1, 2, 2, p.0, p.0, p.1);
+    lemma_draw_on(v3.hist, rt.0, rt.1, v3.hist, r2.0, r2.1, 3, 3, p.0, p.0, p.1);
     assert(timer_kept(v2, now, t, v5)) by {
         reveal(timer_kept);
         reveal(others_kept);
@@ -3829,7 +3843,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         r.1 matches Some((len, _)) ==> len <= MAX_RECV,
         timer_kept(old(u).view(), now, r.0, final(u).view()),
-        others_kept(old(u).view(), r.0, final(u).view()),
+        quiet_kept(old(u).view(), now, r.0, final(u).view()),
         r.0 matches Some(c) && old(u).view().slots.contains_key(c) ==> cids_after(old(u).view().route, final(u).view().route, old(pool)@),
         work_fair(dgrams_next, r.6@, r.5),
         r.6@.fore == old(u).view().backlog,
@@ -3878,6 +3892,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         proof {
             lemma_grew_same(u.view().backlog);
             lemma_kept_grew(u.view().backlog, u.view().backlog);
+            lemma_quiet_of(v2, now, c, u.view());
         }
         // one put off hands nothing over: the next turn is the backlog's still, if this one was
         return (c, held, rt, ut, Ghost(0), ran || dgrams_next, tn);
@@ -3908,6 +3923,11 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                 lemma_grew_same(v2.backlog);
                 lemma_kept_grew(v2.backlog, v2.backlog);
                 lemma_ran_refl(v2, run@, units@);
+                assert(others_kept(v2, None, v2) && timer_kept(v2, now, None, v2)) by {
+                    reveal(others_kept);
+                    reveal(timer_kept);
+                }
+                lemma_quiet_of(v2, now, None, v2);
                 lemma_flush_step(v2, run@, units@, v2, run@, units@, None, None);
             }
             (None, None, run, units, Ghost(0), dgrams_next, Ghost(tn))
@@ -4371,6 +4391,49 @@ pub open spec fn timer_kept(old: SpecServer, now: u64, t: Option<ConnId>, new: S
         slot_due(new, c, now) || timer_quiet(new, c, now)
     } else {
         !slot_due(new, c, now)
+    }
+}
+
+/// A unit that leaves slot `t` to transmit, if any, keeps every other quiet timer quiet, also of a slot that was told of another's token.
+#[verifier::opaque]
+pub open spec fn quiet_kept(old: SpecServer, now: u64, t: Option<ConnId>, new: SpecServer) -> bool {
+    now < u64::MAX ==> forall|c: ConnId| t != Some(c) && #[trigger] timer_quiet(old, c, now) && new.slots.contains_key(c) ==> timer_quiet(new, c, now)
+}
+
+proof fn lemma_quiet_of(v: SpecServer, now: u64, t: Option<ConnId>, m: SpecServer)
+    requires
+        others_kept(v, t, m),
+        timer_kept(v, now, t, m),
+    ensures
+        quiet_kept(v, now, t, m),
+{
+    reveal(quiet_kept);
+    reveal(timer_kept);
+    reveal(others_kept);
+}
+
+/// ... and after `j` is told: it stays ready, and its timer is not due.
+proof fn lemma_quiet_told(v: SpecServer, m: SpecServer, w: SpecServer, now: u64, t: Option<ConnId>, j: ConnId)
+    requires
+        others_kept(v, t, m),
+        timer_kept(v, now, t, m),
+        timer_kept(v, now, t, w),
+        others_kept(m, Some(j), w),
+        t != Some(j),
+        m.slots.contains_key(j),
+        now < u64::MAX && m.slots.contains_key(j) && ready(m.slots[j].q, now) ==> w.slots.contains_key(j) && ready(w.slots[j].q, now),
+    ensures
+        quiet_kept(v, now, t, w),
+{
+    reveal(quiet_kept);
+    reveal(timer_kept);
+    reveal(others_kept);
+    assert forall|c: ConnId| now < u64::MAX && t != Some(c) && #[trigger] timer_quiet(v, c, now) && w.slots.contains_key(c) implies timer_quiet(w, c, now) by {
+        if c != j {
+            assert(m.slots.contains_key(c));
+        } else {
+            assert(!slot_due(m, c, now));
+        }
     }
 }
 
@@ -5666,7 +5729,7 @@ proof fn lemma_ahead_touched(v: SpecServer, m: SpecServer, now: u64, pool: Seq<u
     requires
         unit_tied(v, now, pool, tn, t, m),
         timer_kept(v, now, t, m),
-        others_kept(v, t, m),
+        quiet_kept(v, now, t, m),
         t is None,
         tn.pumped matches Some(c) ==> c == d,
         m.slots.contains_key(d),
@@ -5676,11 +5739,9 @@ proof fn lemma_ahead_touched(v: SpecServer, m: SpecServer, now: u64, pool: Seq<u
 {
     reveal(crate::fair::unit_tied);
     reveal(timer_kept);
-    reveal(others_kept);
+    reveal(quiet_kept);
     assert forall|c: ConnId| now < u64::MAX && #[trigger] timer_quiet(v, c, now) && c == d implies slot_due(m, c, now) || timer_quiet(m, c, now)
-        || !m.slots.contains_key(c) by {
-        assert(m.slots[d] == v.slots[d]);
-    }
+        || !m.slots.contains_key(c) by {}
 }
 
 /// The work from the view after the unit ahead, `p`, is the work from the first half's, `a`.
@@ -5993,7 +6054,7 @@ fn work_one<'a, U: Units<'a>, I: Io>(
         !r.6@.late,
         r.6@.ask == ask,
         r.6@.fore == old(u).view().backlog,
-        r.6@.mid == final(u).view().backlog,
+        ring_kept(r.6@.mid, final(u).view().backlog),
         unit_tied(old(u).view(), now, old(more)@, r.6@, r.0, final(u).view()),
         timer_kept(old(u).view(), now, r.0, final(u).view()),
         ran_ahead is None && (r.0 matches Some(c) && old(u).view().slots.contains_key(c)) ==> cids_after(old(u).view().route, final(u).view().route, old(more)@),
@@ -6211,6 +6272,7 @@ fn work_half<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_wf_sized(u);
         lemma_ahead_left(vt, vp, v3, v4, now, served, ran_ahead, touched);
+        lemma_kept_trans(tn.mid, v3.backlog, v4.backlog);
         lemma_half_end(vt, vp, v3, v4, now, served, timer_due(v2, now), din, k, b0, b1, b3, b.n(), a0, a1, a3, b.asked(), U::capped(), p0, q0, tn,
             touched, ahead_ran_it, slot, r.0, r.1, runp, unitsp, run3, units3, run4, units4);
     }
@@ -6293,7 +6355,8 @@ proof fn lemma_half_end(
         ran(r1, u1, r3, u3, Some(tn)),
         ran(r3, u3, r4, u4, None),
         ahead ==> units_frame(vt, vp, Some(d)) && (t == Some(d) || t is None && !v4.slots.contains_key(d)),
-        others_kept(vp, t, v4),
+        others_kept(v3, t, v4),
+        flushed_but(r3, u3, r3.len() - 1, if ahead { Some(d) } else { t }),
         t matches Some(c) ==> u4.len() > 1 && swept_at(r4, u4, u4.len() - 2, c),
         ring_grew(vt.backlog, vp.backlog) || vp.backlog == vt.backlog,
     ensures
