@@ -1172,10 +1172,67 @@ proof fn lemma_pump_keeps(r: LdRun, i: int, q: PathId)
     }
 }
 
+/// A path that persistent congestion is judged on, with a record of the batch among those taken, has its `Persist` among the take's acts.
+proof fn lemma_persist_has(w: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int, m: int, q: PathId)
+    requires
+        0 <= m < n <= b.records.len(),
+        b.records[m].path == q,
+        persists_on(w, b, q),
+    ensures
+        persist_acts(w, b, addrs, n).contains(Act::Persist { to: slot_addr(addrs, q) }),
+    decreases n,
+{
+    let xs = persist_acts(w, b, addrs, n - 1);
+    let d = Act::Persist { to: slot_addr(addrs, q) };
+    if exists|k: int| 0 <= k < n - 1 && (#[trigger] b.records[k]).path == q {
+        let k = choose|k: int| 0 <= k < n - 1 && (#[trigger] b.records[k]).path == q;
+        lemma_persist_has(w, b, addrs, n - 1, k, q);
+        let j = choose|j: int| 0 <= j < xs.len() && xs[j] == d;
+        assert(persist_acts(w, b, addrs, n)[j] == d);
+    } else {
+        assert(m == n - 1);
+        assert(persist_acts(w, b, addrs, n) == xs.push(d));
+        assert(xs.push(d)[xs.len() as int] == d);
+    }
+}
+
+/// So a take that declares it on a path tells the path's address.
+#[verifier::spinoff_prover]
+proof fn lemma_declares_tells(r: LdRun, i: int, q: PathId, addrs: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        declares(r.at(i), r.steps[i].act, r.at(i + 1).v, q),
+        r.at(i + 1).v.cc.contains_key(q),
+    ensures
+        step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs).contains(Act::Persist { to: slot_addr(addrs, q) }),
+{
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    let c = r.at(i).v.backlog[0];
+    let w = r.at(i + 1).v;
+    assert(c.next < c.records.len()) by {
+        reveal(rec_inv);
+    }
+    let up = pc_upto(c);
+    let rt = pc_rtt(w.rtt[q], c.floor);
+    let dur = est_dur(c.est, q, c.mad);
+    let (u, v) = choose|u: int, v: int|
+        0 <= u < v < up.len() && pc_eligible(#[trigger] up[u], q, w.cc[q], rt) && pc_eligible(#[trigger] up[v], q, w.cc[q], rt)
+            && up[v].time - up[u].time > dur && forall|z: int| u < z <= v ==> !(#[trigger] up[z]).acked_before;
+    assert(up[u] == c.records[u]);
+    lemma_persist_has(w, c, addrs, c.next + 1int, u, q);
+    let xs = persist_acts(w, c, addrs, c.next + 1int);
+    let d = Act::Persist { to: slot_addr(addrs, q) };
+    let j = choose|j: int| 0 <= j < xs.len() && xs[j] == d;
+    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs);
+    assert(ys[j + 1] == d);
+}
+
 /// A take that judges path `q` declares what two packets taken show there, where the takes before it showed nothing: at every take, but
 /// on the first path of the 1-RTT space at the last.
 #[verifier::spinoff_prover]
-proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, u: int, v: int)
+proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, u: int, v: int, addrs: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
@@ -1190,6 +1247,7 @@ proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, 
         r.at(i + 1).v.rtt[q].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
     ensures
         declares(r.at(i), r.steps[i].act, r.at(i + 1).v, q),
+        step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs).contains(Act::Persist { to: slot_addr(addrs, q) }),
 {
     lemma_at(r, i);
     lemma_fit(r, i);
@@ -1207,6 +1265,11 @@ proof fn lemma_declares_on(r: LdRun, i: int, q: PathId, e: u32, y: Pkt, z: Pkt, 
         }
     }
     theorem_judged(r, i, q, r.at(i + 1).v, y.k, u, v);
+    lemma_pump_keeps(r, i, q);
+    assert(r.at(i + 1).v.cc.contains_key(q)) by {
+        reveal(rec_inv);
+    }
+    lemma_declares_tells(r, i, q, addrs);
 }
 
 /// The step that takes a packet at which the batch is judged, the two among those taken and none shown before, declares persistent
@@ -1232,7 +1295,7 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, u: int, v: int)
     assert(r.at(i).v.backlog[0].lost);
     lemma_homed(r, 0, i);
     assert(r.at(i).v.cc.dom().contains(0) && r.at(i).v.rtt.dom().contains(0));
-    lemma_declares_on(r, i, 0, 0, y, z, u, v);
+    lemma_declares_on(r, i, 0, 0, y, z, u, v, Map::empty());
 }
 
 /// What a take shows of the records before it, by the state after, it showed before.
