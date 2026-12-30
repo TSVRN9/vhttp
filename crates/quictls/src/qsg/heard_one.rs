@@ -310,7 +310,7 @@ pub open spec fn one_got(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> bool {
     &&& unfed(a, b)
 }
 
-proof fn lemma_seen_short(b: Seq<TlsCall>, seen: nat, k: int)
+pub(super) proof fn lemma_seen_short(b: Seq<TlsCall>, seen: nat, k: int)
     requires
         seen <= k <= b.len(),
     ensures
@@ -328,7 +328,7 @@ pub open spec fn took_first(o: SpecConn, n: SpecConn, b: Seq<TlsCall>, k: int, f
 }
 
 /// The entries before the packet's do no step that a frame decides.
-proof fn lemma_ran_to(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64) -> (r: (LdRun, LdRun))
+pub(super) proof fn lemma_ran_to(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64) -> (r: (LdRun, LdRun))
     requires
         log_ran(o, n, b, i, now),
         i <= k < b.len(),
