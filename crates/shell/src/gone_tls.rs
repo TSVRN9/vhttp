@@ -1548,8 +1548,6 @@ proof fn lemma_there_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f1
 proof fn lemma_there_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
     r1: Seq<Act>, at: int, r: int)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
         0 <= m < units.len(),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
