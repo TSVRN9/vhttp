@@ -1831,7 +1831,7 @@ proof fn lemma_unit_big(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let tx = u is Transmit;
     lemma_starts_tied(h, r, m, tx, o, b, xs);
     lemma_laid_tied(h, r, m, tx, o, b, xs);
-    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, new, woven(r, m, tx, o, b, xs), b);
+    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, u, new, woven(r, m, tx, o, b, xs), b);
     let big = woven(r, m, tx, o, b, xs);
     assert(apart_all(pkts(h, big)));
     assert(apart_all(pkts(h, b)));
