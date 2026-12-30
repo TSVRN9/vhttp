@@ -285,6 +285,7 @@ pub mod gone_fed;
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
 pub mod gone_halt;
+pub mod gone_probed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_alike;
 #[cfg(verus_keep_ghost)]
