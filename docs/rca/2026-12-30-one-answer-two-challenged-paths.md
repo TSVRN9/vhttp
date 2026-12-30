@@ -59,8 +59,14 @@
     challenge sent there, the first that counts since it went. So an answer that did not count (ambiguous) does not stop a
     later one, which the server takes, from counting. `critic::cut_short::lemma_shared_answer_rejects` has the near case; test
     `an_answer_to_shared_data_leaves_the_last_validated`. The server needed no change.
-- **Open**: `path_failed`, `out_of_time` and `small_at` still read `challenged`, raw: a response whose data two addresses
-  were sent marks both challenges answered, so the statement has neither validation failed, while the server's timer fails the
-  path whose answer it did not take. Takes the same collision (one in 2^64).
+- **Closed** (recpaths9): `path_failed`, `out_of_time` and `small_at` read `challenged`, raw: a response whose data two addresses
+  were sent marked both challenges answered, so the statement had neither validation failed, while the server's timer fails the
+  path whose answer it did not take. They read `master::ask_met`: a challenge is answered only by an answer that counted for its
+  address (`taken_for`, over `counted_here`), so an answer to shared data leaves the validation out, to fail with its time (RFC 9000
+  §8.2.1: a response that cannot be associated with one challenge; §8.2.3, §8.2.4). `given_up` reads it too (decided here): it is
+  the same time-out, `path_failed` is stated as `given_up` and more (`critic::cut_short::lemma_failed_is_given_up`), and a
+  connection whose validated addresses were all given up may be dropped (§10). The duties (`challenge_out`, `underway`,
+  `owes_wide`, `owes_left`) keep `challenged`: they ask for less where an answer came back, and are not the question whether a
+  validation failed. `critic::cut_short::lemma_shared_answer_fails_rejects` refuses the server that stays on such a path.
 - **Class**: a fold over the run that reads the bytes of a response where only `answer_counts` says whom it answers. Closed for
-  `validated`, `carried_full` and `last_valid`; the three readers in the open line above are what is left of it.
+  `validated`, `carried_full`, `last_valid`, `given_up`, `path_failed` and `small_at`.

@@ -582,3 +582,27 @@ Over 8,000,000 in `scripts/quick.sh shell/MOD` before this change and after, not
 took before it. The server needed no change.
 
 The only premise left in `entry_left` is what a path's failure needs (item 2 above).
+
+## The seven lemmas under 8M, and the two edge gaps closed (2026-12-30)
+
+- Under 8M, statements unchanged: they lost their `hide`s; `shut_why::lemma_gone_why` and `sat::lemma_sat_open_send` are
+  split. `lemma_gone_why` without hides was still 9M to 10M in the whole crate on four seeds though `dev.sh` said 44%.
+- `master::since_drop` takes `h` and forgets only what went to the address (`unsent_to`, opaque); `validated_by`'s once more
+  is `answered_at` (RCA docs/rca/2026-12-30-one-answer-two-challenged-paths.md). Open there: `path_failed`, `out_of_time`
+  and `small_at` read raw responses.
+- Seeds of one module in minutes: one Verus run with `--smt-option smt.random_seed=0 --log smt --log-dir D` (without the
+  first option the text has no seed line and every replay is seed 0), then each `D/*.smt2` to the pinned z3 with that line
+  changed.
+- `origin/phase-cl-recpaths8` (172f25aa8) was not merged: its head is "WIP: cargo check only". It conflicts in
+  `road_units.rs` and `road_upto.rs`; it changes `challenged` and `last_valid`.
+- Gates red before this work and after it: `scripts/proof-callers.sh` (`lemma_rtts_step`, `lemma_since_heard`, 108 lines in
+  tools/proof-uncalled.txt), `scripts/rfc-quantity.sh` (`paths_unit::Dg::first`).
+
+## recpaths9: a validation fails where the server's timer fails it (phase-cl-recpaths9)
+
+`path_failed`, `given_up` and `small_at` read `master::ask_met`: answered only by a counted answer (`taken_for`), so an answer to data
+two addresses were sent leaves the validation out. RCA docs/rca/2026-12-30-one-answer-two-challenged-paths.md (closed). Split with
+recpaths5: they keep the failing timer's road step; this branch takes `dg_left`, `entry_left` and the deadline invariant.
+recpaths8 narrows `challenged` to answers got after the challenge (docs/rca/2026-12-30-an-answer-before-its-challenge.md): at that
+merge `taken_for` takes the act's index too.
+

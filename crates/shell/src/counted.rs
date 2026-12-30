@@ -8,6 +8,7 @@ use crate::amps::{amp_told, addr_free};
 use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
+use quic::frame::SpecFrame;
 use quic::datagram::PathId;
 use quic::path::Paths;
 use quic::api_spec::conn_view::SpecConn;
@@ -24,6 +25,117 @@ use quic::api_spec::chals_by::{lemma_newest_taken, lemma_taken_newest};
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
+
+/// An act put at the end takes a challenge's answer only if its own packet brings one that counts.
+pub proof fn lemma_taken_push(h: Seq<Ev>, a: Seq<Act>, e: Act, n: int, x: Addr, d: Seq<u8>)
+    ensures
+        taken_for(h, a.push(e), n, x, d) <==> taken_for(h, a, n, x, d) || n < a.len() && answered_by(e, d) && answer_counts(h, since_drop(h, a, x), x, d, false),
+{
+    reveal(taken_for);
+    let b = a.push(e);
+    assert(b.take(a.len() as int) =~= a);
+    assert(b[a.len() as int] == e);
+    assert forall|m: int| 0 <= m < a.len() implies counted_here(h, b, m, x, d) == #[trigger] counted_here(h, a, m, x, d) by {
+        assert(b[m] == a[m]);
+        assert(b.take(m) =~= a.take(m));
+    }
+    if taken_for(h, b, n, x, d) {
+        let m = choose|m: int| n < m && #[trigger] counted_here(h, b, m, x, d);
+        if m < a.len() {
+            assert(counted_here(h, a, m, x, d));
+        }
+    }
+    if taken_for(h, a, n, x, d) {
+        let m = choose|m: int| n < m && #[trigger] counted_here(h, a, m, x, d);
+        assert(counted_here(h, b, m, x, d));
+    }
+    if n < a.len() && answered_by(e, d) && answer_counts(h, since_drop(h, a, x), x, d, false) {
+        assert(counted_here(h, b, a.len() as int, x, d));
+    }
+}
+
+/// An act that opens no packet takes no answer.
+pub proof fn lemma_taken_same(h: Seq<Ev>, a: Seq<Act>, e: Act, x: Addr)
+    requires
+        !(e is Opened),
+    ensures
+        forall|n: int, d: Seq<u8>| #[trigger] taken_for(h, a.push(e), n, x, d) == taken_for(h, a, n, x, d),
+{
+    assert forall|n: int, d: Seq<u8>| #[trigger] taken_for(h, a.push(e), n, x, d) == taken_for(h, a, n, x, d) by {
+        lemma_taken_push(h, a, e, n, x, d);
+    }
+}
+
+/// An answer taken stays taken.
+pub proof fn lemma_taken_grows(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int, x: Addr, d: Seq<u8>)
+    requires
+        a.is_prefix_of(b),
+        taken_for(h, a, n, x, d),
+    ensures
+        taken_for(h, b, n, x, d),
+{
+    reveal(taken_for);
+    let m = choose|m: int| n < m && #[trigger] counted_here(h, a, m, x, d);
+    assert(b.take(a.len() as int)[m] == a[m]);
+    assert(b.take(m) =~= a.take(m));
+    assert(counted_here(h, b, m, x, d));
+}
+
+/// No answer is taken where no packet opened brought one.
+pub proof fn lemma_taken_silent(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, d: Seq<u8>)
+    requires
+        times_in(frames_in(h, a), SpecFrame::PathResponse(d)) == 0,
+    ensures
+        !taken_for(h, a, n, x, d),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        reveal(taken_for);
+    } else {
+        let (q, e) = (a.drop_last(), a.last());
+        assert(q.push(e) =~= a);
+        let fs = match e {
+            Act::Opened { at, p, .. } => frs(p.kind, p.pn, time_of(h, a), ev_peer(h[at]), p.frames),
+            _ => Seq::<Fr>::empty(),
+        };
+        assert(frames_in(h, a) == frames_in(h, q) + fs);
+        lemma_times_split(frames_in(h, q), fs, SpecFrame::PathResponse(d));
+        lemma_taken_silent(h, q, n, x, d);
+        lemma_taken_push(h, q, e, n, x, d);
+        if answered_by(e, d) {
+            let p = e->Opened_p;
+            let k = choose|k: int| 0 <= k < p.frames.len() && p.frames[k] == SpecFrame::PathResponse(d);
+            assert(fs[k].f == SpecFrame::PathResponse(d));
+            lemma_times_there(fs, k);
+        }
+    }
+}
+
+proof fn lemma_times_split(s: Seq<Fr>, t: Seq<Fr>, f: SpecFrame)
+    ensures
+        times_in(s + t, f) == times_in(s, f) + times_in(t, f),
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        assert(s + t =~= s);
+    } else {
+        assert((s + t).drop_last() =~= s + t.drop_last());
+        lemma_times_split(s, t.drop_last(), f);
+    }
+}
+
+proof fn lemma_times_there(s: Seq<Fr>, k: int)
+    requires
+        0 <= k < s.len(),
+    ensures
+        times_in(s, s[k].f) > 0,
+    decreases s.len(),
+{
+    if k < s.len() - 1 {
+        assert(s.drop_last()[k] == s[k]);
+        lemma_times_there(s.drop_last(), k);
+    }
+}
 
 /// An act put at the end adds an answer only of its own packet, to a challenge that counts after the acts before it.
 pub proof fn lemma_answered_push(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr, full: bool)

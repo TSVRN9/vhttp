@@ -137,7 +137,7 @@ pub open spec fn carried_full(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
 }
 
 pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
+    &&& 0 <= n < a.len() && ask_met(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
 }
 
@@ -911,10 +911,10 @@ pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
 pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
     decreases a.len(), 0nat, 0nat, 0nat,
 {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+    exists|n: int| 0 <= n < a.len() && #[trigger] ask_met(h, a, n, x, false) && {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& t <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
     }
 }
 
@@ -923,10 +923,10 @@ pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
 pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
     decreases a.len(), 0nat, 0nat, 0nat,
 {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+    exists|n: int| 0 <= n < a.len() && #[trigger] ask_met(h, a, n, x, false) && {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& t <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
         &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     }
 }
@@ -939,6 +939,24 @@ pub open spec fn came_from(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, t: int) -> 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
 //# Path validation succeeds when a PATH_RESPONSE frame is received that
 //# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// An answer with the data `d` has counted for `x` since act `n` asked (`counted_here`): one got before answers nothing
+/// (docs/rca/2026-12-30-an-answer-before-its-challenge.md).
+#[verifier::opaque]
+pub open spec fn taken_for(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, d: Seq<u8>) -> bool {
+    exists|m: int| n < m && #[trigger] counted_here(h, a, m, x, d)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
+//# so that it can associate the peer's response with the corresponding
+//# PATH_CHALLENGE.
+/// `challenged`, where only an answer that counts answers (`taken_for`): one whose data another address was sent too answers
+/// neither, so that validation is still out and fails with its time (§8.2.4).
+pub open spec fn ask_met(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: bool) -> bool {
+    a[n] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|i: int| 0 <= i < frames_of(0, x, ps).len() && ((
+    #[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d) && taken_for(h, a, n, x, d) == answered)
+}
+
 /// Act `n` sent `x` a PATH_CHALLENGE whose answer has come (`answered`), or has not: a PATH_RESPONSE with its data got after it
 /// (`answers_since`). One got before it was sent answers nothing (docs/rca/2026-12-30-an-answer-before-its-challenge.md).
 pub open spec fn challenged(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: bool) -> bool {

@@ -316,6 +316,7 @@ pub proof fn lemma_path(r: Run, n: nat)
         current_path(hist(r), r.cfg, life(r), upto(r, n)) == r.from,
     decreases n,
 {
+    hide(ask_met);
     let m = (n - 1) as nat;
     lemma_upto(r, m);
     lemma_event(r);
@@ -323,6 +324,7 @@ pub proof fn lemma_path(r: Run, n: nat)
     lemma_unchallenged(r, n);
     if n > 1 {
         lemma_path(r, m);
+        crate::critic::cut_short::lemma_unasked_unmet(hist(r), upto(r, n), n);
         assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
         crate::critic::cut_short::lemma_failed_is_given_up(hist(r), r.cfg, life(r), upto(r, n), r.from);
     }

@@ -342,6 +342,60 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     lemma_path_at_tick_rejects(h, cfg, l, a, x);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
+//# so that it can associate the peer's response with the corresponding
+//# PATH_CHALLENGE.
+/// The near case of `path_failed`: the challenge that act `n` sent to `x` got its data back, but another address was sent that data too, so
+/// the answers are to no one challenge. The validation failed with its time all the same, and a server that goes on there is refused.
+pub proof fn lemma_shared_answer_fails_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, d: Seq<u8>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        0 <= n < a.len() && sends_ask(h, a, n, x, d),
+        forall|m: int| 0 <= m < a.len() && answered_by(#[trigger] a[m], d) ==> counted_elsewhere(h, since_drop(h, a.take(m), x), x, d),
+        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
+        forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)),
+        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200,
+        last_valid(h, cfg, l, a, a.len()) == Some(y) && y != x,
+        ev_peer(h[at]) == x,
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        !act_ok(h, cfg, l, a, Act::Path { to: x }),
+{
+    assert(!taken_for(h, a, n, x, d)) by {
+        reveal(taken_for);
+        assert forall|m: int| !#[trigger] counted_here(h, a, m, x, d) by {
+            if 0 <= m < a.len() && answered_by(a[m], d) {
+                assert(counted_elsewhere(h, since_drop(h, a.take(m), x), x, d));
+            }
+        }
+    }
+    assert(out_of_time(h, cfg, l, a, n, x));
+    lemma_stays_on_failed_rejects(h, cfg, l, a, x, y, n, at, ps, gens, k);
+}
+
+/// Where no challenge went, none went without its answer.
+pub proof fn lemma_unasked_unmet(h: Seq<Ev>, a: Seq<Act>, n: nat)
+    requires
+        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] challenged(h, a, i, x, b),
+    ensures
+        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] ask_met(h, a, i, x, b),
+{
+    assert forall|i: int, x: Addr, b: bool| 0 <= i < n implies !#[trigger] ask_met(h, a, i, x, b) by {
+        if ask_met(h, a, i, x, b) {
+            let ps = a[i]->Sent_ps;
+            let k = choose|k: int| 0 <= k < frames_of(0, x, ps).len() && ((#[trigger] frames_of(0, x, ps)[k]).f matches SpecFrame::PathChallenge(d)
+                && taken_for(h, a, i, x, d) == b);
+            let d = frames_of(0, x, ps)[k].f->PathChallenge_0;
+            let raw = answers_since(h, a, i, d);
+            assert(challenged(h, a, i, x, raw));
+        }
+    }
+}
+
 /// A validation that is `out_of_time` failed.
 proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
@@ -350,7 +404,7 @@ proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
         given_up(h, cfg, l, a, x),
         !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x),
 {
-    assert(challenged(h, a, n, x, false));
+    assert(ask_met(h, a, n, x, false));
 }
 
 /// Where the acts have the connection once validating the address `x` it was at failed.
@@ -431,9 +485,9 @@ pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 
 /// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
 pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false)
+    &&& 0 <= n < a.len() && ask_met(h, a, n, x, false)
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
 }
 
 /// The one address that was validated, by act `i - 1`, is the last.
