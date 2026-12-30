@@ -50,29 +50,29 @@ follows before the next clock read. `critic::order::lemma_late_timer_rejects` re
     `_next_born`; `home_unit::lemma_unit_quiet` (only an ACK, the timer and a poll give a packet up); `home_fired::lemma_timer_at` and
     `lemma_timer_tidy_one`. `went::lemma_went_count` now says counting gives nothing up, `lemma_went_timeout` that the timer ran.
 
+## Since (branch phase-cl-lotarm3): the transmit that evicts
+- **Server change** (docs/rca/2026-12-30-evict-no-probe.md): a poll gives a lot up to make room for a probe only where it then builds
+  the probe (`rec_room::probe_due_b`, `tx_build`: `probe_due() ==> r is Some`). So a transmit that evicts and sends nothing does not
+  exist, and no argument from the schedule is owed. RFC 9002 §6.2.4 asks a PTO for an ack-eliciting packet; quinn and ngtcp2 give old
+  records up only to send.
+- **What the server says of a transmit** (`ld_run::ld_polled`, `went::lemma_went_transmit`, `rooms::lemma_unit_lots`): the history a
+  transmit leaves, also of a connection it ends, has no `Acked`, `Lost` or `Pto` step, and gives a lot up only before the first packet
+  of a datagram it sends, by the count of packets sent (`home_fired::lots_between`).
+- **Over the weave** (`home_fired::lemma_weave_looked`, `lemma_sent_looked`, `lemma_sent_tidy`): the acts stay `looked` at every
+  datagram of a transmit and `tidy` after it, however many lots a poll gives up (a space with no ACK yet: up to three; `top_named` of
+  the acts' frames is `None` there because the largest acknowledged only rises, `ld_acked::lemma_la_on`).
+- **The run** (`home_tidy::lemma_tidy_upto`): no premise left; `sends_keep` is gone.
+- **At each datagram** (`home_tidy::lemma_seen_sent`): every pair persistent congestion saw in the acts in front of datagram `n` of a
+  transmit is `home_judged::seen_in_run` there, the form `paths_kept::lemma_persisted_sent` (branch phase-cl-lotfloor) answers for.
+
 ## Left
-1. The open arm: a transmit that evicts.
-   - `looked` needs no more than what is had: `lemma_looked_look` takes a `swept` list and packets neither acknowledged nor uncounted,
-     which evicted ones in flight are (`decided::agrees` at the step, still to be carried through a transmit's weave, as
-     `lemma_paused_stands` does for the timer's).
-   - Two lots of one space cannot stand between two `Sent` acts, and no quic change is needed: a poll's evictions come before its
-     first packet (`went::lemma_went_transmit`), so none falls between the marks of one datagram, and between the last `Sent` step
-     of one and the first of the next there is one at most (`quic::api_spec::one_lot::theorem_one_lot_a_send_rfc9002_6_2`).
-   - Only a transmit that evicts and then sends nothing may leave a list not `swept`. No look follows it before the window ends: no
-     second eviction (`theorem_one_lot`), and no timer unit before a clock read, at an early transmit by `order::timers_first`, at a
-     ready one because its timer is left later than the clock (`wake::sent_later`). So the run's invariant is `swept`, or that.
-   - Had for that: `home_fired::lemma_unsent_looked`, the steps of a poll before its first `Sent` keep the acts `looked`, and
-     `swept` until a lot is given up. It asks: the unit's start stands, looked, swept and `over`; no `Sent`, `Acked`, `Lost` or
-     `Pto` step (`quic::api_spec::ld_fits::poll_act` has none of the last three); one `Evicted` step at most.
-   - That last premise is too strong for a space with no ACK yet: `evict_n` is 1 there and `theorem_one_lot` allows the next
-     one, up to three rounds a poll. Such a packet is not `due_lost` (no packet after it is named), so those lots keep the list
-     `swept`. It needs: `top_named` of the acts' frames is `None` where recovery's `la` is (had for 1-RTT from `sync`; not for the
-     spaces before it).
-   - Not had besides: the premises for a transmit unit, the weave from the first `Sent` on, the transmit that sends nothing,
-     and the run's invariant across the schedule.
-2. `persists_counted` itself. The second arm is had from the run, under `sends_keep`: `home_tidy::lemma_tidy_upto`, then
-   `home_look::lemma_seen_looked` turns `persistent_seen` of a life's whole acts into `home_judged::seen_in_run`, the form `home_excepted`
-   and `home_lots` answer for. Item 1 takes that premise away.
+`persists_counted` is still in `act_ok::window_left` and row mm-persist-all is open. The second arm and eviction are had; what is
+missing is cl-lotfloor's (docs/areas/cl-lotfloor.md, "Left" 1), and needs its branch merged with this one:
+- the run-level lemma over `paths_kept::lemma_persisted_sent`, which composes with `home_tidy::lemma_seen_sent` here;
+- datagrams that take of the records kept for probes (PATH_CHALLENGE, HANDSHAKE_DONE);
+- that no datagram goes after the 1-RTT space is given up;
+- then take `persists_counted` out of `window_left` (both branches of `stays`), and `home_excepted::lemma_counted_upto` gets its
+  caller or goes. `critic::rtt` names `persists_counted`.
 
 ## Checked (8b514da77, then at 7ee5bec05 (with shell/home_log and shell/home_ack) `shell/home_look` and `shell/home_fired` with `lemma_timer_looked`, seeds 0-4, last 36cb633cb; `shell/home_fired` seeds 0-4 after `lemma_paused_swept`; `shell/home_look` again after `lemma_swept_ended` and `lemma_swept_calm`, seeds 0-4)
 - At 8a430cdb9, seeds 0-4: `quictls/qsg::went`, `shell/home_unit`, `home_look`, `home_log`, `home_run`, `home_rtt`, `home_fired`, `home_tidy`.

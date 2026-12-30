@@ -70,7 +70,6 @@ quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a 
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
-shell::lemma_seen_looked	row mm-persist-all: a step of `looked` over a life (from cl-lotarm); its callers are the units' `swept` proofs, still to be written (docs/areas/cl-lotarm.md)
 shell::lemma_seen_sent	row mm-persist-all: the pairs seen at each datagram of a transmit were seen in one run of packets; its caller is the run-level lemma over `paths_kept::lemma_persisted_sent` (branch cl-lotfloor), still to be written (docs/areas/cl-lotarm.md)
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
