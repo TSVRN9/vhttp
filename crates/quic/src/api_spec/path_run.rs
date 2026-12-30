@@ -177,23 +177,6 @@ pub open spec fn answers_new(t: Seq<AmpEv>) -> bool
     t.len() > 0 ==> answers_new(t.drop_last()) && (t.last() matches AmpEv::Answered(x) ==> newest(asked_data(t.drop_last())).contains(x@))
 }
 
-/// The same, of the event at `i`.
-pub proof fn lemma_answered_new(t: Seq<AmpEv>, i: int)
-    requires
-        answers_new(t),
-        0 <= i < t.len(),
-    ensures
-        t[i] matches AmpEv::Answered(x) ==> newest(asked_data(t.take(i))).contains(x@),
-    decreases t.len(),
-{
-    if i == t.len() - 1 {
-        assert(t.take(i) =~= t.drop_last());
-    } else {
-        lemma_answered_new(t.drop_last(), i);
-        assert(t.drop_last().take(i) =~= t.take(i));
-    }
-}
-
 /// How many challenges with the data `y` the history `t` started.
 pub open spec fn started_n(t: Seq<AmpEv>, y: Seq<u8>) -> nat
     decreases t.len(),

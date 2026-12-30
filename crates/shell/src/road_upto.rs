@@ -717,7 +717,8 @@ proof fn lemma_came_stayed(h: Seq<Ev>, s: Seq<Ev>, w: World, j: int, at: int, y:
     reveal(stayed);
 }
 
-/// A timer after which the unit writes where it went (`woven::strays`) keeps the road: the last act says the server's path.
+/// A timer after which the unit writes where it went (`woven::strays`) keeps the road: the last act says the server's path, or
+/// opened a packet from there that the connection follows.
 pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         0 <= k < units.len(),
@@ -727,6 +728,11 @@ pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
         0 <= led_of(run, units, k + 1).0.who[c] < led_of(run, units, k + 1).0.ls.len(),
         run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
         whole_of(run, units, k + 1)[led_of(run, units, k + 1).0.who[c]].len() > 0,
+        run[k + 1].hist.is_prefix_of(h),
+        ({
+            let a = whole_of(run, units, k + 1)[led_of(run, units, k + 1).0.who[c]];
+            a.last() is Opened ==> 0 <= a.last()->Opened_at < run[k + 1].hist.len()
+        }),
     ensures
         road_view(h, cfg, ls, run, units, k + 1, c),
 {
@@ -743,7 +749,17 @@ pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
     assert(a == whole_one(old, u, new, c, b, w2.ls[j].acts.skip(n))) by {
         reveal(whole_next);
     }
-    assert(a.len() > 0 && a.last() == Act::Path { to: road(new, c) });
+    let g = crate::pathed::pathed(new.hist, crate::woven::woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit,
+        if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 }, b, w2.ls[j].acts.skip(n)), b.len() as int,
+        road(old, c), road(new, c));
+    assert(a == strayed(old, u, new, c, g));
+    if g.len() > 0 && !(crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c)) {
+        assert(a.last() == Act::Path { to: road(new, c) });
+    } else {
+        assert(a == g);
+        assert(crate::pathed::follows(a));
+        assert(new.hist[a.last()->Opened_at] == h[a.last()->Opened_at]);
+    }
     assert(current_path(h, cfg, ls[j], a) == road(new, c));
 }
 
