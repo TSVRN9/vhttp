@@ -360,6 +360,8 @@ pub mod chal_kept;
 #[cfg(verus_keep_ghost)]
 pub mod chal_poll;
 #[cfg(verus_keep_ghost)]
+pub mod chal_run;
+#[cfg(verus_keep_ghost)]
 pub mod chal_unit;
 #[cfg(verus_keep_ghost)]
 pub mod chal_went;
