@@ -15,5 +15,5 @@
 - **Catch**: proof. `poll_transmit_body_b` and `poll_run` ensure `probe_due() ==> r is Some`, and `ld_run::ld_polled`
   says that a poll with no datagram gave no packet up (`unevicted`). A server that evicts for a probe that cannot go fails
   both.
-- **Evidence**: `ld_polled`'s new conjunct does not verify against the old `room_short` (its poll with no datagram may
-  hold an `Evicted` step).
+- **Evidence**: the old `room_short` held on a connection whose owed probe could not go (`probe_due()` false): there
+  `poll_body` returns no datagram after an eviction, and `ld_polled`'s `unevicted` has no proof. Not run as a demo.
