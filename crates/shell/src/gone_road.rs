@@ -80,16 +80,10 @@ pub proof fn lemma_views_rtts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 // A timer that ran out
 // =====================================================================================================================
 
-/// The timer of a slot of life `j` ran out by itself.
-pub open spec fn timed_life(run: Seq<SpecServer>, units: Seq<Unit>, j: int) -> bool {
-    exists|m: int, i: int, c: ConnId| i < units.len() && led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j
-        && #[trigger] timed_slot(run, units, m, i, c)
-}
-
 /// Where the timer arm's `timed_slot` comes from, whatever addresses the client used: of a life never found holding its close back and
 /// whose slot no retirement left without an ID, whose acts give no other reason for its end, a timer ran out.
 #[verifier::spinoff_prover]
-pub proof fn lemma_road_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
+pub proof fn lemma_road_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int) -> (r: (int, ConnId))
     requires
         run_told(h, cfg, run, units, ts),
         one_clock(h),
@@ -100,14 +94,11 @@ pub proof fn lemma_road_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         forall|c: ConnId, i: int| 0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j
             ==> #[trigger] unretired(run, c, i),
     ensures
-        ({
-            let a = ts[j].acts.drop_last();
-            let at = ts[j].acts.last()->Gone_at;
-            ||| gone_else_dry(h, cfg, ts[j], a, at)
-            ||| spent(h, cfg, ts[j], a)
-            ||| failed_shut(h, cfg, ts[j], a)
-            ||| timed_life(run, units, j)
-        }),
+        0 <= r.0 < units.len(),
+        led_of(run, units, r.0).0.who.contains_key(r.1) && led_of(run, units, r.0).0.who[r.1] == j,
+        led_of(run, units, r.0).0.ls[j].acts == ts[j].acts.drop_last(),
+        !gone_else_dry(h, cfg, ts[j], ts[j].acts.drop_last(), ts[j].acts.last()->Gone_at) && !spent(h, cfg, ts[j], ts[j].acts.drop_last())
+            && !failed_shut(h, cfg, ts[j], ts[j].acts.drop_last()) ==> exists|m: int| #[trigger] timed_slot(run, units, m, r.0, r.1),
 {
     hide(server_ok_run);
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
@@ -119,10 +110,7 @@ pub proof fn lemma_road_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     assert(unretired(run, c, i));
     crate::gone_pn::lemma_how_unheld(h, cfg, run, units, ts, i, c);
     assert(ts[j].acts.drop_last() =~= led_of(run, units, i).0.ls[j].acts);
-    if exists|m: int| #[trigger] timed_slot(run, units, m, i, c) {
-        let m = choose|m: int| #[trigger] timed_slot(run, units, m, i, c);
-        assert(timed_slot(run, units, m, i, c));
-    }
+    (i, c)
 }
 
 /// The wait that had run out at the timer's unit `m`, said of the whole acts, however often the client moved.
@@ -207,6 +195,40 @@ pub proof fn lemma_road_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     let n = whole_of(run, units, m)[j].len() as int;
     crate::gone_closed::lemma_waited_stays(h, cfg, ls[j], n - 1, n);
 }
+
+/// The unit, view and slot of the timer that closed it, the life's at both.
+#[verifier::spinoff_prover]
+proof fn lemma_road_timer_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int) -> (r: (int, int, ConnId))
+    requires
+        run_told(h, cfg, run, units, ts),
+        one_clock(h),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        ts[j].acts.len() > 0 && ts[j].acts.last() is Gone,
+        never_held(run, units, j),
+        forall|c: ConnId, i: int| 0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j
+            ==> #[trigger] unretired(run, c, i),
+        !gone_else_dry(h, cfg, ts[j], ts[j].acts.drop_last(), ts[j].acts.last()->Gone_at),
+        !spent(h, cfg, ts[j], ts[j].acts.drop_last()),
+        !failed_shut(h, cfg, ts[j], ts[j].acts.drop_last()),
+    ensures
+        0 <= r.1 < units.len(),
+        timed_slot(run, units, r.0, r.1, r.2),
+        led_of(run, units, r.1).0.who.contains_key(r.2) && led_of(run, units, r.1).0.who[r.2] == j,
+        led_of(run, units, r.1).0.ls[j].acts == ts[j].acts.drop_last(),
+        led_of(run, units, r.0).0.who.contains_key(r.2) && led_of(run, units, r.0).0.who[r.2] == j,
+{
+    let (i, c) = lemma_road_timed(h, cfg, run, units, ts, j);
+    let m = choose|m: int| #[trigger] timed_slot(run, units, m, i, c);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    assert(crate::gone::stays(run, c, m, i));
+    crate::gone_told::lemma_who_back(h, cfg, run, units, m, i, c);
+    (m, i, c)
+}
+
+
 
 // =====================================================================================================================
 // The stop's close, and ours
