@@ -127,7 +127,8 @@ validation abandoned is so by it, `amps::expired_by` keeps that in `amp_told`. W
 - **Item 3's open premise**: `waits_until(..) <= send time + spec_sat3(pto_us)` of the challenge's `Asked` event. cl-quits owns it and cannot
   promise it yet: it needs `master::rtt` and the recovery's estimates by slot to agree for a client with several addresses.
 
-- Item 1: ruled and done, note 6.
+- Item 1: ruled and done, note 6. Splits it needed (statements unchanged): `Path::settle_answer`, `conn_counted::lemma_path_open`,
+  `stand::lemma_in_sent`, `roads::lemma_off_facts` (the last as on wip-stmt de103088d, so the two merge cleanly).
 - **A run that `sent_allowed` refuses, item 5** (run on quic: tests/path_given_up.rs `a_closing_connection_reverts_when_the_validation_fails`):
   the client moves from path 0 to 1; a packet from path 2 acknowledges a packet never sent, and the close goes to path 1 (`stays_to_close`); the
   validation of path 1 then fails while the connection is still closing, and the close is repeated to path 0. The words:
