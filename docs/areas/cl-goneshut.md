@@ -254,3 +254,7 @@ Checked at 1d7f6615a (row echo-held-records, step 1 only: `quic` proves at most 
 is owed). `quick.sh` on the changed `quic` modules, `quictls/{api,qsg::tls_tp}` and `shell/home_held`, the cheap gates and
 `cargo test --workspace` pass. Not run: whole crates, seeds here, ct-check. The row stays open: the close needs `accounted_by` weaker for one
 ground, ruled by the coordinator and not merged (the task forbids weakening the statement; the owner has been asked).
+
+Checked at 935885807 (a handshake TLS failed in a lone 1-RTT packet, complete before the turn). Its author's `quick.sh` runs on the changed
+modules and users are of this same tree; here the cheap gates and `cargo test --workspace` pass. Not run: whole crates, ct-check. Open:
+`gone_tls::lemma_newborn` is over the limit under `dev.sh SEED=1` (112%), at the base of this step too (`quick.sh SEED=1` passes); being fixed.
