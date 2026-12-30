@@ -275,9 +275,9 @@ Checked at 935885807 (a handshake TLS failed in a lone 1-RTT packet, complete be
 modules and users are of this same tree; here the cheap gates and `cargo test --workspace` pass. Not run: whole crates, ct-check. Open:
 `gone_tls::lemma_newborn` is over the limit under `dev.sh SEED=1` (112%), at the base of this step too (`quick.sh SEED=1` passes); being fixed.
 
-`docs/areas/cl-goneshut-close.patch` is NOT applied: the HANDSHAKE_DONE close (side branch at fd7c4deb9, against 832e696bc).
+`docs/areas/cl-goneshut-close.patch` is NOT applied: the HANDSHAKE_DONE close (side branch at 23b02bb53, against 832e696bc).
 It makes one conjunct of `accounted_by` weaker, which waits for the owner's yes: apply it nowhere that gets merged before that.
-Its final checks (the remaining modules, five seeds) are not reported yet. `git apply` it on a branch at 832e696bc.
+Its changed modules and main direct users pass on seeds 0 to 4; `ready.sh` was not run and `closes` fails. `git apply` it on a branch at 832e696bc.
 
 Checked at 31264f418: `gone_tls::lemma_newborn` and `lemma_born_mad` are under the limit with margin on seeds 0-4 (42% and 4%; the module's
 dearest is `lemma_there_prefix`, about 55%). No `ensures` or rlimit changed. Cheap gates and `cargo test --workspace` pass.
