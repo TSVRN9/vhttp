@@ -329,8 +329,9 @@ pub open spec fn strays(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) ->
     &&& old.slots[c].q.h3s.conn.paths.paths.last_validated_spec() != Some(new.slots[c].q.h3s.conn.paths.paths.active_spec())
 }
 
+/// Not where the acts are there already: the last of them opened a packet that the connection follows, from that very address.
 pub open spec fn strayed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>) -> Seq<Act> {
-    if strays(old, u, new, c) && g.len() > 0 {
+    if strays(old, u, new, c) && g.len() > 0 && !(crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c)) {
         g.push(Act::Path { to: road(new, c) })
     } else {
         g

@@ -388,6 +388,21 @@ proof fn lemma_in_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_quiet_holds(h, run[p].hist, b, f, a, s);
 }
 
+/// A packet that a woven history opened is one that its life took.
+pub(crate) proof fn lemma_opened_in(hp: Seq<Ev>, f: Seq<Act>, a: Seq<Act>, s: int)
+    requires
+        crate::recs::acts_in(hp, f),
+        strip(a) == strip(f),
+        0 <= s < a.len() && a[s] is Opened,
+    ensures
+        0 <= a[s]->Opened_at < hp.len(),
+{
+    let v = lemma_place(f, a, s);
+    assert(blank(f[v]) == blank(a[s]));
+    assert(f[v] is Opened && f[v]->Opened_at == a[s]->Opened_at);
+    assert(takes(f[v], a[s]->Opened_at));
+}
+
 proof fn lemma_quiet_holds(h: Seq<Ev>, hp: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a: Seq<Act>, s: int)
     requires
         quiet_since(b, f),

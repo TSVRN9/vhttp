@@ -997,8 +997,7 @@ pub proof fn lemma_roads_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 /// another address than the packet's, which is where the packets alone would have the connection.
 #[verifier::opaque]
 pub open spec fn off_road(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Path ==> 0 < i && a[i - 1] is Opened && (follows(a.take(i))
-        ==> a[i]->Path_to != ev_peer(h[a[i - 1]->Opened_at]))
+    forall|i: int| 0 <= i < a.len() && a[i] is Path && #[trigger] follows(a.take(i)) ==> 0 < i && a[i - 1] is Opened && a[i]->Path_to != ev_peer(h[a[i - 1]->Opened_at])
 }
 
 /// Acts that add no `Act::Path`.
@@ -1012,14 +1011,15 @@ proof fn lemma_off_goes_on(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>)
     hide(follows);
     reveal(off_road);
     reveal(goes_on);
-    assert forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Path implies 0 < i && a[i - 1] is Opened && (follows(a.take(i))
-        ==> a[i]->Path_to != ev_peer(h[a[i - 1]->Opened_at])) by {
+    assert forall|i: int| 0 <= i < a.len() && a[i] is Path && #[trigger] follows(a.take(i)) implies 0 < i && a[i - 1] is Opened && a[i]->Path_to != ev_peer(h[a[i - 1]->Opened_at]) by {
         if i >= b.len() {
             assert(!(a[i] is Path));
         }
         assert(a[i] == a.take(b.len() as int)[i]);
-        assert(a[i - 1] == a.take(b.len() as int)[i - 1]);
         assert(a.take(i) =~= b.take(i));
+        assert(follows(b.take(i)));
+        assert(0 < i && b[i - 1] is Opened);
+        assert(a[i - 1] == a.take(b.len() as int)[i - 1]);
     }
 }
 
@@ -1037,17 +1037,46 @@ proof fn lemma_off_turned(h: Seq<Ev>, a: Seq<Act>, p: int, to: Addr)
     hide(follows);
     reveal(off_road);
     let out = turned(a, p, to);
-    assert forall|i: int| 0 <= i < out.len() && (#[trigger] out[i]) is Path implies 0 < i && out[i - 1] is Opened && (follows(out.take(i))
-        ==> out[i]->Path_to != ev_peer(h[out[i - 1]->Opened_at])) by {
+    assert forall|i: int| 0 <= i < out.len() && out[i] is Path && #[trigger] follows(out.take(i)) implies 0 < i && out[i - 1] is Opened && out[i]->Path_to != ev_peer(h[out[i - 1]->Opened_at]) by {
         if i < p {
-            assert(out[i] == a[i] && out[i - 1] == a[i - 1]);
+            assert(out[i] == a[i]);
             assert(out.take(i) =~= a.take(i));
+            assert(follows(a.take(i)));
+            assert(0 < i && a[i - 1] is Opened);
+            assert(out[i - 1] == a[i - 1]);
         } else if i == p {
             assert(out[i] == (Act::Path { to }) && out[i - 1] == a[p - 1]);
             assert(out.take(i) =~= a.take(p));
         } else {
             assert(out[i] == a[i - 1]);
             assert(!(a[i - 1] is Path));
+        }
+    }
+}
+
+/// The act that `woven::strayed` adds at the end, which names another address than that of a packet followed just before.
+proof fn lemma_off_pushed(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    requires
+        off_road(h, a),
+        follows(a) ==> to != ev_peer(h[a.last()->Opened_at]),
+    ensures
+        off_road(h, a.push(Act::Path { to })),
+{
+    hide(follows);
+    reveal(off_road);
+    let out = a.push(Act::Path { to });
+    assert forall|i: int| 0 <= i < out.len() && out[i] is Path && #[trigger] follows(out.take(i)) implies 0 < i && out[i - 1] is Opened && out[i]->Path_to != ev_peer(h[out[i - 1]->Opened_at]) by {
+        if i < a.len() {
+            assert(out[i] == a[i]);
+            assert(out.take(i) =~= a.take(i));
+            if 0 < i {
+                assert(out[i - 1] == a[i - 1]);
+            } else {
+                reveal(follows);
+            }
+        } else {
+            assert(out.take(i) =~= a);
+            reveal(follows);
         }
     }
 }
@@ -1153,17 +1182,22 @@ proof fn lemma_off_open(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     let a = woven(r, m, u is Transmit, o, b, xs);
     lemma_off_woven(h, old, u, new, w, w2, c, b, xs);
+    let n = b.len() as int;
+    let (from, to) = (road(old, c), road(new, c));
     let out = whole_next(old, u, new, w, w2, fs)[j];
-    if out != a {
-        let n = b.len() as int;
-        let (from, to) = (road(old, c), road(new, c));
-        assert(out == pathed(new.hist, a, n, from, to));
+    let gp = pathed(new.hist, a, n, from, to);
+    assert(out == strayed(old, u, new, c, gp)) by {
+        reveal(whole_next);
+    }
+    assert(off_road(h, gp)) by {
+    if gp != a {
         reveal(pathed);
         lemma_last_opened(a, n);
         let p = last_opened(a, n);
         assert(p > 0 && went(new.hist, a, n, from) != to);
-        assert(out == turned(a, p, to));
-        assert(out[p - 1] == a[p - 1]);
+        assert(gp == turned(a, p, to));
+        assert(gp[p - 1] == a[p - 1]);
+        assert(out[p - 1] == gp[p - 1]);
         assert(a[p - 1]->Opened_at == unit_ix(old, u, w, c));
         lemma_unit_within(h, old, u, new, w, w2, c);
         if follows(a.take(p)) {
@@ -1180,6 +1214,32 @@ proof fn lemma_off_open(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
             reveal(goes_on);
         }
         lemma_off_turned(h, a, p, to);
+    }
+    }
+    if out != gp {
+        assert(out == gp.push(Act::Path { to }));
+        if follows(gp) {
+            reveal(follows);
+            let at = gp.last()->Opened_at;
+            assert(world_ok(new, w2)) by {
+                reveal(unit_at);
+            }
+            assert(0 <= j < w2.ls.len() && strip(out) == strip(w2.ls[j].acts)) by {
+                assert(w2.who.contains_key(c) && w2.who[c] == j);
+                reveal(wholes);
+                assert(wholes(w2.ls, whole_next(old, u, new, w, w2, fs)));
+                assert(strip(whole_next(old, u, new, w, w2, fs)[j]) == strip(w2.ls[j].acts));
+            }
+            crate::recs::lemma_owned_in(new, w2, j);
+            assert(out[gp.len() - 1] == gp.last());
+            crate::gone_held::lemma_opened_in(new.hist, w2.ls[j].acts, out, gp.len() - 1);
+            assert(new.hist.is_prefix_of(h)) by {
+                reveal(unit_at);
+            }
+            assert(h.take(new.hist.len() as int)[at] == h[at]);
+            assert(to != ev_peer(h[at]));
+        }
+        lemma_off_pushed(h, gp, to);
     }
 }
 
