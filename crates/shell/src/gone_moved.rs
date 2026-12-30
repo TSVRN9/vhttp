@@ -23,72 +23,6 @@ pub open spec fn on_the_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     s.addrs.contains_key(p) && s.addrs[p] == current_path(h, cfg, l, a)
 }
 
-/// The probe timeout of a connection that may have several paths: no less than the acts' for the path it is on.
-#[verifier::spinoff_prover]
-pub proof fn lemma_moved_pto_low(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot)
-    requires
-        quic::api::conn::conn_inv(s.q.h3s.conn),
-        s.q.h3s.conn.v_phase_spec() is Open,
-        paths_told(h, cfg, l, a, s.q.h3s.conn.ld.now_state(), s.addrs),
-        on_the_road(h, cfg, l, a, s),
-    ensures
-        s.q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, l, a, current_path(h, cfg, l, a)), s.q.h3s.conn.v_peer_mad_spec(), PacketKind::OneRtt),
-{
-    let k = s.q.h3s.conn;
-    let v = k.ld.now_state().v;
-    assert(k.rs == Some(v)) by {
-        reveal(quic::conn::conn_ld_ok);
-    }
-    lemma_unfold_v_pto_spec(k);
-    let ps = k.paths.paths;
-    let p = ps.active_spec();
-    ps.lemma_wf();
-    assert(ps.has(p));
-    assert(path_told(h, cfg, l, a, k.ld.now_state(), path_slot(p), s.addrs[p]));
-    let i = choose|i: int| 0 <= i < ps.ids().len() && ps.ids()[i] == p;
-    let ids = slots(ps.ids());
-    assert(ids[i] == path_slot(p));
-    quic::conn::lemma_pto_max_ge(v, ids, k.v_peer_mad_spec(), i);
-}
-
-/// A timer that ran out by the idle timeout or the handshake's deadline: the acts say so too. `times`, `tps` and `complete` are what
-/// `slept::times_seen`, `slept::tps_seen` and the handshake's phase tell, none of which a move touches.
-#[verifier::spinoff_prover]
-pub proof fn lemma_moved_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot, now: u64)
-    requires
-        quic::api::conn::conn_inv(s.q.h3s.conn),
-        s.q.h3s.conn.v_phase_spec() is Open,
-        paths_told(h, cfg, l, a, s.q.h3s.conn.ld.now_state(), s.addrs),
-        on_the_road(h, cfg, l, a, s),
-        crate::slept::times_seen(h, a, s),
-        crate::slept::tps_seen(h, cfg, l, a, s.q),
-        hs_at(s),
-        crate::dropped::slot_sound(s.q),
-        time_of(h, a) == now,
-        hs_complete(h, cfg, l, a) == (s.q.tls.hs.phase is Complete),
-        s.q.h3s.conn.v_deadline_passed(now),
-        now < u64::MAX,
-    ensures
-        waited_at(h, cfg, l, a, a.len() as int),
-{
-    reveal(crate::slept::tps_seen);
-    reveal(crate::slept::times_seen);
-    let k = s.q.h3s.conn;
-    lemma_deadline_open(k, now);
-    lemma_unfold_v_hs_dl_spec(k);
-    assert(k.live.complete == (s.q.tls.hs.phase is Complete)) by {
-        crate::slept::lemma_sound_told(s.q);
-        lemma_unfold_v_live(k, PacketKind::OneRtt);
-    }
-    lemma_moved_pto_low(h, cfg, l, a, s);
-    let (u, y) = (cfg.params@.max_idle_timeout, their_tp(tls(h, cfg, l, a).1).max_idle_timeout);
-    let t = if u == 0 { y } else if y == 0 || u < y { u } else { y };
-    if t > 0 && now >= k.lc.idle.last + t * 1000 && now >= k.lc.idle.last + 3 * k.v_pto_spec() {
-        lemma_idle_from(h, cfg, l, a, current_path(h, cfg, l, a), k.v_pto_spec(), t, now);
-    }
-    lemma_waited_here(h, cfg, l, a, now);
-}
-
 /// An act that is no packet taken and no TLS call leaves TLS where it was ...
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_still_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act)
@@ -153,6 +87,9 @@ pub proof fn lemma_moved_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>
         rtt(h, cfg, l, g.take(m), x).var == rtt(h, cfg, l, g.take(n), x).var,
     decreases m - n,
 {
+    hide(tls);
+    hide(rtt);
+    hide(last_active);
     if n < m {
         lemma_moved_still(h, cfg, l, g, n, m - 1, x);
         let y = g[m - 1];

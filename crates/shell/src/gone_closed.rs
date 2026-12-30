@@ -638,43 +638,4 @@ proof fn lemma_ours_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     }
 }
 
-/// A connection that may have moved, ended by a packet of the client's: the premise is the road from that packet on.
-#[verifier::spinoff_prover]
-pub proof fn lemma_moved_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life)
-    requires
-        one_clock(h),
-        clocked(h, m),
-        m.acts.len() > 0 && m.acts.last() is Gone,
-        crate::gone_first::took_whole(h, cfg, m),
-        closed_by_packet(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
-        forall|s: int| #[trigger] packet_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s) ==> stays(h, cfg, m, m.acts.drop_last(), s + 1),
-    ensures
-        gone_ok(h, cfg, m, m.acts.drop_last()),
-{
-    let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
-    let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
-    lemma_took_it(h, cfg, m, s);
-    lemma_packet_cases(h, cfg, m, s);
-}
-
-/// ... and by a close of ours.
-#[verifier::spinoff_prover]
-pub proof fn lemma_moved_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life)
-    requires
-        one_clock(h),
-        clocked(h, m),
-        m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_kept(h, cfg, m),
-        closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
-        forall|s: int| #[trigger] server_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s) ==> stays(h, cfg, m, m.acts.drop_last(), s + 1),
-    ensures
-        gone_ok(h, cfg, m, m.acts.drop_last()),
-{
-    let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
-    let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
-    assert(spoke_last(a, s));
-    assert(exists|s: int| #[trigger] spoke_last(a, s));
-    lemma_ours_cases(h, cfg, m, s);
-}
-
 } // verus!

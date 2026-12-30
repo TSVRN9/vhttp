@@ -601,65 +601,6 @@ proof fn lemma_seen_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
 }
 
-/// A connection whose client stayed at `x` is at `x`, and so are the acts: whatever unit made the view, its birth among them.
-#[verifier::spinoff_prover]
-pub proof fn lemma_road_stayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= k <= units.len(),
-        open_one(run, units, k, c),
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        run[k].slots[c].q.h3s.conn.paths.paths.has(run[k].slots[c].q.h3s.conn.paths.paths.active_spec()),
-    ensures
-        road_view(h, cfg, ls, run, units, k, c),
-{
-    let w = led_of(run, units, k).0;
-    let j = w.who[c];
-    let a = whole_of(run, units, k)[j];
-    lemma_stayed_current(h, cfg, run, units, k, c, x, ls[j]);
-    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
-    let q = run[k].slots[c].q.h3s.conn.paths.paths.active_spec();
-    assert(run[k].slots.contains_key(c)) by {
-        assert(world_ok(run[k], w));
-        assert(w.who.dom().contains(c));
-    }
-    lemma_active_address(h, cfg, run, units, k, c);
-    crate::amps_named::lemma_view_hist(h, cfg, run, units, k);
-    let at = lemma_address_came(h, cfg, run, units, k, c, q);
-    lemma_came_stayed(h, run[k].hist, w, w.who[c], at, run[k].slots[c].addrs[q], x);
-}
-
-/// The acts of such a life say `x`.
-#[verifier::spinoff_prover]
-proof fn lemma_stayed_current(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, l: Life)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        open_one(run, units, k, c),
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-    ensures
-        current_path(h, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]) == x,
-{
-    let w = led_of(run, units, k).0;
-    let fs = whole_of(run, units, k);
-    let j = w.who[c];
-    let a = fs[j];
-    lemma_seen_time(h, cfg, run, units, k, c);
-    crate::home_rtt::lemma_at_home(h, cfg, run, units, k);
-    lemma_wholes_upto(h, cfg, run, units, k, k);
-    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
-    assert(homebody(h, a, x)) by {
-        reveal(at_home);
-        reveal(wholes);
-        assert(stayed(h, w, j, x));
-    }
-    assert(a[0] is Opened || a[0] is Refused) by {
-        lemma_first_of(h, run, units, k, c, a);
-    }
-    lemma_home_path(h, cfg, l, a, x);
-}
-
 /// A life begins with a packet received, and so do its whole acts.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_first_of(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, a: Seq<Act>)
@@ -710,41 +651,6 @@ pub(crate) proof fn lemma_active_address(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     }
     quic::api_spec::conn_paths::lemma_conn_paths(s.q.h3s.conn);
     assert(s.addrs.dom().contains(q));
-}
-
-/// A datagram of its life's came from each address that a slot holds.
-#[verifier::spinoff_prover]
-proof fn lemma_address_came(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, q: PathId) -> (at: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].addrs.contains_key(q),
-    ensures
-        road_came(run[k].hist, led_of(run, units, k).0, led_of(run, units, k).0.who[c], at, run[k].slots[c].addrs[q]),
-{
-    hide(led_of);
-    let w = led_of(run, units, k).0;
-    let s = run[k].slots[c];
-    crate::pathed::lemma_roads_upto(h, cfg, run, units, k);
-    assert(exists|at: int| #[trigger] road_came(run[k].hist, w, w.who[c], at, s.addrs[q])) by {
-        reveal(roads_known);
-    }
-    choose|at: int| #[trigger] road_came(run[k].hist, w, w.who[c], at, s.addrs[q])
-}
-
-/// Where the life's datagrams all came from `x`, such a one did.
-proof fn lemma_came_stayed(h: Seq<Ev>, s: Seq<Ev>, w: World, j: int, at: int, y: Addr, x: Addr)
-    requires
-        road_came(s, w, j, at, y),
-        stayed(h, w, j, x),
-        s.is_prefix_of(h),
-    ensures
-        y == x,
-{
-    assert(h.take(s.len() as int)[at] == h[at]);
-    assert(w.owner.contains_key(at) && w.owner[at] == j && h[at] is Recv);
-    reveal(stayed);
 }
 
 } // verus!

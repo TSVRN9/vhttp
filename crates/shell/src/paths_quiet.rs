@@ -136,8 +136,10 @@ proof fn lemma_step_flight(a: LdState, act: LdAct, b: LdState, k: PacketKind, x:
             assert(same_sent(s[x + n], t[x]));
         },
         LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
-            assert(t[x] == s[x + 1]);
-            assert(same_sent(s[x + 1], t[x]));
+            // the second packet goes, its mark to the one after it
+            quic::api_spec::ld_run::lemma_evict_recs(s);
+            let y = if x < 1 { x } else { x + 1 };
+            assert(0 <= y < s.len() && same_sent(s[y], t[x]));
         },
         LdAct::Discard { k: k2 } => {
             assert(sp(k2) != sp(k));
@@ -1002,10 +1004,12 @@ pub proof fn lemma_quiet_loss_queue(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdR
             LdAct::Lost { k, .. } => k,
             _ => act->Evicted_k,
         };
-        assert(0 <= n < s.fl[sp(k)].len() && d[n].space == sp(k) && d[n].r == s.fl[sp(k)][n]);
+        // an eviction takes the second packet of the flight, a loss the first ones
+        let x = if act is Evicted { n + 1 } else { n };
+        assert(0 <= x < s.fl[sp(k)].len() && d[n].space == sp(k) && d[n].r == s.fl[sp(k)][x]);
         lemma_quiet_tab_at(h, b, t, r, o, j, m, k);
-        assert(of_tab(h, b + t, k, s, m, n));
-        lemma_queue_of_tab(h, b + t, r, j, m, k, n, d[n]);
+        assert(of_tab(h, b + t, k, s, m, x));
+        lemma_queue_of_tab(h, b + t, r, j, m, k, x, d[n]);
     }
 }
 

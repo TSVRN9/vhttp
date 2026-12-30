@@ -619,22 +619,6 @@ pub proof fn lemma_moved_cat(o: LdRun, m: LdRun, n: LdRun, a: Paths, q: Paths, t
     }
 }
 
-/// The entries took loss recovery's history where `log_ran` says.
-pub proof fn lemma_moved_ran(o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId)
-    requires
-        log_moved(o, n, a, t, b, i, now, hs, path),
-    ensures
-        log_ran(o, n, b, i, now),
-{
-    reveal(log_moved);
-    let (m, q) = choose|m: LdRun, q: Paths| #[trigger] log_ents(o, m, a, q, b, i, now, hs, path) && may_gap(m, n, q, t, hs, path);
-    assert(ld_idle(m, n));
-    lemma_ents_ran(o, m, a, q, b, i, now, hs, path);
-    lemma_idle_refl(o);
-    lemma_idle_refl(m);
-    lemma_ran_idle(o, o, m, n, b, i, now);
-}
-
 proof fn lemma_ents_ran(o: LdRun, n: LdRun, a: Paths, t: Paths, b: Seq<TlsCall>, i: nat, now: u64, hs: PathId, path: PathId)
     requires
         log_ents(o, n, a, t, b, i, now, hs, path),

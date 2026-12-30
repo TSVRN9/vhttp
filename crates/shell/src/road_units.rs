@@ -57,76 +57,6 @@ pub open spec fn quiet(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr) -> bool {
     }
 }
 
-proof fn lemma_times_add(s: Seq<Fr>, t: Seq<Fr>, f: SpecFrame)
-    ensures
-        times_in(s + t, f) == times_in(s, f) + times_in(t, f),
-    decreases t.len(),
-{
-    if t.len() == 0 {
-        assert(s + t =~= s);
-    } else {
-        lemma_times_add(s, t.drop_last(), f);
-        assert((s + t).drop_last() =~= s + t.drop_last());
-        assert((s + t).last() == t.last());
-    }
-}
-
-/// How often a packet's frames hold `f` says nothing of when they came.
-proof fn lemma_times_when(k: PacketKind, pn: u64, t: u64, u: u64, peer: Addr, fs: Seq<SpecFrame>, f: SpecFrame)
-    ensures
-        times_in(frs(k, pn, t, peer, fs), f) == times_in(frs(k, pn, u, peer, fs), f),
-    decreases fs.len(),
-{
-    if fs.len() > 0 {
-        lemma_times_when(k, pn, t, u, peer, fs.drop_last(), f);
-        assert(frs(k, pn, t, peer, fs).drop_last() =~= frs(k, pn, t, peer, fs.drop_last()));
-        assert(frs(k, pn, u, peer, fs).drop_last() =~= frs(k, pn, u, peer, fs.drop_last()));
-    }
-}
-
-/// The frames of a datagram are the same whenever it went.
-proof fn lemma_frames_when(t: u64, to: Addr, ps: Seq<SpecOutPacket>)
-    ensures
-        frames_of(t, to, ps).len() == frames_of(0, to, ps).len(),
-        forall|i: int| 0 <= i < frames_of(0, to, ps).len() ==> (#[trigger] frames_of(t, to, ps)[i]).f == frames_of(0, to, ps)[i].f,
-    decreases ps.len(),
-{
-    if ps.len() > 0 {
-        lemma_frames_when(t, to, ps.drop_last());
-    }
-}
-
-/// What came since `x` was forgotten came.
-proof fn lemma_since_heard(h: Seq<Ev>, b: Seq<Act>, x: Addr, f: SpecFrame)
-    requires
-        times_in(frames_in(h, since_drop(b, x)), f) > 0,
-    ensures
-        times_in(frames_in(h, b), f) > 0,
-    decreases b.len(),
-{
-    if b.len() > 0 && b.last() != (Act::Dropped { to: x }) {
-        let (p, s) = (b.drop_last(), since_drop(b.drop_last(), x));
-        let c = s.push(b.last());
-        assert(since_drop(b, x) == c);
-        assert(c.drop_last() =~= s);
-        match b.last() {
-            Act::Opened { at, p: pkt, .. } => {
-                let (t, u) = (time_of(h, c), time_of(h, b));
-                lemma_times_add(frames_in(h, s), frs(pkt.kind, pkt.pn, t, ev_peer(h[at]), pkt.frames), f);
-                lemma_times_add(frames_in(h, p), frs(pkt.kind, pkt.pn, u, ev_peer(h[at]), pkt.frames), f);
-                lemma_times_when(pkt.kind, pkt.pn, t, u, ev_peer(h[at]), pkt.frames, f);
-            },
-            _ => {
-                assert(frames_in(h, c) =~= frames_in(h, s));
-                assert(frames_in(h, b) =~= frames_in(h, p));
-            },
-        }
-        if times_in(frames_in(h, s), f) > 0 {
-            lemma_since_heard(h, p, x, f);
-        }
-    }
-}
-
 /// A quiet act got no frame, and forgot no path.
 proof fn lemma_quiet_frames(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr)
     requires
@@ -173,29 +103,6 @@ proof fn lemma_quiet_answered(h: Seq<Ev>, b: Seq<Act>, e: Act, x: Addr, full: bo
         }
     }
     crate::counted::lemma_answered_push(h, since_drop(b, x), e, x, full);
-}
-
-proof fn lemma_frames_peer(t: u64, to: Addr, ps: Seq<SpecOutPacket>)
-    ensures
-        forall|i: int| 0 <= i < frames_of(t, to, ps).len() ==> (#[trigger] frames_of(t, to, ps)[i]).peer == to,
-    decreases ps.len(),
-{
-    if ps.len() > 0 {
-        lemma_frames_peer(t, to, ps.drop_last());
-    }
-}
-
-proof fn lemma_has_times(fs: Seq<Fr>, j: int)
-    requires
-        0 <= j < fs.len(),
-    ensures
-        times_in(fs, fs[j].f) > 0,
-    decreases fs.len(),
-{
-    if j < fs.len() - 1 {
-        lemma_has_times(fs.drop_last(), j);
-        assert(fs.drop_last()[j] == fs[j]);
-    }
 }
 
 /// A quiet act validates no address and carries 1200 bytes to none.

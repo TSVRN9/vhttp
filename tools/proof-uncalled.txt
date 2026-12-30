@@ -66,10 +66,6 @@ quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relation
 quic::theorem_conn_life	theorem for review (RFC 9000 s8, s12.3; RFC 9002 s2, s5, s6, s7): every connection's loss recovery and paths kept to the RFCs over its whole life; it applies ld_thm's, ld_fold's, ld_heard's and path_run's theorems to conn_inv, and nothing composes with it
 quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
-quictls::qsg::born::lemma_born_rtt	a step of row e5-deadlines (docs/areas/cl-gone.md, the first datagram): a connection just accepted has the initial round trip; the born-closed forms of gone_kept, not yet written, call it (batch 9; delete the line then)
-quic::theorem_conn_life	theorem for review (RFC 9000 s8, s12.3; RFC 9002 s2, s5, s6, s7): every connection's loss recovery and paths kept to the RFCs over its whole life; it applies ld_thm's, ld_fold's, ld_heard's and path_run's theorems to conn_inv, and nothing composes with it
-quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
-quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
@@ -86,30 +82,5 @@ tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on
 tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master theorem's fold (crates/shell/src/master.rs, phase-cl-live), which will call it; the shipped server's own is TlsApi::lemma_wf
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::lemma_data_fits_end	waits for its caller: act_ok, once the premises of paths_all are proved (row mm-rec-paths)
-shell::lemma_paths_grows_met	waits for its caller: act_ok::window_left's and verdict_left's grows_met, once told_views is proved (row mm-rec-paths)
-shell::lemma_born_pto	a step of row e5-deadlines (docs/areas/cl-gone.md, the first datagram, 2): a connection born over has the initial PTO; the born form of lemma_end_late, not yet written, calls it (batch 10; delete the line then)
-shell::lemma_born_kept_view	the same row, step 3: a slot born closing or draining is kept until three PTO from its first datagram; the same form calls it (batch 10)
-shell::lemma_paths_move	row mm-rec-paths: the walk of recpaths, not yet joined
-shell::lemma_tab_pto	row mm-rec-paths: the walk of recpaths, not yet joined
-shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined
-shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
-shell::gone_held::lemma_moved_held	gone_ok of a held close of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
-shell::lemma_moved_ours	gone_ok after our close, of a client that moved; its caller needs gone_kept over several paths (row e5-deadlines)
-shell::lemma_moved_packet	gone_ok after a closing packet, of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
-shell::lemma_moved_waited	the timer arm of gone_ok of a client that moved; its caller needs paths_told at the views (row mm-rec-paths)
-shell::gone_paths::lemma_paths_kept	gone_kept of a client at any number of addresses; its caller needs the views' round trips and road (row mm-rec-paths)
-shell::lemma_road_rtts	the induction over the road step and the round-trip step, both still to prove (rows mm-path-act, mm-rec-paths)
-shell::lemma_road_observe	the road step of an observed event; road_step, still to prove for the other units, takes it (row mm-path-act)
-shell::lemma_road_stayed	the road of a client that stayed at one address; road_step, still to prove, takes it (row mm-path-act)
-shell::lemma_born_road	the road step of a new connection; road_step, still to prove, takes it (row mm-path-act)
-shell::gone_paths::lemma_held_bare	what never_held starts from: a held-back close has no reason (row mm-rec-paths)
-shell::gone_paths_took::lemma_paths_took	gone_took of a client at any number of addresses; its caller needs the views' round trips, the road and the cuts (row mm-rec-paths)
-shell::lemma_first_active	the first path is the active one until the handshake is confirmed; its caller is the held close of a client that moved (row e5-deadlines)
-shell::lemma_paths_move	round trips over several paths, for the step 4 induction (row mm-rec-paths)
-shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the views (row mm-rec-paths)
-quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
-shell::lemma_road_shell	the road step of the shell's own calls and the minor units; road_step, still to prove, takes it (row mm-path-act)
-shell::lemma_road_transmit	the road step of a transmit; road_step, still to prove, takes it (row mm-path-act)
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design

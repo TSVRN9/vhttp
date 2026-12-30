@@ -855,27 +855,6 @@ proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     }
 }
 
-/// A connection that may have moved, its close held back: the premises are the road from that packet on, and that the close did not fit
-/// where the connection is by the last clock read (at one address the run shows it, `lemma_unfit`). `took_whole` has no excuse for a packet
-/// that has us retire IDs, which `gone_took` of several addresses has (`gone_paths_took`): that packet with a close held back is open.
-#[verifier::spinoff_prover]
-pub proof fn lemma_moved_held(h: Seq<Ev>, cfg: SpecConfig, l: Life)
-    requires
-        one_clock(h),
-        crate::gone_idle::clocked(h, l),
-        l.acts.len() > 0 && l.acts.last() is Gone,
-        crate::gone_first::took_whole(h, cfg, l),
-        closed_held(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at),
-        forall|s: int| #[trigger] held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s) ==> crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
-        last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, current_path(h, cfg, l, l.acts.drop_last())),
-    ensures
-        gone_ok(h, cfg, l, l.acts.drop_last()),
-{
-    let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
-    let s = choose|s: int| #[trigger] held_close_at(h, cfg, l, a, at, s);
-    lemma_held_ok(h, cfg, l, s);
-}
-
 /// The slot was found holding the close back.
 #[verifier::spinoff_prover]
 proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,

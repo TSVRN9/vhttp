@@ -363,8 +363,6 @@ pub mod paths_join;
 #[cfg(verus_keep_ghost)]
 pub mod calm_road;
 #[cfg(verus_keep_ghost)]
-pub mod gone_paths_took;
-#[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
 pub mod gone_reset;

@@ -262,18 +262,4 @@ pub open spec fn moved_path(act: LdAct) -> Option<PathId> {
     }
 }
 
-/// The other steps make no act and move no estimator but their own path's: every other path's round trip stays, and a path that joins
-/// or starts again has the initial one (RFC 9000 §9.4). What is left of the round trip is a `Sample` of the path itself.
-pub proof fn lemma_paths_move(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>, z: PathId)
-    requires
-        ld_step(s, act, t),
-        moved_path(act) is Some,
-    ensures
-        step_acts(s, act, t, m) == Seq::<Act>::empty(),
-        moved_path(act) != Some(z) ==> t.v.rtt.contains_key(z) == s.v.rtt.contains_key(z) && t.v.cc.contains_key(z) == s.v.cc.contains_key(z)
-            && (s.v.rtt.contains_key(z) ==> t.v.rtt[z] == s.v.rtt[z]),
-        !(act is Sample) && moved_path(act) == Some(z) ==> t.v.cc.contains_key(z) && t.v.rtt.contains_key(z) && t.v.rtt[z] == rtt_init(),
-{
-}
-
 } // verus!

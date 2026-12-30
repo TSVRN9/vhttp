@@ -31,24 +31,6 @@ pub open spec fn view_tab(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     &&& aloft_tab(h, a, k, s, m, |x: Pkt| !decided(a, x.k, x.pn))
 }
 
-/// `paths_told` has the round trips, under the same keys: a table's paths are their own slots.
-pub proof fn lemma_view_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>)
-    requires
-        paths_told(h, cfg, l, a, s, m),
-    ensures
-        addrs_apart(m),
-        forall|p: PathId| #[trigger] m.contains_key(p) ==> s.v.rtt.contains_key(p) && s.v.cc.contains_key(p) && s.v.rtt[p] == rtt(h, cfg, l, a, m[p]),
-{
-    assert forall|p: PathId| #[trigger] m.contains_key(p) implies s.v.rtt.contains_key(p) && s.v.cc.contains_key(p) && s.v.rtt[p] == rtt(h, cfg, l, a, m[p]) by {
-        assert(p < 16u64);
-        assert(p % 16u64 == p) by (bit_vector)
-            requires
-                p < 16u64,
-        ;
-        assert(path_told(h, cfg, l, a, s, path_slot(p), m[p]));
-    }
-}
-
 /// A packet cut to no frame confirms no address.
 pub proof fn lemma_confirms_start(h: Seq<Ev>, a: Seq<Act>, o: Act, to: Addr)
     requires

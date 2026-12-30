@@ -332,22 +332,6 @@ proof fn lemma_from_take(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     }
 }
 
-proof fn lemma_no_frames_out(h: Seq<Ev>, a: Seq<Act>)
-    requires
-        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Sent),
-    ensures
-        frames_out(h, a).len() == 0,
-    decreases a.len(),
-{
-    if a.len() > 0 {
-        assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Sent) by {
-            assert(a.drop_last()[i] == a[i]);
-        }
-        lemma_no_frames_out(h, a.drop_last());
-        assert(!(a[a.len() - 1] is Sent));
-    }
-}
-
 /// Only `x` is validated.
 #[verifier::spinoff_prover]
 proof fn lemma_one_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
