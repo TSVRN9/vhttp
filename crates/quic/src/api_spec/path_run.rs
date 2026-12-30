@@ -347,6 +347,34 @@ pub proof fn lemma_hs_wide(t: Seq<AmpEv>)
     }
 }
 
+/// A path that its history says the handshake validated has no narrow challenge.
+pub proof fn lemma_validated_wide(p: SpecPath, i: int)
+    requires
+        path_ran(p),
+        0 <= i < p.amp_trace.len(),
+        p.amp_trace[i] is Validated,
+    ensures
+        asks_wide(p.amp_trace),
+{
+    reveal(path_ran);
+    lemma_has_hs(p.amp_trace, i);
+    lemma_hs_wide(p.amp_trace);
+}
+
+proof fn lemma_has_hs(t: Seq<AmpEv>, i: int)
+    requires
+        0 <= i < t.len(),
+        t[i] is Validated,
+    ensures
+        hs_in(t),
+    decreases t.len(),
+{
+    if i < t.len() - 1 {
+        assert(t.drop_last()[i] == t[i]);
+        lemma_has_hs(t.drop_last(), i);
+    }
+}
+
 // ---- What the history says of the RFC's rules.
 
 /// The challenge outstanding after `t` was sent at `i` of `t`, if it is no longer owed, and not answered or given up since (an

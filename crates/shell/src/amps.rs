@@ -36,7 +36,9 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::conn_api::route_spec;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::path_heard::{paths_sent, tr, tr_grew};
+use quic::api_spec::path_heard::{path_frame, path_frames, paths_sent, tr, tr_grew};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_run::asks_wide;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::out_datagram_len;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
@@ -330,6 +332,122 @@ pub proof fn lemma_sent_holds(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: S
     reveal(sent_held);
 }
 
+/// Act `x` sent `to` a PATH_CHALLENGE in a datagram of less than 1200 bytes.
+pub open spec fn asks_narrow(h: Seq<Ev>, x: Act, to: Addr) -> bool {
+    x matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == to && ev_data(h[at]).len() < 1200 && exists|i: int| 0 <= i < frames_of(0, to, ps).len()
+        && (#[trigger] frames_of(0, to, ps)[i]).f is PathChallenge
+}
+
+/// Each narrow challenge an address was sent is one that its path's history has so (§8.2.1).
+#[verifier::opaque]
+pub open spec fn narrow_held(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
+    forall|i: int, to: Addr| 0 <= i < a.len() && #[trigger] asks_narrow(h, a[i], to) ==> exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == to
+        && !asks_wide(tr(c.paths.paths, p))
+}
+
+/// Acts that send nothing, at paths that keep their addresses and their histories.
+proof fn lemma_narrow_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
+    requires
+        narrow_held(h, a, c, m),
+        a.is_prefix_of(b),
+        unsent_from(b, a.len() as int),
+        crate::recs::addrs_grew(m, m2),
+        forall|p: PathId| #[trigger] m.contains_key(p) ==> tr_grew(tr(c.paths.paths, p), tr(c2.paths.paths, p)),
+    ensures
+        narrow_held(h, b, c2, m2),
+{
+    reveal(narrow_held);
+    assert forall|i: int, to: Addr| 0 <= i < b.len() && #[trigger] asks_narrow(h, b[i], to) implies exists|p: PathId| #[trigger] m2.contains_key(p)
+        && m2[p] == to && !asks_wide(tr(c2.paths.paths, p)) by {
+        assert(i < a.len() && b.take(a.len() as int)[i] == a[i]);
+        assert(asks_narrow(h, a[i], to));
+        let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && !asks_wide(tr(c.paths.paths, p));
+        lemma_wide_back(tr(c.paths.paths, p), tr(c2.paths.paths, p));
+        assert(m2.contains_key(p) && m2[p] == to);
+    }
+}
+
+proof fn lemma_wide_back(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        tr_grew(t, u),
+        !asks_wide(t),
+    ensures
+        !asks_wide(u),
+{
+    let i = choose|i: int| 0 <= i < t.len() && (#[trigger] t[i]) is Asked && !t[i]->Asked_padded;
+    assert(u[i] == t[i]);
+}
+
+/// One datagram more, on path `p`: a challenge in it that is narrow is in the history so (`path_heard::frame_out`).
+proof fn lemma_narrow_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>, dg: SpecOutDatagram, now: u64)
+    requires
+        narrow_held(h, a, c, m),
+        paths_sent(c.paths.paths, c2.paths.paths, Some(dg), now),
+        x is Sent,
+        x->Sent_ps == dg.packets,
+        ev_data(h[x->Sent_at]).len() == out_datagram_len(dg),
+        m.contains_key(dg.path),
+        ev_peer(h[x->Sent_at]) == m[dg.path],
+    ensures
+        narrow_held(h, a.push(x), c2, m),
+{
+    reveal(narrow_held);
+    reveal(paths_sent);
+    let b = a.push(x);
+    let (y, z) = (c.paths.paths, c2.paths.paths);
+    assert forall|i: int, to: Addr| 0 <= i < b.len() && #[trigger] asks_narrow(h, b[i], to) implies exists|p: PathId| #[trigger] m.contains_key(p)
+        && m[p] == to && !asks_wide(tr(z, p)) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+            let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && !asks_wide(tr(y, p));
+            if p != dg.path {
+                assert(tr(z, p) == tr(y, p));
+            } else {
+                lemma_wide_back(tr(y, p), tr(z, p));
+            }
+        } else {
+            let (ps, fs, n) = (dg.packets, path_frames(dg), out_datagram_len(dg));
+            let k = choose|k: int| 0 <= k < frames_of(0, to, ps).len() && (#[trigger] frames_of(0, to, ps)[k]).f is PathChallenge;
+            if fs.len() == 0 {
+                lemma_no_path_frames(0, to, ps, k);
+            }
+            assert(ps.drop_last() =~= Seq::empty() && ps.last() == ps[0]);
+            assert(frames_of(0, to, ps.drop_last()) =~= Seq::<Fr>::empty());
+            assert(frames_of(0, to, ps) =~= frs(ps[0].kind, ps[0].pn, 0, to, fs));
+            assert(frames_of(0, to, ps)[k].f == fs[k]);
+            let (t, u) = (tr(y, dg.path), tr(z, dg.path));
+            assert(quic::api_spec::path_heard::frame_out(u[t.len() + k], fs[k], now, n));
+            assert(!asks_wide(u)) by {
+                assert(u[t.len() + k] is Asked && !u[t.len() + k]->Asked_padded);
+            }
+        }
+    }
+}
+
+/// A frame of a datagram's packets is one of one of them.
+proof fn lemma_no_path_frames(now: u64, to: Addr, ps: Seq<SpecOutPacket>, k: int)
+    requires
+        0 <= k < frames_of(now, to, ps).len(),
+        forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> !path_frame(#[trigger] ps[i].frames[j]),
+    ensures
+        !(frames_of(now, to, ps)[k].f is PathChallenge),
+    decreases ps.len(),
+{
+    let q = ps.drop_last();
+    let p = ps.last();
+    assert(frames_of(now, to, ps) == frames_of(now, to, q) + frs(p.kind, p.pn, now, to, p.frames));
+    if k < frames_of(now, to, q).len() {
+        assert forall|i: int, j: int| 0 <= i < q.len() && 0 <= j < q[i].frames.len() implies !path_frame(#[trigger] q[i].frames[j]) by {
+            assert(q[i] == ps[i]);
+        }
+        lemma_no_path_frames(now, to, q, k);
+    } else {
+        let j = k - frames_of(now, to, q).len();
+        assert(frames_of(now, to, ps)[k].f == p.frames[j]);
+        assert(!path_frame(ps[ps.len() - 1].frames[j]));
+    }
+}
+
 /// The paths of connection `q`, whose life `j` did `a`, by their addresses `m`, the first `n` events being there.
 #[verifier::opaque]
 pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
@@ -339,6 +457,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& no_drop(a)
     &&& addrs_apart(m)
     &&& sent_held(h, a, m)
+    // §8.2.1: a narrow challenge it sent is in its path's history so
+    &&& narrow_held(h, a, c, m)
     &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> m.contains_key(p)
     &&& stash_path(q) matches Some(p) ==> m.contains_key(p)
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> path_counts(h, o, j, n, a, tr(c.paths.paths, p), m[p])
@@ -399,6 +519,10 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     let (x, y) = (c.paths.paths, c2.paths.paths);
     lemma_out_idle(h, a, a2);
     lemma_held_idle(h, a, a2, m, m2);
+    assert(narrow_held(h, a2, c2, m2)) by {
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies tr_grew(tr(x, p), tr(y, p)) by {}
+        lemma_narrow_idle(h, a, a2, c, c2, m, m2);
+    }
     crate::echo_from::lemma_by_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::heard_again::lemma_again_fed(h, o, o2, j, n, n2, a, a2, c, c2, path, len);
     crate::asked_from::lemma_asks_on(h, a, a2, c, c2, path, len, m, m2);
@@ -654,6 +778,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     assert(sent_held(h, b, m)) by {
         reveal(amp_told);
         lemma_held_push(h, a, x, m, p);
+    }
+    assert(narrow_held(h, b, c2, m)) by {
+        reveal(amp_told);
+        lemma_narrow_sent(h, a, x, c, c2, m, dg, c2.now);
     }
     reveal(amp_told);
     reveal(paths_sent);
@@ -1500,6 +1628,9 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     crate::went::lemma_went_none(h, c0, m);
     assert(sent_held(h, e, m)) by {
         reveal(sent_held);
+    }
+    assert(narrow_held(h, e, c0, m)) by {
+        reveal(narrow_held);
     }
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);
