@@ -108,7 +108,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     requires
         homebody(h, a, x),
     ensures
-        since_drop(a, y) == a,
+        since_drop(h, a, y) == a,
         forall|i: int| 0 <= i < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[i]).f is PathResponse),
     decreases a.len(),
 {
@@ -126,7 +126,7 @@ proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
             }
         }
     } else {
-        assert(since_drop(a, y) =~= a);
+        assert(since_drop(h, a, y) =~= a);
     }
 }
 
@@ -171,6 +171,7 @@ proof fn lemma_home_last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         last_valid(h, cfg, l, a, n) matches Some(y) ==> y == x,
     decreases n,
 {
+    reveal(crate::master::progress::last_answered);
     if 0 < n <= a.len() {
         reveal(heard_at);
         reveal(validated_by);
@@ -416,7 +417,7 @@ proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     }
 }
 
-proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|j: int| 0 <= j < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[j]) is Persist,
     decreases n,

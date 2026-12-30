@@ -123,7 +123,6 @@ pub proof fn lemma_ran_floors(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<Tls
         i <= b.len(),
         ld_ok(n),
         log_ran(o, n, b, i, now),
-        forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got ==> no_answer(of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames)),
         floors(o),
         named_got(o.now_state(), b.take(i as int)),
     ensures
@@ -144,9 +143,6 @@ pub proof fn lemma_ran_floors(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<Tls
         let a = b.drop_last();
         let e = b[b.len() - 1];
         let m = choose|m: LdRun| log_ran(o, m, a, i, now) && #[trigger] entry_ran(m, n, a, b.last(), now);
-        assert forall|k: int| i <= k < a.len() && (#[trigger] a[k]) is Got implies no_answer(of_kind(a[k]->Got_p.kind, a[k]->Got_p.frames)) by {
-            assert(a[k] == b[k]);
-        }
         assert(a.take(i as int) =~= b.take(i as int));
         assert(a =~= log.take(b.len() - 1) && log[b.len() - 1] == e);
         assert(a.push(e) =~= b);

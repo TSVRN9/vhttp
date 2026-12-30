@@ -477,6 +477,7 @@ impl Connection {
             b.phase_spec() == o.phase_spec(),
             b.out_log() == o.out_log(),
             o.wf(),
+            b.paths.wf(),
             paths_idle(o.paths, b.paths),
             c.phase_spec() is Open ==> streams_took(o.streams, b.streams, Seq::empty()),
             b.paths.ids() == o.paths.ids(),
@@ -497,6 +498,7 @@ impl Connection {
             b.pns_keyed(o),
             b.ids == o.ids,
             b.paths.has(path) == o.paths.has(path),
+            b.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), b.view_spec(), path, len),
             gate_reads(o.view_spec(), b.view_spec(), path),
             no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
@@ -522,6 +524,7 @@ impl Connection {
         requires
             b.took_all(o, path, len, ps, e),
             b.wf(),
+            c.paths.wf(),
             b.phase_spec() is Open,
             c.lc == b.lc,
             c.streams == b.streams,
@@ -539,6 +542,11 @@ impl Connection {
             c.rxq() == b.rxq(),
             gate_kept(b.view_spec(), c.view_spec(), path, len),
             crate::api_spec::conn_paths::paths_stand(c.paths, b.paths),
+            // Row mm-rec-paths: the validations add no path and take no step of recovery, and the clock stands.
+            c.paths.ids() == b.paths.ids(),
+            c.rs == b.rs,
+            c.now == b.now,
+            c.peer_tp == b.peer_tp,
             c.peer_cids == b.peer_cids && c.hs_path == b.hs_path,
         ensures
             c.took_all(o, path, len, ps, e),
@@ -554,6 +562,9 @@ impl Connection {
             reveal(Connection::dgram_took);
             assert(b.paths.wf()) by { reveal(parts::wf_parts); }
             Connection::lemma_quiet_took(b, c, path, SpecFrame::Ping);
+            crate::api_spec::ld_frames::lemma_idle_refl(b.ld_run());
+            assert(crate::api_spec::ld_resp::gap(b.ld_run(), c.ld_run(), b.paths, c.paths, o.hs_path, path));
+            crate::api_spec::ld_resp::lemma_dgram_after(o.ld_run(), b.ld_run(), c.ld_run(), o.paths, b.paths, c.paths, o.hs_path, path, ps, took, c.now, c.peer_ack_tp_spec());
             let fs = taken_frames(ps, took);
             lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, fs, Seq::empty());
             assert(fs + Seq::<SpecFrame>::empty() =~= fs);
@@ -634,6 +645,7 @@ impl Connection {
         Connection::lemma_live_back(o, b, g);
         Connection::lemma_in_step(o, b, c, path, ps, took, None, t, rand_cids(rand));
         if c.phase_spec() is Open {
+            assert(c.paths.wf()) by { reveal(parts::wf_parts); }
             Connection::lemma_took_step(o, b, c, path, ps, took, t);
         }
         crate::api_spec::ld_from::lemma_from_push(o.ld_run(), b.ld_run(), c.ld_run(), ps, took, t);
@@ -862,6 +874,10 @@ impl Connection {
         assert(conn_firsts(v0, z, len, ps, e, took));
         assert(conn_marked(v0, z, path, len, ps, e, took)) by {
             reveal(conn_marked);
+            if ps.len() == 0 && z.v_phase_spec() is Open {
+                reveal(marks_run);
+                assert(c == b && v == v0);
+            }
             if ps.len() > 0 {
                 assert(packets_from(v0, path, len, ps, ps.len() as int, v, z, e));
                 assert(marks_from(v0, path, len, ps, ps.len() as int, v, z, e, took));

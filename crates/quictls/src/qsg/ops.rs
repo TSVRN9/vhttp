@@ -924,6 +924,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             assert(qs_kp_timeout(v0, self.view(), now));
             self.lemma_few();
+            assert(quic::api_spec::conn_fed::trs_lawful(self.view().v_conn_spec())) by {
+                reveal(quic::api::conn::conn_inv);
+            }
             lemma_timeout_composes(v0, now, rand@, self.view(), ev@);
         }
         ev
@@ -1716,6 +1719,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
             assert(self.view().h3s == h2);
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(h2.conn, v0.h3s.conn);
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(h2.conn, v0.h3s.conn);
             assert(qs_ensures_retire_closed(v0, self.view()));
             assert(self.view().h3s.conn.paths == v0.h3s.conn.paths);
             self.s.lemma_wf();

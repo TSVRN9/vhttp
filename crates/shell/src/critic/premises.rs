@@ -31,7 +31,7 @@ verus! {
 /// The premises of `unproved` that are said of the history and the lives alone: `ls`, and `ys`, the same without loss recovery's acts, by which one of
 /// them names its corner.
 pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
-    &&& acts_left(h, cfg, ls)
+    &&& forall|held: bool, uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, held, uncut)
     &&& resets_answered(h, cfg, ys, ls)
 }
 
@@ -56,12 +56,15 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
     ensures
-        acts_left(h, cfg, ls),
+        forall|held: bool, uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, held, uncut),
 {
-    reveal(acts_left);
-    assert forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() implies act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n) by {
-        assert(life_fine(h, cfg, ls[j]));
-        lemma_act_allowed(h, cfg, ls[j], n);
+    assert forall|held: bool, uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, held, uncut) by {
+        reveal(acts_left);
+        assert forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() implies act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n)
+            || held && crate::act_ok::act_left_held(h, cfg, ls[j], n, uncut(j)) by {
+            assert(life_fine(h, cfg, ls[j]));
+            lemma_act_allowed(h, cfg, ls[j], n);
+        }
     }
 }
 

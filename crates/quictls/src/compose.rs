@@ -132,6 +132,7 @@ pub proof fn lemma_timeout_composes(
     ev: Seq<AppEvent>,
 )
     requires
+        quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
         h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev),
         new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..old }),
         qs_kp_timeout(old, new, now),

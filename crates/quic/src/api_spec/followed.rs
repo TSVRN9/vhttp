@@ -28,11 +28,12 @@ pub open spec fn highest(l: Seq<RxPkt>, pn: u64) -> bool {
 //# An endpoint only changes the address to which it sends packets in
 //# response to the highest-numbered non-probing packet.
 /// A step from `o` to `n` that processed packets of a datagram on `path`, `n` open: if the last was the 1-RTT packet of the highest number yet, the connection
-/// followed it (`path_followed`).
+/// followed it (`path_followed`); and one that processed none left the active path.
 #[verifier::opaque]
 pub open spec fn rx_followed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
-    n.v_phase_spec() is Open && n.rx_log.len() > o.rx_log.len() && n.rx_log.last().p.kind is OneRtt && highest(n.rx_log, n.rx_log.last().p.pn)
+    &&& n.v_phase_spec() is Open && n.rx_log.len() > o.rx_log.len() && n.rx_log.last().p.kind is OneRtt && highest(n.rx_log, n.rx_log.last().p.pn)
         ==> path_followed(n.paths.paths, path, n.rx_log.last().p.frames, n.cids.peer_cids, n.hs.hs_path)
+    &&& n.v_phase_spec() is Open && n.rx_log.len() <= o.rx_log.len() ==> n.paths.paths.active_spec() == o.paths.paths.active_spec()
 }
 
 /// The 1-RTT record of `v` holds packets of `l` alone, and its largest number is one of them.
@@ -66,6 +67,7 @@ proof fn lemma_marks_followed(l: Seq<RxPkt>, now: u64, sent: nat, v: SpecConn, p
             let a = marked_pkts(path, now, sent, ps, took);
             let x = (l + a).last();
             &&& top_in(v2, l + a)
+            &&& a.len() == 0 ==> v2 == v
             &&& a.len() > 0 && x.p.kind is OneRtt && highest(l + a, x.p.pn) ==> path_followed(v2.paths.paths, path, x.p.frames, v2.cids.peer_cids, v2.hs.hs_path)
         }),
     decreases ps.len(),
@@ -142,7 +144,12 @@ pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: u
     reveal(rx_followed);
     reveal(conn_marked);
     let k = PacketKind::OneRtt;
-    if n.v_phase_spec() is Open && n.rx_log.len() > o.rx_log.len() {
+    if n.v_phase_spec() is Open && !(o.v_phase_spec() is Open && ps.len() > 0) {
+        assert(marked_pkts(path, now, sent, ps, took) =~= Seq::empty()) by {
+            lemma_marked_prefix(path, now, sent, ps, took, 0);
+        }
+        assert(n.rx_log =~= o.rx_log);
+    } else if n.v_phase_spec() is Open {
         let (v0, i, v) = choose|v0: SpecConn, i: int, v: SpecConn| conn_counted(o, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, i, v, n, err, took);
         assert(top_in(v0, o.rx_log)) by {
             reveal(rec_tied);
@@ -159,7 +166,10 @@ pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: u
         }
         lemma_marks_followed(o.rx_log, now, sent, v0, path, len, ps[0].dcid, ps.take(i), took.take(i), v);
         lemma_marked_prefix(path, now, sent, ps, took, i);
-        if path_followed(v.paths.paths, path, n.rx_log.last().p.frames, v.cids.peer_cids, v.hs.hs_path) {
+        assert(paths_stand(n.paths.paths, v.paths.paths)) by {
+            reveal(crate::conn::packets_from);
+        }
+        if n.rx_log.len() > o.rx_log.len() && path_followed(v.paths.paths, path, n.rx_log.last().p.frames, v.cids.peer_cids, v.hs.hs_path) {
             lemma_followed_stand(n.paths.paths, v.paths.paths, path, n.rx_log.last().p.frames, n.cids.peer_cids, v.cids.peer_cids, v.hs.hs_path);
         }
     }
@@ -230,6 +240,8 @@ pub proof fn lemma_followed_next(a: SpecConn, b: SpecConn, c: SpecConn, path: Pa
         c.rx_log.len() == b.rx_log.len() ==> c.rx_log == b.rx_log,
         b.rx_log.len() > a.rx_log.len() ==> !(b.rx_log.last().p.kind is OneRtt),
         rx_followed(b, c, path),
+        rx_followed(a, b, path),
+        c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
     ensures
         rx_followed(a, c, path),
 {

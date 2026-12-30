@@ -115,7 +115,7 @@ pub open spec fn plains(a: Seq<Act>) -> Seq<SpecPlain>
     }
 }
 
-proof fn lemma_plains_strip(a: Seq<Act>)
+pub proof fn lemma_plains_strip(a: Seq<Act>)
     ensures
         plains(strip(a)) == plains(a),
     decreases a.len(),
@@ -192,7 +192,7 @@ proof fn lemma_plains_top(a: Seq<Act>, k: PacketKind)
 }
 
 /// The whole life's packets are those its connection processed.
-proof fn lemma_plains_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_plains_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         w.who.contains_key(c),
         world_ok(s, w),
@@ -383,9 +383,13 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         took_on(old, new, c, unit_ix(old, u, w, c), path),
+        // what was logged came on that path
+        exists|len: nat| #[trigger] conn_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, Some(path), len),
+        new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len() ==> 0 <= unit_ix(old, u, w, c) < new.hist.len(),
         // the active path is one the table holds, before and after
         old.slots[c].q.h3s.conn.paths.paths.has(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
         new.slots[c].q.h3s.conn.paths.paths.has(new.slots[c].q.h3s.conn.paths.paths.active_spec()),
+        old.slots[c].q.h3s.conn.paths.paths.wf(),
 {
     hide(came_along);
     let (s, n) = (old.slots[c], new.slots[c]);
@@ -403,10 +407,14 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         }
         lemma_active_held(s.q.h3s.conn);
         lemma_active_held(n.q.h3s.conn);
+        assert(s.q.h3s.conn.paths.paths.wf()) by {
+            reveal(trs_lawful);
+        }
         lemma_feds_receive(s.q, d, path, now, rnd, n.q, ev);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, Some(path), d.len());
         }
+        assert(conn_fed(s.q.h3s.conn, n.q.h3s.conn, Some(path), d.len()));
         path
     } else {
         crate::home_unit::lemma_pumped_is(old, u, new);
@@ -426,6 +434,9 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         }
         lemma_active_held(s.q.h3s.conn);
         lemma_active_held(n.q.h3s.conn);
+        assert(s.q.h3s.conn.paths.paths.wf()) by {
+            reveal(trs_lawful);
+        }
         lemma_feds_pump(s.q, now, rnd, n.q, ev, prog);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, stash_path(s.q), 0);
@@ -435,11 +446,27 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
             lemma_stash_ix(old.hist, w.owner, w.who[c], s);
             assert(new.hist == old.hist);
         }
+        if stash_path(s.q) is None {
+            quic::api_spec::conn_fed::lemma_fed_any(s.q.h3s.conn, n.q.h3s.conn, Some(path));
+        }
+        assert(conn_fed(s.q.h3s.conn, n.q.h3s.conn, Some(path), 0));
         path
     }
 }
 
-/// Every packet the unit put into the life is of its datagram.
+/// No entry of a log is a datagram sent.
+proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    ensures
+        forall|t: int| 0 <= t < log_acts(log, n, k, at, r, m).len() ==> !((#[trigger] log_acts(log, n, k, at, r, m)[t]) is Sent),
+    decreases k,
+{
+    reveal_with_fuel(log_acts, 1);
+    if !(k <= n || k <= 0) {
+        lemma_log_unsent(log, n, k - 1, at, r, m);
+    }
+}
+
+/// Every packet the unit put into the life is of its datagram, and a unit that heard put no datagram sent there.
 #[verifier::spinoff_prover]
 proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
     requires
@@ -453,6 +480,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             let a = whole_next(old, u, new, w, w2, fs)[j];
             &&& fs[j].len() <= a.len() && a.take(fs[j].len() as int) == fs[j]
             &&& forall|i: int| fs[j].len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> hears(old, u, new, c) && a[i]->Opened_at == unit_ix(old, u, w, c)
+            &&& hears(old, u, new, c) ==> forall|i: int| fs[j].len() <= i < a.len() ==> !((#[trigger] a[i]) is Sent)
         }),
 {
     let j = w.who[c];
@@ -467,7 +495,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     let on = hears(old, u, new, c);
     let ix = unit_ix(old, u, w, c);
-    let q = |y: Act| y is Opened ==> on && y->Opened_at == ix;
+    let q = |y: Act| (y is Opened ==> on && y->Opened_at == ix) && (on ==> !(y is Sent));
     assert(0 <= o <= r.steps.len()) by {
         reveal(LdRun::grew);
     }
@@ -479,6 +507,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
                 let ys = heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, ix, draw_ix(old.hist));
                 lemma_log_at(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
                 assert(xs == ys + ss);
+                lemma_log_unsent(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
                 if i < ys.len() {
                     assert(xs[i] == ys[i]);
                 } else {
@@ -509,7 +538,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
 }
 
 /// What holds of the acts from the `n`th on, and of the act put in, holds of all from there.
-proof fn lemma_pathed_all(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, q: spec_fn(Act) -> bool)
+pub proof fn lemma_pathed_all(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, q: spec_fn(Act) -> bool)
     requires
         0 <= n <= a.len(),
         forall|i: int| n <= i < a.len() ==> q(#[trigger] a[i]),
@@ -651,7 +680,7 @@ proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 
 /// What it goes by.
 #[verifier::opaque]
-spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
+pub(crate) open spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
     &&& unit_at(h, old, u, new, w, w2)
     &&& acts_as(w2, acts_next(old, u, new, w))
     &&& amps_told(h, old, w) && amps_told(h, new, w2)
@@ -688,7 +717,7 @@ proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 // =====================================================================================================================
 
 /// What unit `k` goes by: the lives and their connections at both of its views.
-proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -727,7 +756,7 @@ proof fn lemma_paths_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// One more unit, of the lives and of the whole ones.
-proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         0 <= k < units.len(),
     ensures
@@ -777,6 +806,162 @@ proof fn lemma_road_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     } else {
         lemma_road_none(old, new, c, whole_of(run, units, k)[w.who[c]], whole_of(run, units, k + 1)[w.who[c]]);
     }
+}
+
+/// Slot `c`'s connection is open. Opaque: the open term in the `requires` of a lemma over a whole run sends Z3 into a matching loop.
+#[verifier::opaque]
+pub open spec fn open_slot(s: SpecServer, c: ConnId) -> bool {
+    s.slots[c].q.h3s.conn.v_phase_spec() is Open
+}
+
+/// An act opened after the packets that `a` had is one of the packets after them.
+pub proof fn lemma_plain_new(a: Seq<Act>, b: Seq<Act>, i: int) -> (x: int)
+    requires
+        a.len() <= i < b.len(),
+        b.take(a.len() as int) == a,
+        b[i] is Opened,
+    ensures
+        plains(a).len() <= x < plains(b).len(),
+        plains(b)[x] == b[i]->Opened_p,
+    decreases b.len(),
+{
+    let d = b.drop_last();
+    if i == b.len() - 1 {
+        assert(d.take(a.len() as int) =~= b.take(a.len() as int));
+        lemma_plains_grew(a, d);
+        plains(d).len() as int
+    } else {
+        assert(d.take(a.len() as int) =~= b.take(a.len() as int));
+        assert(d[i] == b[i]);
+        let x = lemma_plain_new(a, d, i);
+        assert(plains(b)[x] == plains(d)[x]);
+        x
+    }
+}
+
+proof fn lemma_plains_grew(a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.len() <= b.len(),
+        b.take(a.len() as int) == a,
+    ensures
+        plains(a).len() <= plains(b).len(),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        assert(b.drop_last().take(a.len() as int) =~= b.take(a.len() as int));
+        lemma_plains_grew(a, b.drop_last());
+    }
+}
+
+/// Each packet that the acts of `a` to `b` opened is one that `p` to `q` logged since, on `path`, whose address in `m` it came from.
+pub open spec fn opened_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, p: SpecConn, q: SpecConn, m: Map<PathId, Addr>, path: PathId) -> bool {
+    forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> {
+        &&& m.contains_key(path)
+        &&& ev_peer(h[b[i]->Opened_at]) == m[path]
+        &&& exists|x: int| p.rx_log.len() <= x < q.rx_log.len() && (#[trigger] q.rx_log[x]).p == b[i]->Opened_p && q.rx_log[x].path == path
+    }
+}
+
+/// Acts `b` past `a` that opened a packet sent no datagram, and the connection `p` they started from had its table.
+#[verifier::opaque]
+pub open spec fn heard_alone(a: Seq<Act>, b: Seq<Act>, p: SpecConn) -> bool {
+    (exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened) ==> p.paths.paths.wf() && forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Sent)
+}
+
+/// ... of one unit, by what it goes by.
+#[verifier::spinoff_prover]
+proof fn lemma_new_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> (path: PathId)
+    requires
+        road_facts(h, old, u, new, w, w2, fs),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        open_slot(new, c),
+    ensures
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        fs[w.who[c]].len() <= whole_next(old, u, new, w, w2, fs)[w.who[c]].len(),
+        whole_next(old, u, new, w, w2, fs)[w.who[c]].take(fs[w.who[c]].len() as int) == fs[w.who[c]],
+        opened_on(h, fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn,
+            new.slots[c].addrs, path),
+        heard_alone(fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.slots[c].q.h3s.conn),
+{
+    hide(came_along);
+    reveal(heard_alone);
+    reveal(road_facts);
+    lemma_both_lead(h, old, u, new, w, w2, c);
+    crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
+    let gs = whole_next(old, u, new, w, w2, fs);
+    let j = w.who[c];
+    let (a, b) = (fs[j], gs[j]);
+    assert(new.slots[c].q.h3s.conn.v_phase_spec() is Open) by {
+        reveal(open_slot);
+    }
+    lemma_new_opened(old, u, new, w, w2, fs, h, c);
+    assert(world_ok(old, w) && world_ok(new, w2) && new.hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+    }
+    lemma_plains_told(h, cfg, old, w, fs, c);
+    lemma_plains_told(h, cfg, new, w2, gs, c);
+    let (p, q) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    let m2 = new.slots[c].addrs;
+    assert(p.rs is Some) by {
+        reveal(amps_told);
+        assert(slot_amp(h, old, w, c));
+        reveal(amp_told);
+    }
+    if exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened {
+        let i0 = choose|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened;
+        assert(hears(old, u, new, c));
+        let path = lemma_took_on(h, old, u, new, w, w2, c);
+        let len = choose|len: nat| #[trigger] conn_fed(p, q, Some(path), len);
+        reveal(quic::api_spec::conn_fed::conn_fed);
+        assert forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened implies {
+            &&& m2.contains_key(path)
+            &&& ev_peer(h[b[i]->Opened_at]) == m2[path]
+            &&& exists|x: int| p.rx_log.len() <= x < q.rx_log.len() && (#[trigger] q.rx_log[x]).p == b[i]->Opened_p && q.rx_log[x].path == path
+        } by {
+            let x = lemma_plain_new(a, b, i);
+            assert(rx_pkts(q)[x] == q.rx_log[x].p);
+            assert(q.rx_log[x].path == path) by {
+                assert(Some(path) == Some(q.rx_log[x].path));
+            }
+            assert(new.hist[unit_ix(old, u, w, c)] == h[unit_ix(old, u, w, c)]);
+        }
+        path
+    } else {
+        0
+    }
+}
+
+/// Over unit `k`, of an open slot that was there: the acts of its life go on, and each packet they opened since is one the
+/// connection logged since, on one path, whose address it came from.
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> (path: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+        run[k + 1].slots.contains_key(c),
+        open_slot(run[k + 1], c),
+    ensures
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k + 1).0.who.contains_key(c)
+            && led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len() <= whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]].len(),
+        whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]].take(whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len() as int)
+            == whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+        opened_on(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]],
+            run[k].slots[c].q.h3s.conn, run[k + 1].slots[c].q.h3s.conn, run[k + 1].slots[c].addrs, path),
+        heard_alone(whole_of(run, units, k)[led_of(run, units, k).0.who[c]], whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]],
+            run[k].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(whole_of);
+    hide(opened_on);
+    lemma_road_facts(h, cfg, run, units, k);
+    lemma_new_at(h, cfg, run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, whole_of(run, units, k), c)
 }
 
 /// The connections of a run follow their clients.

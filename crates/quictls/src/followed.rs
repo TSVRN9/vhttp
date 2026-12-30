@@ -106,6 +106,7 @@ proof fn lemma_told_next(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
         passed(a, b, path),
         !a.v_live(PacketKind::OneRtt),
         passed(b, c, path),
+        c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
     ensures
         came_along(a, c, path),
 {
@@ -252,6 +253,7 @@ proof fn lemma_passed_on(o: SpecConn, x: SpecConn, y: SpecConn, path: PathId)
         passed(x, y, path),
         no_short(o, x),
         live_less(o, x),
+        y.v_phase_spec() is Open ==> x.v_phase_spec() is Open,
     ensures
         passed(o, y, path),
 {
@@ -422,6 +424,7 @@ proof fn lemma_passed_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     ensures
         passed(o.h3s.conn, n.h3s.conn, path),
         came_along(o.h3s.conn, n.h3s.conn, path),
+        n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
 {
     hide(conn_step_pass);
     hide(rx_of_kp);

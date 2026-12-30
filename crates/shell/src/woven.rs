@@ -608,6 +608,7 @@ proof fn lemma_next_strip(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             &&& j < w.ls.len() ==> fs[j].is_prefix_of(g)
         }),
 {
+    hide(whole_one);
     reveal(whole_next);
     let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
     let a = if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() };

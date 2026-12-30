@@ -9,7 +9,6 @@ use super::ld_frames::*;
 use super::ld_heard::*;
 use super::ld_last::*;
 use super::ld_named::by_ack;
-use super::ld_path::no_answer;
 use super::ld_rtt::lemma_steps_kept;
 use super::ld_run::*;
 use super::ld_sane::lemma_clock_range;
@@ -596,7 +595,6 @@ pub proof fn lemma_floors_frames(o: LdRun, n: LdRun, k: PacketKind, xs: Seq<(Pac
     requires
         ld_ok(n),
         ld_frames(o, n, xs, now, tp),
-        no_answer(xs),
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]).0 == k,
         floors(o),
         last_space(o.now_state(), k),
@@ -617,11 +615,11 @@ pub proof fn lemma_floors_frames(o: LdRun, n: LdRun, k: PacketKind, xs: Seq<(Pac
         lemma_grew_trans(a, b, n);
         lemma_before(o, a, n);
         lemma_before(a, b, n);
-        assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]).0 == k && !(ys[i].1 is PathResponse) by {
+        assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]).0 == k by {
             assert(ys[i] == xs[i]);
         }
         lemma_floors_frames(o, a, k, ys, now, tp);
-        assert(xs[xs.len() - 1].0 == k && !(xs[xs.len() - 1].1 is PathResponse));
+        assert(xs[xs.len() - 1].0 == k);
         assert(last_space(a.now_state(), k)) by {
             assert forall|j: PacketKind| sp(j) > sp(k) implies (#[trigger] a.now_state().la[sp(j)]) is None by {
                 assert(o.now_state().la[sp(j)] is None);
@@ -630,6 +628,11 @@ pub proof fn lemma_floors_frames(o: LdRun, n: LdRun, k: PacketKind, xs: Seq<(Pac
         }
         if let SpecFrame::Ack(f) = xs.last().1 {
             lemma_floors_ack(a, b, k, f, now, tp);
+        } else if b != a {
+            // a PATH_RESPONSE starts a path again (RFC 9000 §9.4), which leaves the lost batches and `la` as they are
+            let q = choose|q: u64| #[trigger] did_one(a, b, LdAct::Reset { q });
+            assert(b.steps.len() == a.steps.len() + 1 && b.steps[a.steps.len() as int].act == LdAct::Reset { q });
+            lemma_floors_on(a, b);
         }
         lemma_floors_idle(b, n);
         assert forall|j: PacketKind| j != k implies (#[trigger] n.now_state().la[sp(j)]) == o.now_state().la[sp(j)] by {

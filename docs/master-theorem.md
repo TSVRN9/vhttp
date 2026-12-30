@@ -29,7 +29,7 @@ not queued whose client had not moved, every duty that `master::lifted` names, a
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
+| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`); of a client with several addresses, where `paths_join::paths_held`, only what `act_ok::act_left_held` names of a datagram sent, and of a window's growth nothing (docs/areas/cl-recpaths.md, "The join") | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
 | `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, echo-held-records |
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name another connection there (`own_reset::names_no_other`), or another life was given the token too (a life that was over is no corner, nor a token retired or contradicted) | E4 | cl-recv, cl-reset-corners |
 

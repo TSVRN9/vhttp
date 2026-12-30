@@ -948,7 +948,7 @@ proof fn lemma_ran_sampled(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64
 }
 
 /// The history that one went on from is allowed too, and its clock is no later.
-proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
+pub proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
     requires
         ld_ok(n),
         n.grew(m),
@@ -1327,7 +1327,7 @@ proof fn lemma_good_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServe
     lemma_view_tls(h, cfg, ls[j], s, w, fs, c, x);
 }
 
-proof fn lemma_viewed_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_viewed_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
@@ -1360,7 +1360,7 @@ proof fn lemma_told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
     reveal(given_too);
 }
 
-proof fn lemma_viewed_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_viewed_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),

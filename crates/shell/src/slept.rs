@@ -900,7 +900,7 @@ pub proof fn lemma_theirs(q: SpecQuicServer)
 }
 
 /// All of it, by the acts `a` of its life.
-proof fn lemma_tps(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, s: Seq<Ev>, scfg: SpecConfig, m: Life)
+pub(crate) proof fn lemma_tps(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, s: Seq<Ev>, scfg: SpecConfig, m: Life)
     requires
         crate::dropped::slot_sound(q),
         slot_told(s, scfg, m, q),

@@ -12,6 +12,7 @@ use crate::gone::*;
 use crate::gone_kept::*;
 use crate::gone_kept::heard_at;
 use crate::gone_lift::*;
+use crate::gone_tied::held_in;
 use crate::gone_told::*;
 use crate::gone_took::{left_by, lemma_left, lemma_left_kept};
 use crate::fated::tp_is;
@@ -71,7 +72,7 @@ verus! {
 
 /// `took_last` with and without loss recovery's acts.
 #[verifier::spinoff_prover]
-proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
+pub(crate) proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
         starts(g),
@@ -302,7 +303,7 @@ proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: in
 }
 
 /// Of the first acts, if the packet is one of them.
-proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
+pub(crate) proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
     requires
         b.is_prefix_of(a),
         v < b.len(),
@@ -612,7 +613,7 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
 
 /// The entry of the packet in the log of a slot that heard: the first of the unit's acts is of it.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, v: int) -> (k: int)
+pub(crate) proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, j: int, v: int) -> (k: int)
     requires
         went_on(h, old, u, new, w, w2),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -1205,7 +1206,7 @@ pub(crate) proof fn lemma_first_place(q: Seq<Act>, z: Act, f: Seq<Act>, e: Seq<A
 }
 
 /// Born and ended by one datagram, its last packet is not that datagram's first.
-proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub(crate) proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
@@ -1247,7 +1248,7 @@ pub(crate) proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
         ended_first(h, cfg, run, units, l, m, c, j, y),
-        !quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn),
+        !(quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) && quic::conn::conn_two_paths(run[m + 1].slots[c].q.h3s.conn)),
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(run[m], units[m], run[m + 1], c),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
@@ -1273,7 +1274,7 @@ pub(crate) proof fn lemma_first_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 
 /// It was kept for three times its PTO.
 #[verifier::spinoff_prover]
-proof fn lemma_first_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, m: int, i: int, c: ConnId, j: int, b: Seq<Act>, g: Seq<Act>,
+pub(crate) proof fn lemma_first_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, m: int, i: int, c: ConnId, j: int, b: Seq<Act>, g: Seq<Act>,
     v: int, s: int)
     requires
         run_told(h, cfg, run, units, ts),
@@ -1289,7 +1290,7 @@ proof fn lemma_first_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         g == whole_of(run, units, units.len() as int)[j],
         strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last()),
         starts(b.drop_last()) && starts(g.drop_last()),
-        !moved_about(h, ts[j]),
+        moved_about(h, ts[j]) ==> !held_in(run, units, m + 1, i, c),
         end_of(run, m, c) <= run[i].last_now,
         b.drop_last()[v] is Opened,
         0 <= s < g.len() - 1 && g[s] is Opened,

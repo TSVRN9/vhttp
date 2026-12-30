@@ -251,11 +251,11 @@ pub proof fn lemma_keys(r: Run, n: nat)
 }
 
 /// Where no path is forgotten, everything is since.
-pub proof fn lemma_since(a: Seq<Act>, to: Addr)
+pub proof fn lemma_since(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     requires
         forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped),
     ensures
-        since_drop(a, to) == a,
+        since_drop(h, a, to) == a,
     decreases a.len(),
 {
     if a.len() > 0 {
@@ -263,7 +263,7 @@ pub proof fn lemma_since(a: Seq<Act>, to: Addr)
         assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Dropped) by {
             assert(a.drop_last()[i] == a[i]);
         }
-        lemma_since(a.drop_last(), to);
+        lemma_since(h, a.drop_last(), to);
         assert(a.drop_last().push(a.last()) =~= a);
     } else {
         assert(a =~= Seq::empty());
@@ -284,7 +284,7 @@ pub proof fn lemma_validated(r: Run, n: nat)
     lemma_event(r);
     lemma_sent(r, n);
     lemma_got(r, n);
-    lemma_since(upto(r, n), r.from);
+    lemma_since(hist(r), upto(r, n), r.from);
     reveal(answered_in);
     if n >= 5 {
         assert(upto(r, n)[4] == act(r, 4));

@@ -224,6 +224,21 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
             forall|x: Seq<u8>| #[trigger] Self::cid_routed(new).contains(x) ==> quictls::drawn::own_id(new, x),
     ;
 
+    /// A connection that knows what it did (`ids_held`) routes every ID it did, once no update waited before and no
+    /// `Add` after: a timer and the shell's own calls take none out of the table.
+    proof fn lemma_routes_grew(a: SpecQuicServer, z: SpecQuicServer, key: Seq<u8>)
+        requires
+            quictls::api::qs_resets_with(a, key),
+            quictls::api::qs_resets_with(z, key),
+            Self::cid_clean(a),
+            Self::cid_clean(z),
+            qlog(a).len() == 0,
+            no_adds(qlog(z)),
+            quictls::api::ids_held(a, z),
+        ensures
+            forall|x: Seq<u8>| #[trigger] Self::cid_routed(a).contains(x) ==> Self::cid_routed(z).contains(x),
+    ;
+
     /// N12, and of each ID the connection drew, and of the client's first while it is in use.
     proof fn lemma_issued_routed(v: SpecQuicServer, key: Seq<u8>, x: Seq<u8>)
         requires

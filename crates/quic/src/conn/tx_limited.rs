@@ -1,6 +1,7 @@
 //! RFC 9002 §7.8: a `poll_transmit` that sends nothing marks whether the active path's congestion window is underutilized,
-//! so an ACK grows the window only when the server filled it (`cc_on_acked` reads the mark). The mark is the last thing the
-//! poll does: it writes one flag of `rs`, which nothing the poll's postcondition states reads.
+//! so an ACK grows the window only when the server filled it (`cc_on_acked` reads the mark); every other path, which is
+//! sent no data, is marked underutilized (docs/rca/2026-12-29-a-left-path-grew.md). The marks are the last thing the
+//! poll does: they write one flag per path of `rs`, which nothing the poll's postcondition states reads.
 use super::*;
 #[cfg(verus_keep_ghost)]
 use super::rec_room::{rs_freed, timer_same};
@@ -8,6 +9,8 @@ use super::rec_room::{rs_freed, timer_same};
 use crate::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::SpecRecovery;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_paths::others_limited;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::{path_slot, lemma_slots};
 
@@ -28,12 +31,14 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).phase_spec() is Open ==> rec_limited(final(self).rs.view(), path_slot(final(self).paths.active_spec())),
+            final(self).phase_spec() is Open ==> others_limited(final(self).rs.view(), path_slot(final(self).paths.active_spec())),
             final(self).rs.view().backlog == old(self).rs.view().backlog,
             final(self).rs.view().teardown == old(self).rs.view().teardown,
             old(bud).n() - final(bud).n() <= 2 * crate::api::cost::x_rec(0),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost c0 = *self;
+        proof { crate::api::cost::lemma_rec_cost_values(); }
         match self.lc.phase() {
             Phase::Open => {},
             _ => {
@@ -48,9 +53,18 @@ impl Connection {
             lemma_slots(self.paths.ids());
             assert(self.rs.view().cc.contains_key(path_slot(q)));
         }
+        self.rs.lapse_b(slot_of(q), Tracked(bud));
+        let ghost c1 = *self;
+        proof {
+            self.rs.lemma_did_facts(c0.rs, crate::api_spec::ld_run::LdAct::Lapse { on: path_slot(q) });
+            self.rs.lemma_did_one(c0.rs, crate::api_spec::ld_run::LdAct::Lapse { on: path_slot(q) });
+            assert(self.rs.view().cc.dom() =~= c0.rs.view().cc.dom());
+        }
         self.rs.mark_limited_b(slot_of(q), Tracked(bud));
         proof {
-            self.rs.lemma_did_facts(c0.rs, crate::api_spec::ld_run::LdAct::Limited { q: path_slot(q) });
+            self.rs.lemma_did_facts(c1.rs, crate::api_spec::ld_run::LdAct::Limited { q: path_slot(q) });
+            crate::api_spec::ld_run::lemma_marked_lapsed(c0.rs.ld(), c1.rs.ld(), self.rs.ld(), path_slot(q), c1.rs.ld().steps.last().to);
+            assert(self.rs.view() == (SpecRecovery { cc: self.rs.view().cc, ..c0.rs.view() }));
             assert forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents() by {}
             assert(self.rs.view().cc.dom() =~= c0.rs.view().cc.dom());
             super::sizes::lemma_rs_sub_eq(c0.rs, self.rs);
@@ -59,7 +73,12 @@ impl Connection {
         }
     }
 
-    /// `n` is `m` but for the active path's mark.
+    /// `v` with every path but `q` marked application limited.
+    pub open(super) spec fn lapsed_view(v: SpecRecovery, q: crate::datagram::PathId) -> SpecRecovery {
+        SpecRecovery { cc: lapsed(v.cc, q), ..v }
+    }
+
+    /// `n` is `m` but for the paths' marks.
     pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
         &&& n == (Connection { rs: n.rs, ..m })
         &&& crate::api_spec::ld_run::ld_marked(m.rs.ld(), n.rs.ld())
@@ -68,7 +87,7 @@ impl Connection {
         &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
         &&& n.rs.clock() == m.rs.clock()
         &&& n.rs.view() == m.rs.view() || exists|b: bool| #[trigger] rec_step_app_limited(
-            m.rs.view(),
+            Connection::lapsed_view(m.rs.view(), path_slot(m.paths.active_spec())),
             n.rs.view(),
             path_slot(m.paths.active_spec()),
             b,
@@ -120,6 +139,26 @@ impl Connection {
         let (v, w) = (m.rs.view(), n.rs.view());
         let q = path_slot(m.paths.active_spec());
         assert(forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k));
+        // The marks move no window, so no room.
+        assert forall|p: PathId| #[trigger] v.cc.contains_key(p) implies w.cc.contains_key(p) && cc_room_spec(w, p) == cc_room_spec(v, p) && send_room_spec(w, p)
+            == send_room_spec(v, p) by {
+            if w != v {
+                assert(lapsed(v.cc, q).contains_key(p));
+            }
+        }
+        assert forall|p: PathId| #[trigger] m.paths.has(p) implies v.cc.contains_key(path_slot(p)) by {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_parts);
+            assert(m.paths.wf());
+            m.paths.lemma_wf();
+            assert(m.paths.ids().contains(p));
+            lemma_slots(m.paths.ids());
+        }
+        assert(m.paths.has(m.paths.active_spec())) by {
+            reveal(parts::wf_parts);
+            assert(m.paths.wf());
+            m.paths.lemma_wf();
+        }
         Connection::lemma_burst_marked(v, w);
         Connection::lemma_burst_marked(w, v);
         assert(timer_same(v, w));

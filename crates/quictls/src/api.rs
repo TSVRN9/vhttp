@@ -33,7 +33,7 @@ pub use crate::keys_run::{key_carried, key_moved, kp_grown, kp_installed, lemma_
 #[cfg(verus_keep_ghost)]
 pub use crate::rest_run::{lemma_accept_rest, lemma_rest_step, rest_carried};
 #[cfg(verus_keep_ghost)]  // the reset tokens
-pub use crate::cids::{lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
+pub use crate::cids::{ids_held, lemma_ids_held, lemma_routes_grew, lemma_issued_routed, lemma_issued_token, lemma_sent_token, qs_issued, qs_reset_key, qs_resets_with, tp_token};
 #[cfg(verus_keep_ghost)]  // why a connection ended in silence
 pub use crate::closing::{conn_ended, end_ground, end_ok, lemma_accept_end, lemma_end_ground, lemma_end_transmit, timer_ground};
 #[cfg(verus_keep_ghost)]  // the graceful shutdown (RFC 9114 §5.2)
@@ -184,6 +184,7 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), None, 0)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().paths.paths == old.v_conn_spec().paths.paths
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
@@ -207,6 +208,7 @@ pub open spec fn qs_goaway_step(old: SpecQuicServer, new: SpecQuicServer, ev: Se
     &&& new.v_conn_spec().v_keeps_later(old.v_conn_spec())
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().paths.paths == old.v_conn_spec().paths.paths
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
@@ -1123,6 +1125,8 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
         // ... and the loss detection timer reads what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
         c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
         crate::api_spec::qs_ran::tp_logged(c, sat_log()),
+        // `conn_inv(c1)`'s, which `timeout_step` states.
+        quic::api_spec::conn_fed::trs_lawful(c1),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         timeout_step(r.0, now, rand, r.1, Seq::empty()),
@@ -1384,6 +1388,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         c0.v_live(PacketKind::OneRtt) || !s1.h3s.conn.v_live(PacketKind::OneRtt),
         !(c0.v_phase_spec() is Open && s1.h3s.conn.v_phase_spec() is Closing),
         s1.h3s.conn.v_phase_spec() is Open ==> c0.v_phase_spec() is Open,
+        !(c0.v_phase_spec() is Open),
         s1.h3s.conn.v_client_scid_spec() == c0.v_client_scid_spec(),
         s1.h3s.conn.rx_log == c0.rx_log,
         quic::api_spec::conn_rx::conn_rx_run(c0, s1.h3s.conn, Seq::empty()),
@@ -1421,6 +1426,7 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
     r: SpecRand)
     requires
         receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1),
+        !(old.v_conn_spec().v_phase_spec() is Open),
         qs_inv(old),
         qs_inv(new),
         new.tls == old.tls,
@@ -1434,6 +1440,7 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
         quic::conn::conn_ld_ok(old.h3s.conn) && quic::conn::conn_ld_ok(new.h3s.conn),
         quic::api_spec::conn_fed::trs_lawful(old.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
+        new.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(new.v_conn_spec()),
     ensures
         receive_step(old, d, path, now, r, new, Seq::empty()),
 {
@@ -1876,6 +1883,7 @@ pub proof fn sat_QuicServerApi(
         quic::conn::conn_ld_ok(cx) && quic::conn::conn_ld_ok(ce),
         quic::api_spec::conn_fed::trs_lawful(c),
         quic::api_spec::conn_fed::trs_lawful(cr),
+        quic::api_spec::conn_fed::trs_lawful(ct),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
         allowed_accept_err(d, tp, accept_keys(d)) ==> accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),

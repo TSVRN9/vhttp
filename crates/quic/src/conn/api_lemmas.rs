@@ -89,11 +89,22 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(super::parts::wf_pn);
     }
     lemma_conn_ld_ok(c);
+    c.lemma_road();
+    crate::api_spec::conn_fed::lemma_hs_validated(c.view_spec());
     assert(crate::api_spec::held::one_path(c.view_spec())) by {
         reveal(crate::api_spec::held::one_path);
         reveal(super::parts::wf_parts);
         reveal(super::parts::wf_solo);
         assert(c.wf_solo());
+    }
+    assert(crate::api_spec::held::rec_paths(c.view_spec())) by {
+        reveal(crate::api_spec::held::rec_paths);
+        reveal(super::rec_view::conn_ld_ok);
+        reveal(super::parts::wf_parts);
+        reveal(super::parts::wf_pn);
+        assert(c.wf_pn());
+        assert(c.view_spec().ld.now_state().v == c.rs.view());
+        assert(c.view_spec().paths.paths == c.paths);
     }
     c.lemma_flown();
     lemma_bridge_burst_live();

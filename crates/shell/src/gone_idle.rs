@@ -236,7 +236,6 @@ pub(crate) proof fn lemma_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act
         rtt(h, cfg, l, g.take(m), x).var == rtt(h, cfg, l, g.take(n), x).var,
     decreases m - n,
 {
-    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     if n < m {
         lemma_still(h, cfg, l, g, n, m - 1, x);
         let a = g.take(m);

@@ -351,6 +351,9 @@ fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
         let before = t.asked(1).2;
         t.send(1, &id, vec![Frame::Ping], now);
         assert!(t.asked(1).2 != before);
+        // acknowledged at once: unanswered padded challenges would else fill the congestion window
+        let ack = t.all_acked();
+        t.send(1, &id, vec![ack], now + MS);
         now += 2 * THREE;
         t.wait(now);
     }
@@ -360,13 +363,13 @@ fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
     t.c.active_path()
 }
 
-/// An answer to a challenge given up is taken while the path keeps it (§8.2.3): eight are kept (`path::MAX_PAST`). After nine the answer to the
-/// first is dropped, and the path stays without its 1200 bytes, though the client has answered a challenge in a datagram of that size there.
-/// The statement counts it no more than the server does (`master::answer_counts`, the owner's ruling of 2026-12-29).
+/// An answer to a challenge given up is taken while the path keeps it (§8.2.3): until `path::MAX_PAST` later ones went out, whether or not
+/// one is out now (`master::answer_counts`, the owner's ruling of 2026-12-29; docs/rca/2026-12-30-an-answer-counted-and-dropped.md).
+/// After nine later ones the answer to the first is dropped, and the path stays without its 1200 bytes.
 #[test]
 fn an_answer_to_a_challenge_no_longer_kept_is_not_taken() {
-    assert_eq!(late_answer_to_the_first_full_challenge(8), 1);
-    assert_eq!(late_answer_to_the_first_full_challenge(9), 0);
+    assert_eq!(late_answer_to_the_first_full_challenge(9), 1);
+    assert_eq!(late_answer_to_the_first_full_challenge(10), 0);
 }
 
 /// Paths 1 to 3 each get a short challenge (the client's datagrams from there are small, so the amplification limit allows no more), and one
