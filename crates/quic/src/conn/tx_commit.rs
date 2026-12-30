@@ -199,6 +199,7 @@ impl Connection {
             self.paths.path(q) == (SpecPath {
                 amp_trace: self.paths.path(q).amp_trace,
                 budget: self.paths.path(q).budget,
+                lone: self.paths.path(q).lone,
                 ..s0.paths.path(q)
             }),
             self.paths.path(q).budget <= s0.paths.path(q).budget,
