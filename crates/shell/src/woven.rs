@@ -17,6 +17,7 @@ use crate::pathed::{lemma_pathed_strip, lemma_turned_tallied, lemma_turned_decid
 #[cfg(verus_keep_ghost)]
 use crate::decided::{agrees, all_judged, lemma_agrees_as};
 use crate::recs::*;
+#[cfg(verus_keep_ghost)]
 use crate::tally::tallied;
 #[cfg(verus_keep_ghost)]
 use crate::acked_run::{all_named, named};

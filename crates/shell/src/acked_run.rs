@@ -19,6 +19,7 @@ use crate::sealed::unit_gens;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
+#[cfg(verus_keep_ghost)]
 use crate::pathed::pathed;
 #[cfg(verus_keep_ghost)]
 use crate::woven::step_acts;

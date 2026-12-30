@@ -12,6 +12,7 @@ use crate::pathed::{last_opened, lemma_last_opened, lemma_turned_last, on_road, 
 use crate::probe_owed::*;
 use crate::probed::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
 use crate::woven::{strayed, strays};
 use quic::route::ConnId;
 use quic::api_spec::ld_run::LdState;
