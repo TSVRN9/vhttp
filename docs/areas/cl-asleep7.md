@@ -44,4 +44,9 @@ Of a clock read of an open connection, the challenge for `current_path` is still
 
 ## Checked
 
-See the branch's last commit message.
+Seeds 1-4: the modules changed here (quic `conn::{rx,cids,api_impl,took,accept,timers,tx_build,api_lemmas}`, `path`,
+`api_spec::{path_run,conn_paths,conn_vocab::sat,ld_path}`, `api::conn`; quictls `closing`; shell `paths_{wide,fits_run,met_run,quiet,
+q_ack,heard,pumped}`, `uses_{rest,held}`, `gone_{paths,paths_took,first,tls}`, `woven`), each under 8,000,000. Seed 0: quictls whole;
+quic whole but for `rewrite_active`, split after; shell whole in four groups of modules (`--verify-only-module`), because the one run of
+the whole crate is killed for memory (about 12.8 GB) after it reports. Over the cap on the merged tree, split: `lemma_held_run`,
+`lemma_there`, `lemma_dg_held`, `lemma_dg_new`, `lemma_pg_of`. `cargo test` of quic (`test-support`), quictls and shell passes.
