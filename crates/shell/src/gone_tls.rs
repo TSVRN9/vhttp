@@ -776,8 +776,13 @@ pub(crate) proof fn lemma_unit_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     let (r0, r1) = lemma_unit_parts(h, run[m], units[m], run[m + 1], w, w1, c, j);
     lemma_has_acts(h, cfg, run, units, m, c, j);
     lemma_ender_whole(h, cfg, run, units, m, c, j);
-    // the whole acts go on, whether or not the unit is a transmit that wove them (`ends_here`)
+    // a unit that hears is no transmit, so it wove nothing (`ends_here`): the whole acts are the unit's put after
     crate::gone_latest::lemma_late_grow(h, cfg, run, units, m, j);
+    assert(!(units[m] is Transmit)) by {
+        reveal(crate::home_unit::hears);
+    }
+    assert(!crate::judged_run::ends_here(run[m], units[m], run[m + 1], w1, j));
+    assert(whole_of(run, units, m + 1)[j] == put_all(f0, w1.ls[j].acts.skip(w.ls[j].acts.len() as int)));
     assert(w1.ls[j].acts =~= w.ls[j].acts + (r0 + r1));
     assert(w1.ls[j].acts.skip(w.ls[j].acts.len() as int) =~= r0 + r1);
     assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) && !is_rec(r1[v]) by {
@@ -1737,6 +1742,65 @@ pub(crate) proof fn lemma_strip_none(a: Seq<Act>)
     }
 }
 
+/// What a unit said opens nothing.
+proof fn lemma_said_unopened(r1: Seq<Act>)
+    requires
+        said_only(r1),
+    ensures
+        forall|v: int| 0 <= v < r1.len() ==> !((#[trigger] r1[v]) is Opened),
+{
+    reveal(said_only);
+}
+
+/// The whole acts of both views strip to the plain ones, and the log's new calls send and receive nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_there_strips(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, at: int, r: int)
+    requires
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+    ensures
+        ({
+            let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+            let ys = log_acts(q.log, p.log.len() as int, q.log.len() as int, at, r, led_of(run, units, m).0.ls[j].acts.len());
+            &&& strip(whole_of(run, units, m)[j]) == strip(led_of(run, units, m).0.ls[j].acts)
+            &&& strip(whole_of(run, units, m + 1)[j]) == strip(led_of(run, units, m + 1).0.ls[j].acts)
+            &&& forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v])
+        }),
+{
+    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    lemma_view_strip(h, cfg, run, units, ls, m, c, j);
+    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+    lemma_log_none_sent(q.log, p.log.len() as int, q.log.len() as int, at, r, led_of(run, units, m).0.ls[j].acts.len());
+}
+
+/// ... the case of a delay over 25 ms: it was read before (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_there_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
+    r1: Seq<Act>, at: int, r: int)
+    requires
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        0 < e < ls[j].acts.len(),
+        read_before(h, cfg, ls[j], ls[j].acts.drop_last(), e),
+        whole_of(run, units, m)[j].is_prefix_of(whole_of(run, units, m + 1)[j]),
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+        whole_of(run, units, m)[j].len() <= e <= whole_of(run, units, m + 1)[j].len(),
+        led_of(run, units, m + 1).0.ls[j].acts == led_of(run, units, m).0.ls[j].acts + (log_acts(run[m + 1].slots[c].q.log, run[m].slots[c].q.log.len() as int,
+            run[m + 1].slots[c].q.log.len() as int, at, r, led_of(run, units, m).0.ls[j].acts.len()) + r1),
+        said_only(r1),
+    ensures
+        their_mad(tls(h, cfg, ls[j], ls[j].acts.drop_last().take(e)).1) == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1),
+{
+    let l = ls[j];
+    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    let (w0, w1) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
+    let ys = log_acts(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
+    lemma_there_strips(h, cfg, run, units, ls, m, c, j, at, r);
+    lemma_said_unopened(r1);
+    lemma_read_there(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
+}
+
 /// A connection that was there reads by the end a max_ack_delay at most the default, or the one it had before the unit.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_there_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int,
@@ -1773,16 +1837,7 @@ pub(crate) proof fn lemma_there_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
     lemma_failed_same(h, cfg, l, f1, e);
     if !(their_mad(tls(h, cfg, l, f1).1) <= 25_000) {
-        let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
-        let (w0, w1) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
-        let ys = log_acts(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
-        lemma_view_strip(h, cfg, run, units, ls, m, c, j);
-        lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
-        lemma_log_none_sent(q.log, p.log.len() as int, q.log.len() as int, at, r, w0.len());
-        assert forall|v: int| 0 <= v < r1.len() implies !((#[trigger] r1[v]) is Opened) by {
-            reveal(said_only);
-        }
-        lemma_read_there(h, cfg, l, f0, f1, w0, w1, ys, r1, e);
+        lemma_there_over(h, cfg, run, units, ls, m, c, j, e, r1, at, r);
     }
 }
 
