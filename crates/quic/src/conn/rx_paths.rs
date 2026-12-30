@@ -42,12 +42,13 @@ pub open spec fn answered_in(p: SpecPath, fs: Seq<SpecFrame>) -> bool {
         && #[trigger] crate::path::takes(p, d))
 }
 
-/// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed. `r` answers for no data that `p` did not, and is
-/// validated if `p` was.
+/// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed. `r` answers for no data that `p` did not, has sent among
+/// its newest what `p` had, and is validated if `p` was.
 pub open spec fn chal_same(p: SpecPath, r: SpecPath) -> bool {
     &&& p.state is Validated ==> r.state is Validated
     &&& r.challenge is Some && !r.owed ==> p.challenge == r.challenge && !p.owed
     &&& forall|d: [u8; 8]| #[trigger] crate::path::takes(r, d) ==> crate::path::takes(p, d)
+    &&& forall|d: [u8; 8]| #[trigger] crate::path::recent(r, d) <==> crate::path::recent(p, d)
 }
 
 /// A path `p` left alone by the PATH frames' rules: nothing recorded, nothing owed, no new sent challenge.
@@ -69,24 +70,45 @@ pub open spec fn path_took(p: SpecPath, r: SpecPath, ch: Seq<Seq<u8>>, fs: Seq<S
     &&& !hs && r.state is Validated && !(p.state is Validated) ==> answered_in(p, fs)
 }
 
-/// A challenge that is out after `fs` had no answer among them, but where another path's had the same data (`out_too`).
+/// A challenge that is out after `fs` had no answer among them, but where another path had sent the same data.
 #[verifier::opaque]
 pub open spec fn out_unanswered(o: crate::path::Paths, c: crate::path::Paths, fs: Seq<SpecFrame>) -> bool {
     forall|q: PathId, d: [u8; 8]| #[trigger] c.has(q) && #[trigger] crate::path::answers(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
-        ==> crate::path::out_too(o, q, d)
+        ==> crate::path::sent_elsewhere(o, q, d)
 }
 
-/// RFC 9000 §8.2.3: a PATH_RESPONSE of `fs` whose data a path of `c` still answers for validated that path, but where
-/// another path's challenge had the same data and it was the one validated.
+/// RFC 9000 §8.2.3: a PATH_RESPONSE of `fs` whose data a path of `c` still answers for validated that path, where the
+/// path was the data's sole taker (`path::sole_taker`; else the answer is told of no challenge, §8.2.1).
 #[verifier::opaque]
 pub open spec fn resp_landed(o: crate::path::Paths, c: crate::path::Paths, fs: Seq<SpecFrame>) -> bool {
     forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::takes(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
-        ==> c.state_spec(q) is Validated || other_takes(o, q, d)
+        ==> c.state_spec(q) is Validated || !crate::path::sole_taker(o, q, d)
 }
 
-/// A path other than `q` answers for the data `d`: the same draw twice, which nothing but chance rules out.
-pub open spec fn other_takes(o: crate::path::Paths, q: PathId, d: [u8; 8]) -> bool {
-    exists|r: PathId| r != q && o.has(r) && #[trigger] crate::path::takes(o.path(r), d)
+/// The sole taker of `d` stays it while its path still takes `d`, over paths that are as `chal_same` has them.
+pub proof fn lemma_sole_stays(a: crate::path::Paths, b: crate::path::Paths, q: PathId, d: [u8; 8])
+    requires
+        forall|r: PathId| #[trigger] b.has(r) ==> chal_same(known_path(a, r), b.path(r)),
+        a.has(q),
+        b.has(q),
+        crate::path::takes(b.path(q), d),
+        crate::path::sole_taker(a, q, d),
+    ensures
+        crate::path::sole_taker(b, q, d),
+{
+    assert(chal_same(known_path(a, q), b.path(q)));
+    if crate::path::sent_elsewhere(b, q, d) {
+        let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::recent(b.path(r), d);
+        assert(chal_same(known_path(a, r), b.path(r)));
+        assert(crate::path::recent(known_path(a, r), d));
+        assert(a.has(r));
+    }
+    if !crate::path::recent(b.path(q), d) && crate::path::taken_elsewhere(b, q, d) {
+        let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::takes(b.path(r), d);
+        assert(chal_same(known_path(a, r), b.path(r)));
+        assert(crate::path::takes(known_path(a, r), d));
+        assert(a.has(r));
+    }
 }
 
 /// The table `o` took the frames `fs`, received on `path`, and became `c`; `hs` is the handshake's path.
@@ -296,7 +318,7 @@ pub(super) proof fn lemma_took_response(o: crate::path::Paths, c: crate::path::P
     assert(out_unanswered(o, c, fs)) by {
         reveal(out_unanswered);
         assert forall|q: PathId, d: [u8; 8]| #[trigger] c.has(q) && #[trigger] crate::path::answers(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
-            implies crate::path::out_too(o, q, d) by {
+            implies crate::path::sent_elsewhere(o, q, d) by {
             assert(fs[0] == SpecFrame::PathResponse(d@));
             assert(d =~= a);
         }
@@ -304,16 +326,9 @@ pub(super) proof fn lemma_took_response(o: crate::path::Paths, c: crate::path::P
     assert(resp_landed(o, c, fs)) by {
         reveal(resp_landed);
         assert forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::takes(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
-            implies c.state_spec(q) is Validated || other_takes(o, q, d) by {
+            implies c.state_spec(q) is Validated || !crate::path::sole_taker(o, q, d) by {
             assert(fs[0] == SpecFrame::PathResponse(d@));
             assert(d =~= a);
-            assert(o.has(q));
-            assert(chal_same(known_path(o, q), c.path(q)));
-            assert(crate::path::takes(o.path(q), a));
-            let r = choose|r: PathId| #[trigger] o.has(r) && crate::path::takes(o.path(r), a) && c.state_spec(r) is Validated;
-            if r != q {
-                assert(crate::path::takes(o.path(r), d));
-            }
         }
     }
     assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), Seq::empty(), fs, q == hs) by {
@@ -363,7 +378,7 @@ proof fn lemma_out_cat(a: crate::path::Paths, b: crate::path::Paths, c: crate::p
         lemma_out_before(a, b, hs, path, f1, q, d);
     }
     assert forall|q: PathId, d: [u8; 8]| #[trigger] c.has(q) && #[trigger] crate::path::answers(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
-        implies crate::path::out_too(a, q, d) by {
+        implies crate::path::sent_elsewhere(a, q, d) by {
         lemma_out_before(b, c, hs, path, f2, q, d);
         let j = choose|j: int| 0 <= j < fs.len() && fs[j] == SpecFrame::PathResponse(d@);
         reveal(paths_took);
@@ -372,8 +387,10 @@ proof fn lemma_out_cat(a: crate::path::Paths, b: crate::path::Paths, c: crate::p
             assert(f1[j] == fs[j]);
         } else {
             assert(f2[j - f1.len()] == fs[j]);
-            assert(crate::path::out_too(b, q, d));
-            let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::answers(b.path(r), d);
+            assert(crate::path::sent_elsewhere(b, q, d));
+            let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::recent(b.path(r), d);
+            assert(chal_same(known_path(a, r), b.path(r)));
+            assert(crate::path::recent(known_path(a, r), d));
             assert(a.has(r));
         }
     }
@@ -407,28 +424,27 @@ proof fn lemma_landed_cat(a: crate::path::Paths, b: crate::path::Paths, c: crate
     reveal(paths_took);
     reveal(resp_landed);
     assert forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::takes(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
-        implies c.state_spec(q) is Validated || other_takes(a, q, d) by {
+        implies c.state_spec(q) is Validated || !crate::path::sole_taker(a, q, d) by {
         assert(chal_same(known_path(b, q), c.path(q)));
         assert(crate::path::takes(known_path(b, q), d));
         assert(b.has(q));
         assert(chal_same(known_path(a, q), b.path(q)));
         let j = choose|j: int| 0 <= j < fs.len() && fs[j] == SpecFrame::PathResponse(d@);
-        if j < f1.len() {
-            assert(f1[j] == fs[j]);
-            if other_takes(a, q, d) {
-            } else {
+        if crate::path::sole_taker(a, q, d) && !(c.state_spec(q) is Validated) {
+            assert(a.has(q));
+            if j < f1.len() {
+                assert(f1[j] == fs[j]);
                 assert(b.state_spec(q) is Validated);
-                assert(chal_same(known_path(b, q), c.path(q)));
-            }
-        } else {
-            assert(f2[j - f1.len()] == fs[j]);
-            if !(c.state_spec(q) is Validated) {
-                assert(other_takes(b, q, d));
-                let r = choose|r: PathId| r != q && b.has(r) && #[trigger] crate::path::takes(b.path(r), d);
-                assert(chal_same(known_path(a, r), b.path(r)));
-                assert(crate::path::takes(known_path(a, r), d));
-                assert(a.has(r));
-                assert(crate::path::takes(a.path(r), d));
+            } else {
+                assert(f2[j - f1.len()] == fs[j]);
+                assert forall|r: PathId| #[trigger] b.has(r) implies chal_same(known_path(a, r), b.path(r)) by {
+                    assert(path_took(known_path(a, r), b.path(r), if r == path {
+                        challenges_in(f1)
+                    } else {
+                        Seq::empty()
+                    }, f1, r == hs));
+                }
+                lemma_sole_stays(a, b, q, d);
             }
         }
     }
@@ -724,6 +740,7 @@ impl Connection {
     pub(super) proof fn lemma_admitted_took(a: Connection, b: Connection, path: PathId, p: SpecPlain)
         requires
             a.paths.wf(),
+            b.paths.wf(),
             paths_idle(a.paths, b.paths),
             streams_took(a.streams, b.streams, Seq::empty()),
             forall|q: PathId| #[trigger] b.paths.has(q) && b.paths.state_spec(q) is Validated ==> known_path(a.paths, q).state is Validated,
@@ -915,6 +932,7 @@ impl Connection {
     pub(super) proof fn lemma_took_arrive(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
         requires
             o.paths.wf(),
+            b.paths.wf(),
             paths_idle(o.paths, b.paths),
             streams_took(o.streams, b.streams, Seq::empty()),
             b.paths.ids() == o.paths.ids(),

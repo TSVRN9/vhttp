@@ -179,15 +179,14 @@ pub open spec fn too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
 }
 
 /// Datagrams of 1200 bytes went to `x`: the handshake was there (RFC 9000 §14.1), or a challenge in one was answered, and the path was not
-/// forgotten since.
+/// forgotten since (`answered_in`: the answer counted when it came).
 pub open spec fn carried_full(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x)
-    ||| exists|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200
-        && forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x })
+    ||| answered_in(h, since_drop(h, a, x), x, true)
 }
 
 pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
+    &&& 0 <= n < a.len() && ask_met(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
 }
 
@@ -202,10 +201,21 @@ pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     } else if exists|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
         Some(choose|x: Addr| #[trigger] heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x))
     } else if exists|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
-        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x))
+        // Where one packet validated several addresses, the one of the last PATH_RESPONSE frame in it.
+        let last = |x: Addr|
+            forall|y: Addr, j: int| #[trigger] answer_frame(h, a, n, y, j) && validated_by(h, a, n, y) && !path_failed(h, cfg, l, a, y)
+                ==> exists|k: int| j <= k && #[trigger] answer_frame(h, a, n, x, k);
+        Some(choose|x: Addr| #[trigger] validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x) && ((exists|z: Addr|
+            #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) && last(z)) ==> last(x)))
     } else {
         last_valid(h, cfg, l, a, (n - 1) as nat)
     }
+}
+
+/// Frame `j` of the packet that act `n - 1` opened is a PATH_RESPONSE that answers a challenge to `x`.
+pub open spec fn answer_frame(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr, j: int) -> bool {
+    0 < n <= a.len() && (a[n - 1] matches Act::Opened { p, .. } && 0 <= j < p.frames.len() && (p.frames[j] matches SpecFrame::PathResponse(d)
+        && answer_counts(h, a.take(n - 1), x, d, false)))
 }
 
 /// Act `n - 1` opened the client's newest 1-RTT packet, no probe, which came from `x`, an address validated by then; and the connection went on there
@@ -220,6 +230,28 @@ pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     &&& validated(h, a.take(n as int), x)
 }
 
+/// Act `m` brought an answer with the data `d` that counted for `x` then.
+pub open spec fn counted_here(h: Seq<Ev>, a: Seq<Act>, m: int, x: Addr, d: Seq<u8>) -> bool {
+    0 <= m < a.len() && answered_by(a[m], d) && answer_counts(h, since_drop(h, a.take(m), x), x, d, false)
+}
+
+/// Act `i` sent `x` a PATH_CHALLENGE with the data `d`.
+pub open spec fn sends_ask(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, d: Seq<u8>) -> bool {
+    a[i] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|k: int| 0 <= k < frames_of(0, x, ps).len() && (#[trigger] frames_of(
+        0,
+        x,
+        ps,
+    )[k]).f == SpecFrame::PathChallenge(d)
+}
+
+/// Act `n - 1` answered the challenge that act `i` sent `x`, for the first time since. An answer whose data another address was
+/// sent too answers no challenge (RFC 9000 §8.2.1, `answer_counts`).
+pub open spec fn answered_at(h: Seq<Ev>, a: Seq<Act>, n: nat, i: int, x: Addr, d: Seq<u8>) -> bool {
+    &&& 0 <= i < n - 1 && sends_ask(h, a, i, x, d)
+    &&& counted_here(h, a, n - 1, x, d)
+    &&& forall|m: int| i < m < n - 1 ==> !#[trigger] counted_here(h, a, m, x, d)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
 //# Path validation succeeds when a PATH_RESPONSE frame is received that
 //# contains the data that was sent in a previous PATH_CHALLENGE frame.
@@ -227,8 +259,7 @@ pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
 #[verifier::opaque]
 pub open spec fn validated_by(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     ||| newly_valid(h, a, n, x)
-    ||| 0 < n <= a.len() && validated(h, a.take(n as int), x) && exists|i: int| 0 <= i < n - 1 && #[trigger] challenged(h, a.take(n as int), i, x, true)
-        && challenged(h, a.take(n - 1), i, x, false)
+    ||| 0 < n <= a.len() && validated(h, a.take(n as int), x) && exists|i: int, d: Seq<u8>| #[trigger] answered_at(h, a, n, i, x, d)
 }
 
 /// Act `n - 1` validated `x`, which was not.
@@ -920,10 +951,10 @@ pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
 pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
     decreases a.len(), 0nat, 0nat, 0nat,
 {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+    exists|n: int| 0 <= n < a.len() && #[trigger] ask_met(h, a, n, x, false) && {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& t <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
     }
 }
 
@@ -932,10 +963,10 @@ pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
 pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
     decreases a.len(), 0nat, 0nat, 0nat,
 {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+    exists|n: int| 0 <= n < a.len() && #[trigger] ask_met(h, a, n, x, false) && {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& t <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
         &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     }
 }
@@ -943,6 +974,26 @@ pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// Act `i` opened a 1-RTT packet from `x`, no probe, at time `t` or later.
 pub open spec fn came_from(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, t: int) -> bool {
     a[i] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && t <= time_of(h, a.take(i + 1))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+//# Path validation succeeds when a PATH_RESPONSE frame is received that
+//# contains the data that was sent in a previous PATH_CHALLENGE frame.
+/// An answer with the data `d` has counted for `x` (`counted_here`).
+#[verifier::opaque]
+pub open spec fn taken_for(h: Seq<Ev>, a: Seq<Act>, x: Addr, d: Seq<u8>) -> bool {
+    exists|m: int| #[trigger] counted_here(h, a, m, x, d)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
+//# so that it can associate the peer's response with the corresponding
+//# PATH_CHALLENGE.
+/// `challenged`, where only an answer that counts answers (`taken_for`): one whose data another address was sent too answers
+/// neither, so that validation is still out and fails with its time (§8.2.4).
+pub open spec fn ask_met(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: bool) -> bool {
+    a[n] matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == x && exists|i: int| 0 <= i < frames_of(0, x, ps).len() && ((
+    #[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d) && taken_for(h, a, x, d) == answered)
 }
 
 /// Act `n` sent `x` a PATH_CHALLENGE whose answer has come (`answered`), or has not.

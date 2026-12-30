@@ -20,7 +20,13 @@ use quic::api_spec::ld_resp::{frame_moved, moved_chain, newly, resp_reset, resp_
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::LdRun;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{chal_same, known_path, other_takes, paths_took};
+use quic::conn::{chal_same, known_path, paths_took};
+#[cfg(verus_keep_ghost)]
+use quic::path::{lemma_recent_sent, recent, sent_elsewhere, sole_taker};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::chals_by::{asked_data, lemma_newest_taken};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_run::path_ran;
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::path::Paths;
@@ -34,18 +40,98 @@ pub open spec fn frame_agree(h: Seq<Ev>, a: Seq<Act>, pa: Paths, hs: PathId, m: 
     &&& forall|p: PathId| #[trigger] pa.has(p) <==> m.contains_key(p)
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> (pa.state_spec(p) is Validated <==> validated(h, a, m[p]))
     &&& forall|p: PathId, d: [u8; 8]| m.contains_key(p) && #[trigger] quic::path::takes(pa.path(p), d) ==> asked_to(h, a, d@, m[p])
+    &&& crate::counted::takes_counted(h, a, pa, m)
     &&& pa.has(hs) ==> pa.state_spec(hs) is Validated
 }
 
 /// No answer is lost at frame `n` of the packet that `o` opened, the table before it `pa`: each address that the acts first validate
-/// by it is one whose path held the challenge, and no other path did.
+/// by it is one whose path alone would take the answer (`quic::path::sole_taker`).
 pub open spec fn frame_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, pa: Paths, m: Map<PathId, Addr>) -> bool {
     forall|p: PathId| #[trigger] m.contains_key(p) && !validated(h, q.push(cut_to(o, n)), m[p]) && validated(h, q.push(cut_to(o, n + 1)), m[p])
-        ==> exists|d: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), d) && o->Opened_p.frames[n] == SpecFrame::PathResponse(d@) && !other_takes(pa, p, d)
+        ==> exists|d: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), d) && o->Opened_p.frames[n] == SpecFrame::PathResponse(d@) && sole_taker(pa, p, d)
+}
+
+/// No answer is lost at frame `n`, the table before it agreeing with the acts: what counts at an address and at no other was
+/// sent by its path, among its newest, and by no other path (`counted::claims_told`); and a path never validated takes each of
+/// those (`chals_by::lemma_newest_taken`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_frame_is_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId, Addr>, d: LdRun, e: LdRun, pa: Paths, pb: Paths, hs: PathId, path: PathId, now: u64, tp: AckTp)
+    requires
+        o is Opened,
+        o->Opened_p.kind is OneRtt,
+        0 <= n < o->Opened_p.frames.len(),
+        no_drop(q),
+        addrs_apart(m),
+        frame_moved(d, e, pa, pb, hs, path, (PacketKind::OneRtt, o->Opened_p.frames[n]), now, tp),
+        frame_agree(h, q.push(cut_to(o, n)), pa, hs, m),
+        pa.wf(),
+    ensures
+        frame_kept(h, q, o, n, pa, m),
+{
+    let x = q.push(cut_to(o, n));
+    let f = o->Opened_p.frames[n];
+    assert forall|p: PathId| #[trigger] m.contains_key(p) && !validated(h, x, m[p]) && validated(h, q.push(cut_to(o, n + 1)), m[p]) implies exists|a: [u8; 8]|
+        #[trigger] quic::path::takes(pa.path(p), a) && f == SpecFrame::PathResponse(a@) && sole_taker(pa, p, a) by {
+        lemma_cut_valid(h, q, o, n, m[p]);
+        let y = f->PathResponse_0;
+        assert(f is PathResponse && answer_counts(h, q, m[p], y, false));
+        assert(resp_step(d, e, pa, pb, y));
+        let a = choose|a: [u8; 8]| a@ == y && #[trigger] quic::path::response_data(pa, pb, a);
+        assert(a@ == y);
+        assert(no_drop(x)) by {
+            assert forall|i: int| 0 <= i < x.len() implies !((#[trigger] x[i]) is Dropped) by {
+                if i < q.len() {
+                    assert(x[i] == q[i]);
+                }
+            }
+        }
+        crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), m[p]);
+        assert(counted_at(h, x, m[p], a@, false));
+        assert(crate::counted::claims_told(h, x, pa, m)) by {
+            reveal(crate::counted::takes_counted);
+        }
+        let p2 = choose|p2: PathId| #[trigger] m.contains_key(p2) && m[p2] == m[p] && pa.has(p2) && recent(pa.path(p2), a);
+        assert(p2 == p);
+        assert(!(pa.state_spec(p) is Validated));
+        lemma_recent_taken(pa, p, a);
+        if sent_elsewhere(pa, p, a) {
+            let r = choose|r: PathId| r != p && #[trigger] pa.has(r) && recent(pa.path(r), a);
+            assert(m.contains_key(r));
+            assert(counted_at(h, x, m[r], a@, false));
+            assert(m[r] != m[p]);
+            crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), m[r]);
+            crate::amps::lemma_since_all(h, q, m[r]);
+            assert(counted_at(h, since_drop(h, q, m[r]), m[r], a@, false));
+            reveal(counted_elsewhere);
+            assert(counted_elsewhere(h, q, m[p], a@));
+        }
+    }
+}
+
+/// A path not validated takes each data it sent among its newest (row mm-past-full).
+pub proof fn lemma_recent_taken(pa: Paths, p: PathId, a: [u8; 8])
+    requires
+        pa.wf(),
+        pa.has(p),
+        !(pa.state_spec(p) is Validated),
+        recent(pa.path(p), a),
+    ensures
+        quic::path::takes(pa.path(p), a),
+{
+    pa.lemma_wf();
+    let x = pa.path(p);
+    assert(quic::path::path_ok(x));
+    pa.lemma_val(p);
+    reveal(path_ran);
+    lemma_recent_sent(x, a);
+    let s = asked_data(x.amp_trace);
+    let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && #[trigger] s[k] == a@;
+    let b = lemma_newest_taken(x, k);
+    assert(b =~= a);
 }
 
 /// The acts with the first `n + 1` frames validate what they did with the first `n`, and where the frame is a PATH_RESPONSE, the
-/// addresses that its data was sent to.
+/// addresses that its data counts for.
 pub(crate) proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
     requires
         o is Opened,
@@ -53,7 +139,7 @@ pub(crate) proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to:
         no_drop(q),
     ensures
         validated(h, q.push(cut_to(o, n + 1)), to) <==> validated(h, q.push(cut_to(o, n)), to) || (o->Opened_p.frames[n] matches SpecFrame::PathResponse(y)
-            && asked_to(h, q, y, to)),
+            && answer_counts(h, q, to, y, false)),
 {
     let (x, z) = (q.push(cut_to(o, n)), q.push(cut_to(o, n + 1)));
     assert(x.drop_last() =~= q && z.drop_last() =~= q);
@@ -71,16 +157,20 @@ pub(crate) proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to:
             }
         }
     }
-    crate::amps::lemma_since_all(x, to);
-    crate::amps::lemma_since_all(z, to);
-    assert(frames_out(h, x) =~= frames_out(h, q));
-    assert(frames_out(h, z) =~= frames_out(h, q));
-    assert(time_of(h, x) == time_of(h, z));
+    crate::amps::lemma_since_all(h, x, to);
+    crate::amps::lemma_since_all(h, z, to);
     let f = o->Opened_p.frames[n];
-    let (fx, fz) = (frames_in(h, x), frames_in(h, z));
-    let at = o->Opened_at;
-    let e = Fr { k: o->Opened_p.kind, pn: o->Opened_p.pn, now: time_of(h, x), peer: ev_peer(h[at]), f };
-    assert(fz =~= fx.push(e));
+    let fs = o->Opened_p.frames.take(n);
+    assert(o->Opened_p.frames.take(n + 1) =~= fs.push(f));
+    crate::counted::lemma_contains_push(fs, f);
+    assert forall|d: Seq<u8>| #![trigger answered_by(cut_to(o, n + 1), d)] #![trigger answered_by(cut_to(o, n), d)] answered_by(cut_to(o, n + 1), d) == (answered_by(cut_to(o, n), d)
+        || f == SpecFrame::PathResponse(d)) by {}
+    if f is PathResponse {
+        let y = f->PathResponse_0;
+        assert(answered_by(cut_to(o, n + 1), y));
+    }
+    crate::counted::lemma_answered_push(h, q, cut_to(o, n), to, false);
+    crate::counted::lemma_answered_push(h, q, cut_to(o, n + 1), to, false);
     let hs = |a: Seq<Act>| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
     assert(hs(x) <==> hs(z)) by {
         if hs(x) {
@@ -92,35 +182,6 @@ pub(crate) proof fn lemma_cut_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to:
             let i = choose|i: int| 0 <= i < z.len() && ((#[trigger] z[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
             assert(i < q.len() ==> z[i] == x[i]);
             assert(x[i] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
-        }
-    }
-    let new = f matches SpecFrame::PathResponse(y) && asked_to(h, q, y, to);
-    if answered_in(h, x, to) {
-        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, x)[i], fx[j]]
-            0 <= i < frames_out(h, x).len() && 0 <= j < fx.len() && frames_out(h, x)[i].peer == to && (frames_out(h, x)[i].f matches SpecFrame::PathChallenge(d)
-                && fx[j].f == SpecFrame::PathResponse(d));
-        assert(fz[j] == fx[j]);
-        assert(frames_out(h, z)[i] == frames_out(h, x)[i]);
-        assert(answered_in(h, z, to));
-    }
-    if new {
-        let y = f->PathResponse_0;
-        let i = choose|i: int| 0 <= i < frames_out(h, q).len() && (#[trigger] frames_out(h, q)[i]).peer == to && frames_out(h, q)[i].f == SpecFrame::PathChallenge(y);
-        assert(fz[fx.len() as int] == e);
-        assert(frames_out(h, z)[i] == frames_out(h, q)[i]);
-        assert(answered_in(h, z, to));
-    }
-    if answered_in(h, z, to) {
-        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, z)[i], fz[j]]
-            0 <= i < frames_out(h, z).len() && 0 <= j < fz.len() && frames_out(h, z)[i].peer == to && (frames_out(h, z)[i].f matches SpecFrame::PathChallenge(d)
-                && fz[j].f == SpecFrame::PathResponse(d));
-        assert(frames_out(h, z)[i] == frames_out(h, x)[i] && frames_out(h, x)[i] == frames_out(h, q)[i]);
-        if j < fx.len() {
-            assert(fz[j] == fx[j]);
-            assert(answered_in(h, x, to));
-        } else {
-            assert(fz[j] == e);
-            assert(asked_to(h, q, f->PathResponse_0, to));
         }
     }
 }
@@ -163,7 +224,7 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
     }
     // the table after the frame takes no challenge it did not, and validates by this frame only what took its data
     assert forall|p: PathId| #[trigger] m.contains_key(p) implies chal_same(pa.path(p), pb.path(p)) && (!(pa.state_spec(p) is Validated) && pb.state_spec(p) is Validated
-        ==> exists|a: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), a) && f == SpecFrame::PathResponse(a@)) by {
+        ==> exists|a: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), a) && f == SpecFrame::PathResponse(a@) && !sent_elsewhere(pa, p, a)) by {
         assert(pa.has(p) && pb.has(p));
         assert(known_path(pa, p) == pa.path(p));
         match f {
@@ -172,6 +233,7 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
                 let a = choose|a: [u8; 8]| a@ == y && #[trigger] quic::path::response_data(pa, pb, a);
                 assert(a@ == y);
                 if !(pa.state_spec(p) is Validated) && pb.state_spec(p) is Validated {
+                    assert(sole_taker(pa, p, a));
                     assert(quic::path::takes(pa.path(p), a));
                 }
             },
@@ -191,12 +253,36 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
         lemma_cut_valid(h, q, o, n, m[p]);
         assert(pa.has(p));
         if pb.state_spec(p) is Validated && !(pa.state_spec(p) is Validated) {
-            let a = choose|a: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), a) && f == SpecFrame::PathResponse(a@);
-            assert(asked_to(h, x, a@, m[p]));
-            lemma_cut_asked(h, q, o, n, a@, m[p]);
+            let a = choose|a: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), a) && f == SpecFrame::PathResponse(a@) && !sent_elsewhere(pa, p, a);
+            if !validated(h, x, m[p]) {
+                assert(answer_counts(h, x, m[p], a@, false)) by {
+                    reveal(crate::counted::takes_counted);
+                    assert(no_drop(x)) by {
+                        assert forall|i: int| 0 <= i < x.len() implies !((#[trigger] x[i]) is Dropped) by {
+                            if i < q.len() {
+                                assert(x[i] == q[i]);
+                            }
+                        }
+                    }
+                    assert(crate::counted::claims_told(h, x, pa, m));
+                    crate::counted::lemma_sole_counts(h, x, pa, m, p, a);
+                }
+                // counted before the frame, so before the packet: no act between sent a challenge or forgot a path
+                reveal(counted_elsewhere);
+                assert forall|y: Addr| #[trigger] counted_at(h, since_drop(h, q, y), y, a@, false) == counted_at(h, since_drop(h, x, y), y, a@, false) by {
+                    crate::amps::lemma_since_all(h, q, y);
+                    crate::amps::lemma_since_all(h, x, y);
+                    crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), y);
+                }
+                crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), m[p]);
+            } else {
+                assert(validated(h, z, m[p])) by {
+                    lemma_cut_valid(h, q, o, n, m[p]);
+                }
+            }
         }
         if validated(h, z, m[p]) && !validated(h, x, m[p]) {
-            let a = choose|a: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), a) && f == SpecFrame::PathResponse(a@) && !other_takes(pa, p, a);
+            let a = choose|a: [u8; 8]| #[trigger] quic::path::takes(pa.path(p), a) && f == SpecFrame::PathResponse(a@) && sole_taker(pa, p, a);
             lemma_taken(d, e, pa, pb, p, a);
         }
     }
@@ -205,6 +291,27 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
         assert(quic::path::takes(pa.path(p), a));
         lemma_cut_asked(h, q, o, n, a@, m[p]);
         lemma_cut_asked(h, q, o, n + 1, a@, m[p]);
+    }
+    assert(crate::counted::takes_counted(h, z, pb, m)) by {
+        assert forall|p: PathId, a: [u8; 8]| m.contains_key(p) && #[trigger] quic::path::takes(pb.path(p), a) implies quic::path::takes(pa.path(p), a) by {
+            assert(chal_same(pa.path(p), pb.path(p)));
+        }
+        assert forall|p: PathId, a: [u8; 8]| m.contains_key(p) && pa.has(p) && #[trigger] recent(pa.path(p), a) implies pb.has(p) && recent(pb.path(p), a) by {
+            assert(chal_same(pa.path(p), pb.path(p)));
+        }
+        assert forall|p: PathId, a: [u8; 8]| m.contains_key(p) && pb.has(p) && #[trigger] recent(pb.path(p), a) implies pa.has(p) && recent(pa.path(p), a) by {
+            assert(pa.has(p));
+            assert(chal_same(pa.path(p), pb.path(p)));
+        }
+        crate::counted::lemma_counted_table(h, x, pa, pb, m);
+        assert forall|to: Addr| #[trigger] asks_sent_to(h, z, to) == asks_sent_to(h, x, to) by {
+            crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n), to);
+            crate::counted::lemma_asks_unsent_push(h, q, cut_to(o, n + 1), to);
+        }
+        assert forall|to: Addr| validated(h, x, to) implies #[trigger] validated(h, z, to) by {
+            lemma_cut_valid(h, q, o, n, to);
+        }
+        crate::counted::lemma_counted_acts(h, x, z, pb, m);
     }
     assert(pb.has(hs) ==> pb.state_spec(hs) is Validated) by {
         assert(pa.has(hs) == pb.has(hs));
@@ -250,20 +357,18 @@ proof fn lemma_frame_told(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map<PathId
     }
 }
 
-/// The path that alone took the data is validated by the response.
+/// The path that would alone take the data is validated by the response.
 proof fn lemma_taken(d: LdRun, e: LdRun, pa: Paths, pb: Paths, p: PathId, a: [u8; 8])
     requires
         resp_step(d, e, pa, pb, a@),
         pa.has(p),
-        quic::path::takes(pa.path(p), a),
-        !other_takes(pa, p, a),
+        sole_taker(pa, p, a),
     ensures
         pb.state_spec(p) is Validated,
 {
     let b = choose|b: [u8; 8]| b@ == a@ && #[trigger] quic::path::response_data(pa, pb, b);
     assert(b =~= a);
-    let r = choose|r: PathId| #[trigger] pa.has(r) && quic::path::takes(pa.path(r), a) && pb.state_spec(r) is Validated;
-    assert(r == p);
+    assert(pb.state_spec(p) is Validated);
 }
 
 /// What was validated before the packet is validated with any of its frames.
@@ -275,33 +380,10 @@ proof fn lemma_cut_grew(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
     ensures
         validated(h, q.push(cut_to(o, n)), to),
 {
-    let x = q.push(cut_to(o, n));
-    assert(x.drop_last() =~= q);
-    assert(no_drop(x)) by {
-        assert forall|i: int| 0 <= i < x.len() implies !((#[trigger] x[i]) is Dropped) by {
-            if i < q.len() {
-                assert(x[i] == q[i]);
-            }
-        }
-    }
-    crate::amps::lemma_since_all(q, to);
-    crate::amps::lemma_since_all(x, to);
-    assert(frames_out(h, x) =~= frames_out(h, q));
-    if answered_in(h, q, to) {
-        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, q)[i], frames_in(h, q)[j]]
-            0 <= i < frames_out(h, q).len() && 0 <= j < frames_in(h, q).len() && frames_out(h, q)[i].peer == to && (frames_out(h, q)[i].f matches SpecFrame::PathChallenge(d)
-                && frames_in(h, q)[j].f == SpecFrame::PathResponse(d));
-        assert(frames_in(h, x)[j] == frames_in(h, q)[j]);
-        assert(frames_out(h, x)[i] == frames_out(h, q)[i]);
-        assert(answered_in(h, x, to));
-    } else {
-        let i = choose|i: int| 0 <= i < q.len() && ((#[trigger] q[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
-        assert(x[i] == q[i]);
-    }
+    crate::counted::lemma_valid_push(h, q, cut_to(o, n), to);
 }
 
-/// The frames of a 1-RTT packet as the server took them, through the states `ts` (`moved_chain`): if no answer was lost at any of
-/// them, and the table agrees with the acts where the packet begins, the walk's hypothesis holds of the first `n`, and the table
+/// The frames of a 1-RTT packet as the server took them, through the states `ts` (`moved_chain`): if the table agrees with the acts where the packet begins, the walk's hypothesis holds of the first `n`, and the table
 /// after them still agrees.
 pub proof fn lemma_chain_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, ts: Seq<(LdRun, Paths)>, hs: PathId, path: PathId, n: int, now: u64, tp: AckTp)
     requires
@@ -312,10 +394,11 @@ pub proof fn lemma_chain_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Ad
         addrs_apart(m),
         moved_chain(ts, hs, path, PacketKind::OneRtt, o->Opened_p.frames, now, tp),
         frame_agree(h, q.push(cut_to(o, 0)), ts[0].1, hs, m),
-        forall|j: int| 0 <= j < o->Opened_p.frames.len() ==> frame_kept(h, q, o, j, (#[trigger] ts[j]).1, m),
+        ts[0].1.wf(),
     ensures
         frames_told(h, q, o, m, ts[0].0, ts[n].0, n, now, tp),
         frame_agree(h, q.push(cut_to(o, n)), ts[n].1, hs, m),
+        ts[n].1.wf(),
     decreases n,
 {
     reveal_with_fuel(frames_told, 1);
@@ -324,7 +407,7 @@ pub proof fn lemma_chain_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Ad
         lemma_chain_told(h, q, o, m, ts, hs, path, n - 1, now, tp);
         let (a, b) = (ts[n - 1], ts[n - 1 + 1]);
         assert(frame_moved(a.0, b.0, a.1, b.1, hs, path, (PacketKind::OneRtt, o->Opened_p.frames[n - 1]), now, tp));
-        assert(frame_kept(h, q, o, n - 1, a.1, m));
+        lemma_frame_is_kept(h, q, o, n - 1, m, a.0, b.0, a.1, b.1, hs, path, now, tp);
         lemma_frame_told(h, q, o, n - 1, m, a.0, b.0, a.1, b.1, hs, path, now, tp);
         assert(quic::api_spec::ld_frames::ld_frame(a.0, b.0, (o->Opened_p.kind, o->Opened_p.frames[n - 1]), now, tp));
     }

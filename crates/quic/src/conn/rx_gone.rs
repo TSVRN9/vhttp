@@ -505,6 +505,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.has(old(self).hs_path),
+            crate::api_spec::path_heard::claims_kept(old(self).paths, final(self).paths),
             final(self).paths.path(old(self).hs_path).mtu_ok,
             forall|q: PathId| #[trigger] final(self).paths.chals(q) == old(self).paths.chals(q),
             final(self).paths.state_spec(old(self).hs_path) is Validated,
@@ -520,6 +521,8 @@ impl Connection {
         self.paths.set_validated(self.hs_path);
         proof {
             self.lemma_path_event(s0, s0.hs_path, AmpEv::Validated);
+            assert(s0.paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
+            crate::api_spec::path_heard::lemma_one_claims(s0.paths, self.paths, s0.hs_path, AmpEv::Validated);
         }
     }
 
@@ -547,6 +550,7 @@ impl Connection {
             forall|q: PathId| #[trigger] f.paths.has(q) == d.paths.has(q),
             forall|q: PathId| #[trigger] f.paths.ever(q) == d.paths.ever(q),
             forall|q: PathId| q != d.hs_path ==> #[trigger] f.paths.path(q) == d.paths.path(q),
+            crate::api_spec::path_heard::claims_kept(d.paths, f.paths),
             f.amp_grew(d),
             d.amp_grew(o),
             d.took_one(o, path, len, first, p@),
@@ -686,6 +690,7 @@ proof fn lemma_valid_heard(a: crate::path::Paths, d: crate::path::Paths, f: crat
         f.amp_trace(hs) == d.amp_trace(hs).push(AmpEv::Validated),
         forall|q: PathId| #[trigger] f.ever(q) == d.ever(q),
         forall|q: PathId| q != hs ==> #[trigger] f.path(q) == d.path(q),
+        crate::api_spec::path_heard::claims_kept(d, f),
         crate::api_spec::path_heard::paths_heard(a, d, e, hs, cx, false),
         crate::api_spec::path_reset::resets_traced(a, d, e, cx.packets),
         crate::api_spec::path_by::paths_by(a, d, hs, iset![cx.packets[i]]),

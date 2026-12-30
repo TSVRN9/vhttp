@@ -49,7 +49,6 @@ use quictls::api_spec::qs_link::pkts_told;
 #[cfg(verus_keep_ghost)]
 use quictls::one_short::short_at_end;
 use crate::paths_agree::{lemma_view_agree, lemma_view_near, shook};
-use crate::paths_valid::answers_kept;
 use crate::roads::open_slot;
 use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]
@@ -1152,16 +1151,21 @@ proof fn lemma_from_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 {
     hide(delivered);
     hide(initial_ok);
+    hide(admitted_ok);
+    hide(dispatch_ok);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, now, rnd, new));
     assert(route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)) by {
         reveal(hears);
+        reveal(dispatch_ok);
     }
     assert(shell_route(old, d, from) == SpecRoute::Existing(c));
     assert(old.slots.contains_key(c)) by {
         reveal(delivered);
     }
-    assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }));
+    assert(new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })) by {
+        reveal(dispatch_ok);
+    }
     assert(h.take(new.hist.len() as int) == new.hist);
     assert(h[old.hist.len() as int] == new.hist[old.hist.len() as int]);
 }
@@ -1221,7 +1225,6 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             let j = led_of(run, units, i).0.who[c];
             view_all(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs)
         }),
-        answers_kept(h, run, units, i, c),
         roads_kept(dg_of(cfg, ls, run, units, h, i, c)),
         lasting_new(h, cfg, ls, run, units, i, c),
         pg_queue(h, run, units, i, c),
@@ -1232,21 +1235,7 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_dg_of(h, cfg, ls, run, units, i, c);
     let g = dg_of(cfg, ls, run, units, h, i, c);
     let (old, u) = (run[i], units[i]);
-    if u is Pump {
-        lemma_unit_at(h, cfg, run, units, i);
-        assert(unit_ok(old, u, run[i + 1])) by {
-            reveal(unit_at);
-        }
-        lemma_pumped_is(old, u, run[i + 1]);
-        assert(crate::exact::pumped(old, u, run[i + 1]).0 == c) by {
-            reveal(hears);
-        }
-    } else {
-        lemma_heard_slot(old, u, run[i + 1], c);
-    }
-    assert(open_slot(old, c)) by {
-        reveal(open_slot);
-    }
+    lemma_dg_opened(h, cfg, run, units, i, c);
     lemma_view_near(h, cfg, run, units, i, c);
     let w = led_of(run, units, i).0;
     let j = w.who[c];
@@ -1283,7 +1272,38 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     if new_case(run, units, i, c) {
         lemma_dg_new_agree(h, cfg, ls, run, units, i, c);
     }
+    assert(g.state(g.n0 as int).1.wf());
     lemma_all_held(g);
+}
+
+/// The connection of a delivered datagram was open before the unit (apart for the rlimit).
+proof fn lemma_dg_opened(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        dg_case(run, units, i, c),
+    ensures
+        run[i].slots.contains_key(c),
+        open_slot(run[i], c),
+{
+    hide(server_ok_run);
+    let (old, u) = (run[i], units[i]);
+    if u is Pump {
+        lemma_unit_at(h, cfg, run, units, i);
+        assert(unit_ok(old, u, run[i + 1])) by {
+            reveal(unit_at);
+        }
+        lemma_pumped_is(old, u, run[i + 1]);
+        assert(crate::exact::pumped(old, u, run[i + 1]).0 == c) by {
+            reveal(hears);
+        }
+    } else {
+        lemma_heard_slot(old, u, run[i + 1], c);
+    }
+    assert(open_slot(old, c)) by {
+        reveal(open_slot);
+    }
 }
 
 /// The table at the split of a datagram on a new path agrees with the acts before it as the old one did: nobody had validated the
@@ -1298,7 +1318,6 @@ proof fn lemma_dg_new_agree(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
         new_case(run, units, i, c),
         open_slot(run[i], c),
-        answers_kept(h, run, units, i, c),
         split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
             dg_of(cfg, ls, run, units, h, i, c)),
     ensures
@@ -1468,6 +1487,60 @@ pub proof fn lemma_dg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         reveal(crate::client_reset::life_like);
     }
     quictls::pkts_run::lemma_receive_short(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    lemma_whole_begun(h, cfg, run, units, i, c);
+}
+
+/// ... and of the pump of a kept one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pg_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        units[i] is Pump,
+        hears(run[i], units[i], run[i + 1], c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        short_at_end(run[i + 1].slots[c].q.log, run[i].slots[c].q.log.len() as int),
+        whole_of(run, units, i)[led_of(run, units, i).0.who[c]].len() > 0,
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    crate::home_unit::lemma_pumped_is(old, u, new);
+    let (e, ev, prog) = crate::exact::pumped(old, u, new);
+    assert(e == c) by {
+        reveal(hears);
+    }
+    let _ = quictls::qsg::rans::lemma_ran_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+    assert(log_ext(old.slots[c].q.log, new.slots[c].q.log));
+    crate::client_reset::lemma_view_told(h, cfg, run, units, i, c);
+    assert(pkts_told(old.slots[c].q)) by {
+        reveal(crate::client_reset::life_like);
+    }
+    quictls::pkts_run::lemma_pump_short(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+    lemma_whole_begun(h, cfg, run, units, i, c);
+}
+
+/// A connection the slot holds has acted before unit `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+    ensures
+        whole_of(run, units, i)[led_of(run, units, i).0.who[c]].len() > 0,
+{
+    hide(server_ok_run);
+    let old = run[i];
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
     let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
     let j = w.who[c];
     lemma_unit_at(h, cfg, run, units, i);

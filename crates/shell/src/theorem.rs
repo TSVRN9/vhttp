@@ -1358,6 +1358,7 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& run[0].cfg == cfg
     &&& first_view(run[0])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_turn(run[i], #[trigger] units[i])
+    &&& forall|i: int| 0 <= i < units.len() ==> crate::wake::worked_run(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
@@ -1958,6 +1959,11 @@ pub proof fn lemma_run_observe(
     assert forall|i: int| 0 <= i < units2.len() implies unit_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies crate::wake::worked_run(run2[i], #[trigger] units2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
         }
     }
     crate::draws::lemma_taken_rest(run, units, Unit::Observe { e }, new);

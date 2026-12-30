@@ -478,6 +478,46 @@ pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Pat
         frame_agree(h, a, p, hs, m0) ==> frame_agree(h, a, q, hs, m0.insert(path, from)),
 {
     let m = m0.insert(path, from);
+    // the new path takes nothing, and the others what they took
+    assert(crate::counted::takes_counted(h, a, p, m0) && (forall|x: PathId| #[trigger] p.has(x) <==> m0.contains_key(x)) ==> crate::counted::takes_counted(h, a, q, m)) by {
+        assert(forall|x: PathId| #[trigger] q.has(x) ==> quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs)) by {
+            reveal(quic::conn::paths_took);
+            assert(quic::conn::challenges_in(Seq::<SpecFrame>::empty()) =~= Seq::<Seq<u8>>::empty());
+        }
+        if crate::counted::takes_counted(h, a, p, m0) && (forall|x: PathId| #[trigger] p.has(x) <==> m0.contains_key(x)) {
+            reveal(crate::counted::takes_counted);
+            assert forall|y: Addr, d: [u8; 8]| #[trigger] counted_at(h, a, y, d@, false) implies exists|x: PathId| #[trigger] m.contains_key(x) && m[x] == y
+                && q.has(x) && quic::path::recent(q.path(x), d) by {
+                let x = choose|x: PathId| #[trigger] m0.contains_key(x) && m0[x] == y && p.has(x) && quic::path::recent(p.path(x), d);
+                assert(x != path);
+                assert(m.contains_key(x) && m[x] == y);
+                assert(p.has(x) && q.has(x));
+                assert(quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs));
+            }
+            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && q.has(x) && #[trigger] quic::path::recent(q.path(x), d) implies counted_at(h, a, m[x], d@, false) by {
+                if x == path {
+                    assert(quic::conn::path_took(quic::conn::known_path(p, path), q.path(path), Seq::empty(), Seq::empty(), false));
+                    assert(!quic::path::recent(quic::conn::known_path(p, path), d));
+                } else {
+                    assert(m0.contains_key(x) && p.has(x));
+                    assert(quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs));
+                    assert(quic::path::recent(p.path(x), d));
+                    assert(m[x] == m0[x]);
+                }
+            }
+            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && !validated(h, a, m[x]) && #[trigger] quic::path::takes(q.path(x), d) implies counted_at(h, a, m[x],
+                d@, false) by {
+                if x == path {
+                    assert(q.has(path));
+                    assert(quic::conn::path_took(quic::conn::known_path(p, path), q.path(path), Seq::empty(), Seq::empty(), false));
+                } else {
+                    assert(m0.contains_key(x) && p.has(x) && q.has(x));
+                    assert(quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs));
+                    assert(quic::path::takes(p.path(x), d));
+                }
+            }
+        }
+    }
     assert(gap(e, c, p, q, hs, path));
     assert forall|x: PathId| #[trigger] q.has(x) implies quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs) by {
         reveal(quic::conn::paths_took);

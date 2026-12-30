@@ -99,7 +99,7 @@ proof fn lemma_tick_frames(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     ensures
         frames_in(h, b.push(Act::Tick { at })) == frames_in(h, b),
         frames_out(h, b.push(Act::Tick { at })) == frames_out(h, b),
-        since_drop(b.push(Act::Tick { at }), x) == since_drop(b, x).push(Act::Tick { at }),
+        since_drop(h, b.push(Act::Tick { at }), x) == since_drop(h, b, x).push(Act::Tick { at }),
 {
     let a = b.push(Act::Tick { at });
     assert(a.drop_last() =~= b);
@@ -114,39 +114,22 @@ proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
         carried_full(h, b.push(Act::Tick { at }), x) ==> carried_full(h, b, x),
 {
     let a = b.push(Act::Tick { at });
-    let (p, q) = (since_drop(b, x), since_drop(a, x));
-    lemma_tick_frames(h, b, at, x);
-    lemma_tick_frames(h, p, at, x);
-    assert(answered_in(h, q, x) == answered_in(h, p, x));
+    let (p, q) = (since_drop(h, b, x), since_drop(h, a, x));
+    assert(a.drop_last() =~= b);
+    assert(q == p.push(Act::Tick { at }));
+    crate::counted::lemma_answered_push(h, p, Act::Tick { at }, x, false);
+    crate::counted::lemma_answered_push(h, p, Act::Tick { at }, x, true);
+    assert forall|d: Seq<u8>| !#[trigger] answered_by(Act::Tick { at }, d) by {}
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] a[i] == b[i] by {}
     assert(a[b.len() as int] == (Act::Tick { at }));
-    if validated(h, b, x) {
-        if !answered_in(h, p, x) {
-            let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
-                && ev_peer(h[at]) == x);
-            assert(a[i] == b[i]);
-        }
-    }
-    if validated(h, a, x) && !answered_in(h, q, x) {
-        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
-            && ev_peer(h[at]) == x);
+    let hs = |s: Seq<Act>| exists|i: int| 0 <= i < s.len() && ((#[trigger] s[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
+    if hs(a) {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
         assert(a[i] == b[i]);
     }
-    if carried_full(h, a, x) {
-        if exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
-            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake
-                && ev_peer(h[at]) == x);
-            assert(a[i] == b[i]);
-        } else {
-            let i = choose|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200
-                && forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x });
-            assert(challenged(h, a, i, x, true));
-            assert(a[i] == b[i]);
-            assert(challenged(h, b, i, x, true));
-            assert forall|m: int| i < m < b.len() implies #[trigger] b[m] != (Act::Dropped { to: x }) by {
-                assert(a[m] == b[m]);
-            }
-        }
+    if hs(b) {
+        let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
+        assert(a[i] == b[i]);
     }
 }
 
@@ -155,12 +138,13 @@ proof fn lemma_tick_silent(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, at: int, x: Add
     requires
         a == b.push(Act::Tick { at }),
         0 <= i < a.len(),
-        i < b.len() ==> !challenged(h, b, i, x, true) && !came_from(h, b, i, x, t),
+        i < b.len() ==> !ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t),
     ensures
-        !challenged(h, a, i, x, true),
+        !ask_met(h, a, i, x, true),
         !came_from(h, a, i, x, t),
 {
     lemma_tick_frames(h, b, at, x);
+    crate::counted::lemma_taken_same(h, b, Act::Tick { at }, x);
     if i < b.len() {
         assert(a[i] == b[i] && a.take(i + 1) =~= b.take(i + 1));
     } else {
@@ -172,9 +156,9 @@ proof fn lemma_tick_silent(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, at: int, x: Add
 #[verifier::opaque]
 pub(crate) open spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
     &&& 0 <= n < a.len()
-    &&& challenged(h, a, n, x, false)
+    &&& ask_met(h, a, n, x, false)
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(
         h,
         a,
         i,
@@ -184,14 +168,15 @@ pub(crate) open spec fn failed_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
 }
 
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         0 <= n < a.len(),
-        challenged(h, a, n, x, false),
+        ask_met(h, a, n, x, false),
         ({
             let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
             &&& t <= time_of(h, a)
-            &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+            &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
             &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
         }),
     ensures
@@ -200,14 +185,17 @@ pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     reveal(failed_by);
 }
 
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         failed_by(h, cfg, l, a, n, x),
     ensures
         path_failed(h, cfg, l, a, x),
 {
+    hide(ask_met);  // a fact as it stands, on both sides
+    hide(came_from);
     reveal(failed_by);
-    assert(challenged(h, a, n, x, false));
+    assert(ask_met(h, a, n, x, false));
 }
 
 /// ... and goes by it a tick later.
@@ -225,11 +213,12 @@ proof fn lemma_failed_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at
     assert(a[n] == b[n] && a.take(n) =~= b.take(n));
     assert(time_of(h, a) == ev_now(h[at]));
     lemma_tick_frames(h, b, at, x);
+    crate::counted::lemma_taken_same(h, b, Act::Tick { at }, x);
     lemma_tick_valid(h, b, at, x);
-    assert(challenged(h, a, n, x, false));
-    assert forall|i: int| n < i < a.len() implies !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t) by {
+    assert(ask_met(h, a, n, x, false));
+    assert forall|i: int| n < i < a.len() implies !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t) by {
         if i < b.len() {
-            assert(!challenged(h, b, i, x, true));
+            assert(!ask_met(h, b, i, x, true));
         }
         lemma_tick_silent(h, b, a, at, x, i, t);
     }
@@ -245,10 +234,10 @@ proof fn lemma_tick_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at
         path_failed(h, cfg, l, b.push(Act::Tick { at }), x),
 {
     if !path_failed(h, cfg, l, b.push(Act::Tick { at }), x) {
-        assert forall|n: int| 0 <= n < b.len() && #[trigger] challenged(h, b, n, x, false) && {
+        assert forall|n: int| 0 <= n < b.len() && #[trigger] ask_met(h, b, n, x, false) && {
             let t = waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x);
             &&& t <= time_of(h, b)
-            &&& forall|i: int| n < i < b.len() ==> !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t)
+            &&& forall|i: int| n < i < b.len() ==> !#[trigger] ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t)
             &&& !validated(h, b, x) || !carried_full(h, b, x) && ev_data(h[b[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
         } implies false by {
             lemma_failed_is(h, cfg, l, b, n, x);

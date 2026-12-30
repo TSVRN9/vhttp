@@ -224,3 +224,10 @@ Whole `shell`, seeds 0-4: every proof passes. `quic/api_spec::path_heard`, `quic
   `shell::gone_tls::lemma_there_over` (8.0-8.7M), `shell::paths_q_weave::lemma_weave_ok` (8.6M, seed 2);
 - proof-callers: `lemma_held_bare`, `lemma_paths_took`, `lemma_road_datagram`, `lemma_rtts_step` uncalled and unlisted, stale and doubled
   lines, more than MAX_UNCALLED.
+
+## The failing timer's road step, first half (`shell/chal_expired.rs`)
+
+`lemma_expired_failed`: where `chal_wait::chal_told` holds, a server path whose timed challenge has run out by the acts' time is
+`path_failed` in them, given `chal_expired::unmet` of its data. No caller yet. Owed: `chal_told` (recpaths10's induction), `unmet` from a
+run (no counted answer while the path still times the challenge; nothing since that keeps the address from failing), and the second half
+(the server falls back where `last_valid` does).

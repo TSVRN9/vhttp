@@ -60,39 +60,17 @@ proof fn lemma_calm_grows(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
         carried_full(h, b, x) ==> carried_full(h, a, x),
 {
     lemma_calm_frames(h, b, a);
-    lemma_since_more(b, a, x);
-    let (sb, sa) = (since_drop(b, x), since_drop(a, x));
-    if answered_in(h, sb, x) {
-        let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, sb)[i], frames_in(h, sb)[j]]
-            0 <= i < frames_out(h, sb).len() && 0 <= j < frames_in(h, sb).len() && frames_out(h, sb)[i].peer == x && (frames_out(h, sb)[i].f matches SpecFrame::PathChallenge(d)
-                && frames_in(h, sb)[j].f == SpecFrame::PathResponse(d));
-        let d = frames_out(h, sb)[i].f->PathChallenge_0;
-        crate::amps::lemma_more_acts(h, sb, sa, x);
-        assert(crate::amps::asked_to(h, sb, d, x));
-        let u = choose|u: int| 0 <= u < frames_out(h, sa).len() && (#[trigger] frames_out(h, sa)[u]).peer == x && frames_out(h, sa)[u].f
-            == SpecFrame::PathChallenge(d);
-        crate::paths_valid::lemma_in_prefix(h, sb, sa);
-        assert(frames_in(h, sa)[j] == frames_in(h, sb)[j]);
-        assert(answered_in(h, sa, x));
+    lemma_since_more(h, b, a, x);
+    let (sb, sa) = (since_drop(h, b, x), since_drop(h, a, x));
+    if answered_in(h, sb, x, false) {
+        crate::counted::lemma_answered_more(h, sb, sa, x, false);
+    }
+    if answered_in(h, sb, x, true) {
+        crate::counted::lemma_answered_more(h, sb, sa, x, true);
     }
     if exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
         let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x);
         assert(a[i] == b[i]);
-    }
-    if exists|i: int| 0 <= i < b.len() && #[trigger] challenged(h, b, i, x, true) && ev_data(h[b[i]->Sent_at]).len() >= 1200
-        && forall|m: int| i < m < b.len() ==> #[trigger] b[m] != (Act::Dropped { to: x }) {
-        let i = choose|i: int| 0 <= i < b.len() && #[trigger] challenged(h, b, i, x, true) && ev_data(h[b[i]->Sent_at]).len() >= 1200
-            && forall|m: int| i < m < b.len() ==> #[trigger] b[m] != (Act::Dropped { to: x });
-        assert(a[i] == b[i]);
-        lemma_challenged_more(h, b, a, i, x);
-        assert forall|m: int| i < m < a.len() implies #[trigger] a[m] != (Act::Dropped { to: x }) by {
-            if m < b.len() {
-                assert(a[m] == b[m]);
-            } else {
-                assert(calm_act(h, x, a[m]));
-            }
-        }
-        assert(challenged(h, a, i, x, true));
     }
 }
 
@@ -114,12 +92,12 @@ proof fn lemma_times_prefix(a: Seq<Fr>, b: Seq<Fr>, f: SpecFrame)
 }
 
 /// The acts since `x` was last forgotten only grow, where no path is forgotten.
-proof fn lemma_since_more(b: Seq<Act>, a: Seq<Act>, x: Addr)
+proof fn lemma_since_more(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
     requires
         b.is_prefix_of(a),
         forall|i: int| b.len() <= i < a.len() ==> !((#[trigger] a[i]) is Dropped),
     ensures
-        since_drop(b, x).is_prefix_of(since_drop(a, x)),
+        since_drop(h, b, x).is_prefix_of(since_drop(h, a, x)),
     decreases a.len(),
 {
     if a.len() == b.len() {
@@ -132,10 +110,10 @@ proof fn lemma_since_more(b: Seq<Act>, a: Seq<Act>, x: Addr)
         assert forall|i: int| b.len() <= i < q.len() implies !((#[trigger] q[i]) is Dropped) by {
             assert(q[i] == a[i]);
         }
-        lemma_since_more(b, q, x);
+        lemma_since_more(h, b, q, x);
         assert(!(a[a.len() - 1] is Dropped));
-        assert(since_drop(a, x) == since_drop(q, x).push(a.last()));
-        assert(since_drop(q, x).push(a.last()).take(since_drop(b, x).len() as int) =~= since_drop(q, x).take(since_drop(b, x).len() as int));
+        assert(since_drop(h, a, x) == since_drop(h, q, x).push(a.last()));
+        assert(since_drop(h, q, x).push(a.last()).take(since_drop(h, b, x).len() as int) =~= since_drop(h, q, x).take(since_drop(h, b, x).len() as int));
     }
 }
 
@@ -143,12 +121,17 @@ proof fn lemma_since_more(b: Seq<Act>, a: Seq<Act>, x: Addr)
 proof fn lemma_challenged_more(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, i: int, x: Addr)
     requires
         0 <= i < b.len(),
-        a[i] == b[i],
-        forall|f: SpecFrame| times_in(frames_in(h, a), f) >= #[trigger] times_in(frames_in(h, b), f),
+        b.is_prefix_of(a),
     ensures
-        challenged(h, b, i, x, true) ==> challenged(h, a, i, x, true),
-        challenged(h, a, i, x, false) ==> challenged(h, b, i, x, false),
+        ask_met(h, b, i, x, true) ==> ask_met(h, a, i, x, true),
+        ask_met(h, a, i, x, false) ==> ask_met(h, b, i, x, false),
 {
+    assert(a[i] == b[i]) by {
+        assert(a.take(b.len() as int)[i] == b[i]);
+    }
+    assert forall|d: Seq<u8>| #[trigger] taken_for(h, b, x, d) implies taken_for(h, a, x, d) by {
+        crate::counted::lemma_taken_grows(h, b, a, x, d);
+    }
 }
 
 /// No clock is read by those acts.
@@ -189,14 +172,14 @@ proof fn lemma_calm_drop(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, x: Addr)
 
 /// The challenge of act `n` has failed (`master::path_failed`'s body).
 spec fn failed_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false)
+    &&& 0 <= n < a.len() && ask_met(h, a, n, x, false)
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
     &&& unanswered(h, a, n, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
     &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
 }
 
 spec fn unanswered(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, t: int) -> bool {
-    forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+    forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
 }
 
 proof fn lemma_unanswered_less(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, n: int, x: Addr, t: int)
@@ -204,19 +187,16 @@ proof fn lemma_unanswered_less(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, n: int, x: 
         0 <= n,
         b.is_prefix_of(a),
         unanswered(h, a, n, x, t),
-        forall|f: SpecFrame| times_in(frames_in(h, a), f) >= #[trigger] times_in(frames_in(h, b), f),
     ensures
         unanswered(h, b, n, x, t),
 {
-    hide(challenged);
+    hide(ask_met);
     hide(came_from);
-    hide(times_in);
-    hide(frames_in);
-    assert forall|i: int| n < i < b.len() implies !#[trigger] challenged(h, b, i, x, true) && !came_from(h, b, i, x, t) by {
+    assert forall|i: int| n < i < b.len() implies !#[trigger] ask_met(h, b, i, x, true) && !came_from(h, b, i, x, t) by {
         assert(a[i] == b[i]);
         lemma_challenged_more(h, b, a, i, x);
         lemma_came_same(h, b, a, i, x, t);
-        assert(!challenged(h, a, i, x, true) && !came_from(h, a, i, x, t));
+        assert(!ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t));
     }
 }
 
@@ -230,12 +210,10 @@ proof fn lemma_failed_at_less(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
         failed_at(h, cfg, l, b, n, x),
 {
     hide(waits_until);
-    hide(challenged);
+    hide(ask_met);
     hide(validated);
     hide(carried_full);
     hide(unanswered);
-    hide(times_in);
-    hide(frames_in);
     hide(time_of);
     lemma_challenged_sent(h, a, n, x, false);
     if n >= b.len() {
@@ -243,7 +221,6 @@ proof fn lemma_failed_at_less(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
     }
     assert(a[n] == b[n] && a.take(n) =~= b.take(n));
     lemma_calm_time(h, b, a, x);
-    lemma_calm_frames(h, b, a);
     lemma_calm_grows(h, b, a, x);
     lemma_challenged_more(h, b, a, n, x);
     lemma_unanswered_less(h, b, a, n, x, waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x));
@@ -252,7 +229,7 @@ proof fn lemma_failed_at_less(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 /// A challenge is in a datagram sent.
 proof fn lemma_challenged_sent(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: bool)
     requires
-        challenged(h, a, n, x, answered),
+        ask_met(h, a, n, x, answered),
     ensures
         a[n] is Sent,
 {
@@ -293,7 +270,7 @@ proof fn lemma_failed_which(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
     ensures
         failed_at(h, cfg, l, a, n, x),
 {
-    let n = choose|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
+    let n = choose|n: int| 0 <= n < a.len() && #[trigger] ask_met(h, a, n, x, false) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
         && unanswered(h, a, n, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
         && (!validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM);
     n
@@ -306,7 +283,7 @@ proof fn lemma_failed_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
     ensures
         path_failed(h, cfg, l, a, x),
 {
-    assert(challenged(h, a, n, x, false));
+    assert(ask_met(h, a, n, x, false));
 }
 
 /// So the connection stays on `x`.

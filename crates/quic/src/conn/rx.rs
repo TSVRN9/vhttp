@@ -1845,6 +1845,7 @@ impl Connection {
     proof fn lemma_arrived_took(o: Connection, sc: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
         requires
             o.wf(),
+            sc.paths.wf(),
             sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
             sc.paths.has(path) == o.paths.has(path),
             !o.paths.has(path) ==> sc.paths == o.paths,
@@ -1881,6 +1882,7 @@ impl Connection {
         requires
             sc.paths.active_spec() == o.paths.active_spec(),
             o.wf(),
+            sc.paths.wf(),
             cx.len == len,
             cx.at == sc.paths.active_spec(),
             sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
@@ -2048,7 +2050,10 @@ impl Connection {
             },
         };
         let ghost sc = *self;
-        proof { Connection::lemma_rx_cut(*old(self), sc); }
+        proof {
+            Connection::lemma_rx_cut(*old(self), sc);
+            assert(sc.paths.wf()) by { reveal(parts::wf_parts); }
+        }
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
         proof {
             assert(forall|h: PlainPacket| sc.gate_spec(path, datagram_len, &h) == old(self).gate_spec(path, datagram_len, &h));
@@ -2180,6 +2185,7 @@ impl Connection {
                 lemma_gate_kept(m.view_spec(), self.view_spec(), path, datagram_len);
                 crate::api_spec::path_by::lemma_by_step(m.paths, self.paths, path, crate::api_spec::path_heard::PathWhy::Packet, cx.now, cx.rand, arbitrary(), ISet::empty());
                 crate::api_spec::path_by::lemma_held_step(m.paths, self.paths, path, crate::api_spec::path_heard::PathWhy::Packet, cx.now, cx.rand);
+                assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 Connection::lemma_n_calm(s0, m, *self, path, datagram_len, cx.packets, crate::protect::error_view(e0));
                 Connection::lemma_judged_asked(s0, m, *self, path, datagram_len, cx.packets, crate::protect::error_view(e0));
                 if let Some((_, h)) = e0 {
@@ -3236,6 +3242,7 @@ impl Connection {
                 Connection::lemma_rx_cut(*old(self), *self);
                 Connection::lemma_quiet_streams(*old(self), *self, SpecFrame::Ping);
                 Connection::lemma_idle_none(*old(self), *self);
+                assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 Connection::lemma_admitted_took(*old(self), *self, path, cx.packets[i]);
             }
         }
@@ -3387,6 +3394,7 @@ impl Connection {
             final(self).pend@ == pend_empty(),
             final(self).out_log() == old(self).out_log(),
             final(self).paths.ids() == old(self).paths.ids(),
+            crate::api_spec::path_heard::claims_kept(old(self).paths, final(self).paths),
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept_g(*old(self), 0) && final(self).pns_same(*old(self)) && final(self).rx_log == old(self).rx_log,
             old(bud).n() - final(bud).n() <= c_disc(),
@@ -3432,6 +3440,8 @@ impl Connection {
             reveal(Connection::moved_discard);
             reveal(Connection::dgram_frame);
             assert(self.paths == s1.paths);
+            assert(s0.paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); }
+            crate::api_spec::path_heard::lemma_one_claims(s0.paths, self.paths, s0.hs_path, AmpEv::Validated);
             // The discard moves no round trip, and `pto_spec` has no backoff.
             s0.lemma_pto_spec_kept(*self);
             crate::cid::lemma_stay_same(s0.local_cids, self.local_cids);

@@ -380,3 +380,214 @@ Checked at 9be4cc40b (session cl-lastviews): the changed modules and their direc
 textgate. Failing gates, the same on 17124acb7: check-quotes (`ld_heard.rs:484`), rfc-quantity (`paths_unit::Dg::first`), proof-callers (over MAX_UNCALLED,
 same uncalled names), carryovers (roadmap cell). Not run: phase-srv-int is not merged (115 commits ahead, conflicts in cids.rs and gone_*.rs), no crate whole,
 no ct-check (no exec code changed), no requirements ratchet (shallow clone).
+## Merge of cl-pathact (adce03942) and cl-recpaths6 (157781cab) into cl-recpaths-dgleft
+
+The recovery proofs are on pathact's counting rule: `frame_agree` and `near_agree` say `counted::takes_counted`,
+`lemma_cut_valid` speaks of `answer_counts`, and `gone_closed::lemma_moved_packet` takes `gone_first::took_whole`, as
+`lemma_gone_packet` does (`gone_took` says nothing of the packets `took_far` adds; it has no caller). The lemmas the merge
+put over 8,000,000 are split, their statements as they were.
+
+Checked: seeds 0 to 4 of the changed modules of quic, quictls and shell (0 failed); seed 0 of the shell modules that use
+them; cargo test of quic, quictls and shell; textgate. Five functions read over 8,000,000 in `dev.sh`'s cut copy of one
+seed; with the whole crate loaded (`quick.sh`) each is under it.
+
+## `dg_left`: the pumped datagram is asked no more
+
+A pump enters no packet behind a 1-RTT one (`quictls::pkts_run::lemma_pump_short`, recpaths5's, from phase-cl-recpaths5 dcc2f70fc;
+`shell` `paths_heard::lemma_pg_short`), so `calm_road` says of a kept datagram what it says of a delivered one. Left in `dg_left`: no answer
+lost (`answers_kept`, `pkt_kept`), and the two arms of a path already failed (`path_failed`).
+
+## `dg_left`: the server keeps every answer the acts count (9e0cbd062)
+
+A path now takes the answers to its newest nine sent challenges (`path::PAST_CAP`, `Past::trim`; RCA
+docs/rca/2026-12-30-an-answer-counted-and-dropped.md). Before, with none out, it took eight, and `answers_kept` was false of a run.
+`dg_left` asks what it asked. What is left, in order:
+
+1. Run invariant, the converse of `counted::takes_counted`: `answer_counts(h, a, m[p], d, false) && !validated(h, a, m[p])` ==>
+   `takes(path(p), d)` (and with `full`, `takes_wide`), at every open view. It goes beside `takes_counted` in `frame_agree` and
+   `near_agree`; with it `answers_kept` and `pkt_kept` go.
+2. The path-failed arms need three things, none of them there: (a) each sent challenge's stored deadline,
+   `Asked_now + spec_sat3(Asked_pto_us)`, at most `waits_until` of its act (`conn::close::chal_pto_spec` is the same maximum, so
+   with `rtts_upto` and `road_view` at the send it is equality, which is also premise (2) of `mtu_acts::lemma_too_small`); (b)
+   `unit_turn` of a datagram and a pump saying that the connection has no deadline due (the server serves the timer first since
+   80ba8180d, but the run relation does not say so; `Server::part` is no datagram unit); (c) the road step of a timer that fails a
+   path (recpaths5).
+
+## `dg_left` item 1: the two lemmas at a view, and why the premise does not go away whole
+
+Proved, not yet called: `quic::api_spec::chals_by::lemma_newest_taken` (a path never validated takes each of its newest nine
+challenges' data; `past_tail` now says nine are kept when none is out) and `shell` `counted::lemma_held_takes` (at a view,
+what counts for an address the acts have not validated, its path takes: `counted_taken`). `dg_left` and `rtts_step` ask what
+they asked.
+
+Left:
+1. Within a datagram (`pkt_kept`): a path's `takes` shrinks only as it is answered, and then it is validated. So
+   `takes(pa_0(p), d) ==> takes(pa_n(p), d) || pa_n(p) is Validated` along `paths_took`/`pkt_moved` gives `frame_kept` from
+   `lemma_held_takes` at the view.
+2. Across earlier units (`answers_kept`): `conn_fed::takes_fed` speaks of what `b` takes; it needs the same of what `a` took
+   (`takes(a(q), d) && got_resp(a, b, d) && !other_takes(a, q, d) ==> b(q) is Validated`), and `holds_answer` the same.
+3. Open: the server does not meet the statement where two paths take the same data (two equal draws, one in 2^64, which
+   `master::asks_anew` allows). `Paths::on_response` validates the lowest such path only; `master::validated` counts the answer
+   for both addresses. So (1) and (2) still need `!other_takes`, which no run invariant gives (`counted::datas_apart`). Fix in
+   the server: validate every path that takes the data (RFC 9000 §8.2.3 validates the path the challenge was sent on), which
+   changes `response_data`, the one-path `ensures` of `on_response` and the history of last validated paths. Not done: no test,
+   no RCA.
+
+Ruled (2026-12-30): data two paths would take validates neither (RFC 9000 §8.2.1); this replaces the fix sketched in
+(3). `master::last_valid` takes the address of a packet's last PATH_RESPONSE (done). The rest is not: see the RCA
+(docs/rca/2026-12-30-one-answer-two-challenged-paths.md) for the answered data that a path must also keep.
+
+Design of the rest (read, not built; 2026-12-30):
+- **The server's second-taker test cannot use `takes`.** `takes` misses answered data of a current challenge (not in `past`), and
+  on a validated path holds entries older than the nine newest sent. The statement counts the nine newest data *sent* to an
+  address. So each path keeps those (a ring of nine, pushed by `take_challenge`, tied in `path_wf` to `chals_by::asked_data` of
+  its history): `W` = the paths whose ring has the data. Two or more: nobody. One: that path, if it `takes` it, else nobody. None:
+  the lowest taker, as now. The ring grows `Path` past `PATH_BYTES` (232), which the memory bound reads. Nothing answered is added
+  to `past`, so a repeated answer still validates nothing.
+- **`response_data` is restated, not only extended:** "some path takes ⇒ one is validated" holds only for a taker no other ring
+  has; the converse ("validated by this ⇒ takes, and no other ring has it") is added. `on_response`'s `None` arm likewise.
+- **The statement** keeps `answer_counts`'s signature: the old body becomes `counted_at`, and `answer_counts` adds
+  `forall|to2| to2 != to ==> !counted_at(h, since_drop(a, to2), to2, d, false)`. `takes_counted` concludes `counted_at`;
+  `frame_agree` gains "a path's ring has `d` iff `d` is `counted_at` its address"; `frame_kept` asks no ring instead of
+  `!other_takes`.
+- **`amps::lemma_fed_valid`** concludes `validated` from one path's history, which no longer suffices: `conn_fed`'s `backed` must
+  say, of an `Answered` that validates, that no other path's ring had the data (rings do not change in a receive step).
+- The server change alone breaks `frame_kept`'s proofs, so server and statement land in one push.
+
+## `dg_left` item 2: why nothing of it is handed over yet (2026-12-30)
+
+- **The deadline bound is no run invariant of its own.** A challenge's stored deadline is `now + 3·max(rtt_base(active),
+  rtt_base(q))` (`chal_pto_spec`); `waits_until` is the same maximum over the acts' round trips to the address and to
+  `current_path`. They agree where the road holds at the view the datagram was sent from and the round trips are told
+  (`rtt_view`). In `road_view`'s second arm the server's active path is one the acts hold failed, and its round trip is in the
+  server's maximum and not in the acts': there the bound rests on the server having served that timer. So the bound goes into the
+  joint induction (`rtts_step`, `road_upto`) beside the road, and needs the road step of a timer that fails a path, which no
+  branch has yet (recpaths5 84d5a0901 and recpaths6 2c3f3551b: `road_units::lemma_road_said` asks the road unchanged).
+- **`unit_turn` of a datagram and a pump.** `run_ok` is proved by the server's loop (`compose::lemma_run_push_run`, `step_ok`), so a
+  clause there is an obligation of the server and no premise. It has to say that the slot worked for is not `slot_due` (or the clock
+  is at its end), and be carried as a `requires` from `server::unit_ahead` (and the first half's served slot) through `work_one`
+  to the units' `datagram` and `pump`. Not started.
+- Order: the timer's road step, then the bound in the induction and the `unit_turn` clause, then the two path-failed arms.
+
+## The sole-taker rule is built (2026-12-30): the design above is done
+
+The RCA (docs/rca/2026-12-30-one-answer-two-challenged-paths.md) is closed. `Paths::on_response` takes an answer only for
+`path::sole_taker`; each path keeps the data of its nine newest sent challenges (`Path::sent`); `answer_counts` asks that no
+other address count the data. `!other_takes` and `!sent_elsewhere` are facts the server's own run gives, so (1) and (2) of
+`dg_left` item 1 above no longer meet the collision.
+
+Every `ensures` or statement predicate that now says less, all forced by the ruling:
+- `path::response_data`: was "some path takes the data ==> a taking path is validated"; now "every sole taker is validated",
+  with the converse added (newly validated ==> it was the sole taker) and "a data another path sent among its newest".
+- `Paths::on_response`: `Some(q)` adds `sole_taker(q)`; the `None` arm says no path is the sole taker (was: none takes).
+- `echoes::asked_too` (under `asks_fed`): another path sent the data among its newest (was: another path still waits on it).
+  `rx_paths::out_unanswered` the same. `rx_paths::other_takes` counts a path that has the data among its newest.
+- `shell` `paths_resp::frame_kept`: `sole_taker` (was `!other_takes`).
+- `shell` `counted::takes_counted` and `lemma_held_counts`: conclude `counted_at` (the old `answer_counts`); `takes_counted`
+  also says `claims_told` (what counts at an address was sent by a path of it). `lemma_view_counts`, `lemma_new_agree` the
+  same.
+- `shell` `master::answer_counts`: the second conjunct, `!counted_elsewhere` (opaque, for the rlimit of users).
+- `shell` `critic::clauses::lemma_kept_answer_counts`: a new premise, that no other address counts the data.
+
+Said more: `conn::chal_same` (recent data `<==>`), `conn_fed`, `asks_fed`, `paths_step`, `paths_heard`, `tr_same`, `used_on`
+(`claims_kept`, `answers_alone`: no new claims and each answer alone), `validate_hs_path_b`, `validate_closed_b`
+(`claims_kept`), `amps::amp_told` (no path is forgotten), `quictls` `feds::fed_none` (likewise).
+
+Internal caps: `PATH_BYTES` 232 -> 312 (the ring), `conn_mem_cap` +1280 bytes, `H3S_PENDING_BYTES` -1280 by it,
+`conn::asks` proof bound `0x5800` -> `0x6000`.
+
+`answers_kept` and `pkt_kept` are still asked by `dg_left` / `rtts_step`. What removing them needs (read, not built):
+- `pkt_kept`: `frame_kept` at frame `n` follows from the table there if (a) it is well formed, so a path not validated takes
+  each of its newest data (`chals_by::lemma_newest_taken`), and (b) `claims_told` is an iff, so no other path has the data
+  among its newest (`chal_same` keeps `recent` both ways). (a) is not there: `ld_resp::moved_chain`'s middle states have no
+  `wf`, so `frame_moved`, `gap` and `pkt_moved` have to say `a.wf() ==> b.wf()`.
+- `answers_kept`: `holds_answer` and `conn_fed::takes_fed` except `other_takes`, which counts another path's older answers; the
+  server's rule does not look at those for a path that sent the data itself, so both have to except `sole_taker` instead.
+
+Over 8,000,000 in `scripts/quick.sh shell/MOD` before this change and after, not touched: `paths_unit::lemma_level_got`,
+`lemma_got_close` (8.0M), `roads::lemma_off_step` (8.4M).
+
+## `answers_kept` and `pkt_kept` are gone (2026-12-30)
+
+`dg_left` and `rtts_step` no longer ask that no answer was lost. What proves it:
+- `counted::claims_told` is an iff: what counts for an address is among the newest sent of a path for it, and each of those counts.
+- quic `conn_fed::takes_fed` excuses an answer only by `path::sole_taker`; `ld_resp::frame_moved`, `gap`, `pkt_moved` keep the
+  table well formed.
+- `paths_resp::lemma_frame_is_kept` gives `frame_kept` within a datagram; `paths_valid::lemma_step_answer` gives `holds_answer`
+  for an address a unit first validated: the table before has the data as sole taker (`lemma_answer_table`), a path never
+  validated takes each of its newest nine (`chals_by::lemma_newest_taken`), and no challenge is sent in a unit that opens a
+  packet (`roads::heard_alone`).
+`counted::lemma_held_takes` and `counted_taken` were deleted: the proof speaks of the table after the unit, not of what a path
+took before it. The server needed no change.
+
+The only premise left in `entry_left` is what a path's failure needs (item 2 above).
+
+## The seven lemmas under 8M, and the two edge gaps closed (2026-12-30)
+
+- Under 8M, statements unchanged: they lost their `hide`s; `shut_why::lemma_gone_why` and `sat::lemma_sat_open_send` are
+  split. `lemma_gone_why` without hides was still 9M to 10M in the whole crate on four seeds though `dev.sh` said 44%.
+- `master::since_drop` takes `h` and forgets only what went to the address (`unsent_to`, opaque); `validated_by`'s once more
+  is `answered_at` (RCA docs/rca/2026-12-30-one-answer-two-challenged-paths.md). Open there: `path_failed`, `out_of_time`
+  and `small_at` read raw responses.
+- Seeds of one module in minutes: one Verus run with `--smt-option smt.random_seed=0 --log smt --log-dir D` (without the
+  first option the text has no seed line and every replay is seed 0), then each `D/*.smt2` to the pinned z3 with that line
+  changed.
+- `origin/phase-cl-recpaths8` (172f25aa8) was not merged: its head is "WIP: cargo check only". It conflicts in
+  `road_units.rs` and `road_upto.rs`; it changes `challenged` and `last_valid`.
+- Gates red before this work and after it: `scripts/proof-callers.sh` (`lemma_rtts_step`, `lemma_since_heard`, 108 lines in
+  tools/proof-uncalled.txt), `scripts/rfc-quantity.sh` (`paths_unit::Dg::first`).
+
+## recpaths9: a validation fails where the server's timer fails it (phase-cl-recpaths9)
+
+`path_failed`, `given_up` and `small_at` read `master::ask_met`: answered only by a counted answer (`taken_for`), so an answer to data
+two addresses were sent leaves the validation out. RCA docs/rca/2026-12-30-one-answer-two-challenged-paths.md (closed). Split with
+recpaths5: they keep the failing timer's road step; this branch takes `dg_left`, `entry_left` and the deadline invariant.
+recpaths8 narrows `challenged` to answers got after the challenge (docs/rca/2026-12-30-an-answer-before-its-challenge.md): at that
+merge `taken_for` takes the act's index too.
+
+
+## recpaths9: the connection worked for has no deadline due (`wake::worked_run`)
+
+Item (b) of `dg_left` item 2 is built, as a conjunct of `run_ok` beside `unit_turn` and no premise: a datagram's unit and a
+backlog's have the due timers of the connection they work for served in the view before (`timers_run`: none but the ACKs' at or
+before `now`; nothing at the clock's last value). The datagram's connection is the one its route names, the backlog's the one the
+unit moved. The server's loop proves it from `unit_ahead` and the first half's served slot; `dg_left` can use it for the
+`road_view` failed arm once a timer that fails a path has its road step (recpaths5). `server::part_work` reads over 8,000,000 in
+`dev.sh`'s cut copy (on the base too) and is under it in `quick.sh`, seeds 0-4.
+
+Left of item (a), the deadline bound: recpaths5's draft `chal_told` (docs/areas/cl-recpaths5.md, last section), with `taken_for`
+for `answers_since`, in the joint induction beside `road_upto` and `rtts_upto`; its step over `Transmit` needs the round trips
+told at the send and the server's active path the acts' `current_path` (no deadline due, above, and the timer's road step).
+
+### The deadline bound: what `quic` says (2026-12-30)
+
+`conn_paths_sent` says it already: `path_heard::asked_pto(.., conn_chal_pto(old, d.path))`, every `Asked` a poll adds has
+`pto_us` the larger `rtt_base` of the active path's and the sending path's round trips (cl-quits' be86a3b34 and cab7be3d3, on
+`phase-srv-int`; picked onto this branch, seeds 0-4 of the modules that use them). An earlier note here called it missing: this
+branch did not have the two commits.
+
+`shell/chal_wait.rs`: `lemma_chal_wait` (at a view where the active path is to `current_path` and the round trips are told,
+`waits_until(.., t, x) == t + 3 * conn_chal_pto(s, q)`); `chal_told`, the invariant over the path histories' `Asked` entries;
+`lemma_chal_kept` (no history gains one, the acts grow) and `lemma_chal_send` (one send, from `conn_paths_sent` and those
+facts at the view it was sent from). `lemma_chal_kept` and `lemma_chal_send` have no caller.
+
+Left: (1) `chal_told` over a whole `Transmit` unit, along `sent_ok`'s chain, which needs `conn_paths_sent` out of each
+`transmit_step` and the road, round trips and `max_ack_delay` at each chain state; (2) the other units by `lemma_chal_kept`, in
+the joint induction with `road_upto` and `rtts_upto`; (3) a view in `road_view`'s second arm that sends: it needs the timer's
+road step (recpaths5); (4) `dg_left`'s two failed arms from (1) to (3) and `worked_run`.
+
+`dev.sh` verifies with `--no-lifetime`: a borrow error in proof code passes it. Run `quick.sh` on a changed module before Ready.
+
+## recpaths10: `chal_told` over a `Transmit` unit
+
+Built (no premise added, no ensures weakened): `shell/chal_unit.rs`, `lemma_chal_transmit`: at a view where the path the acts are
+on is settled (`chal_went::settled_on`: not failed) and `starts` holds (round trips told, the active path the acts'
+`current_path`, the peer's `max_ack_delay`, `chal_told`), the unit's whole acts keep `chal_told`. `chal_poll.rs`: what one poll
+is to a connection (a challenge comes only of the connection as it was; no poll takes an RTT sample). `chal_went.rs`: what a
+transmit adds to the acts does not move a challenge's wait, with no `sends_calm` premise. `lemma_chal_send` now asks only the
+wait at the send, and only of a datagram with a challenge.
+
+`hide`s cost here (verus-proof-techniques move 14): all of chal_unit's were over 150% and under 11% with none. `dev.sh` on one
+fn strips the idle ones, so it read 8.9% where the module read 150%.
+
+Left: items (2) to (4) above. (3) waits on the failing timer's road step.

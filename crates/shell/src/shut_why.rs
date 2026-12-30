@@ -68,6 +68,83 @@ pub open spec fn gone_for(run: Seq<SpecServer>, units: Seq<Unit>, a: Seq<Act>, k
     ||| exists|m: int| 0 <= m <= k && #[trigger] went_at(run, units, m, k, c)
 }
 
+/// A connection held at the views on both sides of unit `i`: held before it, its life only grew (split from `lemma_gone_why`
+/// for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_gone_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+    ensures
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts.is_prefix_of(
+            led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts),
+        stays(run, c, i, i + 1),
+        crate::drain_told::moved_as(run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn, units[i] is Datagram, units[i] is Timer),
+{
+    let k = i + 1;
+    crate::drained::lemma_unit_has(h, cfg, run, units, i);
+    assert(run[i].hist.is_prefix_of(run[i + 1].hist)) by {
+        assert(run_ok(h, cfg, run, units));
+        assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist);
+    }
+    crate::drain_told::lemma_unit_as(run[i], units[i], run[k], c);
+    lemma_led_heard(h, cfg, run, units, i);
+    assert(led_of(run, units, i).0.who.dom().contains(c));
+    assert(stays(run, c, i, k)) by {
+        assert forall|m: int| i <= m <= k implies (#[trigger] run[m]).slots.contains_key(c) by {
+            assert(m == i || m == k);
+        }
+    }
+    lemma_who_back(h, cfg, run, units, i, k, c);
+}
+
+/// The unit that stopped the connection (split from `lemma_gone_why` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_gone_stopped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        !no_more(run[i].slots[c].q),
+        no_more(run[i + 1].slots[c].q),
+    ensures
+        gone_for(run, units, led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts, i + 1, c),
+{
+    let k = i + 1;
+    let (old, u, new) = (run[i], units[i], run[k]);
+    let w3 = led_of(run, units, k).0;
+    let y = w3.ls[w3.who[c]].acts;
+    crate::drained::lemma_unit_has(h, cfg, run, units, i);
+    assert(run[i].hist.is_prefix_of(run[i + 1].hist)) by {
+        assert(run_ok(h, cfg, run, units));
+        assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist);
+    }
+    crate::drain_told::lemma_unit_as(old, u, new, c);
+    assert(stays(run, c, i, k)) by {
+        assert forall|m: int| i <= m <= k implies (#[trigger] run[m]).slots.contains_key(c) by {
+            assert(m == i || m == k);
+        }
+    }
+    lemma_led_heard(h, cfg, run, units, k);
+    crate::drain_told::lemma_told_upto(h, cfg, run, units, k);
+    assert(crate::drain_told::told_drained(run[k], w3, c)) by {
+        reveal(crate::drain_told::all_told);
+    }
+    if u is Datagram && old.slots[c].q.h3s.conn.v_phase_spec() is Open && !quietness::peer_closed(old.slots[c].q.h3s.conn,
+        new.slots[c].q.h3s.conn) && crate::drain_told::drained_reset(u, new.slots[c].q.h3s.conn) {
+        crate::drain_told::lemma_reset_at_unit(h, cfg, run, units, i, c);
+    }
+    lemma_gone_now(run, units, y, i, c);
+}
+
 /// By recursion over the views, to the one where the connection stopped being open.
 #[verifier::spinoff_prover]
 pub proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -82,48 +159,29 @@ pub proof fn lemma_gone_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         gone_for(run, units, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, k, c),
     decreases k,
 {
-    hide(server_ok_run);
     lemma_led_heard(h, cfg, run, units, k);
     if k == 0 {
         reveal(server_ok_run);
         assert(false);
     }
     let i = k - 1;
-    let (old, u, new) = (run[i], units[i], run[k]);
     crate::drained::lemma_unit_has(h, cfg, run, units, i);
-    assert(old.hist.is_prefix_of(new.hist)) by {
-        assert(run_ok(h, cfg, run, units));
-        assert(new.hist.take(old.hist.len() as int) == old.hist);
-    }
-    if !old.slots.contains_key(c) {
+    if !run[i].slots.contains_key(c) {
+        assert(run[i].hist.is_prefix_of(run[k].hist)) by {
+            assert(run_ok(h, cfg, run, units));
+            assert(run[k].hist.take(run[i].hist.len() as int) == run[i].hist);
+        }
         lemma_gone_new(run, units, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, i, c);
         return;
     }
-    crate::drain_told::lemma_unit_as(old, u, new, c);
-    lemma_led_heard(h, cfg, run, units, i);
-    assert(led_of(run, units, i).0.who.dom().contains(c));
-    assert(stays(run, c, i, k)) by {
-        assert forall|m: int| i <= m <= k implies (#[trigger] run[m]).slots.contains_key(c) by {
-            assert(m == i || m == k);
-        }
-    }
-    lemma_who_back(h, cfg, run, units, i, k, c);
+    lemma_gone_stays(h, cfg, run, units, i, c);
     let (w, w3) = (led_of(run, units, i).0, led_of(run, units, k).0);
     let (x, y) = (w.ls[w.who[c]].acts, w3.ls[w3.who[c]].acts);
-    assert(x.is_prefix_of(y));
-    if no_more(old.slots[c].q) {
+    if no_more(run[i].slots[c].q) {
         lemma_gone_why(h, cfg, run, units, i, c);
         lemma_gone_carry(run, units, x, y, i, c);
     } else {
-        crate::drain_told::lemma_told_upto(h, cfg, run, units, k);
-        assert(crate::drain_told::told_drained(run[k], w3, c)) by {
-            reveal(crate::drain_told::all_told);
-        }
-        if u is Datagram && old.slots[c].q.h3s.conn.v_phase_spec() is Open && !quietness::peer_closed(old.slots[c].q.h3s.conn,
-            new.slots[c].q.h3s.conn) && crate::drain_told::drained_reset(u, new.slots[c].q.h3s.conn) {
-            crate::drain_told::lemma_reset_at_unit(h, cfg, run, units, i, c);
-        }
-        lemma_gone_now(run, units, y, i, c);
+        lemma_gone_stopped(h, cfg, run, units, i, c);
     }
 }
 

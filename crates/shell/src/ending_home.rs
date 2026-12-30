@@ -741,6 +741,7 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         }),
 {
     hide(server_ok_run);
+    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let y = lemma_transmit_ends(h, cfg, run, units, i, c);

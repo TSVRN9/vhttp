@@ -40,6 +40,9 @@ pub mod shut_why;
 pub mod sent_from;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod mtu_acts;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod news;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -196,6 +199,8 @@ pub mod paths_walk;
 #[cfg(verus_keep_ghost)]
 pub mod paths_win;
 #[cfg(verus_keep_ghost)]
+pub mod counted;
+#[cfg(verus_keep_ghost)]
 pub mod paths_resp;
 #[cfg(verus_keep_ghost)]
 pub mod paths_agree;
@@ -349,6 +354,19 @@ pub mod rtts_step;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod calm_road;
+// `master::waits_until` against the connection's `conn_chal_pto`, at a view (row mm-rec-paths).
+#[cfg(verus_keep_ghost)]
+pub mod chal_wait;
+#[cfg(verus_keep_ghost)]
+pub mod chal_expired;
+#[cfg(verus_keep_ghost)]
+pub mod chal_kept;
+#[cfg(verus_keep_ghost)]
+pub mod chal_poll;
+#[cfg(verus_keep_ghost)]
+pub mod chal_unit;
+#[cfg(verus_keep_ghost)]
+pub mod chal_went;
 #[cfg(verus_keep_ghost)]
 pub mod gone_paths_took;
 #[cfg(verus_keep_ghost)]

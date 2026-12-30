@@ -385,15 +385,26 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
     assert(ledger(h, a, r, n, m)) by {
         lemma_pg_ledger(h, b, x, r, o, m);
     }
-    assert(nameds(r.steps.take(n)) == nameds(r.steps.take(o))) by {
-        assert(r.steps.take(n) =~= x.steps && r.steps.take(o) =~= e.steps) by {
-            reveal(LdRun::grew);
-        }
-        if x.steps != e.steps {
-            assert(x.steps.drop_last() == e.steps);
-        }
-    }
+    lemma_pg_named(e, x, r, o);
     reveal(Dg::begun);
+}
+
+/// Recovery's step of its own names no packet (apart for the rlimit).
+proof fn lemma_pg_named(e: LdRun, x: LdRun, r: LdRun, o: int)
+    requires
+        o == e.steps.len(),
+        x.steps == e.steps || x.steps.len() == e.steps.len() + 1 && x.steps.drop_last() == e.steps && x.steps.last().act is Pump,
+        x.grew(e),
+        r.grew(x),
+    ensures
+        nameds(r.steps.take(x.steps.len() as int)) == nameds(r.steps.take(o)),
+{
+    assert(r.steps.take(x.steps.len() as int) =~= x.steps && r.steps.take(o) =~= e.steps) by {
+        reveal(LdRun::grew);
+    }
+    if x.steps != e.steps {
+        assert(x.steps.drop_last() == e.steps);
+    }
 }
 
 /// Recovery's step moves no clock.

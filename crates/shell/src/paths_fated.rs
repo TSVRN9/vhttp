@@ -163,9 +163,9 @@ proof fn lemma_cut_more(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
             assert(a[i] == q[i] && b[i] == q[i]);
         }
     }
-    let (c, d) = (since_drop(a, to), since_drop(b, to));
-    assert(c == since_drop(q, to).push(cut_to(o, n)) && d == since_drop(q, to).push(cut_to(o, n + 1)));
-    let e = since_drop(q, to);
+    let (c, d) = (since_drop(h, a, to), since_drop(h, b, to));
+    assert(c == since_drop(h, q, to).push(cut_to(o, n)) && d == since_drop(h, q, to).push(cut_to(o, n + 1)));
+    let e = since_drop(h, q, to);
     assert(c.drop_last() =~= e && d.drop_last() =~= e);
     assert(frames_out(h, c) =~= frames_out(h, e) && frames_out(h, d) =~= frames_out(h, e));
     let p = o->Opened_p;
@@ -181,20 +181,12 @@ proof fn lemma_cut_more(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
             assert(v[j] == g[n]);
         }
     }
-    assert(answered_in(h, c, to) == answered_in(h, d, to)) by {
-        if answered_in(h, c, to) {
-            let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, c)[i], frames_in(h, c)[j]]
-                0 <= i < frames_out(h, c).len() && 0 <= j < frames_in(h, c).len() && frames_out(h, c)[i].peer == to && (frames_out(h, c)[i].f matches
-                    SpecFrame::PathChallenge(x) && frames_in(h, c)[j].f == SpecFrame::PathResponse(x));
-            assert(frames_out(h, d)[i] == frames_out(h, c)[i] && frames_in(h, d)[j] == frames_in(h, c)[j]);
-        }
-        if answered_in(h, d, to) {
-            let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, d)[i], frames_in(h, d)[j]]
-                0 <= i < frames_out(h, d).len() && 0 <= j < frames_in(h, d).len() && frames_out(h, d)[i].peer == to && (frames_out(h, d)[i].f matches
-                    SpecFrame::PathChallenge(x) && frames_in(h, d)[j].f == SpecFrame::PathResponse(x));
-            assert(v[j].f is PathResponse);
-            assert(frames_out(h, c)[i] == frames_out(h, d)[i] && frames_in(h, c)[j] == frames_in(h, d)[j]);
-        }
+    assert(answered_in(h, c, to, false) == answered_in(h, d, to, false)) by {
+        crate::counted::lemma_answered_push(h, e, cut_to(o, n), to, false);
+        crate::counted::lemma_answered_push(h, e, cut_to(o, n + 1), to, false);
+        assert(o->Opened_p.frames.take(n + 1) =~= o->Opened_p.frames.take(n).push(o->Opened_p.frames[n]));
+        crate::counted::lemma_contains_push(o->Opened_p.frames.take(n), o->Opened_p.frames[n]);
+        assert forall|x: Seq<u8>| #![trigger answered_by(cut_to(o, n + 1), x)] #![trigger answered_by(cut_to(o, n), x)] answered_by(cut_to(o, n + 1), x) == answered_by(cut_to(o, n), x) by {}
     }
 }
 

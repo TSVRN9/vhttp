@@ -75,6 +75,48 @@ proof fn lemma_tls_takes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, pool
     crate::critic::hello::lemma_two_pools(pool);
 }
 
+/// One of the two acts that hand TLS a message (split from `lemma_tls` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_tls_message(r: Run, m: nat)
+    requires
+        within(r, m + 1),
+        tls_good(r),
+        m == 1 || m == 5,
+        tls(hist(r), r.cfg, life(r), upto(r, m)) == tls_at(r, m),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1),
+{
+    lemma_upto(r, m);
+    lemma_draws(r);
+    if m == 1 {
+        assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1) by {}
+        assert(tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1)) by {
+            reveal(tls_good);
+            lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, m + 1), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
+        }
+    } else {
+        assert(tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1)) by {
+            reveal(tls_good);
+            lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, m + 1), r.pool2, r.s1, r.e1, r.s2, r.e2);
+        }
+    }
+}
+
+/// Every other act leaves TLS alone (split from `lemma_tls` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_tls_other(r: Run, m: nat)
+    requires
+        within(r, m + 1),
+        !(m == 1 || m == 5),
+        tls(hist(r), r.cfg, life(r), upto(r, m)) == tls_at(r, m),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1),
+{
+    lemma_upto(r, m);
+    lemma_each(m as int);
+    lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, m + 1));
+}
+
 pub proof fn lemma_tls(r: Run, n: nat)
     requires
         within(r, n),
@@ -90,17 +132,9 @@ pub proof fn lemma_tls(r: Run, n: nat)
         lemma_upto(r, m);
         lemma_tls(r, m);
         if m == 1 || m == 5 {
-            lemma_draws(r);
-            reveal(tls_good);
-            assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
-            if m == 1 {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
-            } else {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool2, r.s1, r.e1, r.s2, r.e2);
-            }
+            lemma_tls_message(r, m);
         } else {
-            lemma_each(m as int);
-            lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, n));
+            lemma_tls_other(r, m);
         }
     }
 }
@@ -168,6 +202,7 @@ proof fn lemma_keys_hs(r: Run, n: nat)
     reveal(events_good);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_keys_early(r: Run, n: nat)
     requires
         within(r, n),
@@ -216,11 +251,11 @@ pub proof fn lemma_keys(r: Run, n: nat)
 }
 
 /// Where no path is forgotten, everything is since.
-pub proof fn lemma_since(a: Seq<Act>, to: Addr)
+pub proof fn lemma_since(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     requires
         forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped),
     ensures
-        since_drop(a, to) == a,
+        since_drop(h, a, to) == a,
     decreases a.len(),
 {
     if a.len() > 0 {
@@ -228,7 +263,7 @@ pub proof fn lemma_since(a: Seq<Act>, to: Addr)
         assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Dropped) by {
             assert(a.drop_last()[i] == a[i]);
         }
-        lemma_since(a.drop_last(), to);
+        lemma_since(h, a.drop_last(), to);
         assert(a.drop_last().push(a.last()) =~= a);
     } else {
         assert(a =~= Seq::empty());
@@ -249,7 +284,8 @@ pub proof fn lemma_validated(r: Run, n: nat)
     lemma_event(r);
     lemma_sent(r, n);
     lemma_got(r, n);
-    lemma_since(upto(r, n), r.from);
+    lemma_since(hist(r), upto(r, n), r.from);
+    reveal(answered_in);
     if n >= 5 {
         assert(upto(r, n)[4] == act(r, 4));
         assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
@@ -280,6 +316,7 @@ pub proof fn lemma_path(r: Run, n: nat)
         current_path(hist(r), r.cfg, life(r), upto(r, n)) == r.from,
     decreases n,
 {
+    hide(ask_met);
     let m = (n - 1) as nat;
     lemma_upto(r, m);
     lemma_event(r);
@@ -287,6 +324,7 @@ pub proof fn lemma_path(r: Run, n: nat)
     lemma_unchallenged(r, n);
     if n > 1 {
         lemma_path(r, m);
+        crate::critic::cut_short::lemma_unasked_unmet(hist(r), upto(r, n), n);
         assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
         crate::critic::cut_short::lemma_failed_is_given_up(hist(r), r.cfg, life(r), upto(r, n), r.from);
     }

@@ -26,6 +26,8 @@ use crate::wrote::*;
 use quic::api_spec::chals_by::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::of_send;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_heard::{path_frame, path_frames, paths_sent, tr, tr_grew};
@@ -33,6 +35,7 @@ use quic::api_spec::path_heard::{path_frame, path_frames, paths_sent, tr, tr_gre
 use quic::api_spec::path_run::{drew_n, starts_kept, started_n};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
 #[cfg(verus_keep_ghost)]
@@ -52,13 +55,149 @@ pub open spec fn asks_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, 
         m.contains_key(p) ==> hits(frames_out(h, a), SpecFrame::PathChallenge(y), m[p]) <= asked_n(tr(c.paths.paths, p), y)
     &&& forall|x: Addr, y: Seq<u8>| (forall|p: PathId| #[trigger] m.contains_key(p) ==> m[p] != x) ==> #[trigger] hits(
         frames_out(h, a), SpecFrame::PathChallenge(y), x) == 0
+    // and the data it sent there are the history's, in order
+    &&& forall|p: PathId| m.contains_key(p) ==> asks_data(h, a, m[p]) == #[trigger] asked_data(tr(c.paths.paths, p))
+    &&& forall|p: PathId| !m.contains_key(p) ==> (#[trigger] asked_data(tr(c.paths.paths, p))).len() == 0
+}
+
+/// The data of the challenges `a` sent `to`, oldest first.
+pub open spec fn asks_data(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> Seq<Seq<u8>> {
+    asks_sent_to(h, a, to).map_values(|e: (Seq<u8>, bool)| e.0)
+}
+
+/// The data of `fs`, by what a datagram's frames are.
+proof fn lemma_asks_in(k: PacketKind, pn: u64, now: u64, to: Addr, fs: Seq<SpecFrame>, full: bool)
+    ensures
+        asks_in(frs(k, pn, now, to, fs), full).map_values(|e: (Seq<u8>, bool)| e.0) == chal_datas(fs),
+    decreases fs.len(),
+{
+    let g = frs(k, pn, now, to, fs);
+    if fs.len() > 0 {
+        lemma_asks_in(k, pn, now, to, fs.drop_last(), full);
+        assert(g.drop_last() =~= frs(k, pn, now, to, fs.drop_last()));
+        assert(g.last().f == fs.last());
+    }
+    assert(asks_in(g, full).map_values(|e: (Seq<u8>, bool)| e.0) =~= chal_datas(fs));
+}
+
+proof fn lemma_asks_in_none(fs: Seq<Fr>, full: bool)
+    requires
+        forall|i: int| 0 <= i < fs.len() ==> !((#[trigger] fs[i]).f is PathChallenge),
+    ensures
+        asks_in(fs, full).len() == 0,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        assert(!(fs[fs.len() - 1].f is PathChallenge));
+        assert forall|i: int| 0 <= i < fs.drop_last().len() implies !((#[trigger] fs.drop_last()[i]).f is PathChallenge) by {
+            assert(fs.drop_last()[i] == fs[i]);
+        }
+        lemma_asks_in_none(fs.drop_last(), full);
+    }
+}
+
+/// An address that no challenge went to has no data.
+proof fn lemma_asks_nowhere(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    requires
+        forall|y: Seq<u8>| #[trigger] hits(frames_out(h, a), SpecFrame::PathChallenge(y), to) == 0,
+    ensures
+        asks_sent_to(h, a, to).len() == 0,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let q = a.drop_last();
+        let e = match a.last() {
+            Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
+            _ => Seq::empty(),
+        };
+        assert(frames_out(h, a) =~= frames_out(h, q) + e);
+        assert forall|y: Seq<u8>| #[trigger] hits(frames_out(h, q), SpecFrame::PathChallenge(y), to) == 0 by {
+            lemma_hits_cat(frames_out(h, q), e, SpecFrame::PathChallenge(y), to);
+            assert(hits(frames_out(h, a), SpecFrame::PathChallenge(y), to) == 0);
+        }
+        lemma_asks_nowhere(h, q, to);
+        if let Act::Sent { at, ps, .. } = a.last() {
+            if ev_peer(h[at]) == to {
+                assert forall|i: int| 0 <= i < e.len() implies !((#[trigger] e[i]).f is PathChallenge) by {
+                    lemma_of_peer(ev_now(h[at]), to, ps, i);
+                    if let SpecFrame::PathChallenge(y) = e[i].f {
+                        lemma_hits_cat(frames_out(h, q), e, e[i].f, to);
+                        lemma_hits_at(e, i);
+                        assert(hits(frames_out(h, a), SpecFrame::PathChallenge(y), to) == 0);
+                    }
+                }
+                lemma_asks_in_none(e, ev_data(h[at]).len() >= 1200);
+            }
+        }
+    }
+}
+
+proof fn lemma_of_peer(now: u64, to: Addr, ps: Seq<SpecOutPacket>, i: int)
+    requires
+        0 <= i < frames_of(now, to, ps).len(),
+    ensures
+        frames_of(now, to, ps)[i].peer == to,
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let b = frames_of(now, to, ps.drop_last());
+        if i < b.len() {
+            lemma_of_peer(now, to, ps.drop_last(), i);
+        }
+    }
+}
+
+proof fn lemma_hits_at(fs: Seq<Fr>, i: int)
+    requires
+        0 <= i < fs.len(),
+    ensures
+        hits(fs, fs[i].f, fs[i].peer) > 0,
+    decreases fs.len(),
+{
+    if i < fs.len() - 1 {
+        lemma_hits_at(fs.drop_last(), i);
+        assert(fs.drop_last()[i] == fs[i]);
+    }
+}
+
+/// Acts that send nothing add no data.
+pub proof fn lemma_asks_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+    requires
+        a.is_prefix_of(b),
+        forall|i: int| a.len() <= i < b.len() ==> !((#[trigger] b[i]) is Sent),
+    ensures
+        asks_sent_to(h, b, to) == asks_sent_to(h, a, to),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let q = b.drop_last();
+        assert(!(b[b.len() - 1] is Sent));
+        assert(a.is_prefix_of(q)) by {
+            assert(q.take(a.len() as int) =~= b.take(a.len() as int));
+        }
+        assert forall|i: int| a.len() <= i < q.len() implies !((#[trigger] q[i]) is Sent) by {
+            assert(b[i] == q[i]);
+        }
+        lemma_asks_idle(h, a, q, to);
+        assert(asks_sent_to(h, b, to) =~= asks_sent_to(h, q, to));
+    }
 }
 
 pub proof fn lemma_asks_none(h: Seq<Ev>, c: SpecConn, m: Map<PathId, Addr>)
+    requires
+        forall|p: PathId| (#[trigger] tr(c.paths.paths, p)).len() == 0,
     ensures
         asks_told(h, Seq::empty(), c, m),
 {
     reveal(asks_told);
+    assert forall|p: PathId| (#[trigger] asked_data(tr(c.paths.paths, p))).len() == 0 by {
+        assert(tr(c.paths.paths, p).len() == 0);
+    }
+    assert forall|p: PathId| m.contains_key(p) implies asks_data(h, Seq::empty(), m[p]) == #[trigger] asked_data(tr(c.paths.paths, p)) by {
+        assert(asks_data(h, Seq::empty(), m[p]) =~= asked_data(tr(c.paths.paths, p)));
+    }
 }
 
 /// A step that sends nothing.
@@ -86,6 +225,33 @@ pub proof fn lemma_asks_fed(h: Seq<Ev>, a: Seq<Act>, a2: Seq<Act>, c: SpecConn, 
             assert(m2.contains_key(p));
         }
         assert(hits(frames_out(h, a), SpecFrame::PathChallenge(y), q) == 0);
+    }
+    assert forall|p: PathId| m2.contains_key(p) implies asks_data(h, a2, m2[p]) == #[trigger] asked_data(tr(z, p)) by {
+        assert(tr_grew(tr(x, p), tr(z, p)));
+        assert forall|i: int| tr(x, p).len() <= i < tr(z, p).len() implies !(#[trigger] tr(z, p)[i] is Asked) by {
+            assert(!of_send(tr(z, p)[i]));
+        }
+        lemma_asked_same(tr(x, p), tr(z, p));
+        lemma_asks_idle(h, a, a2, m2[p]);
+        if m.contains_key(p) {
+            assert(asks_data(h, a, m[p]) == asked_data(tr(x, p)));
+        } else {
+            assert forall|q: PathId| #[trigger] m.contains_key(q) implies m[q] != m2[p] by {
+                assert(m2.contains_key(q));
+            }
+            assert forall|y: Seq<u8>| #[trigger] hits(frames_out(h, a), SpecFrame::PathChallenge(y), m2[p]) == 0 by {}
+            lemma_asks_nowhere(h, a, m2[p]);
+            assert(asked_data(tr(x, p)).len() == 0);
+            assert(asks_data(h, a2, m2[p]) =~= asked_data(tr(x, p)));
+        }
+    }
+    assert forall|p: PathId| !m2.contains_key(p) implies (#[trigger] asked_data(tr(z, p))).len() == 0 by {
+        assert(!m.contains_key(p));
+        assert(tr_grew(tr(x, p), tr(z, p)));
+        assert forall|i: int| tr(x, p).len() <= i < tr(z, p).len() implies !(#[trigger] tr(z, p)[i] is Asked) by {
+            assert(!of_send(tr(z, p)[i]));
+        }
+        lemma_asked_same(tr(x, p), tr(z, p));
     }
     assert forall|p: PathId, y: Seq<u8>| m2.contains_key(p) implies hits(frames_out(h, a2), SpecFrame::PathChallenge(y), m2[p]) <= #[trigger] asked_n(
         tr(z, p), y) by {
@@ -163,6 +329,37 @@ pub proof fn lemma_asks_sent(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, c2: SpecConn,
             }
             lemma_asked_quiet(tr(u, p), tr(z, p), y);
         }
+    }
+    lemma_poll_asked_data(c, c2, dg, c2.now);
+    assert forall|p: PathId| m.contains_key(p) implies asks_data(h, b, m[p]) == #[trigger] asked_data(tr(z, p)) by {
+        assert(asks_data(h, a, m[p]) == asked_data(tr(u, p)));
+        let e = if ev_peer(h[at]) == m[p] { asks_in(frames_of(now, to, ps), ev_data(h[at]).len() >= 1200) } else { Seq::empty() };
+        assert(asks_sent_to(h, b, m[p]) =~= asks_sent_to(h, a, m[p]) + e);
+        if p == p0 {
+            if fs.len() > 0 {
+                lemma_asks_in(ps[0].kind, ps[0].pn, now, to, fs, ev_data(h[at]).len() >= 1200);
+            } else {
+                assert forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() implies !path_frame(#[trigger] ps[i].frames[j]) by {
+                    reveal(paths_sent);
+                }
+                assert forall|i: int| 0 <= i < frames_of(now, to, ps).len() implies !((#[trigger] frames_of(now, to, ps)[i]).f is PathChallenge) by {
+                    lemma_of_peer(now, to, ps, i);
+                    if let SpecFrame::PathChallenge(y) = frames_of(now, to, ps)[i].f {
+                        lemma_hits_at(frames_of(now, to, ps), i);
+                        lemma_hits_none(now, to, ps, to, y);
+                    }
+                }
+                lemma_asks_in_none(frames_of(now, to, ps), ev_data(h[at]).len() >= 1200);
+                assert(chal_datas(fs) =~= Seq::<Seq<u8>>::empty());
+            }
+            assert(asks_data(h, b, m[p]) =~= asks_data(h, a, m[p]) + chal_datas(fs));
+        } else {
+            assert(m[p] != m[p0]);
+            assert(asks_data(h, b, m[p]) =~= asks_data(h, a, m[p]));
+        }
+    }
+    assert forall|p: PathId| !m.contains_key(p) implies (#[trigger] asked_data(tr(z, p))).len() == 0 by {
+        assert(p != p0);
     }
     assert(asks_let(h, a, x, z.chals(p0))) by {
         reveal(asks_let);

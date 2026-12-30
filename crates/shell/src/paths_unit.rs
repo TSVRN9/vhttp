@@ -179,13 +179,10 @@ impl Dg {
 }
 
 /// What is left of `all_held`, of each packet entered: the road hypothesis (`m[w]` is where the acts have the connection,
-/// RFC 9002 §6.1.2, row mm-path-act), and of a 1-RTT packet that no answer is lost at any of its frames (`paths_agree::pkt_kept`,
-/// row mm-past-full).
+/// RFC 9002 §6.1.2, row mm-path-act).
 #[verifier::opaque]
 pub open spec fn roads_kept(g: Dg) -> bool {
-    forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> g.m[g.w] == current_path(g.h, g.cfg, g.l, g.laid(k)) && (g.log[k]->Got_p.kind is OneRtt
-        ==> pkt_kept(g.h, g.laid(k), moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.state(k).0, g.state(k).1, g.hs, g.path, g.now,
-        ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int))))
+    forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> g.m[g.w] == current_path(g.h, g.cfg, g.l, g.laid(k))
 }
 
 /// The acts laid before entry `i`, as `dgram_read` reads them.
@@ -282,7 +279,7 @@ proof fn lemma_read_entry(g: Dg, i: int)
     }
 }
 
-/// The road hypothesis and no answer lost, of entry `i`.
+/// The road hypothesis, of entry `i`.
 proof fn lemma_roads_at(g: Dg, i: int)
     requires
         roads_kept(g),
@@ -290,10 +287,7 @@ proof fn lemma_roads_at(g: Dg, i: int)
         g.log[i] is Got,
     ensures
         g.m[g.w] == current_path(g.h, g.cfg, g.l, g.laid(i)),
-        g.log[i]->Got_p.kind is OneRtt ==> pkt_kept(g.h, g.laid(i), moved(g.laid(i), g.all()[g.xs(i).len() as int]), g.m, g.state(i).0, g.state(i).1, g.hs, g.path, g.now,
-            ack_tp_in(g.log.take(i).take(g.log[i]->Got_seen as int))),
 {
-    hide(pkt_kept);
     hide(current_path);
     reveal(roads_kept);
 }
@@ -309,7 +303,6 @@ proof fn lemma_read_at(g: Dg, k: int)
     ensures
         read_at(g.h, g.m, g.ts, qs_of(g), os_of(g), g.log, g.n0 as int, g.hs, g.path, g.now, k),
 {
-    hide(pkt_kept);
     hide(frame_agree);
     hide(same_agree);
     hide(shook);
@@ -351,7 +344,6 @@ proof fn lemma_read_make(g: Dg)
         dgram_read(g.h, g.m, g.ts, qs_of(g), os_of(g), g.log, g.n0 as int, g.hs, g.path, g.now),
         same_agree(g.h, g.b, qs_of(g)[0]),
 {
-    hide(pkt_kept);
     hide(frame_agree);
     hide(same_agree);
     hide(shook);
@@ -407,6 +399,7 @@ pub proof fn lemma_all_held(g: Dg)
         roads_kept(g),
         no_drop(g.b),
         near_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m),
+        g.state(g.n0 as int).1.wf(),
         frame_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m) || forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt)
             ==> shook(g.log, g.n0 as int, k - g.n0),
     ensures
@@ -1437,12 +1430,6 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
-    hide(tls::server::spec_on_crypto);
-    hide(tls_fold);
-    hide(tls);
-    hide(view_all);
-    hide(ledger);
-    hide(run_acts);
     let (i, j) = (d.steps.len() as int, e.steps.len() as int);
     let b = a.push(o) + run_acts(g.r, g.m, i, j);
     assert(i <= j) by {
@@ -1520,14 +1507,6 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
-    hide(tls::server::spec_on_crypto);
-    hide(tls_fold);
-    hide(tls);
-    hide(queued);
-    hide(entry_ran);
-    hide(view_all);
-    hide(ledger);
-    hide(run_acts);
     let (a, i, j) = (g.laid(k), d.steps.len() as int, e.steps.len() as int);
     let x = g.all()[g.xs(k).len() as int];
     let o = moved(a, x);

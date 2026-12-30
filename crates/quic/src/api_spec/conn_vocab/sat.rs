@@ -283,6 +283,7 @@ proof fn lemma_sat_one_slot(r: crate::api_spec::ld_run::LdRun)
 }
 
 /// Of one packet received none is before the last, and the handshake's path is held.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_held(z: SpecConn)
     requires
         z.rx_log.len() <= 1,
@@ -395,6 +396,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         n.paths.paths.ids() == seq![0u64],
         o.paths.paths.ids() == seq![0u64],
         o.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
+        o.paths.paths.wf() ==> n.paths.paths.wf(),
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         n.paths.paths.retired_spec() == o.paths.paths.retired_spec(),
@@ -575,6 +577,7 @@ proof fn lemma_sat_moved_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, t
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         o.hs.hs_path == 0,
+        o.paths.paths.wf() ==> n.paths.paths.wf(),
     ensures
         crate::api_spec::ld_resp::dgram_moved(o.ld, n.ld, o.paths.paths, n.paths.paths, o.hs.hs_path, 0, seq![p], seq![true], now, tp),
 {
@@ -626,6 +629,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         n.live == o.live,
+        o.paths.paths.wf() ==> n.paths.paths.wf(),
         o.live.complete,
         p.dcid == o.hs.ids@.odcid,
         n.hs.ids == o.hs.ids,
@@ -3077,21 +3081,21 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     assert(sat_h2()[1] != sat_h3()[1]);
 }
 
-/// The send of `sat_ping` before completion.
+/// What the two views of the send say by themselves (split from `lemma_sat_open_send` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_send_facts(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_ping())),
+        w.zd.paths.paths.ids()[0] == 0u64,
+        w.zd.v_out_log().push(sat_ping()) =~= w.zy.v_out_log(),
+        conn_tx_ended(w.zd, w.zy),
+        w.zy.hs.ids@.client_scid =~= Seq::<u8>::empty(),
+        crate::api_spec::ld_caught::all_low(w.zy.ld),
+        crate::conn::log_spun(w.zd.v_out_log(), w.zd.paths.spin),
 {
     let (o, n) = (w.zd, w.zy);
-    lemma_sat_open_rec(w, p);
-    lemma_sat_open_rest(w, p);
-    lemma_sat_ping_ok(o, n);
     crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_blocked(n);
-    lemma_sat_open_sent(w, p);
     super::unfold::lemma_unfold_v_done_state(o);
     super::unfold::lemma_unfold_v_done_state(n);
     assert(o.paths.paths.ids()[0] == 0u64);
@@ -3109,6 +3113,25 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
         super::unfold::lemma_unfold_v_out_log(o);
         reveal(crate::conn::log_spun);
     }
+}
+
+/// The send of `sat_ping` before completion.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_ping())),
+{
+    let (o, n) = (w.zd, w.zy);
+    lemma_sat_open_rec(w, p);
+    lemma_sat_open_rest(w, p);
+    lemma_sat_ping_ok(o, n);
+    lemma_sat_blocked(n);
+    lemma_sat_open_sent(w, p);
+    super::unfold::lemma_unfold_v_done_state(o);
+    super::unfold::lemma_unfold_v_done_state(n);
+    lemma_sat_open_send_facts(w, p);
     lemma_sat_send_step(o, n);
 }
 
@@ -3280,6 +3303,7 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
         if a.ids().contains(q) {}
     }
     assert(!crate::api_spec::path_heard::path_frame(sat_ping().packets[0].frames[0]));
+    crate::api_spec::path_heard::lemma_asked_plain(a, b, sat_ping(), w.zy.now, crate::api_spec::conn_paths::conn_chal_pto(w.zd, sat_ping().path));
     crate::api_spec::echoes::lemma_echoes_still(w.zd, w.zy, Some(sat_ping()));
 }
 
