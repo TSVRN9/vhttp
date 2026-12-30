@@ -11,8 +11,8 @@ The 2026-12-28 fix covered a path moved to (`ask_moved`), not one the connection
 
 **Class.** C6 (a promise in a comment that no `ensures` keeps): "owed later" with no statement of when.
 
-**Fix.** At the datagram's end an open connection that moved, or whose active path still waits for its second validation
-(`Paths::needs_mtu_probe` and not failed), runs `ask_moved`, which asks the active path. The slice is there: an answer implies a 1-RTT packet,
+**Fix.** At the datagram's end an open connection that moved, or that took a 1-RTT packet and whose active path still waits for its second
+validation (`Paths::needs_mtu_probe` and not failed), runs `ask_moved`, which asks the active path. The slice is there: an answer implies a 1-RTT packet,
 so no further pass of the datagram follows that would need the slices (`lemma_probed_long`: a datagram of no 1-RTT packet leaves no path newly
 waiting, since PATH_RESPONSE is a 1-RTT frame, RFC 9000 §12.4).
 
