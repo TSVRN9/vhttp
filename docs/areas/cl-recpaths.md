@@ -375,15 +375,13 @@ phase-cl-recpaths3: phase-cl-recpaths-joint bf38ed259 and phase-cl-recpaths5 cc5
 | `dg_left`: no answer lost, the earlier packets keep `current_path`, `road_view`'s failed arm | `rtts_step` | recpaths3 |
 | `cut_seen`'s `app_closing` conjunct | `gone_paths_took` | recpaths5 |
 
-## Merge of cl-pathact (adce03942) and cl-recpaths6 (157781cab) into cl-recpaths-dgleft: WIP, not Ready
+## Merge of cl-pathact (adce03942) and cl-recpaths6 (157781cab) into cl-recpaths-dgleft
 
 The recovery proofs are on pathact's counting rule: `frame_agree` and `near_agree` say `counted::takes_counted`,
 `lemma_cut_valid` speaks of `answer_counts`, and `gone_closed::lemma_moved_packet` takes `gone_first::took_whole`, as
-`lemma_gone_packet` does (`gone_took` says nothing of the packets `took_far` adds; no caller).
+`lemma_gone_packet` does (`gone_took` says nothing of the packets `took_far` adds; it has no caller). The lemmas the merge
+put over 8,000,000 are split, their statements as they were.
 
-Checked: seed 0 of the changed modules of quic and quictls, and of every shell module that failed there, after its fix;
-cargo test of quic, quictls and shell; textgate.
-
-Open: over 8,000,000 rlimit on seed 0, in files that are the same as cl-recpaths6's: `paths_lasts::lemma_unit_calm` (fails in
-a cut copy), `paths_lasts::lemma_walk_flight`, `gone_lead::lemma_led_why` and `lemma_led_run`, `gone_tls::lemma_there` and
-`lemma_there_over`, `paths_q_ack::lemma_ack_queue_step`. Seeds 1 to 4 are not run.
+Checked: seeds 0 to 4 of the changed modules of quic, quictls and shell (0 failed); seed 0 of the shell modules that use
+them; cargo test of quic, quictls and shell; textgate. Five functions read over 8,000,000 in `dev.sh`'s cut copy of one
+seed; with the whole crate loaded (`quick.sh`) each is under it.
