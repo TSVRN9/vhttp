@@ -16,6 +16,7 @@ use crate::gone_kept::heard_at;
 use crate::gone_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
+use crate::gone_tied::held_in;
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::home::*;
@@ -2619,6 +2620,42 @@ pub(crate) proof fn lemma_ended_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 {
     hide(server_ok_run);
     reveal(crate::gone_lift::lift_from);
+    assert(ts[j].acts.drop_last() == led_of(run, units, i).0.ls[j].acts);
+    assert(!moved_about(h, ts[j]));
+    lemma_ended_time_any(h, cfg, run, units, ts, ls, m, i, c, j);
+}
+
+/// ... whatever addresses the client used, of a close that no clock read found held back where it moved.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_ended_time_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int,
+    c: ConnId, j: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        ts[j].acts.len() > 0 && ts[j].acts.last() is Gone && ts[j].acts.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        ls[j].acts.len() > 0 && ls[j].acts.last() == (Act::Gone { at: run[i].hist.len() as int }),
+        strip(ls[j].acts) == strip(ts[j].acts) && strip(ls[j].acts.drop_last()) == strip(ts[j].acts.drop_last()),
+        starts(ts[j].acts.drop_last()) && starts(ls[j].acts.drop_last()),
+        moved_about(h, ts[j]) ==> !held_in(run, units, m + 1, i, c),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        ends_unit(run, m, i, c),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        one_clock(h),
+        !was_reset(ls[j].acts.drop_last()),
+        !asked_ever(h, ls[j].acts.drop_last()),
+        forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
+        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+        !(units[m] is Timer),
+        run[m + 1].last_now == run[m].last_now,
+    ensures
+        run[m].last_now + 3 * run[m + 1].slots[c].q.h3s.conn.v_pto_spec() <= time_of(h, ls[j].acts.drop_last()),
+{
+    hide(server_ok_run);
     let l = ls[j];
     let (a, a0) = (l.acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
     let at = l.acts.last()->Gone_at;

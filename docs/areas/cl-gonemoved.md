@@ -61,8 +61,7 @@ acts, with no one-address premise), `gone_paths::lemma_pto_has` (the PTO is the 
 and `lemma_tls_over`, which now asks only where the connection was at the failure.
 
 Left: the same for a connection its first datagram closed (`lemma_newborn_tls`, `lemma_born_mild`, `lemma_born_prefix` ask `one_address`
-of the whole life; they need `homebody` of the first unit's acts only); `lemma_ended_time` without `lift_from`'s `stayed` (it uses no
-address: `gone_lift::{lemma_gone_unit, lemma_drop_side, lemma_why_blind, lemma_why_told}`); then the arm, asking `rtts_told`, `road_step`
+of the whole life; they need `homebody` of the first unit's acts only); (the time it took is done: `gone_tls::lemma_ended_time_any`, whatever the addresses); then the arm, asking `rtts_told`, `road_step`
 and the road premise above. `lemma_moved_after_there` has no caller until then (`proof-callers`, already red at `MAX_UNCALLED`).
 
 ## cl-gonemoved2
