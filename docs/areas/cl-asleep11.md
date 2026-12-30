@@ -36,3 +36,20 @@ as uncalled; `paths_wide` calls it). `said_next` and `taken_up` take the `Unit`.
 Seeds 0-4: `paths_wide`, `uses_rest`, `amps`, `blind`, quic `conn::timers`, `conn::api_impl`, `api_spec::road`, quictls
 `qsg::receive` (before `lemma_road_second` and `uses_held`; those two and `slot_paths` pass seed 0). quictls whole passes seed
 0. Not Ready: the path modules (`paths_*`, `road_*`, `gone_*`) do not all verify against srv-int until recpaths8 is merged.
+
+## The merge of recpaths8, rehearsed (on 600efb4c8, not Ready; not pushed)
+
+`quic` and `quictls` pass whole on it, seed 0. What of ours has to change at the real merge:
+- quic: `lemma_wide_kept` takes `past_push` at `PAST_CAP` and needs a case for `Asked` (`past_trim`) and `asked_wide` in each
+  arm; theirs' `lemma_sat_logged` needs `lemma_sat_held`'s requires; take theirs' `set_answered`, ours' `rewrite_held`.
+- `master::owes_wide` there refuses any challenge sent in 1200 bytes, answered or not. So `paths_wide::answered_full` becomes
+  `sent_full` (some `asked_full`), and `lemma_answered_full`, `lemma_counted`, `lemma_counted_at` and the call of
+  `lemma_came_strip` go.
+- `since_drop` takes the history (`uses_held`, `critic/clauses.rs`). `lemma_paths_same` no longer asks `answers_kept`, so
+  `lemma_road_second` does not either.
+- Shell: the failures left on the rehearsal are in files that equal recpaths8's own (their open work).
+- `proof-callers` then names `lemma_came_strip`, `lemma_frames_when`, `lemma_paths_wide`, `lemma_road_second`,
+  `lemma_since_heard`.
+
+`fit_tied` for a moved client (open 3) needs recpaths' flight and window facts per path, so it waits for that merge too.
+
