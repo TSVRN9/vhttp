@@ -1,4 +1,4 @@
-//! At most one packet number space can have a packet due (row mm-persist-all). A packet is due only below its space's largest
+//! At most one packet number space can have a packet due. A packet is due only below its space's largest
 //! acknowledged number, and only one space has both that and a packet in flight: by the order of the handshake. An ACK frame of a
 //! space was read from a packet of that space (`named_told`); a Handshake packet processed ended the Initial space
 //! (RFC 9001 §4.9.1), and no 1-RTT packet is processed before the handshake is complete (§5.7), which ends both others.

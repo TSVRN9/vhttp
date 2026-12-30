@@ -13,6 +13,10 @@ use crate::lives::*;
 use crate::master::*;
 use crate::paths_kept::*;
 use crate::theorem::*;
+use crate::act_ok::{persists_counted, stays};
+use crate::strip::same_lives;
+#[cfg(verus_keep_ghost)]
+use crate::outs::lives_told;
 use crate::woven::*;
 use crate::wrote::*;
 use crate::recovered::Rec;
@@ -520,6 +524,57 @@ pub proof fn lemma_persisted_end(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     reveal(each_act);
     reveal(persisted_act);
     assert(persists(h, cfg, ls[j])(f.take(i), f[i]));
+}
+
+/// RFC 9002 §7.6.2, of a client that stays: before each datagram that counts in flight, every persistent congestion that the acts
+/// showed was counted, or the datagram is the probe of a PTO (`master::losses_counted`).
+pub open spec fn counted_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    stays(h, l) ==> forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, .. } ==> weighs_any(h, at as int, ps)
+        ==> persists_counted(h, cfg, l, l.acts.take(i)) || probes(h, l.acts.take(i)) > 0 && can_probe(ps))
+}
+
+/// Of the whole lives: the pairs seen are looked for in one run of packets (`home_tidy::lemma_tidy_upto`), and at each datagram those
+/// are persisted (`lemma_persisted_end`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_counted_sent_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+    ensures
+        counted_sent(h, cfg, whole(run, units, ls)[j]),
+{
+    hide(server_ok_run);
+    let (ms, n) = (whole(run, units, ls), units.len() as int);
+    let l = ms[j];
+    if stays(h, l) {
+        let x = choose|x: Addr| #[trigger] one_address(h, l, x);
+        crate::home_end::lemma_stayed_end(h, cfg, run, units, ls, j, x);
+        assert(led_of(run, units, n).0.ls == ls) by {
+            reveal(lives_are);
+        }
+        assert(tps_as(led_of(run, units, n).0, ms));
+        assert(l.acts == whole_of(run, units, n)[j]);
+        crate::home_tidy::lemma_tidy_upto(h, cfg, ms, run, units, n, j, x);
+        assert(crate::home_look::looked(h, cfg, l, l.acts)) by {
+            reveal(crate::home_look::tidy);
+        }
+        assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, .. } ==> weighs_any(h, at as int, ps)
+            ==> persists_counted(h, cfg, l, l.acts.take(i)) || probes(h, l.acts.take(i)) > 0 && can_probe(ps)) by {
+            lemma_persisted_end(h, cfg, ms, run, units, j, x, i);
+            let f = l.acts.take(i);
+            crate::home_look::lemma_looked_take(h, cfg, l, l.acts, i);
+            if l.acts[i] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && !(probes(h, f) > 0 && can_probe(ps)) {
+                assert forall|to: Addr, p: int, q: int| #[trigger] persistent_seen(h, cfg, l, f, to, p, q) implies persisted(h, f, to, p, q) by {
+                    crate::home_look::lemma_seen_looked(h, cfg, l, f, to, p, q);
+                }
+            }
+        }
+    }
 }
 
 } // verus!

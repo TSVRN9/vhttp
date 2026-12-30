@@ -1,4 +1,4 @@
-//! No second eviction before a packet is sent, and no second loss pass finds anything (row mm-persist-all): the orderings of
+//! No second eviction before a packet is sent, and no second loss pass finds anything: the orderings of
 //! a timer's losses and an eviction's that `master::lost_together`'s second arm asks about. An eviction of a lot (RFC 9002
 //! §6.2.4) leaves room, and only a send takes it again.
 use vstd::prelude::*;
