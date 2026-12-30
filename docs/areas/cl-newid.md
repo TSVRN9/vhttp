@@ -204,4 +204,9 @@ Checked at 023034510 (the `Deferred` record): dev.sh on every shell file that na
 `server::serve_again` and `server::lemma_left_due`, cargo test, textgate, proof-callers, mutants.sh check (U2-M1 re-offset). Not run:
 quick.sh over the whole list of `unit_step`'s users (all of shell; it runs out of memory). `shell::ended::lemma_end_initial` sits at
 93.5% on seed 0.
+73a4b82f8 (the condition narrowed to the second part): dev.sh on every shell file that names `Deferred`, seeds 0-4 on
+`server::lemma_left_due`, textgate, proof-callers, mutants.sh check.
+
+For the excuse of a redraw left due: a client's ID of a connection opened by the same turn's datagram is in the table but not
+`alive` at the draw, so the lemma must use that the touched slot, short, was not opened by this turn (one datagram a turn).
 
