@@ -228,3 +228,9 @@ in flight where they were (`gone_alike::lemma_frames_kept`, `lemma_no_more`, `le
 packet (`gone_closed::lemma_by_lasted_for`), no longer of the datagram's first, which an ACK in a later packet can shorten.
 `gone_first::lemma_took_why` asks `ended_by` (the unit's side of `ended_first`, `lemma_ended_by`) instead of `ended_first`. No statement of
 the master theorem changed and the server did not change.
+
+Checked for the closing packet with an ACK, merged with `phase-cl-goneshut` a2a34b9bf: `quick.sh` on `quictls/qsg::heard_lead`,
+`shell/{gone_alike,gone_lead,gone_idle,gone_ended,gone_took,gone_first,gone_lone,gone_closed,woven,home_ack,home_log,gone_tls_lone,gone_tls,
+gone_still,gone_held,act_ok,gone_app,gone_stop,gone_late,gone_latest,gone_tls_born,home_end}`; seeds 0-4 by `dev.sh` of `heard_lead`,
+`gone_alike`, `gone_ended`, `gone_first`, `gone_lead`, `gone_lone`, `gone_took` (dearest: `gone_lead::lemma_call_close`, 93% of 8M on seed
+2); `cargo test --workspace`, the cheap gates. Not run: a whole crate, ct-check.
