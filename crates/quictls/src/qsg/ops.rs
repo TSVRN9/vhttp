@@ -1117,6 +1117,73 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     #[verifier::spinoff_prover]
+    /// `on_reset_candidate` on a connection with no stream event waiting: it drains, and HTTP/3 is not pumped, for it has
+    /// nothing to hear (RFC 9000 §10.2.2).
+    #[verifier::spinoff_prover]
+    pub fn on_reset_quiet(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().h3s.conn.v_events_spec().len() == 0,
+            old(self).view().v_conn_spec().v_phase_spec() is Open,
+            old(self).view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+        ensures
+            // it arms no timer that is due (RFC 9000 §10.2: the draining period lasts)
+            now < u64::MAX && old(self).view().v_conn_spec().v_timers_later(now) ==> final(self).view().v_conn_spec().v_timers_later(now),
+            // the key phase goes with its keys, or stays: no deadline of it is new
+            final(self).view().kp is None || final(self).view().kp == old(self).view().kp,
+            quic::conn::v_has_records(final(self).view().h3s.conn) == quic::conn::v_has_records(old(self).view().h3s.conn),
+            final(self).wf(),
+            final(self).view().v_conn_spec().v_phase_spec() is Draining,
+            qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), Seq::empty()),
+            qs_reset_at(old(self).view(), tail@, path, now, final(self).view(), Seq::empty()),
+            qs_reset_step(old(self).view(), tail@, now, final(self).view(), Seq::empty()),
+            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_reset_quiet(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.lemma_timer();
+            self.s.lemma_wf();
+            lemma_ledger_reset(qs_events(v0), self.s.mem_len(), self.mem_len());
+        }
+        self.s.on_reset_candidate(tail, path, now, Tracked(b));
+        let ghost m = self.view().h3s;
+        proof {
+            lemma_unfold_v_events_spec(m.conn);
+            lemma_unfold_v_events_spec(v0.h3s.conn);
+            self.s.lemma_wf();
+            lemma_pump_le(qs_events(v0), self.s.mem_len());
+            assert(m.conn.v_phase_spec() is Draining);
+            assert(m.conn.v_events_spec().len() == 0);
+            quic::h3_server_api::lemma_pump_idle(m);
+        }
+        let ghost ev = Seq::<AppEvent>::empty();
+        proof {
+            crate::told::lemma_told_conn(v0.h3s, m);
+            crate::told::lemma_told_pump(m, m, Seq::empty(), ev);
+            crate::told::lemma_told_trans(v0.h3s, m, m);
+            lemma_pump_kept(m, m, Seq::empty(), ev);
+            lemma_tp_kept_of(m.conn, v0.h3s.conn);
+            lemma_crypto_kept_trans(m.conn, m.conn, v0.h3s.conn);
+            assert(v_drained_kept(m.conn, v0.h3s.conn));
+        }
+        self.settle_keys(Ghost(v0), Tracked(b));
+        proof {
+            crate::told::lemma_told_of(v0, self.view());
+            crate::talked::lemma_quiet_pump(v0.h3s, m, m, ev);
+            crate::cids::lemma_reset_ended(v0.h3s.conn, m, m, ev);
+            crate::ended::lemma_left_pump(m, m, Seq::empty(), ev);
+            reveal(qs_left_kept);
+            assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev));
+            assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && conn_reset_at(v0.h3s.conn, m.conn, tail@, path) && h3s_conn_only(v0.h3s, m)
+                && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev));
+            self.lemma_few();
+            reveal(qs_reset_step);
+            assert(qs_reset_at(v0, tail@, path, now, self.view(), ev));
+        }
+    }
+
     pub fn on_reset_candidate(&mut self, tail: &[u8; 16], path: PathId, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >)
@@ -1281,6 +1348,66 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// N1: the connection's phase is Closed.
+    pub fn events_waiting(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().h3s.conn.v_events_spec().len() > 0),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.events_waiting(Tracked(b))
+    }
+
+    pub fn reset_matches_on(&self, tail: &[u8; 16], path: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_reset_matches_on(tail@, path),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.reset_matches_on(tail, path, Tracked(b))
+    }
+
+    pub fn taken_mark(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::taken_mark::TakenMark)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == quic::taken_mark::taken_mark_of(self.view().v_conn_spec()),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.taken_mark(Tracked(b))
+    }
+
+    pub fn keeps_datagram(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().stash is Some),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            final(b).asked() <= old(b).asked(),
+    {
+        self.stash.is_some()
+    }
+
     pub fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
@@ -1332,6 +1459,39 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             quic::api_spec::conn_paths::lemma_conn_paths(self.view().v_conn_spec());
         }
         self.s.has_path(q, Tracked(b))
+    }
+
+    /// The connection's tokens with the paths they count on (`ConnApi::token_marks`).
+    pub fn token_marks(&self, Tracked(b): Tracked<&mut Budget>) -> (r: quic::cid::TokenMarks)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::conn::X_TAKES,
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::conn::X_TAKES,
+            forall|t: Seq<u8>, q: PathId| #[trigger] self.view().h3s.conn.v_reset_matches_on(t, q) <==> exists|i: int|
+                0 <= i < 8 && #[trigger] quic::cid::marked_at(r@, i, t, q),
+    {
+        proof {
+            self.s.lemma_wf();
+        }
+        self.s.token_marks(Tracked(b))
+    }
+
+    /// Whether `tail` is a Stateless Reset for the connection on path `q` (`ConnApi::takes_reset`).
+    pub fn takes_reset(&self, tail: &[u8; 16], q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::conn::X_TAKES,
+        ensures
+            r == self.view().h3s.conn.v_reset_matches_on(tail@, q),
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::conn::X_TAKES,
+    {
+        proof {
+            self.s.lemma_wf();
+        }
+        self.s.takes_reset(tail, q, Tracked(b))
     }
 
     /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
@@ -1507,6 +1667,33 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(quic::api_spec::conn_fed::conn_fed(v0.h3s.conn, self.s.view().conn, None, 0)) by {
                     reveal(quic::conn::conn_rec_kept);
                     quic::api_spec::conn_fed::lemma_fed_kept(v0.h3s.conn, self.s.view().conn, None, 0);
+                }
+            }
+            // Closed teardown: the teardown the retired connection holds, freed whole.
+            let ghost h1 = self.s.view();
+            let ghost d1 = h1.conn;
+            proof {
+                self.s.lemma_wf();
+                assert(forall|k: PacketKind| #[trigger] c1.v_crypto_held(k) == 0);
+                assert(d1.v_closed_retired());
+                lemma_bpump_le(self.s.mem_len());
+            }
+            self.s.free_closed(Tracked(b));
+            proof {
+                let d2 = self.s.view().conn;
+                lemma_crypto_kept_trans(d2, d1, v0.h3s.conn);
+                quic::conn::lemma_cids_by_trans(v0.h3s.conn, d1, d2, Seq::empty());
+                if v0.h3s.conn.v_closed_retired() {
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(d1);
+                    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(d2);
+                    crate::ended::lemma_swept_same(SpecQuicServer { h3s: h1, ..v0 }, SpecQuicServer { h3s: self.s.view(), ..v0 });
+                }
+                quic::api_spec::conn_on::lemma_on_kept(d1, d2);
+                quic::api_spec::conn_on::lemma_on_trans(v0.h3s.conn, d1, d2);
+                assert(quic::api_spec::conn_fed::conn_fed(v0.h3s.conn, d2, None, 0)) by {
+                    reveal(quic::conn::conn_rec_kept);
+                    quic::api_spec::conn_fed::lemma_fed_kept(d1, d2, None, 0);
+                    quic::api_spec::conn_fed::lemma_fed_trans(v0.h3s.conn, d1, d2, None, 0, 0);
                 }
             }
         } else {

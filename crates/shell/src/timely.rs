@@ -315,6 +315,37 @@ pub proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_slots_fine(h, cfg, run[k], led_of(run, units, k).0);
 }
 
+/// Of one open connection of a view: nothing its life took in must end it, and the life has its first datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.v_conn_spec().v_phase_spec() is Open,
+    ensures
+        ({
+            let l = led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]];
+            &&& no_end(h, cfg, l, l.acts)
+            &&& l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused)
+        }),
+{
+    hide(server_ok_run);
+    lemma_opens_fine(h, cfg, run, units, k);
+    let w = led_of(run, units, k).0;
+    reveal(opens_fine);
+    crate::h3_run::lemma_h3_upto(h, cfg, run, units, k);
+    lemma_led_heard(h, cfg, run, units, k);
+    lemma_led_known(h, cfg, run, units, k);
+    lemma_opens_quiet(h, cfg, run, units, k);
+    lemma_opens_heed(h, cfg, run, units, k);
+    crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+    lemma_view_logs(h, cfg, run, units, k);
+    lemma_slot_view(h, cfg, run[k], w, c);
+    reveal(open_view);
+}
+
 /// The last view.
 proof fn lemma_view_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
@@ -618,15 +649,15 @@ pub proof fn lemma_slot_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
     let ended = old.slots.contains_key(c) && gone_quiet(old, c);
     let b = m.ls[j].acts;
     crate::h3_run::lemma_slot_after(old, u, new, w, w2, c, b);
-    let xs = if u is Transmit || u is Observe { Seq::empty() } else { said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, new)) };
-    lemma_said_kind(conn_in(old, c), new.slots[c].q, b, taken_up(old, new));
+    let xs = if u is Transmit || u is Observe { Seq::empty() } else { said_acts(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new)) };
+    lemma_said_kind(conn_in(old, c), new.slots[c].q, b, taken_up(old, u, new));
     if ended && !(u is Transmit || u is Observe) {
         crate::h3_run::lemma_conns_at(old, u, new, c);
         assert(!(new.slots[c].q.h3s.conn.v_phase_spec() is Open)) by {
             reveal(crate::h3_run::went_on);
             crate::h3_run::lemma_open_before(old.slots[c].q, new.slots[c].q);
         }
-        lemma_said_none(old.slots[c].q, new.slots[c].q, b, taken_up(old, new));
+        lemma_said_none(old.slots[c].q, new.slots[c].q, b, taken_up(old, u, new));
     }
     assert(b + Seq::<Act>::empty() =~= b);
     lemma_then_said(u, crate::h3_run::acts_before(w, j), b, xs, ended);

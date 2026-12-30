@@ -1005,11 +1005,12 @@ pub proof fn lemma_reset_retired_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 }
 
 /// MM-112 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the
-/// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it.
+/// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it. So too where the packet broke
+/// the protocol there.
 pub proof fn lemma_token_beside_a_packet_unowed(ls: Seq<Life>, k: int, i: int, at: int)
     requires
         0 <= k < ls.len() && 0 <= i < ls[k].acts.len(),
-        ls[k].acts[i] is Opened && ls[k].acts[i]->Opened_at == at,
+        ls[k].acts[i] is Opened && ls[k].acts[i]->Opened_at == at || ls[k].acts[i] is Refused && ls[k].acts[i]->Refused_at == at,
     ensures
         opened_by_one(ls, at),
 {

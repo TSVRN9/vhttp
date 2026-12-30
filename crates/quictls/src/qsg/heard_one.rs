@@ -671,4 +671,25 @@ proof fn lemma_app_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
     }
 }
 
+/// With one packet in the entries from `i`, all of it run: its frames, from the history before to that after.
+pub proof fn lemma_ran_one(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64)
+    requires
+        log_ran(o, n, b, i, now),
+        i <= k < b.len(),
+        b[k] is Got && b[k]->Got_seen <= k,
+        forall|v: int| i <= v < b.len() && v != k ==> !((#[trigger] b[v]) is Got),
+    ensures
+        ld_frames(o, n, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames), now, ack_tp_in(b.take(b[k]->Got_seen as int))),
+{
+    let r = lemma_ran_to(o, n, b, i, k, now);
+    let (p, seen) = (b[k]->Got_p, b[k]->Got_seen);
+    lemma_seen_short(b, seen, k);
+    let (xs, none, tp) = (of_kind(p.kind, p.frames), Seq::<(PacketKind, SpecFrame)>::empty(), ack_tp_in(b.take(seen as int)));
+    assert(ld_frames(r.0, r.1, xs, now, tp));
+    lemma_frames_idle(r.0, r.1, n, xs, now, tp);
+    lemma_frames_nil(o, r.0, none, now, tp);
+    lemma_frames_cat(o, r.0, n, none, xs, now, tp);
+    assert(none + xs =~= xs);
+}
+
 } // verus!

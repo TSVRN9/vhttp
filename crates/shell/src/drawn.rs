@@ -593,6 +593,13 @@ pub proof fn lemma_slots_drawn(old: SpecServer, u: Unit, new: SpecServer)
     let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_datagram_drawn(old, d, from, now, rnd, new),
+        Unit::Told { c, d, from, now } => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            lemma_drew(old.slots[c].q, new.slots[c].q, tail, 0, now, arbitrary(), Seq::empty(), ev, (0, 0, 0));
+            lemma_conn_drew(old.hist, new.hist, old.slots[c].q, new.slots[c].q, Seq::empty());
+            lemma_slots_frame(old, new, c);
+        },
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(

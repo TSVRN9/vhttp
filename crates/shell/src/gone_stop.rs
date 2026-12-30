@@ -31,7 +31,6 @@ use quic::datagram::SpecOutDatagram;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::numbered::spent_count;
 use quic::route::ConnId;
 
 verus! {
@@ -47,7 +46,6 @@ pub open spec fn stop_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     &&& took_last(a, s)
     &&& closed_by_us(h, a) == Some((true, H3_NO_ERROR))
     &&& !unproved(a) && !asked_ever(h, a)
-    &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
@@ -326,6 +324,11 @@ pub proof fn lemma_stop_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    if spent(h, cfg, m, m.acts.drop_last()) {
+        // its numbers are used up: the clause's own ground
+        return;
+    }
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     assert(took_last(a, s));
     assert(live_act(a[s]));

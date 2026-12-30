@@ -419,6 +419,50 @@ impl Connection {
     }
 }
 
+/// The teardown steps a connection has left at most (`Connection::td_units`): three CRYPTO slots of `crx_td_max`, two
+/// send contexts of 268 ranges, and the dead streams' `dead_units_max`.
+pub open spec fn td_units_max() -> nat {
+    0x4_1000
+}
+
+impl Connection {
+    pub(super) proof fn lemma_td_units(&self)
+        requires
+            self.wf(),
+        ensures
+            self.td_units() <= td_units_max(),
+            self.td_pending() ==> self.td_units() >= 1,
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_streams);
+        reveal(crate::crx::crx_ok);
+        reveal(ctxs_done);
+        self.crx_i.lemma_td_nodes();
+        self.crx_h.lemma_td_nodes();
+        self.crx_1.lemma_td_nodes();
+        lemma_ctx_nodes(self.ctx_i);
+        lemma_ctx_nodes(self.ctx_h);
+        if let Some(d) = self.dead {
+            d.lemma_units();
+        }
+        assert(crate::streams::dead_units_max() == 228550) by (compute_only);
+    }
+}
+
+/// A CRYPTO send context's teardown slot holds at most 268 nodes.
+proof fn lemma_ctx_nodes(p: SendStream)
+    requires
+        p.wf(),
+        p.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP,
+    ensures
+        p.td_nodes() <= 268,
+{
+    p.lemma_heap();
+    let f = crate::ranges::FLOOR as int;
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(p.td_window() as int, p.cap_spec() as int, f);
+    assert(67584int / 256 == 264) by (compute_only);
+}
+
 /// A CRYPTO send context at `CRYPTO_SEND_CAP` holds at most `ctx_mem`.
 proof fn lemma_ctx_mem(p: SendStream)
     requires

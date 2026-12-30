@@ -75,3 +75,21 @@ Split or narrowed for the rlimit: `roads::lemma_off_step` (8.43M), `shut_why::le
 
 Not split: `server::part_work` (7.66M where the coordinator measured; under 7.5M in this tree's seed 4 run) and
 `units_g`'s `UnitsG::datagram` (7.53M on seed 4). Both are exec fns under the cap; hiding one more spec does not lower either reliably.
+
+## Seventh handover: toldtoken and goneline
+
+On the sixth, toldtoken 9a724581a and goneline b5a43fed5.
+
+- goneline's `redrawn::lemma_unit_armed` and `gone_late`'s `lemma_unit_went`, `lemma_unit_paths` had no case for toldtoken's
+  `Unit::Told`; added. `h3s_rx`'s reset step is one fn (`rx_tail`); `shut_why` takes toldtoken's split.
+- Over the cap on the two together, split or narrowed: `quic` `poll_transmit_b` (8.21M), `told_clean::lemma_unit_stash` (8.92M),
+  `gone_tls::lemma_there_prefix` (8.05M). Also `home_end::lemma_rests_end` (7.92M on its worst seed), `told_clean::lemma_apart_who`,
+  `gone_home::lemma_addrs_kept`.
+- ct-check's budget stage refused the budgeted fns that the two bring without a root (`route::owners`, `units_g::owners::key_of`,
+  h3's `drain_all`, `free_closed`, and others). `tools/ct-driver/expected-budget.txt` now roots them, with the pipeline's verdicts;
+  still 3 unpaid. Two lines whose fns are gone went (`drain_step`, `units_g::impl_units::addr_at`).
+
+Between 7.5M and 8M, seed 0, left to split: `quic` `timeout_ends` (7.82M), `on_datagram_body_b` (7.72M); `quictls`
+`qsg::logrx::lemma_walk_log`, `lemma_walk_listed`; `shell` `UnitsG::existing_told` (7.89M), `amps_named::lemma_slot_home`,
+`shut_ticks::lemma_no_tick`, `lemma_timer_step_of`, `home_end::lemma_stays_till`, `born_on::lemma_stop_unit`.
+`gone_pn::lemma_shut_on` is to be split with toldcorner's merge.

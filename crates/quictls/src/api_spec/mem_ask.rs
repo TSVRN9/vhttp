@@ -149,6 +149,11 @@ pub open spec fn m_reset() -> nat {
     m_h3s_small() + m_h3s_pump()
 }
 
+/// `on_reset_candidate` without the pump: the connection's step, and what follows a call that keeps the CRYPTO state.
+pub open spec fn m_reset_quiet() -> nat {
+    4 * m_h3s_small()
+}
+
 /// `poll_cid_updates`.
 pub open spec fn m_cids() -> nat {
     m_h3s_cids()

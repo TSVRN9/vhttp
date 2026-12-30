@@ -415,7 +415,7 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
 #[verifier::opaque]
 pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: bool) -> bool {
     &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
-    &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
+    &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && h3_droppable(va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
         && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.parts == v0.h3s.parts && va.h3s.heard == v0.h3s.heard
         && va.h3s.started == v0.h3s.started && va.h3s.refused == v0.h3s.refused
     &&& !drained ==> va == v0
@@ -678,6 +678,7 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
         v2.stash == v0.stash,
         v0.h3s.conn.v_phase_spec() is Open,
+        v2.h3s.conn.v_phase_spec() is Open ==> qsg_core_ok(v2),
     ensures
         pump_mid(v0, now, r, v4, ev, v1, v2, v3),
 {
@@ -688,6 +689,9 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     lemma_kp_step_glue(v3, v4);
     assert(crate::api_spec::tls_broke::tls_told(v1, v2)) by {
         reveal(crate::api_spec::tls_broke::tls_told);
+    }
+    assert(v2.h3s.conn.v_phase_spec() is Open ==> crate::api_spec::qs_ensures::open_told(v1, v2)) by {
+        reveal(crate::api_spec::qs_tls::ran_ok);
     }
 }
 
@@ -717,6 +721,8 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         qs_left_kept(v0, v4),
         crate::told::h3s_told_kept(v0.h3s, v4.h3s),
+        v0.h3s.conn.v_phase_spec() is Closed ==> !quic::conn::v_rec_left(v4.h3s.conn),
+        v0.h3s.conn.v_phase_spec() is Closed && v0.h3s.conn.v_closed_retired() ==> h3::api::h3_droppable(v4.h3s.h3),
     ensures
         qs_ensures_pump_backlog(v0, v4, now, r, Seq::empty(), ev, pump_prog(va, v1, v2, drained)),
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
@@ -740,6 +746,33 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     crate::latch::lemma_live_settle(v3, v4, Seq::empty(), ev);
 }
 
+/// `lemma_pump_post`'s connection that had ended and is not Closed (split off it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pump_unsampled(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
+    v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        !(v0.h3s.conn.v_phase_spec() is Open),
+        !(v0.h3s.conn.v_phase_spec() is Closed),
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        crypto_post(v1, v2),
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        super::cuts::unsampled(v0.h3s.conn.ld, v4.h3s.conn.ld),
+{
+    assert(va.h3s.conn == v0.h3s.conn) by {
+        reveal(drain_post);
+    }
+    assert(conn_step_backlog_step(va.h3s.conn, v1.h3s.conn)) by {
+        reveal(step_post);
+    }
+    assert(v2 == v1) by {
+        reveal(crypto_post);
+    }
+    super::cuts::lemma_unsampled_steps(v0, v1, v2, v3, v4, now, r, ev);
+}
+
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
@@ -752,6 +785,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now),
         crypto_post(v1, v2),
         qsg_core_ok(v0),
+        qsg_core_ok(v2),
         tls::api_spec::tls_left_ok(v0.tls),
         refeed_post2(v2, v3, refed),
         pump_feed(v1, v2, now, r),
@@ -820,6 +854,8 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     assert(pump_chals(v0, now, r, v4, v2, v3));
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    } else if !(v0.h3s.conn.v_phase_spec() is Closed) {
+        lemma_pump_unsampled(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     }
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     crate::why_known::lemma_settle_aside(v3, v4, ev);
@@ -845,6 +881,7 @@ spec fn run_to(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: S
     &&& v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now)
     &&& crypto_post(v1, v2)
     &&& qsg_core_ok(v0)
+    &&& qsg_core_ok(v2)
     &&& tls::api_spec::tls_left_ok(v0.tls)
     &&& refeed_post2(v2, v3, refed)
     &&& pump_feed(v1, v2, now, r)

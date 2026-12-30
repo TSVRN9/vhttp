@@ -839,3 +839,9 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   a lemma that already unfolds it return the states and the conjuncts wanted, and `hide` it at the caller.
 - `choose` over a copy of `path_failed`'s body with its inner `forall` inline ran out; with the inner `forall` named (`unanswered`) it took 6%.
 - Recursive-fn lemmas that pass alone and run out in their module: move them to a module of their own (`shell/calm_road.rs`).
+## A tree in arrays (quic `route::owners`, 2026-12-29)
+- **The ghost shape of an arena tree: keep the in-order slot list as what rotations preserve.** The links hold the shape (`rep`), keys never move during a relink, so order and membership are facts about `ino(shape)` alone and balance about
+  heights alone; a write outside `ino(shape)` leaves `rep` (one lemma). Each arm's facts before and after the recursive call go to lemmas, and the relation the relinking ensures (`joined`, `removed`) is opaque: `ins`/`unlink` swung 71% to
+  150% over five seeds with the lemmas' `forall`s in the exec body, at most 77% after. A rotation that regroups four sequences: the `=~=` in a lemma of its own (`lemma_regroup`; `rot_r` over 150% to under 35%).
+- **textgate counts a ghost `Box::new` as an allocation site** (`MAX_ASKS` is full): a recursive ghost datatype holds its children in a `Seq` (`enum Sh { Nil, Node(Seq<Sh>, int) }`), not in `Box`es. It costs seed stability; see above.
+- **Disk full:** `DEVFAST_HOME=/dev/shm/x` moves dev.sh's copy to RAM, `CARGO_TARGET_DIR` does it for quick.sh (about 1 GB each for quic).

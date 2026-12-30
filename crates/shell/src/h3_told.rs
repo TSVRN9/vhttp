@@ -72,16 +72,17 @@ pub proof fn lemma_said_kind(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Se
     lemma_replies_kind(q, a, all_ids());
 }
 
-pub proof fn lemma_says(old: SpecServer, new: SpecServer, w: World)
+pub proof fn lemma_says(old: SpecServer, u: Unit, new: SpecServer, w: World)
     ensures
-        says(w.ls, said_next(old, new, w).ls),
-        forall|j: int| 0 <= j < w.ls.len() ==> resets_by(new.hist.len() as int, #[trigger] said_next(old, new, w).ls[j].acts, w.ls[j].acts.len() as int),
+        says(w.ls, said_next(old, u, new, w).ls),
+        u is Told ==> old.hist.len() <= new.hist.len() ==> forall|j: int| 0 <= j < w.ls.len() ==> resets_by(new.hist.len() as int, #[trigger] said_next(old, u, new, w).ls[j].acts, w.ls[j].acts.len() as int),
+        !(u is Told) ==> forall|j: int| 0 <= j < w.ls.len() ==> resets_by(new.hist.len() as int, #[trigger] said_next(old, u, new, w).ls[j].acts, w.ls[j].acts.len() as int),
 {
-    let b = said_next(old, new, w).ls;
-    assert forall|j: int| 0 <= j < b.len() implies said_on(w.ls[j], #[trigger] b[j]) && resets_by(
-        new.hist.len() as int, b[j].acts, w.ls[j].acts.len() as int) by {
+    let b = said_next(old, u, new, w).ls;
+    assert forall|j: int| 0 <= j < b.len() implies said_on(w.ls[j], #[trigger] b[j]) && ((u is Told ==> old.hist.len() <= new.hist.len()) ==> resets_by(
+        new.hist.len() as int, b[j].acts, w.ls[j].acts.len() as int)) by {
         if led(w, j) {
-            let (p, q, a, at) = (conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, new));
+            let (p, q, a, at) = (conn_in(old, leader(w, j)), new.slots[leader(w, j)].q, w.ls[j].acts, taken_up(old, u, new));
             lemma_said_kind(p, q, a, at);
             lemma_reads_kind(read_now(q), a, all_ids());
             lemma_reads_kind(read_last(p, q), a, all_ids());
@@ -101,7 +102,7 @@ pub proof fn lemma_moved(old: SpecServer, u: Unit, new: SpecServer, w: World)
         }),
 {
     reveal(acts_next);
-    lemma_says(old, new, moved_next(old, u, new, w));
+    lemma_says(old, u, new, moved_next(old, u, new, w));
 }
 
 /// Reads and answers sent nothing.
@@ -301,7 +302,7 @@ pub proof fn lemma_told_unit(old: SpecServer, u: Unit, new: SpecServer, w: World
     lemma_moved(old, u, new, w);
     if !(u is Transmit || u is Observe) {
         reveal(acts_next);
-        lemma_says(old, new, m);
+        lemma_says(old, u, new, m);
         lemma_told_said(new, m, w2);
         lemma_said_unit(old, new, w, m, w2);
     }

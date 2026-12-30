@@ -365,6 +365,10 @@ pub mod calm_road;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
+pub mod gone_late;
+#[cfg(verus_keep_ghost)]
+pub mod gone_latest;
+#[cfg(verus_keep_ghost)]
 pub mod gone_reset;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lift;
@@ -388,6 +392,14 @@ pub mod gone_app;
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls_lone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls_fed;
+#[cfg(verus_keep_ghost)]
+pub mod gone_lone;
+#[cfg(verus_keep_ghost)]
+pub mod gone_spread;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
@@ -464,6 +476,10 @@ pub mod still;
 pub mod shut_silent;
 #[cfg(verus_keep_ghost)]
 pub mod uses_rest;
+#[cfg(verus_keep_ghost)]
+pub mod uses_close;
+#[cfg(verus_keep_ghost)]
+pub mod uses_held;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;
 #[cfg(verus_keep_ghost)]
@@ -657,6 +673,12 @@ pub mod turns;
 pub mod timers;
 pub mod taken;
 pub mod theorem;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod told_token;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod told_clean;
 pub mod issued;
 pub mod units;
 pub mod units_g;

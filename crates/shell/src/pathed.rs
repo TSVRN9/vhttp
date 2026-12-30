@@ -415,6 +415,11 @@ proof fn lemma_addr_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, q:
                 },
             }
         },
+        Unit::Told { c: e, .. } => {
+            if e != c {
+                assert(new.slots[c] == old.slots[c]);
+            }
+        },
         Unit::Timer { now, rnd } => {},
         Unit::Pump { now, rnd } => {},
         Unit::Transmit { slot, now } => {

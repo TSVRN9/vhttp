@@ -2,6 +2,7 @@
 //! and of each limit we raised, by a frame that counts as sent or was acknowledged (`told.rs`); and no limit that is due to be raised
 //! waits.
 use super::*;
+use super::spent;
 use crate::api_spec::ld_held::Claim;
 use crate::sent::RecFrame;
 
@@ -97,6 +98,63 @@ pub proof fn lemma_data_told(s: Streams)
     s.conn_recv.lemma_undue();
 }
 
+/// And with no stream lagging it has not used up the limit, unless there is no more to give (RFC 9000 §4.2, `spent::wf_spent`).
+pub proof fn lemma_data_room(s: Streams)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.init_max_data() > 0,
+        forall|x: u64| !lagging(#[trigger] s.rx_spec(x)),
+    ensures
+        s.conn_credit() < s.conn_recv_spec().limit_spec() || s.conn_recv_spec().limit_spec() == VARINT_MAX,
+{
+    lemma_data_told(s);
+    s.lemma_conn_credit();
+    super::poll::lemma_clear_of(s);
+    reveal(wf_limits);
+    reveal(wf_entries);
+    s.conn_recv.lemma_wf();
+    assert(spent::none_lags(s.entries@)) by {
+        assert forall|i: int| 0 <= i < s.entries@.len() implies !spent::entry_lags(#[trigger] s.entries@[i]) by {
+            let e = s.entries@[i];
+            assert(entry_ok(e, s.rx_bidi, s.rx_uni));
+            if let Some(r) = e.recv {
+                assert(s.rtr@[e.id] == r.trace());
+                assert(r.rfc() == s.rx_spec(e.id));
+            }
+        }
+    }
+    reveal(spent::wf_spent);
+}
+
+/// The same of a stream in Recv that we did not stop.
+pub proof fn lemma_window_room(s: Streams, id: u64)
+    requires
+        s.wf(),
+        s.tx_clear(),
+        s.rx_window(id) > 0,
+        s.rx_trace(id).len() > 0,
+        s.rx_spec(id).stop is None,
+        s.rx_spec(id).final_size is None,
+        !lagging(s.rx_spec(id)),
+    ensures
+        s.rx_spec(id).high < s.rx_spec(id).limit || s.rx_spec(id).limit >= VARINT_MAX,
+{
+    lemma_window_told(s, id);
+    let k = lemma_part_of(s, id);
+    reveal(wf_entries);
+    let e = s.entries@[k];
+    assert(entry_ok(e, s.rx_bidi, s.rx_uni));
+    let r = e.recv->0;
+    r.lemma_wf();
+    lemma_recv_inv(id, s.rx_window(id), s.rx_trace(id));
+    lemma_polled_split(id, s.rx_spec(id));
+    if s.rx_spec(id).high > 0 {
+        assert(!ent_ctl(e));
+        r.lemma_spent_room();
+    }
+}
+
 /// and of the streams it may open.
 pub proof fn lemma_streams_told(s: Streams, bidi: bool)
     requires
@@ -116,44 +174,6 @@ pub proof fn lemma_streams_told(s: Streams, bidi: bool)
     assert(s.ids.peer_side_ok(bidi));
     assert(s.ids.pending_max_streams_spec(bidi) is None);
     s.ids.peer_credit_spec(bidi).lemma_undue();
-}
-
-proof fn lemma_sum_eq(es: Seq<Entry>)
-    requires
-        forall|k: int| 0 <= k < es.len() ==> val(#[trigger] es[k], 1) == val(es[k], 0),
-    ensures
-        sum(es, 1) == sum(es, 0),
-    decreases es.len(),
-{
-    if es.len() > 0 {
-        let q = es.drop_last();
-        assert forall|k: int| 0 <= k < q.len() implies val(#[trigger] q[k], 1) == val(q[k], 0) by {
-            assert(q[k] == es[k]);
-        }
-        lemma_sum_eq(q);
-    }
-}
-
-/// Every stream gave back all the credit it took: so did the connection.
-pub proof fn lemma_all_back(s: Streams)
-    requires
-        s.wf(),
-        forall|x: u64| #[trigger] credited(s.rx_spec(x)) == counted(s.rx_spec(x)),
-    ensures
-        s.conn_recv_spec().consumed_spec() == s.conn_credit(),
-{
-    s.lemma_conn_credit();
-    reveal(wf_flow);
-    reveal(wf_entries);
-    let es = s.entries@;
-    assert forall|k: int| 0 <= k < es.len() implies val(#[trigger] es[k], 1) == val(es[k], 0) by {
-        assert(entry_ok(es[k], s.rx_bidi, s.rx_uni));
-        if let Some(r) = es[k].recv {
-            assert(s.rtr@[es[k].id] == r.trace());
-            assert(r.rfc() == s.rx_spec(es[k].id));
-        }
-    }
-    lemma_sum_eq(es);
 }
 
 /// The client was told of our RESET_STREAM for stream `id`.

@@ -2037,6 +2037,14 @@ pub proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: Conn
                 },
             }
         },
+        Unit::Told { c: e, d, from, now } => if e == c {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(a, tail, now, b, ev);
+            lemma_feds_reset(a, tail, now, b, ev);
+            lemma_reset_rx(a, tail, now, b, ev);
+        } else {
+            lemma_same_still(old, new, c);
+        },
         Unit::Timer { now, rnd } => {
             let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
                 old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] timeout_step(old.slots[e].q, now, rnd.conn, new.slots[e].q, ev)
@@ -2318,7 +2326,7 @@ proof fn lemma_amps_as(h: Seq<Ev>, s: SpecServer, v: World, w: World)
 
 /// The lives of view `i` and what unit `i` did, before what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (v: World)
+pub proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> (v: World)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

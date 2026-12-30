@@ -108,7 +108,8 @@ pub proof fn lemma_sleeps_past_answer_rejects(r: Run, k: int, c: ConnId, j: int,
     }
 }
 
-/// A connection that must close and has not said so to the client, with room for the CONNECTION_CLOSE (RFC 9000 §10.2.3).
+/// A connection that must close and has not said so to the client, with room for the CONNECTION_CLOSE (RFC 9000 §10.2.3) and a packet
+/// number for it: with none it sends nothing more (§12.3).
 pub proof fn lemma_close_kept_rejects(r: Run, k: int, c: ConnId)
     requires
         0 <= k < r.views.len(),
@@ -117,12 +118,14 @@ pub proof fn lemma_close_kept_rejects(r: Run, k: int, c: ConnId)
             let q = r.views[k].slots[c].q.v_conn_spec();
             &&& q.v_phase_spec() is Closing && q.v_closes() == 0
             &&& q.v_budget_at(q.paths.paths.active_spec()) >= quic::conn::CLOSE_DATAGRAM_MAX
+            &&& !q.v_pn_dry()
         }),
     ensures
         !settled(r),
 {
     reveal(settled);
     reveal(owes_none);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(r.views[k].slots[c].q.v_conn_spec());
     lemma_unfold_v_close_out(r.views[k].slots[c].q.v_conn_spec());
 }
 

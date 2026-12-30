@@ -128,6 +128,11 @@ impl Connection {
         assert forall|k: PacketKind| #[trigger] n.recv(k) == m.recv(k) by {
             match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
+        // the spaces are `m`'s, so as out of numbers
+        assert forall|k: PacketKind| #![trigger n.tx_live(k)] #![trigger m.tx_live(k)] n.tx_live(k) == m.tx_live(k) && n.sent(k) == m.sent(k) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+        Connection::lemma_pn_out_same(m, n);
         Connection::lemma_retired_same(m, n);
         assert(n.rec_w() == m.rec_w());
         Connection::lemma_ended_same(m, n);

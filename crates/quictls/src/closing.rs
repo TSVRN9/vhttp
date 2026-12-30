@@ -513,6 +513,32 @@ proof fn lemma_mid_stops(w: PassCx, c0: SpecConn, rx: SpecRx, kp: Option<SpecKey
     }
 }
 
+/// Of `receive_error_ok`: the first pass, whose close the steps after it keep (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_receive_first(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, s1: SpecQuicServer)
+    requires
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
+        conn_close_kept(s1.h3s.conn, new.h3s.conn),
+        old.v_conn_spec().v_phase_spec() is Open,
+    ensures
+        exists|c1: SpecConn| #[trigger] error_stops(old.v_conn_spec(), c1, received_rx(old, d, now), path, d.len() as usize) && conn_close_kept(
+            c1,
+            new.v_conn_spec(),
+        ),
+        received_rx(old, d, now).error matches Some((code, h)) ==> received_rx(old, d, now).packets.len() == 0 && old.v_conn_spec().v_has_path(
+            path,
+        ) && old.v_conn_spec().v_gate_spec(path, d.len() as usize, h) ==> ended_with(new.v_conn_spec(), false, code),
+{
+    let w = pass_cx(old.h3s.conn, old.keys, qs_nn(old), d, path, now, r.conn);
+    let (rx0, kp0, f0, m, c1) = lemma_pipe_walk(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp,
+        s1.failed_lh);
+    lemma_mid_stops(w, old.h3s.conn, rx0, kp0, f0, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
+    assert(received_rx(old, d, now) == rx0) by {
+        reveal(walk_is);
+    }
+    assert(conn_close_kept(m, new.h3s.conn));
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_error(
     old: SpecQuicServer,
@@ -558,14 +584,7 @@ proof fn lemma_receive_error_mid(
         receive_error_ok(old, d, path, now, new),
 {
     lemma_after_pipe(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    let w = pass_cx(old.h3s.conn, old.keys, qs_nn(old), d, path, now, r.conn);
-    let (rx0, kp0, f0, m, c1) = lemma_pipe_walk(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp,
-        s1.failed_lh);
-    lemma_mid_stops(w, old.h3s.conn, rx0, kp0, f0, m, c1, s1.h3s.conn, s1.kp, s1.failed_lh);
-    assert(received_rx(old, d, now) == rx0) by {
-        reveal(walk_is);
-    }
-    assert(conn_close_kept(m, new.h3s.conn));
+    lemma_receive_first(old, d, path, now, r, new, s1);
     lemma_receive_refeeds(old, d, path, now, r, new, ev);
 }
 

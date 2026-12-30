@@ -1799,7 +1799,7 @@ impl Bare {
     fn feed(&mut self, d: &[u8], from: &Addr) -> Vec<(Vec<u8>, Addr)> {
         let (now, mut pool) = (self.io.clock(), Pool::zero());
         self.io.random(&mut pool, &mut Pool::zero());
-        let (slot, _, _) = self.u.on_datagram(d, from.clone(), now, &mut pool, &mut self.io, Tracked::assume_new());
+        let ((slot, _, _), _) = self.u.on_datagram(d, from.clone(), now, &mut pool, &mut self.io, Tracked::assume_new());
         if let Some(c) = slot {
             self.u.transmit(c, now, &mut self.io, Tracked::assume_new());
         }
@@ -1975,7 +1975,6 @@ fn ends_in(token: [u8; 16]) -> Vec<u8> {
 /// RFC 9000 §10.3.1: a token is compared with those of the remote address the datagram came from, so two clients at two addresses that give the same
 /// token are each reset by it at their own.
 #[test]
-#[ignore = "row reset-token-addr: the route table is keyed by the token alone"]
 fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
     let mut r = Rig::new();
     let token = [0x66; 16];
@@ -2003,7 +2002,6 @@ fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
 /// datagram was processed. A datagram whose first bytes name one connection, which cannot open it, and whose end is another's token at that one's address
 /// is a Stateless Reset for the other.
 #[test]
-#[ignore = "row cl-reset-corners (4): the route takes the Destination Connection ID before the reset token"]
 fn a_reset_behind_another_connections_id_is_heard() {
     let mut r = Rig::new();
     let token = [0x66; 16];
@@ -2092,7 +2090,6 @@ fn a_reset_token_counts_only_where_its_id_was_sent() {
 
 /// ... and from the second address it is a datagram of nobody's, answered with a Stateless Reset (RFC 9000 §10.3).
 #[test]
-#[ignore = "row reset-token-addr: the shell takes a token datagram from any path of its connection, and leaves it unanswered"]
 fn a_token_from_another_path_is_answered_as_nobodys() {
     let first = [0x11; 16];
     let (mut r, _, b) = two_paths_two_ids(first);

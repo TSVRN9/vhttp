@@ -374,6 +374,7 @@ pub proof fn lemma_pipe_cids(
         conn_tail_ended(o.conn, n.conn),
         quic::api_spec::conn_paths::v_armed_kept(o.conn, n.conn),
 {
+    hide(pipe_mid);
     reveal(h3s_step_receive_kp);
     let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
     let w = pass_cx(o.conn, keys, nn, d, path, now, rand);

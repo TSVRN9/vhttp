@@ -259,3 +259,49 @@ fn tp_direction_mapping_rx() {
         assert_eq!(feed(&mut s, f).0, want);
     }
 }
+
+/// RFC 9000 §4.2: a client with no credit left, with no byte missing, gets more at the first delivery that takes any. It
+/// sends each stream all but its first byte, then that byte: every window is readable at once, and the server's
+/// deliveries are `B_PUMP` bytes each. Turns are counted: a turn is one delivery, its events taken, and one poll.
+#[test]
+fn a_client_with_no_credit_left_gets_more_at_once() {
+    let mut l = default_transport_params();
+    l.initial_max_data = 1 << 20;
+    l.initial_max_stream_data_bidi_remote = 1 << 16;
+    l.initial_max_streams_bidi = 100;
+    let mut s = with(&l, &peer());
+    let rest = vec![7u8; (1 << 16) - 1];
+    for i in 0..16u64 {
+        assert_eq!(feed(&mut s, S(4 * i, 1, &rest, false)), (Ok(()), vec![]));
+    }
+    // the client now has no connection credit; the gaps close one byte at a time
+    let mut got = Vec::new();
+    let mut turns = 0;
+    let polled = |s: &mut Streams, got: &mut Vec<Frame>| {
+        let mut out = Vec::new();
+        s.poll_frames(1200, &mut out, vstd::prelude::Tracked::assume_new());
+        got.extend(out);
+    };
+    for i in 0..16u64 {
+        assert_eq!(feed(&mut s, S(4 * i, 0, b"x", false)).0, Ok(()));
+        polled(&mut s, &mut got);
+    }
+    let owed = |got: &[Frame]| {
+        let data = got.iter().any(|f| matches!(f, Frame::MaxData(v) if *v > 1 << 20));
+        let streams = (0..16u64).all(|i| {
+            got.iter().any(|f| matches!(f, Frame::MaxStreamData { stream_id, max } if *stream_id == 4 * i && *max > 1 << 16))
+        });
+        (data, streams)
+    };
+    assert!(owed(&got).0, "MAX_DATA not sent at the deliveries that came with the gap fillers");
+    while !owed(&got).1 {
+        let mut ev = Vec::new();
+        let _ = s.deliver_some(quic::conn::B_PUMP, &mut ev);
+        s.on_polled_all(&ev);
+        polled(&mut s, &mut got);
+        turns += 1;
+        assert!(turns <= 1000);
+    }
+    // each stream's own update comes with the first delivery that takes any of it, which the gap filler was
+    assert_eq!(turns, 0);
+}

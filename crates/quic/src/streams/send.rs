@@ -69,6 +69,7 @@ proof fn lemma_stopped_at(s0: Streams, s1: Streams, i: int, id: u64, code: u64, 
         ne.recv->0.wf(),
         ne.recv->0.id_spec() == e0.recv->0.id_spec(),
         ne.recv->0.window_spec() == e0.recv->0.window_spec(),
+        spent_ok(e0.recv->0) ==> spent_ok(ne.recv->0),
         ({
             let q = (e0.recv->0.rfc().state is Recv || e0.recv->0.rfc().state is SizeKnown) && !e0.recv->0.rfc().stopped;
             &&& q ==> ne.recv->0.trace() == e0.recv->0.trace().push(SpecRecvIn::Stop { code }) && ne.recv->0.stop_code() == Some(code)

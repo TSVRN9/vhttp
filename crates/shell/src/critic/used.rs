@@ -726,7 +726,7 @@ proof fn lemma_token_beside_last(l: Life, p: SpecPlain)
     lemma_token_beside_a_packet_unowed(two, 1, 0, 7);
 }
 
-/// The life with the token opened none.
+/// The life with the token decrypted no packet of `h[7]`.
 #[verifier::spinoff_prover]
 proof fn lemma_token_alone(c: Seq<u8>, t: Seq<u8>)
     ensures
@@ -736,13 +736,13 @@ proof fn lemma_token_alone(c: Seq<u8>, t: Seq<u8>)
     assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies !(ls[j].acts[i] matches Act::Opened {
         at: n,
         ..
-    } && n == 7) by {
+    } && n == 7) && !(ls[j].acts[i] matches Act::Refused { at: n, .. } && n == 7) by {
         assert(i == 0 || i == 1 || i == 2);
     }
 }
 
-/// MM-112: when another connection opened a packet of the datagram, the token at its end is nothing to the server. When none did, it
-/// is the client's Stateless Reset (RFC 9000 §10.3.1), and a server that passes over it is refused.
+/// MM-112: when another connection opened a packet of the datagram, the token at its end is nothing to the server. When no packet of it was
+/// decrypted at all, by any, it is the client's Stateless Reset (RFC 9000 §10.3.1), and a server that passes over it is refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>, z: Seq<u8>, c: Seq<u8>, p: SpecPlain)
     requires

@@ -1,6 +1,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_held::bears;
 use super::*;
+use super::spent;
 #[cfg(verus_keep_ghost)]
 use crate::avl;
 #[cfg(verus_keep_ghost)]
@@ -437,6 +438,7 @@ impl Streams {
         let ghost s0 = *self;
         self.conn_recv.on_lost();
         proof {
+            spent::lemma_spent_told(s0.entries@, s0.conn_recv, self.conn_recv, s0.conn_counted);
             lemma_tidy_same(s0, *self);
             lemma_told_conn(s0);
             lemma_told_set(s0, *self, None);

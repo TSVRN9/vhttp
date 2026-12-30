@@ -547,6 +547,8 @@ pub open spec fn receive_mid_kp(
     &&& super::qs_ran::conn_moved(old.h3s.conn, s1.h3s.conn, old.log, s1.log, path)
     // RFC 9000 §9: before the handshake is complete the pass leaves the handshake's path alone in the table
     &&& young_first(old, s1)
+    // RFC 9000 §12.3: the pipeline's records of packet numbers are those of the packets logged.
+    &&& s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s1.h3s.conn)
     // ... at the place in the datagram where the walk found it
     &&& super::qs_drops::rx_placed(old, s1, d, path, now, r.conn)
     // TLS's step on the CRYPTO bytes the datagram added; it keeps the stash
@@ -577,6 +579,8 @@ pub open spec fn receive_mid_kp(
         &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
         &&& rx_logged(s2, s2b, d)
         &&& super::qs_ran::conn_moved(s2.h3s.conn, s2b.h3s.conn, s2.log, s2b.log, path)
+        &&& s2b.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s2b.h3s.conn)
+        // under the 1-RTT keys alone
         &&& super::qs_late::only_app(s2.log, s2b.log)
         &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(
             s2b,
