@@ -150,3 +150,6 @@ reset for one connection, behind another's ID only by copying.
 
 Checked at 51818da17: the modules changed and those that read their statements, on Z3 seeds 0 to 4, each fn under 8,000,000; `cargo test`. No crate
 was run whole on seeds 1 to 4.
+
+Merged with phase-srv-int at 73abe3cd5 and checked at 53bd8a61b: the shell whole on seed 0 (four fns over the cap, then split or cut), the
+modules of those four and of the conflicts on seeds 0 to 4, and `cargo test`.
