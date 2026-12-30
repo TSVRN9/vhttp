@@ -955,7 +955,7 @@ proof fn lemma_sents_stripped(a: Seq<Act>)
 }
 
 /// TLS's answers only grow with the acts.
-proof fn lemma_tls_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, lv: Level)
+pub(crate) proof fn lemma_tls_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, lv: Level)
     requires
         0 <= i <= a.len(),
     ensures

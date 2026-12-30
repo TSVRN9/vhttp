@@ -256,6 +256,9 @@ proof fn lemma_cut_closes(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
     assert forall|i: int, c: ConnId| 0 <= i < u.len() implies #[trigger] crate::closes::close_kept(r[i], r[i + 1], c) by {
         assert(crate::closes::close_kept(run[i], run[i + 1], c));
     }
+    assert forall|i: int, c: ConnId| 0 <= i < u.len() implies #[trigger] crate::closes::shown_kept(r[i], r[i + 1], c) by {
+        assert(crate::closes::shown_kept(run[i], run[i + 1], c));
+    }
     assert forall|i: int| 0 <= i < u.len() implies crate::closes::unit_closes(r[i], #[trigger] u[i], r[i + 1]) by {
         assert(u[i] == units[i]);
     }

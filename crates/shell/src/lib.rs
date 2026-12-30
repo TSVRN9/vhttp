@@ -282,6 +282,8 @@ pub mod gone_late;
 #[cfg(verus_keep_ghost)]
 pub mod gone_latest;
 #[cfg(verus_keep_ghost)]
+pub mod flown;
+#[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tied;

@@ -225,6 +225,17 @@ pub open spec fn transmit_step(
     &&& super::qs_ate::flight_shown(old, new)
 }
 
+/// What a transmit says of the datagrams that may carry the ServerHello (stated here for the rlimit of those who need
+/// only this).
+pub proof fn lemma_step_flight(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, r, out),
+    ensures
+        super::qs_ate::flight_shown(old, new),
+{
+    reveal(transmit_step);
+}
+
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
 pub proof fn lemma_step_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires
