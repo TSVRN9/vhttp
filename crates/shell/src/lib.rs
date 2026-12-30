@@ -273,8 +273,6 @@ pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
-pub mod gone_reset;
-#[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tied;

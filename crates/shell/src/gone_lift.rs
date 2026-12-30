@@ -9,7 +9,6 @@ use crate::exact::*;
 use crate::gone::*;
 use crate::gone_kept::*;
 use crate::gone_tied::*;
-use crate::gone_reset::lemma_reset_drains;
 use crate::gone_told::*;
 use crate::gone_waited::*;
 use crate::h3_told::is_said;
@@ -110,10 +109,11 @@ pub(crate) proof fn lemma_why_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
 }
 
-/// What the connection is kept with: a reset made it drain from open.
+/// What the connection is kept with: a reset that ended it made it drain from open. (One that reached it while it was closing did not:
+/// what it is kept until was set by its own close, and is told of it as of any that closed.)
 pub open spec fn why_state(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, m: int, a: Seq<Act>) -> Else {
     let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
-    if was_reset(a) {
+    if was_reset(a) && run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining {
         drained(x)
     } else {
         x
@@ -136,9 +136,6 @@ pub proof fn lemma_why_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         state_told(run[i].hist, run[i].last_now, why_state(run, units, i, c, m, a), run[i].slots[c].q.h3s.conn),
 {
-    if was_reset(a) {
-        lemma_reset_drains(h, cfg, run, units, m, i, c);
-    }
 }
 
 /// ... that ended for nothing it heard.
