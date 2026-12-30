@@ -1795,6 +1795,44 @@ proof fn lemma_laid_tied(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o
 }
 
 /// The tables and the acts laid after a unit: what was sent went by the table it left.
+/// `lemma_unit_laid`'s part of what was sent: the acts laid over the unit's (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_unit_big(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld);
+            let m = run[i + 1].slots[c].addrs;
+            let b = whole_of(run, units, i)[j];
+            let big = woven(r, m, units[i] is Transmit, e.steps.len() as int, b, xs);
+            &&& ld_ok(r) && r.grew(e) && r.at(e.steps.len() as int) == e.now_state()
+            &&& run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c)
+            &&& tied(sents(r.steps), flights(h, b) + flights(h, xs), m) && tied(sents(r.steps), flights(h, big), m)
+            &&& starts_at(h, r, units[i] is Transmit, e.steps.len() as int, b, xs, m)
+            &&& apart_all(pkts(h, big)) && apart_all(pkts(h, b)) && b.is_prefix_of(big)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_unit_starts(h, cfg, run, units, i, c);
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let (e, r, m) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.addrs);
+    let o = e.steps.len() as int;
+    let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    let tx = u is Transmit;
+    lemma_starts_tied(h, r, m, tx, o, b, xs);
+    lemma_laid_tied(h, r, m, tx, o, b, xs);
+    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, new, woven(r, m, tx, o, b, xs), b);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
@@ -1830,10 +1868,6 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }),
 {
     hide(server_ok_run);
-    hide(lasting_slot);  // passed on as they stand (rlimit)
-    hide(carried);
-    hide(queue_at);
-    hide(woven);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
@@ -1844,14 +1878,11 @@ proof fn lemma_unit_laid(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let o = e.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
     let tx = u is Transmit;
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w)) by {
+    assert(unit_ok(old, u, new)) by {  // alone: the world's invariant in reach runs out of the limit
         lemma_unit_at(h, cfg, run, units, i);
         reveal(unit_at);
     }
-    lemma_unit_tables(h, cfg, run, units, i, c);
-    lemma_starts_tied(h, r, m, tx, o, b, xs);
-    lemma_laid_tied(h, r, m, tx, o, b, xs);
-    lemma_big_apart(h, cfg, run, units, i + 1, c, j, old, new, woven(r, m, tx, o, b, xs), b);
+    lemma_unit_big(h, cfg, run, units, i, c);
 }
 
 #[verifier::spinoff_prover]
