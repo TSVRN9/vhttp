@@ -42,3 +42,7 @@ after a close; `uses_held::lemma_closed_unoffered` proves that nothing is owed. 
   the item above closed gives `reset_told`. What is left of it is that same case.
 
 ## Checked
+
+`quic`, `quictls` and `shell` whole on seed 0; the changed modules (`quic` `api::conn`, `conn::api_impl`,
+`api_spec::conn_vocab::sat`; `quictls` `api`, `compose`, `qsg::ops`, `api_spec::qs_ate`, `api_spec::qs_step`; `shell`
+`closes`, `cut_run`, `flown`, `uses_held`, `uses_rest`) on seeds 1-4; `cargo test`; the cheap gates but `carryovers` (as above).
