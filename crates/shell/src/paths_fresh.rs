@@ -494,6 +494,17 @@ pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Pat
                 assert(p.has(x) && q.has(x));
                 assert(quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs));
             }
+            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && q.has(x) && #[trigger] quic::path::recent(q.path(x), d) implies counted_at(h, a, m[x], d@, false) by {
+                if x == path {
+                    assert(quic::conn::path_took(quic::conn::known_path(p, path), q.path(path), Seq::empty(), Seq::empty(), false));
+                    assert(!quic::path::recent(quic::conn::known_path(p, path), d));
+                } else {
+                    assert(m0.contains_key(x) && p.has(x));
+                    assert(quic::conn::path_took(quic::conn::known_path(p, x), q.path(x), Seq::empty(), Seq::empty(), x == hs));
+                    assert(quic::path::recent(p.path(x), d));
+                    assert(m[x] == m0[x]);
+                }
+            }
             assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && !validated(h, a, m[x]) && #[trigger] quic::path::takes(q.path(x), d) implies counted_at(h, a, m[x],
                 d@, false) by {
                 if x == path {

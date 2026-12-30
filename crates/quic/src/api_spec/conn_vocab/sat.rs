@@ -395,6 +395,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         n.paths.paths.ids() == seq![0u64],
         o.paths.paths.ids() == seq![0u64],
         o.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
+        o.paths.paths.wf() ==> n.paths.paths.wf(),
         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         n.paths.paths.retired_spec() == o.paths.paths.retired_spec(),

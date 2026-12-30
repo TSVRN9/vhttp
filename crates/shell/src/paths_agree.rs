@@ -595,6 +595,11 @@ proof fn lemma_quiet_agree(h: Seq<Ev>, a: Seq<Act>, pa: Paths, pb: Paths, hs: Pa
                 && quic::path::recent(pb.path(p), d) by {
                 assert(chal_same(pa.path(p), pb.path(p)));
             }
+            assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && pb.has(p) && #[trigger] quic::path::recent(pb.path(p), d) implies pa.has(p)
+                && quic::path::recent(pa.path(p), d) by {
+                assert(pa.has(p));
+                assert(chal_same(pa.path(p), pb.path(p)));
+            }
             crate::counted::lemma_counted_table(h, a, pa, pb, m);
         }
     }
@@ -635,9 +640,11 @@ proof fn lemma_gap_agree(h: Seq<Ev>, a: Seq<Act>, d: LdRun, e: LdRun, pa: Paths,
         m.contains_key(path),
     ensures
         ld_idle(d, e),
+        pa.wf() ==> pb.wf(),
         near_agree(h, a, pa, hs, m) ==> near_agree(h, a, pb, hs, m),
         frame_agree(h, a, pa, hs, m) ==> frame_agree(h, a, pb, hs, m),
 {
+    assert(pa.wf() ==> pb.wf());
     if gap(d, e, pa, pb, hs, path) && (near_agree(h, a, pa, hs, m) || frame_agree(h, a, pa, hs, m)) {
         assert(pa.has(path));
         assert(pb.ids() == pa.ids());
@@ -752,6 +759,7 @@ proof fn lemma_long_told(h: Seq<Ev>, q: Seq<Act>, o: Act, a: Seq<Act>, m: Map<Pa
         near_agree(h, a, ts[0].1, hs, m) ==> near_agree(h, a, ts[n].1, hs, m),
         frame_agree(h, a, ts[0].1, hs, m) ==> frame_agree(h, a, ts[n].1, hs, m),
         forall|p: PathId| #[trigger] ts[n].1.has(p) == ts[0].1.has(p),
+        ts[0].1.wf() ==> ts[n].1.wf(),
     decreases n,
 {
     reveal_with_fuel(frames_told, 1);
@@ -771,13 +779,6 @@ proof fn lemma_long_told(h: Seq<Ev>, q: Seq<Act>, o: Act, a: Seq<Act>, m: Map<Pa
     }
 }
 
-/// No answer is lost at any frame of the 1-RTT packet `o`, through whatever states the server took its frames in (`frame_kept`,
-/// row mm-past-full), from `d` and the table `pa`.
-pub open spec fn pkt_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, d: LdRun, pa: Paths, hs: PathId, path: PathId, now: u64, tp: AckTp) -> bool {
-    forall|ts: Seq<(LdRun, Paths)>| #[trigger] moved_chain(ts, hs, path, PacketKind::OneRtt, o->Opened_p.frames, now, tp) && gap(d, ts[0].0, pa, ts[0].1, hs, path)
-        ==> forall|j: int| 0 <= j < o->Opened_p.frames.len() ==> frame_kept(h, q, o, j, (#[trigger] ts[j]).1, m)
-}
-
 /// One packet processed, from `(d, pa)` to `(e, pb)`: the walk's hypothesis of its frames (`paths_walk::frames_told`), and the table
 /// agrees with the acts after it. A 1-RTT packet needs the full agreement before it; a Handshake packet gives it.
 #[verifier::spinoff_prover]
@@ -791,8 +792,10 @@ pub proof fn lemma_pkt_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr
         m.contains_key(path),
         m[path] == ev_peer(h[o->Opened_at]),
         near_agree(h, q, pa, hs, m),
-        o->Opened_p.kind is OneRtt ==> frame_agree(h, q, pa, hs, m) && pkt_kept(h, q, o, m, d, pa, hs, path, now, tp),
+        pa.wf(),
+        o->Opened_p.kind is OneRtt ==> frame_agree(h, q, pa, hs, m),
     ensures
+        pb.wf(),
         frames_told(h, q, o, m, d, e, o->Opened_p.frames.len() as int, now, tp),
         near_agree(h, q.push(o), pb, hs, m),
         frame_agree(h, q, pa, hs, m) || o->Opened_p.kind is Handshake ==> frame_agree(h, q.push(o), pb, hs, m),
@@ -806,6 +809,7 @@ pub proof fn lemma_pkt_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr
     let (m2, q2) = choose|m2: LdRun, q2: Paths| #[trigger] frames_moved(m1, m2, q1, q2, hs, path, k, fs, now, tp) && ld_idle(m2, e) && paths_took(q2, pb, hs, path, Seq::empty())
         && pb.ids() == q2.ids();
     let ts = lemma_moved_chain(m1, m2, q1, q2, hs, path, k, fs, now, tp);
+    assert(q1.wf());
     lemma_gap_agree(h, q, d, m1, pa, q1, hs, path, m);
     assert forall|p: PathId| #[trigger] pb.has(p) == q2.has(p) by {}
     let z = q.push(cut_to(o, len));
@@ -816,6 +820,7 @@ pub proof fn lemma_pkt_told(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr
         assert(moved_chain(ts, hs, path, PacketKind::OneRtt, fs, now, tp));
         assert(gap(d, ts[0].0, pa, ts[0].1, hs, path));
         lemma_chain_told(h, q, o, m, ts, hs, path, len, now, tp);
+        assert(q2.wf());
         lemma_quiet_agree(h, z, q2, pb, hs, path, Seq::empty(), m);
         assert(near_agree(h, z, pb, hs, m));
     } else {
@@ -895,8 +900,7 @@ pub open spec fn read_at(h: Seq<Ev>, m: Map<PathId, Addr>, ts: Seq<(LdRun, Paths
     if b[i + k] is Got {
         &&& os[k] is Opened && os[k]->Opened_p == b[i + k]->Got_p && m[path] == ev_peer(h[os[k]->Opened_at])
         &&& same_agree(h, qs[k + 1], qs[k].push(os[k]))
-        &&& os[k]->Opened_p.kind is OneRtt ==> (frame_agree(h, qs[0], ts[0].1, hs, m) || shook(b, i, k)) && pkt_kept(h, qs[k], os[k], m, ts[k].0, ts[k].1, hs, path, now,
-            ack_tp_in(b.take(i + k).take(b[i + k]->Got_seen as int)))
+        &&& os[k]->Opened_p.kind is OneRtt ==> frame_agree(h, qs[0], ts[0].1, hs, m) || shook(b, i, k)
     } else {
         same_agree(h, qs[k + 1], qs[k])
     }
@@ -909,7 +913,9 @@ pub proof fn lemma_dgram_told(h: Seq<Ev>, m: Map<PathId, Addr>, ts: Seq<(LdRun, 
         dgram_read(h, m, ts, qs, os, b, i, hs, path, now),
         0 <= n <= b.len() - i,
         near_agree(h, qs[0], ts[0].1, hs, m),
+        ts[0].1.wf(),
     ensures
+        ts[n].1.wf(),
         near_agree(h, qs[n], ts[n].1, hs, m),
         frame_agree(h, qs[0], ts[0].1, hs, m) || shook(b, i, n) ==> frame_agree(h, qs[n], ts[n].1, hs, m),
         forall|k: int| 0 <= k < n && (#[trigger] b[i + k]) is Got ==> frames_told(h, qs[k], os[k], m, ts[k].0, ts[k + 1].0, b[i + k]->Got_p.frames.len() as int, now,
