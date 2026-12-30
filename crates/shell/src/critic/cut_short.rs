@@ -103,6 +103,7 @@ pub proof fn lemma_close_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 /// The near cases, each a datagram that is no probe and goes elsewhere than where the client is. It holds more than closes; or the packet that moved the
 /// connection, act `n`, the last to be opened, broke no rule that the server closes for, so the close is for something else; or it goes to an address
 /// that the connection was not at when that packet came.
+#[verifier::spinoff_prover]
 pub proof fn lemma_close_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int, n: int)
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
