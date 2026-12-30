@@ -1644,7 +1644,7 @@ proof fn lemma_over_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
 
 /// RFC 9002 §6.2.4, §7.6: a transmit that gives lots up leaves the acts looked and swept: each lot has its datagram after it.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int)
+proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, n: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
         forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent,
@@ -1726,6 +1726,82 @@ pub(crate) proof fn lemma_weave_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: 
         lemma_lot_place(r, o, xs, n, v);
     }
     lemma_steps_looked(h, cfg, l, c0, r, m, fs, x, i0, j, j);
+}
+
+/// RFC 9002 §6.2.4, §7.6: so what a run carries of a life's acts, `tidy`, goes through a transmit of a connection that recovery
+/// agrees with, over whatever it gives up.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_sent_tidy(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>, e: LdRun, r: LdRun, m: Map<PathId, Addr>, x: Addr)
+    requires
+        sync(h, cfg, l, b, e.now_state(), 0, x),
+        all_judged(h, b),
+        crate::home_look::tidy(h, cfg, l, b),
+        b.len() > 0,
+        b[0] is Opened || b[0] is Refused,
+        r.grew(e),
+        starts_at(h, r, true, e.steps.len() as int, b, xs, m),
+        sents(e.steps).len() == flights(h, b).len(),
+        forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent,
+        lots_between(r, e.steps.len() as int, xs),
+        forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto),
+        homebody(h, woven(r, m, true, e.steps.len() as int, b, xs), x),
+        apart_all(pkts(h, woven(r, m, true, e.steps.len() as int, b, xs))),
+    ensures
+        crate::home_look::tidy(h, cfg, l, woven(r, m, true, e.steps.len() as int, b, xs)),
+{
+    let o = e.steps.len() as int;
+    let n = xs.len() as int;
+    let len = r.steps.len() as int;
+    let g = woven(r, m, true, o, b, xs);
+    let a = weave(r, m, true, o, b, xs, n);
+    let i = stop(r, true, o, xs, n);
+    let fs = flights(h, b) + flights(h, xs);
+    assert(ld_ok(r) && 0 <= o <= len) by {
+        reveal(starts_at);
+    }
+    assert(crate::home_look::looked(h, cfg, l, b) && crate::home_look::swept(h, cfg, l, b)) by {
+        reveal(crate::home_look::tidy);
+    }
+    assert(over(h, cfg, l, b)) by {
+        reveal(sync);
+    }
+    crate::home_rtt::lemma_risen(h, cfg, l, e, r, true, b, xs, m, x);
+    assert forall|v: int| o <= v < len && (#[trigger] r.steps[v]).act is Evicted && r.at(v).la[sp(r.steps[v].act->Evicted_k)] is None implies top_named(
+        frames_in(h, b), r.steps[v].act->Evicted_k) is None by {
+        let k = r.steps[v].act->Evicted_k;
+        assert(r.at(o) == e.now_state()) by {
+            reveal(LdRun::grew);
+        }
+        quic::api_spec::ld_acked::lemma_la_on(r, k, o, v);
+        assert(e.now_state().la[sp(k)] == top_named(frames_in(h, b), k)) by {
+            reveal(sync);
+        }
+    }
+    lemma_weave_looked(h, cfg, l, r, m, o, b, xs, x, n);
+    // the steps after the last datagram give nothing up
+    lemma_far(h, r, true, o, b, xs, m, n);
+    lemma_starts_flights(h, r, true, o, b, xs, m, n);
+    lemma_judged_weave(h, r, m, true, o, b, xs, m, n);
+    lemma_weave_prefix(r, m, o, b, xs, n);
+    crate::act_ok::lemma_pkts_prefix(h, g, a.len() as int);
+    assert(g.take(a.len() as int) =~= a);
+    assert(xs.take(n) =~= xs);
+    assert(g == a + run_acts(r, m, i, len));
+    assert(r.steps.take(len) =~= r.steps);
+    assert(sent_by(h, a, r, len, fs, m)) by {
+        reveal(tied);
+        assert(flights(h, a) =~= fs);
+        assert(fs.take(fs.len() as int) =~= fs);
+    }
+    assert forall|v: int| i <= v < len implies !((#[trigger] r.steps[v]).act is Evicted) by {
+        if r.steps[v].act is Evicted {
+            let j = choose|j: int| 0 <= j < xs.len() && cnt(r, v) - cnt(r, o) == #[trigger] marks_in(xs, true, j);
+            lemma_nth_cnt(r, o, marks_in(xs, true, n), v);
+            lemma_marks_more(xs, j, n);
+        }
+    }
+    lemma_steps_looked(h, cfg, l, a, r, m, fs, x, i, len, len);
+    reveal(crate::home_look::tidy);
 }
 
 /// A packet in flight is one that the acts sent, counted, and of which they decided nothing.

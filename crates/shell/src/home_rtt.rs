@@ -843,7 +843,7 @@ proof fn lemma_unit_tied(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// `lemma_risen` of the unit.
-proof fn lemma_unit_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+pub(crate) proof fn lemma_unit_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
         judged_at(h, old, w, fs),
