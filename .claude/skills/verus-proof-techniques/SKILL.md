@@ -803,3 +803,11 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   150% over five seeds with the lemmas' `forall`s in the exec body, at most 77% after. A rotation that regroups four sequences: the `=~=` in a lemma of its own (`lemma_regroup`; `rot_r` over 150% to under 35%).
 - **textgate counts a ghost `Box::new` as an allocation site** (`MAX_ASKS` is full): a recursive ghost datatype holds its children in a `Seq` (`enum Sh { Nil, Node(Seq<Sh>, int) }`), not in `Box`es. It costs seed stability; see above.
 - **Disk full:** `DEVFAST_HOME=/dev/shm/x` moves dev.sh's copy to RAM, `CARGO_TARGET_DIR` does it for quick.sh (about 1 GB each for quic).
+
+## From cl-quicseeds
+- **An exec fn's closing clauses, whole crate at once.** When: probes show the fn cheap up to its last call and dear at its return. Move: a proof fn over the old and new states that takes the callees'
+  contracts and ensures EVERY clause, not the few that looked hard. `quic` `timeout_ends` 9.2M to 1.5M (`lemma_timeout_ended`, 1.7M); `on_datagram_body_b` 8.6M to 2.6M once `lemma_armed` said all of
+  them (8.5M in one lemma, so its `took_all` half went into a helper it calls; two lemmas called side by side from the fn left 6.9M).
+- **Seeds 1 to 4 of one seed-0 run, without rlimit-seeds.** Keep the logs (`--log smt --log smt-transcript --log-dir D` on the quick.sh command) and give each transcript to the pinned z3 with the seed line
+  changed, through `tools/rlreplay.py`'s `run` and `deltas`; sum per fn over its files. A module takes two minutes, five seeds. rlimit-seeds deletes its logs.
+- **`as nat` of a difference that may be negative says nothing**: a cost passed to a lemma goes as `int`.
