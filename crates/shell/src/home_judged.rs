@@ -9,6 +9,7 @@ use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_lasting::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::lot_lo;
 use quic::api_spec::ld_run::{paid, timed_anew};
 use crate::home_lots::*;
 use crate::flags::*;
@@ -486,14 +487,15 @@ proof fn lemma_refused_news(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<F
         match y.k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
     }
     let w = c.next as int;
-    assert(loses_at(r, g, k, w) && c.records[w] == r.at(g).fl[sp(k)][w]);
+    let lo = lot_lo(r.steps[g].act);
+    assert(loses_at(r, g, k, lo + w) && c.records[w] == r.at(g).fl[sp(k)][lo + w]);
     let last = c.records.len() - 1;
-    assert(loses_at(r, g, k, last) && c.records[last] == r.at(g).fl[sp(k)][last]);
+    assert(loses_at(r, g, k, lo + last) && c.records[last] == r.at(g).fl[sp(k)][lo + last]);
     lemma_sized(r, g);
     lemma_aged(r, g, k);
     assert(c.records[w].time <= c.records[last].time);
     let cp = if c.records[w].pn == y.pn { p } else { q };
-    lemma_record_time(h, a, r, i, fs, m, x, g, k, w, cp);
+    lemma_record_time(h, a, r, i, fs, m, x, g, k, lo + w, cp);
     let j = theorem_acked_since(r, i);
     lemma_given(r.at(i).v, c, k);
     assert(sent_floor(r.at(i).v, k) > c.floor);
@@ -522,7 +524,7 @@ proof fn lemma_refused_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         0 <= i < r.steps.len(),
         n_sent(r, i) <= flights(h, a).len(),
         stamps(h, a, r, i),
-        aged(r, i + 1),
+        r.steps[i].act is Pump ==> aged(r, i + 1),
         !takes_judged(r.at(i), r.steps[i].act),
         a.len() < n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
     ensures
@@ -842,12 +844,13 @@ proof fn lemma_same_lot(a: Seq<Act>, r: LdRun, i: int, u: int, g: int, k: Packet
     ensures
         ({
             let c = r.at(i).v.backlog[0];
+            let lo = lot_lo(r.steps[g].act);
             &&& g == u
             &&& c.lost && in_order(c.records)
-            &&& 0 <= y < c.records.len() && 0 <= z < c.records.len()
-            &&& c.records[y] == r.at(g).fl[sp(k)][y] && c.records[z] == r.at(g).fl[sp(k)][z]
-            &&& c.records.len() <= r.at(g).fl[sp(k)].len()
-            &&& forall|w: int| 0 <= w < c.records.len() ==> #[trigger] c.records[w] == r.at(g).fl[sp(k)][w]
+            &&& 0 <= lo <= y < lo + c.records.len() && lo <= z < lo + c.records.len()
+            &&& c.records[y - lo] == r.at(g).fl[sp(k)][y] && c.records[z - lo] == r.at(g).fl[sp(k)][z]
+            &&& lo + c.records.len() <= r.at(g).fl[sp(k)].len()
+            &&& forall|w: int| 0 <= w < c.records.len() ==> #[trigger] c.records[w] == r.at(g).fl[sp(k)][lo + w]
         }),
 {
     hide(pushed);
@@ -856,6 +859,7 @@ proof fn lemma_same_lot(a: Seq<Act>, r: LdRun, i: int, u: int, g: int, k: Packet
     let e = c.next as int;
     let w = if c.records[e].pn == yn { y } else { z };
     let pn = c.records[e].pn;
+    let lo = lot_lo(r.steps[g].act);
     if !c.lost {
         let f = r.steps[g].act->Acked_i + e;
         assert(acks_at(r, g, k, f) && c.records[e] == r.at(g).fl[sp(k)][f]);
@@ -865,16 +869,16 @@ proof fn lemma_same_lot(a: Seq<Act>, r: LdRun, i: int, u: int, g: int, k: Packet
         }
         assert(false);
     }
-    assert(loses_at(r, g, k, e) && c.records[e] == r.at(g).fl[sp(k)][e]);
+    assert(loses_at(r, g, k, lo + e) && c.records[e] == r.at(g).fl[sp(k)][lo + e]);
     if g < u {
-        theorem_detected_once(r, g, u, k, e, w);
+        theorem_detected_once(r, g, u, k, lo + e, w);
     } else if u < g {
-        theorem_detected_once(r, u, g, k, w, e);
+        theorem_detected_once(r, u, g, k, w, lo + e);
     }
     assert(loses_at(r, g, k, y) && loses_at(r, g, k, z));
     lemma_flight(r, g, k);
     assert forall|s: int, t: int| 0 <= s < t < c.records.len() implies (#[trigger] c.records[s]).pn < (#[trigger] c.records[t]).pn by {
-        assert(c.records[s] == r.at(g).fl[sp(k)][s] && c.records[t] == r.at(g).fl[sp(k)][t]);
+        assert(c.records[s] == r.at(g).fl[sp(k)][lo + s] && c.records[t] == r.at(g).fl[sp(k)][lo + t]);
     }
 }
 
@@ -932,25 +936,27 @@ proof fn lemma_judged_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: 
         match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
     }
     lemma_same_lot(a, r, i, u, g, k, y1, z1, y.pn, z.pn);
+    let lo = lot_lo(r.steps[g].act);
+    let (b1, b2) = (y1 - lo, z1 - lo);
     lemma_pair_order(h, a, r, i, fs, m, x, g, k, y1, z1, p, q);
     assert(in_order(c.records)) by {
         lemma_flight(r, g, k);
         assert forall|s: int, t: int| 0 <= s < t < c.records.len() implies (#[trigger] c.records[s]).pn < (#[trigger] c.records[t]).pn by {
-            assert(c.records[s] == r.at(g).fl[sp(k)][s] && c.records[t] == r.at(g).fl[sp(k)][t]);
+            assert(c.records[s] == r.at(g).fl[sp(k)][lo + s] && c.records[t] == r.at(g).fl[sp(k)][lo + t]);
         }
     }
-    assert(c.records[0].time <= c.records[y1].time) by {
+    assert(c.records[0].time <= c.records[b1].time) by {
         lemma_flight(r, g, k);
-        assert(c.records[0] == r.at(g).fl[sp(k)][0] && c.records[y1] == r.at(g).fl[sp(k)][y1]);
-        quic::api_spec::ld_due::lemma_times_rise(r, g, k, 0, y1);
+        assert(c.records[0] == r.at(g).fl[sp(k)][lo] && c.records[b1] == r.at(g).fl[sp(k)][y1]);
+        quic::api_spec::ld_due::lemma_times_rise(r, g, k, lo, y1);
     }
     lemma_floor_before(h, a, d, r, i, y);
     lemma_est_then(a, d, r, i, g, k, z1);
-    if exists|w: int| y1 < w <= z1 && (#[trigger] c.records[w]).acked_before {
-        let w = choose|w: int| y1 < w <= z1 && (#[trigger] c.records[w]).acked_before;
-        lemma_flag_heard(h, a, d, r, i, k, y1, z1, w);
+    if exists|w: int| b1 < w <= b2 && (#[trigger] c.records[w]).acked_before {
+        let w = choose|w: int| b1 < w <= b2 && (#[trigger] c.records[w]).acked_before;
+        lemma_flag_heard(h, a, d, r, i, k, b1, b2, w);
     }
-    (y1, z1)
+    (b1, b2)
 }
 
 /// A record of the batch that says it follows one acknowledged: a frame of the acts named a number before it, before the batch's losses.
@@ -1293,7 +1299,8 @@ proof fn lemma_lot_lost(a: Seq<Act>, r: LdRun, i: int)
         match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
     }
     assert forall|y: int| 0 <= y < c.records.len() implies is_lost(a, k, (#[trigger] c.records[y]).pn) by {
-        assert(loses_at(r, g, k, y) && c.records[y] == r.at(g).fl[sp(k)][y]);
+        let lo = lot_lo(r.steps[g].act);
+        assert(loses_at(r, g, k, lo + y) && c.records[y] == r.at(g).fl[sp(k)][lo + y]);
         reveal(linked);
         reveal(known);
     }
@@ -1667,7 +1674,8 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         crate::home_lots::on_time(r.steps[i].act, time_of(h, a)),
         takes_judged(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
         heard_to(a, r, i),
-        floors(r),
+        // of a step in which the controller takes, or could
+        r.steps[i].act is Pump ==> floors(r),
     ensures
         judged_at(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
 {
@@ -1676,9 +1684,14 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
         reveal(beside);
     }
-    assert(aged(r, i + 1)) by {
-        reveal(floors);
-        reveal(aged);
+    assert(r.steps[i].act is Pump ==> aged(r, i + 1)) by {
+        if r.steps[i].act is Pump {
+            reveal(floors);
+            reveal(aged);
+        }
+    }
+    assert(takes_judged(r.at(i), r.steps[i].act) ==> r.steps[i].act is Pump) by {
+        reveal(takes_judged);
     }
     lemma_linked_step(a, r, i, m);
     lemma_lotted_step(h, a, r, i, m);

@@ -283,7 +283,12 @@ proof fn lemma_ack_at(k: PacketKind, fs: Seq<SpecFrame>, x: int) -> (i: int)
 /// The acts `a` hold the ACK frames that recovery had taken before step `j`.
 #[verifier::opaque]
 pub open spec fn placed(a: Seq<Act>, r: LdRun, j: int) -> bool {
-    exists|ks: Seq<(PacketKind, SpecAck)>| #[trigger] acked_by(r, ks) && acks_in(a).is_prefix_of(ks) && nameds(r.steps.take(j)) <= acks_in(a).len()
+    exists|ks: Seq<(PacketKind, SpecAck)>| #[trigger] acked_by(r, ks) && acks_agree(acks_in(a), ks) && nameds(r.steps.take(j)) <= acks_in(a).len()
+}
+
+/// One of the two lists of ACK frames begins the other: recovery's history took no more than it did, the acts may hold more.
+pub open spec fn acks_agree(a: Seq<(PacketKind, SpecAck)>, ks: Seq<(PacketKind, SpecAck)>) -> bool {
+    forall|x: int| 0 <= x < a.len() && x < ks.len() ==> #[trigger] a[x] == ks[x]
 }
 
 /// So they name what those steps read as acknowledged.
@@ -296,7 +301,7 @@ pub proof fn lemma_placed_heard(a: Seq<Act>, r: LdRun, i: int, j: int)
         heard_to(a, r, i),
 {
     reveal(placed);
-    let ks = choose|ks: Seq<(PacketKind, SpecAck)>| #[trigger] acked_by(r, ks) && acks_in(a).is_prefix_of(ks) && nameds(r.steps.take(j)) <= acks_in(a).len();
+    let ks = choose|ks: Seq<(PacketKind, SpecAck)>| #[trigger] acked_by(r, ks) && acks_agree(acks_in(a), ks) && nameds(r.steps.take(j)) <= acks_in(a).len();
     reveal(heard_to);
     assert forall|v: int, k: PacketKind, pn: u64| v < i && #[trigger] names_at(r, v, k, pn) implies heard_ack(a, k, pn) by {
         let x = lemma_named_at(r, ks, v, pn);
@@ -370,7 +375,8 @@ proof fn lemma_first_placed(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>,
         placed(b, r, stop(r, tx, o, xs, 0)),
 {
     let ks = acks_in(b) + acks_in(xs);
-    assert(ld_ok(r) && acked_by(r, ks)) by {
+    let got_by = ks.take(nameds(r.steps) as int);
+    assert(ld_ok(r) && nameds(r.steps) <= ks.len() && acked_by(r, got_by)) by {
         reveal(begins_at);
     }
     lemma_far_acks(h, r, tx, o, b, xs, 0);
@@ -389,7 +395,8 @@ proof fn lemma_put_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bo
         placed(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), r, stop(r, tx, o, xs, n)),
 {
     let ks = acks_in(b) + acks_in(xs);
-    assert(ld_ok(r) && acked_by(r, ks)) by {
+    let got_by = ks.take(nameds(r.steps) as int);
+    assert(ld_ok(r) && nameds(r.steps) <= ks.len() && acked_by(r, got_by)) by {
         reveal(begins_at);
     }
     lemma_far_acks(h, r, tx, o, b, xs, n);
@@ -414,17 +421,48 @@ proof fn lemma_end_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bo
 {
     let n = xs.len() as int;
     let ks = acks_in(b) + acks_in(xs);
-    assert(ld_ok(r) && acked_by(r, ks)) by {
+    let got_by = ks.take(nameds(r.steps) as int);
+    assert(ld_ok(r) && nameds(r.steps) <= ks.len() && acked_by(r, got_by)) by {
         reveal(begins_at);
     }
     lemma_named_weave(h, r, addrs, tx, o, b, xs, n);
     assert(xs.take(n) =~= xs);
     assert(acks_in(weave(r, addrs, tx, o, b, xs, n)) =~= ks);
     assert(r.steps.take(r.steps.len() as int) =~= r.steps);
-    assert(nameds(r.steps) == ks.len()) by {
-        reveal(acked_by);
-    }
     reveal(placed);
+}
+
+/// ... of a life that the unit's datagram ended: the history before the ending packet.
+pub proof fn lemma_cut_unit_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let c = leader(w2, j);
+            let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
+            begins_at(h, cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c), false, o, whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_named_upto(h, cfg, run, units, i);
+    lemma_named_upto(h, cfg, run, units, i + 1);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_view_heard(h, cfg, run, units, i);
+    lemma_view_heard(h, cfg, run, units, i + 1);
+    assert(slots_acked(old) && forall|v: int| 0 <= v < fs.len() ==> all_named(h, #[trigger] fs[v])) by {
+        reveal(named_at);
+    }
+    assert(fs.len() == w.ls.len()) by {
+        reveal(wholes);
+    }
+    lemma_cut_begins(h, old, u, new, w, w2, fs, j);
 }
 
 /// Where the steps of the slot that a unit leaves open start.
@@ -513,6 +551,10 @@ pub proof fn lemma_view_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     assert(nameds(e.steps) == acks_in(fs[j]).len()) by {
         reveal(acked_by);
     }
+    assert(nameds(r.steps) == acks_in(fs[j]).len()) by {
+        reveal(acked_by);
+    }
+    assert(acks_in(fs[j]).take(nameds(r.steps) as int) =~= acks_in(fs[j]));
     reveal(begins_at);
 }
 

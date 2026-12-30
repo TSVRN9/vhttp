@@ -826,10 +826,12 @@ none quic::sent_store::SentStore::sent_time_b Unsupported
 none quic::sent_store::SentStore::split_lost_b Unsupported
 none quic::sent_store::SentStore::take_range_b Unsupported
 none quic::sent_store::cut3_b Unsupported
+none quic::sent_store::join_three_b Unsupported
 none quic::sent_store::lost_split_b Unsupported
 none quic::sent_store::mark_head_b Unsupported
 none quic::sent_store::mark_join_b Unsupported
 none quic::sent_store::pop2_lost Unsupported
+none quic::sent_store::pop_at_b Unsupported
 none quic::sent_store::pop_if_lost Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_desc_acked_b Unsupported
 none quic::streams::acked::<impl quic::streams::Streams>::on_desc_lost_b Unsupported

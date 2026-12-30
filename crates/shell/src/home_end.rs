@@ -986,7 +986,7 @@ proof fn lemma_cut_split(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// ... of a unit that is not the slot's own datagram: nothing of it was heard.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+pub(crate) proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1010,6 +1010,7 @@ proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let b = whole_of(run, units, i)[j];
             let zs = Seq::<Act>::empty();
             &&& j < w.ls.len()
+            &&& z.steps.len() == o
             &&& none_opened(led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int), 0)
             &&& 0 <= o <= z.steps.len() && stop(z, false, o, zs, 0) == z.steps.len()
             &&& woven(z, addrs, false, o, b, zs) == b
@@ -1209,7 +1210,7 @@ proof fn lemma_cut_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 
 /// What the view before the datagram and the log say of the cut.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Rx, int))
+pub(crate) proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Rx, int))
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

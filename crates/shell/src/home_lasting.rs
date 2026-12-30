@@ -2757,7 +2757,7 @@ proof fn lemma_cut_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 
 /// What the unit did of the life went to the client's address.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_homebody(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
+pub(crate) proof fn lemma_cut_homebody(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w.ls.len() && j < w2.ls.len(),
@@ -2777,7 +2777,7 @@ proof fn lemma_cut_homebody(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
 
 /// The packets of the whole life are apart.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+pub(crate) proof fn lemma_cut_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -2797,7 +2797,7 @@ proof fn lemma_cut_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// ... of the histories alone.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>, x: Addr, q: SpecQuicServer)
+pub(crate) proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>, x: Addr, q: SpecQuicServer)
     requires
         e == q.h3s.conn.ld,
         lasting_slot(h, cfg, l, b, q),
@@ -2814,6 +2814,8 @@ proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun,
         apart_all(pkts(h, woven(z, addrs, false, e.steps.len() as int, b, xs))),
     ensures
         all_lasting(h, cfg, l, woven(z, addrs, false, e.steps.len() as int, b, xs)),
+        lasting_from(h, cfg, l, z, false, e.steps.len() as int, b, xs, x, e.steps.len() as int, e.now_state().v.rtt[0], 0),
+        stayed_by(h, woven(z, addrs, false, e.steps.len() as int, b, xs), z, addrs, x),
 {
     let o = e.steps.len() as int;
     let g = woven(z, addrs, false, o, b, xs);
@@ -2850,7 +2852,7 @@ proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun,
 }
 
 /// Acts that went on from acts at home by acts at home.
-proof fn lemma_goes_home(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, x: Addr)
+pub(crate) proof fn lemma_goes_home(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, x: Addr)
     requires
         homebody(h, b, x),
         goes_on(b, g, |y: Act| home_act(h, y, x)),

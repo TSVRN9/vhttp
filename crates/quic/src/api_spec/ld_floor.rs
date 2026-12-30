@@ -763,6 +763,9 @@ proof fn lemma_floors_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
     }
     lemma_aged_range(n, i + 1, z, Some(k));
     lemma_ack_stamped(o, n, k, a, t, tp, c);
+    assert(kept_up(o)) by {
+        reveal(floors);
+    }
     lemma_kept_ack(o, m, n, k, a, t, tp, c);
     reveal(floors);
     assert forall|j: PacketKind| #[trigger] stamped(n, z, j) by {}
@@ -777,7 +780,7 @@ proof fn lemma_floors_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
 proof fn lemma_kept_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, c: LdCause)
     requires
         ld_ok(n),
-        floors(o),
+        kept_up(o),
         n.grew(o) && m.grew(o) && n.grew(m),
         did_one(o, m, LdAct::Named { k, largest: a.largest }),
         ld_by(m, n, c),
@@ -787,9 +790,6 @@ proof fn lemma_kept_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck,
         kept_up(n),
 {
     let (i, z) = (o.steps.len() as int, n.steps.len() as int);
-    assert(kept_up(o)) by {
-        reveal(floors);
-    }
     lemma_did_len(o, m, LdAct::Named { k, largest: a.largest });
     lemma_same_at(o, n, i);
     lemma_same_at(m, n, i);
@@ -1094,6 +1094,94 @@ pub proof fn lemma_floors_idle(o: LdRun, n: LdRun)
     lemma_timed_none(n, o.steps.len() as int);
     lemma_paid_none(n, o.steps.len() as int);
     lemma_floors_on(o, n);
+}
+
+/// The recovery owes nothing after the steps of no frame, whatever its floors.
+pub proof fn lemma_owed_idle(o: LdRun, n: LdRun)
+    requires
+        ld_ok(n),
+        ld_idle(o, n),
+        kept_up(o),
+    ensures
+        n.grew(o),
+        kept_up(n),
+{
+    lemma_idle_grew(o, n);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Acked) by {
+        reveal(ld_idle);
+        assert(no_frames(n.steps[v].act));
+    }
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Lost) && !(n.steps[v].act is Evicted) by {
+        reveal(ld_idle);
+        assert(no_frames(n.steps[v].act));
+    }
+    lemma_timed_none(n, o.steps.len() as int);
+    lemma_paid_none(n, o.steps.len() as int);
+    lemma_kept_on(o, n);
+}
+
+/// ... and after an ACK frame: its loss pass took its news.
+#[verifier::spinoff_prover]
+proof fn lemma_owed_by_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp)
+    requires
+        ld_ok(n),
+        ld_acked(o, n, k, a, now, tp),
+        kept_up(o),
+    ensures
+        n.grew(o),
+        kept_up(n),
+{
+    let t = clamped(now, o.now_state().clock);
+    reveal(ld_ack);
+    let (m, q) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now: t, q, mad: tp.mad }) && did_one(
+        o,
+        m,
+        LdAct::Named { k, largest: a.largest },
+    );
+    let c = LdCause::Ack { k, a, now: t, q, mad: tp.mad };
+    lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
+    assert(n.grew(m)) by {
+        reveal(ld_by);
+    }
+    lemma_grew_trans(o, m, n);
+    lemma_kept_ack(o, m, n, k, a, t, tp, c);
+}
+
+/// ... and after the frames of a packet, none an answer to a path's challenge.
+pub proof fn lemma_owed_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
+    requires
+        ld_ok(n),
+        ld_frames(o, n, xs, now, tp),
+        no_answer(xs),
+        kept_up(o),
+    ensures
+        kept_up(n),
+    decreases xs.len(),
+{
+    reveal_with_fuel(ld_frames, 1);
+    if xs.len() == 0 {
+        lemma_owed_idle(o, n);
+    } else {
+        let ys = xs.drop_last();
+        let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(o, a, ys, now, tp) && #[trigger] ld_frame(a, b, xs.last(), now, tp) && ld_idle(b, n);
+        lemma_frames_grew(o, a, ys, now, tp);
+        lemma_frame_grew(a, b, xs.last(), now, tp);
+        lemma_idle_grew(b, n);
+        lemma_grew_trans(a, b, n);
+        lemma_before(o, a, n);
+        lemma_before(a, b, n);
+        assert forall|i: int| 0 <= i < ys.len() implies !((#[trigger] ys[i]).1 is PathResponse) by {
+            assert(ys[i] == xs[i]);
+        }
+        lemma_owed_frames(o, a, ys, now, tp);
+        assert(!(xs[xs.len() - 1].1 is PathResponse));
+        if let SpecFrame::Ack(f) = xs.last().1 {
+            lemma_owed_by_ack(a, b, xs.last().0, f, now, tp);
+        } else {
+            assert(b == a);
+        }
+        lemma_owed_idle(b, n);
+    }
 }
 
 } // verus!

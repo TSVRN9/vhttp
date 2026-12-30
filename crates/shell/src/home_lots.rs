@@ -137,7 +137,7 @@ proof fn lemma_step_loses(r: LdRun, i: int, m: Map<PathId, Addr>, e: int)
     lemma_at(r, i);
     lemma_shaped(r, i);
     let k = if r.steps[i].act is Lost { r.steps[i].act->Lost_k } else { r.steps[i].act->Evicted_k };
-    assert(loses_at(r, i, k, e));
+    assert(loses_at(r, i, k, quic::api_spec::ld_run::lot_lo(r.steps[i].act) + e));
 }
 
 #[verifier::spinoff_prover]
