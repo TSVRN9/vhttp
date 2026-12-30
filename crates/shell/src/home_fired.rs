@@ -1875,4 +1875,142 @@ proof fn lemma_born_due(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_ran_sampled(o, r, q.log, 1, u->Datagram_now, new.last_now);
 }
 
+// =====================================================================================================================
+// What one look lost
+// =====================================================================================================================
+
+/// What the lemmas of one unit take of a timer's: `a` the life's acts before it, `b` after, `xs` what HTTP/3 read and answered.
+#[verifier::opaque]
+pub open spec fn timer_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, b: Seq<Act>, t: u64, x: Addr, e: LdEnv, xs: Seq<Act>) -> bool {
+    &&& b == woven(n.q.h3s.conn.ld, n.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, xs)
+    &&& timer_unit(h, cfg, l, s, n, a, t, x, e)
+    &&& all_judged(h, a)
+    &&& a.len() > 0
+    &&& n.q.h3s.conn.now == t
+    &&& forall|v: int| 0 <= v < xs.len() ==> crate::h3_told::is_said(#[trigger] xs[v])
+    &&& homebody(h, b, x)
+}
+
+/// At every view a life that stayed has its whole acts at home.
+proof fn lemma_whole_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        stayed(h, led_of(run, units, k).0, j, x),
+    ensures
+        homebody(h, whole_of(run, units, k)[j], x),
+{
+    hide(server_ok_run);
+    crate::home_rtt::lemma_at_home(h, cfg, run, units, k);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k, k);
+    assert(whole_of(run, units, k).len() == led_of(run, units, k).0.ls.len()) by {
+        reveal(wholes);
+    }
+    reveal(crate::home_rtt::at_home);
+}
+
+/// The unit that ran the slot's timer, as the lemmas of one unit take it: at the unit's time, then what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
+pub proof fn lemma_timer_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr) -> (got: (LdEnv, Seq<Act>))
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
+        units[i] matches Unit::Timer { now, rnd } && exists|ev: Seq<quic::h3s_event::AppEvent>| #[trigger] quictls::api_spec::qs_step::timeout_step(run[i].slots[c].q, now, rnd.conn,
+            run[i + 1].slots[c].q, ev),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            &&& led_of(run, units, i + 1).0.who[c] == j && 0 <= j < ls.len()
+            &&& timer_step(h, cfg, ls[j], run[i].slots[c], run[i + 1].slots[c], whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j], run[i].last_now, x, got.0, got.1)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    let (a, s, n) = (fs[j], old.slots[c], new.slots[c]);
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_cfg_upto(h, cfg, run, units, i);
+    lemma_seen_at(h, cfg, run, units, i);
+    lemma_same_who(h, old, u, new, w, w2, c);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, false, o, a, xs));
+    assert(ld_ok(r) && all_judged(h, a) && 0 <= o <= r.steps.len()) by {
+        reveal(starts_at);
+    }
+    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_stayed_back(h, old, u, new, w, w2, j, x);
+    assert forall|m: int| 0 <= m < w.ls.len() implies (#[trigger] w.ls[m]).tp == ls[m].tp by {
+        assert(life_grows(w.ls[m], w2.ls[m]));
+    }
+    lemma_due_upto(h, cfg, ls, run, units, i, j, x);
+    lemma_quiet_now(old, u, new);
+    lemma_view_clock(h, old, u, new, w, w2, c);
+    assert(!hears(old, u, new, c)) by {
+        reveal(hears);
+    }
+    lemma_unit_quiet(old, u, new, c);
+    assert(forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sample)) by {
+        reveal(hushed);
+    }
+    lemma_sampled_on(e, r, new.last_now);
+    let (now, rnd) = (u->Timer_now, u->Timer_rnd);
+    let ev = choose|ev: Seq<quic::h3s_event::AppEvent>| #[trigger] quictls::api_spec::qs_step::timeout_step(s.q, now, rnd.conn, n.q, ev);
+    quictls::qsg::went::lemma_went_timeout(s.q, now, rnd.conn, n.q, ev);
+    let env = choose|env: LdEnv| #[trigger] timed_by(s.q, n.q, env);
+    lemma_timer_here(h, cfg, ls, run, units, i, c, x, env);
+    let t = old.last_now;
+    // RFC 9002 §6: the timer runs at the clock's last reading
+    assert(n.q.h3s.conn.now == t) by {
+        assert(now == old.last_now);
+        assert(timer_unit(h, cfg, ls[j], s, n, a, t, x, env));
+        reveal(timer_unit);
+    }
+    // what HTTP/3 then read and answered
+    assert forall|v: int| 0 <= v < xs.len() implies crate::h3_told::is_said(#[trigger] xs[v]) by {
+        let m = w.ls[j].acts.len() as int;
+        assert(moved_next(old, u, new, w) == w) by {
+            reveal(moved_next);
+        }
+        let ss = lemma_more_said(old, u, new, w, w2, j, m);
+        assert(w.ls[j].acts.skip(m) =~= Seq::<Act>::empty());
+        assert(xs =~= ss);
+    }
+    lemma_whole_home(h, cfg, run, units, i + 1, j, x);
+    reveal(timer_step);
+    (env, xs)
+}
+
+/// ... said of the unit's two slots alone.
+pub proof fn lemma_timer_tidy_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, b: Seq<Act>, t: u64, x: Addr, e: LdEnv, xs: Seq<Act>)
+    requires
+        timer_step(h, cfg, l, s, n, a, b, t, x, e, xs),
+        crate::home_look::tidy(h, cfg, l, a),
+    ensures
+        crate::home_look::tidy(h, cfg, l, b),
+{
+    reveal(timer_step);
+    assert(crate::home_look::looked(h, cfg, l, a) && crate::home_look::swept(h, cfg, l, a)) by {
+        reveal(crate::home_look::tidy);
+    }
+    lemma_timer_unit_looked(h, cfg, l, s, n, a, xs, false, t, x, e);
+    reveal(crate::home_look::tidy);
+}
+
 } // verus!

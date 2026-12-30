@@ -1380,51 +1380,100 @@ pub proof fn lemma_quiet_looked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     requires
         0 <= o <= r.steps.len(),
         forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted),
-        forall|u: int| 0 <= u < xs.len() ==> crate::home_run::sent_or_said(#[trigger] xs[u]),
-        crate::home_look::looked(h, cfg, l, a),
-        crate::home_look::swept(h, cfg, l, a),
+        forall|u: int| 0 <= u < xs.len() ==> !((#[trigger] xs[u]) is Lost),
+        crate::home_look::tidy(h, cfg, l, a),
         all_judged(h, a),
-        a.len() > 0,
-        a[0] is Opened || a[0] is Refused,
         homebody(h, woven(r, addrs, tx, o, a, xs), x),
+        woven(r, addrs, tx, o, a, xs).len() > 0 ==> woven(r, addrs, tx, o, a, xs)[0] is Opened || woven(r, addrs, tx, o, a, xs)[0] is Refused,
         crate::home_ack::apart_all(pkts(h, woven(r, addrs, tx, o, a, xs))),
     ensures
-        crate::home_look::looked(h, cfg, l, woven(r, addrs, tx, o, a, xs)),
-        crate::home_look::swept(h, cfg, l, woven(r, addrs, tx, o, a, xs)),
+        crate::home_look::tidy(h, cfg, l, woven(r, addrs, tx, o, a, xs)),
 {
-    let q = |y: Act| crate::home_look::inert(y) || y is Sent;
+    let q = |y: Act| !(y is Lost);
     assert(crate::home_full::steps_all(r, addrs, o, q)) by {
         reveal(crate::home_full::steps_all);
         assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, addrs).contains(y) implies q(y) by {
             lemma_lossless_acts(r, addrs, v, v + 1);
-            lemma_steps_rec(r, addrs, v, v + 1);
             let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, addrs);
             assert(run_acts(r, addrs, v, v) =~= Seq::<Act>::empty());
             assert(run_acts(r, addrs, v, v + 1) =~= ys);
             let u = choose|u: int| 0 <= u < ys.len() && ys[u] == y;
-            assert(is_rec(run_acts(r, addrs, v, v + 1)[u]));
+            assert(!(run_acts(r, addrs, v, v + 1)[u] is Lost));
         }
     }
     assert(crate::home_full::puts_all(xs, q)) by {
         reveal(crate::home_full::puts_all);
         assert forall|i: int, b: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(b, xs[i])) by {
-            assert(crate::home_run::sent_or_said(xs[i]));
+            assert(!(xs[i] is Lost));
         }
     }
     crate::home_full::lemma_on_woven(r, addrs, tx, o, a, xs, q);
-    let g = woven(r, addrs, tx, o, a, xs);
+    lemma_tidy_goes(h, cfg, l, a, woven(r, addrs, tx, o, a, xs), x);
+}
+
+/// What goes on from a list by no loss keeps it so.
+pub proof fn lemma_tidy_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: Seq<Act>, x: Addr)
+    requires
+        crate::home_look::tidy(h, cfg, l, a),
+        all_judged(h, a),
+        crate::home_full::goes_on(a, g, |y: Act| !(y is Lost)),
+        homebody(h, g, x),
+        g.len() > 0 ==> g[0] is Opened || g[0] is Refused,
+        crate::home_ack::apart_all(pkts(h, g)),
+    ensures
+        crate::home_look::tidy(h, cfg, l, g),
+{
     let b = g.skip(a.len() as int);
-    assert(a + b =~= g && forall|u: int| 0 <= u < b.len() ==> q(#[trigger] b[u])) by {
+    assert(a + b =~= g && forall|u: int| 0 <= u < b.len() ==> !((#[trigger] b[u]) is Lost)) by {
         reveal(crate::home_full::goes_on);
-        assert forall|u: int| 0 <= u < b.len() implies q(#[trigger] b[u]) by {
+        assert forall|u: int| 0 <= u < b.len() implies !((#[trigger] b[u]) is Lost) by {
             assert(b[u] == g[a.len() + u]);
         }
         assert(g.take(a.len() as int) == a);
     }
-    assert forall|e: int| 0 <= e < b.len() implies crate::home_look::inert(#[trigger] b[e]) || b[e] is Sent by {
-        assert(q(b[e]));
+    crate::home_look::lemma_tidy_unlost(h, cfg, l, a, b, x);
+}
+
+/// ... and so does what HTTP/3 and the clock put, of a life whose slot is open no more.
+pub proof fn lemma_tidy_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        crate::home_look::tidy(h, cfg, l, a),
+        all_judged(h, a),
+        forall|u: int| 0 <= u < xs.len() ==> !((#[trigger] xs[u]) is Lost),
+        homebody(h, put_all(a, xs), x),
+        put_all(a, xs).len() > 0 ==> put_all(a, xs)[0] is Opened || put_all(a, xs)[0] is Refused,
+        crate::home_ack::apart_all(pkts(h, put_all(a, xs))),
+    ensures
+        crate::home_look::tidy(h, cfg, l, put_all(a, xs)),
+{
+    let q = |y: Act| !(y is Lost);
+    assert(crate::home_full::puts_all(xs, q)) by {
+        reveal(crate::home_full::puts_all);
+        assert forall|i: int, b: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(b, xs[i])) by {
+            assert(!(xs[i] is Lost));
+        }
     }
-    crate::home_look::lemma_looked_unlost(h, cfg, l, a, b, x);
+    crate::home_full::lemma_on_put_all(a, xs, q);
+    lemma_tidy_goes(h, cfg, l, a, put_all(a, xs), x);
+}
+
+/// Steps that give nothing up: what goes before goes on.
+pub proof fn lemma_quiet_tidy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, x: Addr)
+    requires
+        0 <= o <= r.steps.len(),
+        forall|u: int| 0 <= u < xs.len() ==> !((#[trigger] xs[u]) is Lost),
+        woven(r, addrs, tx, o, a, xs).len() > 0 ==> woven(r, addrs, tx, o, a, xs)[0] is Opened || woven(r, addrs, tx, o, a, xs)[0] is Refused,
+    ensures
+        crate::home_look::loses_none(r, o) ==> crate::home_look::tidy_on(h, cfg, l, a, woven(r, addrs, tx, o, a, xs), x),
+{
+    let g = woven(r, addrs, tx, o, a, xs);
+    if crate::home_look::loses_none(r, o) && crate::home_look::tidy(h, cfg, l, a) && all_judged(h, a) && homebody(h, g, x) && crate::home_ack::apart_all(pkts(h, g)) {
+        assert(forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted)) by {
+            reveal(crate::home_look::loses_none);
+        }
+        lemma_quiet_looked(h, cfg, l, a, xs, r, addrs, tx, o, x);
+    }
+    reveal(crate::home_look::tidy_on);
 }
 
 } // verus!

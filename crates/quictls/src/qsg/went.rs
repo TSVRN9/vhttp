@@ -678,6 +678,7 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
     ensures
         still(old, new),
         new.h3s.conn.v_phase_spec() is Open ==> new.h3s.conn.now == clamped(now, old.h3s.conn.now),
+        new.h3s.conn.v_phase_spec() is Open ==> exists|e: LdEnv| #[trigger] timed_by(old, new, e),
         went(old, new, now),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -879,6 +880,8 @@ pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         went(old, new, t),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
         new.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_late::lost_right(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t),
+        // RFC 9002 §7: counting a packet runs the controller at most, which gives none up
+        new.h3s.conn.v_phase_spec() is Open ==> lossless(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
 {
     let (o, n) = (old.h3s.conn.ld, new.h3s.conn.ld);
     let mad = old.h3s.conn.v_peer_mad_spec();
@@ -889,6 +892,7 @@ pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     } else if n == o {
         lemma_went_same(old, new, t);
         quic::api_spec::ld_late::lemma_late_none(n, o.steps.len() as int, t);
+        quic::api_spec::ld_late::lemma_lossless_none(n, o.steps.len() as int);
     } else {
         assert(old.h3s.conn.v_phase_spec() is Open);
         assert(mad == ack_tp_in(old.log).mad) by {

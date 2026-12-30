@@ -563,6 +563,7 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
     ensures
         home_slot(h, cfg, ls[w.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.last_now, x),
+        all_judged(h, fs[w.who[c]]) ==> crate::home_look::tidy_on(h, cfg, ls[w.who[c]], fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]], x),
 {
     let j = w.who[c];
     let (a, l, m) = (fs[j], ls[j], w2.ls[j]);
@@ -596,11 +597,12 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
     assert(xs.take(ys.len() as int) =~= ys);
     lemma_heard_slot(h, cfg, l, old.slots[c], new.slots[c], a, ys, old.last_now, x, at, draw_ix(old.hist), w.ls[j].acts.len(), d, rt);
     lemma_said_slot(h, cfg, l, new.slots[c], o, a, ys, ss, old.last_now, x);
+    reveal(crate::home_look::tidy_on);
 }
 
 /// A slot that was there.
 #[verifier::spinoff_prover]
-proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+pub proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
         seen_at(h, cfg, old, w, fs),
@@ -615,6 +617,8 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
         stayed(h, w2, w2.who[c], x),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
+        all_judged(h, fs[w.who[c]]) && (hears(old, u, new, c) || crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int))
+            ==> crate::home_look::tidy_on(h, cfg, ls[w2.who[c]], fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w2.who[c]], x),
 {
     let j = w.who[c];
     let (a, s) = (fs[j], old.slots[c]);
@@ -741,6 +745,8 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         stayed(h, w2, w2.who[c], x),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
+        crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int) ==> crate::home_look::tidy_on(h, cfg, ls[w2.who[c]],
+            fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w2.who[c]], x),
 {
     let j = w.who[c];
     let (a, l) = (fs[j], ls[j]);
@@ -893,6 +899,7 @@ proof fn lemma_hears_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
         given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
+        all_judged(h, fs[w.who[c]]) ==> crate::home_look::tidy_on(h, cfg, ls[w2.who[c]], fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w2.who[c]], x),
 {
     let j = w.who[c];
     let n = old.hist.len() as int;
@@ -932,7 +939,7 @@ proof fn lemma_hears_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSer
 
 /// A slot made by the datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_next_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+pub proof fn lemma_next_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
         seen_at(h, cfg, old, w, fs),
@@ -944,6 +951,7 @@ proof fn lemma_next_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         stayed(h, w2, w2.who[c], x),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
+        crate::home_look::tidy_on(h, cfg, ls[w2.who[c]], Seq::empty(), whole_next(old, u, new, w, w2, fs)[w2.who[c]], x),
 {
     hide(unit_ok);
     let j = w2.who[c];
@@ -1073,12 +1081,14 @@ proof fn lemma_born_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, o: L
         forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), ys + ss), t, x),
+        crate::home_look::tidy_on(h, cfg, l, Seq::empty(), woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), ys + ss), x),
 {
     lemma_starts_said(h, n.q.h3s.conn.ld, 0, Seq::empty(), ys, ss, n.addrs);
     lemma_home_skip(h, ys + ss, ys.len() as int, x);
     assert((ys + ss).take(ys.len() as int) =~= ys);
     lemma_born_slot(h, cfg, l, n, o, ys, t, x, at, rd, d, rt);
     lemma_said_slot(h, cfg, l, n, 0, Seq::empty(), ys, ss, t, x);
+    reveal(crate::home_look::tidy_on);
 }
 
 /// The acts of that life: the log's, and what HTTP/3 read and answered.

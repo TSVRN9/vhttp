@@ -714,11 +714,11 @@ proof fn lemma_lost_left(h: Seq<Ev>, a: Seq<Act>, m: int) -> (i: int)
     i
 }
 
-/// A send after a list whose losses are of packets that left before them keeps it looked.
+/// An act that is no loss after a list whose losses are of packets that left before them keeps it looked, a send among them.
 proof fn lemma_looked_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Act, f: int)
     requires
         looked(h, cfg, l, c),
-        y is Sent,
+        !(y is Lost),
         0 <= f <= c.len(),
         all_judged(h, c.take(f)),
         forall|m: int| 0 <= m < c.len() && (#[trigger] c.push(y)[m]) is Lost ==> m < f,
@@ -763,20 +763,88 @@ proof fn lemma_looked_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y:
     }
 }
 
-/// Acts that lose nothing, sends among them, keep a list of a client at home looked and swept.
-pub proof fn lemma_looked_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, x: Addr)
+/// `looked` and `swept`: what a run carries of a life's acts.
+#[verifier::opaque]
+pub open spec fn tidy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    looked(h, cfg, l, a) && swept(h, cfg, l, a)
+}
+
+/// `b`'s tidiness goes on to `g`, a list of a client at `x` whose packets are apart.
+#[verifier::opaque]
+pub open spec fn tidy_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g: Seq<Act>, x: Addr) -> bool {
+    tidy(h, cfg, l, b) && all_judged(h, b) && homebody(h, g, x) && apart_all(pkts(h, g)) ==> tidy(h, cfg, l, g)
+}
+
+/// The steps of `r` from the `o`th on give no packet up.
+#[verifier::opaque]
+pub open spec fn loses_none(r: LdRun, o: int) -> bool {
+    forall|v: int| o <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Lost) && !(r.steps[v].act is Evicted)
+}
+
+/// A list with no packet sent is both.
+pub proof fn lemma_tidy_bare(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        looked(h, cfg, l, a),
-        swept(h, cfg, l, a),
+        pkts(h, a).len() == 0,
+    ensures
+        tidy(h, cfg, l, a),
+{
+    assert(looked(h, cfg, l, a)) by {
+        reveal(looked);
+    }
+    reveal(tidy);
+}
+
+/// One act that is no loss keeps a list of a client at home so.
+#[verifier::spinoff_prover]
+proof fn lemma_tidy_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, y: Act, f: int, x: Addr)
+    requires
+        tidy(h, cfg, l, c),
+        !(y is Lost),
+        0 <= f <= c.len(),
+        all_judged(h, c.take(f)),
+        forall|m: int| 0 <= m < c.len() && (#[trigger] c.push(y)[m]) is Lost ==> m < f,
+        homebody(h, c.push(y), x),
+        c.push(y)[0] is Opened || c.push(y)[0] is Refused,
+        apart_all(pkts(h, c.push(y))),
+    ensures
+        tidy(h, cfg, l, c.push(y)),
+{
+    let z = c.push(y);
+    reveal(tidy);
+    assert(crate::home::home_act(h, z[c.len() as int], x)) by {
+        reveal(homebody);
+    }
+    if y is Tick || y is Opened || y is Sent {
+        assert(z.last() == y);
+        lemma_swept_ended(h, cfg, l, z);
+        lemma_looked_send(h, cfg, l, c, y, f);
+    } else if c.len() == 0 {
+        assert(z.drop_last() =~= c);
+        assert(c =~= Seq::<Act>::empty());
+        assert(pkts(h, z).len() == 0) by {
+            reveal_with_fuel(pkts, 2);
+        }
+        lemma_tidy_bare(h, cfg, l, z);
+    } else {
+        let s = seq![y];
+        assert(c + s =~= z);
+        assert(z[0] == c[0]);
+        assert(inert(s[0]));
+        lemma_looked_inert(h, cfg, l, c, s, x);
+    }
+}
+
+/// Acts that lose nothing keep a list of a client at home so, whatever they send or hear.
+pub proof fn lemma_tidy_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, x: Addr)
+    requires
+        tidy(h, cfg, l, a),
         all_judged(h, a),
-        a.len() > 0,
-        a[0] is Opened || a[0] is Refused,
-        forall|e: int| 0 <= e < b.len() ==> inert(#[trigger] b[e]) || b[e] is Sent,
+        forall|e: int| 0 <= e < b.len() ==> !((#[trigger] b[e]) is Lost),
         homebody(h, a + b, x),
+        (a + b).len() > 0 ==> (a + b)[0] is Opened || (a + b)[0] is Refused,
         apart_all(pkts(h, a + b)),
     ensures
-        looked(h, cfg, l, a + b),
-        swept(h, cfg, l, a + b),
+        tidy(h, cfg, l, a + b),
     decreases b.len(),
 {
     if b.len() == 0 {
@@ -789,6 +857,7 @@ pub proof fn lemma_looked_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     let z = a + b;
     assert(z =~= c.push(y));
     assert(z.take(c.len() as int) =~= c);
+    assert(c.take(a.len() as int) =~= a);
     crate::home::lemma_home_take(h, c, z, x);
     crate::act_ok::lemma_pkts_prefix(h, z, c.len() as int);
     assert(apart_all(pkts(h, c))) by {
@@ -796,29 +865,21 @@ pub proof fn lemma_looked_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
             assert(pkts(h, z)[i] == pkts(h, c)[i] && pkts(h, z)[j] == pkts(h, c)[j]);
         }
     }
-    assert forall|e: int| 0 <= e < d.len() implies inert(#[trigger] d[e]) || d[e] is Sent by {
+    assert forall|e: int| 0 <= e < d.len() implies !((#[trigger] d[e]) is Lost) by {
         assert(d[e] == b[e]);
     }
-    lemma_looked_unlost(h, cfg, l, a, d, x);
-    assert(y == b[b.len() - 1]);
-    if y is Sent {
-        lemma_swept_ended(h, cfg, l, z);
-        assert forall|m: int| #![trigger z[m]] 0 <= m < c.len() && z[m] is Lost implies m < a.len() by {
-            assert(z[m] == c[m]);
-            if m >= a.len() {
-                assert(c[m] == d[m - a.len()]);
-                assert(c[m] == b[m - a.len()]);
-            }
-        }
-        assert(c.take(a.len() as int) =~= a);
-        lemma_looked_send(h, cfg, l, c, y, a.len() as int);
-    } else {
-        assert(c[0] == a[0]);
-        let s = seq![y];
-        assert(c + s =~= z);
-        assert(inert(s[0]));
-        lemma_looked_inert(h, cfg, l, c, s, x);
+    if c.len() > 0 {
+        assert(c[0] == z[0]);
     }
+    lemma_tidy_unlost(h, cfg, l, a, d, x);
+    assert(y == b[b.len() - 1]);
+    assert forall|m: int| 0 <= m < c.len() && (#[trigger] c.push(y)[m]) is Lost implies m < a.len() by {
+        if m >= a.len() {
+            assert(c[m] == d[m - a.len()]);
+            assert(c[m] == b[m - a.len()]);
+        }
+    }
+    lemma_tidy_push(h, cfg, l, c, y, a.len() as int, x);
 }
 
 /// A looked and swept list stays looked with the losses of another look, each of a packet that was not lost and that no frame declared so.
