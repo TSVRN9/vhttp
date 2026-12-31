@@ -435,7 +435,7 @@ impl H3Server {
         drain_ev(H3ServerApi::shutdown(&mut self.0, Tracked::assume_new()), app);
     }
     fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], app: &mut Vec<AppEvent>) {
-        drain_ev(H3ServerApi::on_timeout(&mut self.0, now, rand, Tracked::assume_new()), app);
+        drain_ev(H3ServerApi::on_timeout(&mut self.0, now, rand, true, Tracked::assume_new()), app);
     }
     fn on_datagram(
         &mut self,

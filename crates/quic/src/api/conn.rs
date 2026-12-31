@@ -541,7 +541,7 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
-    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>)
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -550,6 +550,8 @@ pub trait ConnApi: Sized {
             final(self).wf(),
             conn_step_on_timeout(old(self).view(), final(self).view(), now, rand@),
             old(b).n() - final(b).n() <= x_conn(0),
+            // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
+            !ids ==> final(self).view().cids.issued_g == old(self).view().cids.issued_g,
     ;
 
     /// Moves `min(max, unread)` of `level`'s in-order CRYPTO bytes into the empty `out`, an exact buffer for them;

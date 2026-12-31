@@ -1148,10 +1148,10 @@ fn a_validation_over_is_acted_on_before_a_part() {
     assert!(told, "no GOAWAY at the address the connection is on");
 }
 
-/// A draw with no IDs for the timer unit ahead of a backlog step puts the step off: nothing is taken or sent, and the next
-/// draw runs it.
+/// A draw with no IDs for the timer unit ahead of a backlog step puts nothing off: the timer is served all the same and
+/// issues none (RFC 9000 §5.1.1), and the step is taken in the same turn.
 #[test]
-fn a_backlog_step_without_ids_is_put_off() {
+fn a_backlog_step_without_ids_is_taken() {
     let (mut r, mut c, from, mut got) = (Rig::new(), Client::new(), addr(52020), Vec::new());
     handshake(&mut r, &mut c, &from, &mut got);
     let frames = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 0, &get(), true)];
@@ -1168,13 +1168,10 @@ fn a_backlog_step_without_ids_is_put_off() {
     r.io.now += 1_500_000;
     r.io.flat_first = Some(0xaa);
     r.turn();
-    assert!(r.io.out.is_empty(), "a step was taken on a draw with no IDs for its timer");
-    r.io.flat_first = None;
-    r.turn();
     for (d, _) in std::mem::take(&mut r.io.out) {
         absorb_all(&mut c, &[d], &mut got);
     }
-    check_response(&got.iter().find(|(id, _)| *id == 4).expect("the step was not run on the next draw").1);
+    check_response(&got.iter().find(|(id, _)| *id == 4).expect("the step was not taken").1);
 }
 
 /// The work's connection has a timer due and is not the one the turn's first half served: its unit runs ahead of the work,

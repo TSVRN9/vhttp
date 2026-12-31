@@ -526,6 +526,26 @@ pub proof fn lemma_issues_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
     lemma_issues_of(old, new, rand_cids(rand), part_ranges(rand));
 }
 
+/// `on_timeout` with no draw for connection IDs (`issued_g` as it was) issues none.
+pub proof fn lemma_issues_held(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+        new.h3s.conn.cids.issued_g == old.h3s.conn.cids.issued_g,
+    ensures
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
+    lemma_cids_ran_trans(old.h3s.conn, m.conn, new.h3s.conn, rand_cids(rand));
+    let (a, b) = (old.h3s.conn, new.h3s.conn);
+    assert(quic::conn::issued_from(a.cids.issued_g, b.cids.issued_g, Seq::empty()));
+    assert(conn_cids_ran(a, b, Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
+}
+
 /// `on_reset_candidate`: the connection's step on the tail keeps the log; h3's pump keeps it.
 pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires

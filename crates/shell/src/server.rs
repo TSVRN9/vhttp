@@ -4979,20 +4979,7 @@ fn serve_again<'a, U: Units<'a>>(
     if let Some(c) = touched {
         if u.due(c, now) {
             let mut part = again(pool);
-            // the part of the slot the first half served is known new to the table
-            let known = match served {
-                Some(d) => c == d,
-                None => false,
-            };
-            let fresh = if known {
-                proof {
-                    lemma_again_after(pool@, q0, v2.route, vt.route, v3.route);
-                }
-                true
-            } else {
-                u.spare(&part, Tracked(b))
-            };
-            if fresh {
+            {
                 let (_, Ghost(tc), Ghost(vs)) = u.on_timer_of(c, now, &part, Tracked(b));
                 let ghost v4 = u.view();
                 let ghost mut rt = Seq::<SpecServer>::empty();
@@ -5876,9 +5863,6 @@ fn serve_first<'a, U: Units<'a>>(u: &mut U, c: ConnId, now: u64, part: &Pool, Tr
             lemma_armed_run(u.view(), c, now);
         }
         return (false, None, Ghost(Seq::empty()));
-    }
-    if !u.spare(part, Tracked(b)) {
-        return (true, None, Ghost(Seq::empty()));
     }
     let (t, _, Ghost(vs)) = u.on_timer_of(c, now, part, Tracked(b));
     (false, t, Ghost(vs))
