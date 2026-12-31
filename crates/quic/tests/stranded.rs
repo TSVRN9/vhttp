@@ -335,3 +335,30 @@ fn an_id_held_by_a_path_that_failed_its_mtu_check_is_no_path() {
     assert_eq!(t.c.phase(), Phase::Closed);
     assert!(t.c.close_info().is_none());
 }
+
+/// RFC 9000 §19.15 lets an ID given under two numbers be a connection error, and §9.5 forbids sending it to a second address. The
+/// server notices a clash with an ID it still holds; one the client retired and gives again it takes. Here D1 goes to path 1 as
+/// number 1, is retired, and comes again as number 3, and path 1 takes it again but never proves its address. When path 0's ID is
+/// retired, D1 is the only one left and it is path 1's: the server has nowhere to send.
+#[test]
+fn an_id_given_again_under_a_second_number_is_no_path_elsewhere() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 4;
+    let mut t = open_with(&tp, &ptp());
+    t.send(0, L0.to_vec(), vec![new_cid(1, 0, D1)], 1_000);
+    let ours = t.ids[0].clone();
+    t.send(1, ours.clone(), vec![Frame::Ping], 2_000);
+    assert_eq!(t.c.path_dcid(1), Some(D1.to_vec()), "path 1 takes number 1");
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 3_000);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+    assert_eq!(t.c.path_dcid(1), None, "number 1 is retired");
+    t.send(0, L0.to_vec(), vec![new_cid(3, 2, D1)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open, "the server does not notice the second number");
+    t.send(1, ours, vec![Frame::Ping], 5_000);
+    assert_eq!(t.c.path_dcid(1), Some(D1.to_vec()), "path 1 takes number 3");
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 6_000);
+    assert_eq!(t.c.active_path(), 0);
+    t.send(0, L0.to_vec(), vec![new_cid(3, 3, D1)], 7_000);
+    assert_eq!(t.c.phase(), Phase::Closed);
+}

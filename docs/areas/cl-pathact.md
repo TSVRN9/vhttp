@@ -370,3 +370,10 @@ caller, `lemma_rtts_step` and four others have one now). Red from the merged bra
 the acts for an Open connection, with `never_rebound` and `one_number`. A stranded connection is Closed, and a moved one need not have
 either premise. Open before it can be true: an ID the client gave under two numbers (`twice_given`) counts for every address in
 `no_path`, though the server may not use it elsewhere; by reading only, no run.
+
+## cl-pathact3 (2026-12-31): step 3
+
+Branch `phase-cl-pathact3`, on `phase-cl-pathact2` (45ab67579).
+
+**An ID given twice** (ruled by the task). `no_path` excuses it where it last went elsewhere (`master::progress::given_again`;
+docs/rca/2026-12-31-an-id-given-again-counted-everywhere.md). `no_id_for` and `set_aside` are as they were.

@@ -332,21 +332,52 @@ pub proof fn lemma_gone_small_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     assert(no_path(h, cfg, l, a));
 }
 
+/// Each ID that counts for a validated address still waited for was given twice and last went elsewhere (`given_again`; RFC 9000
+/// §19.15 MAY, §9.5): the state may go. Run on the server: quic tests/stranded.rs
+/// `an_id_given_again_under_a_second_number_is_no_path_elsewhere`.
+pub proof fn lemma_gone_given_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        hs_complete(h, cfg, l, a),
+        forall|x: Addr, c: Seq<u8>| validated(h, a, x) && !given_up(h, cfg, l, a, x) && #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x)
+            || given_again(h, a, c, x),
+    ensures
+        gone_ok(h, cfg, l, a),
+{
+    assert(no_path(h, cfg, l, a));
+}
+
 /// The breach: one ID that may go to a validated address still waited for, and not found too small, counts for it (unused, sent there, or sent to an address
-/// joined to it directly), and nothing else lets the state go.
+/// joined to it directly) and is not `given_again`, and nothing else lets the state go.
 pub proof fn lemma_gone_behind_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, x: Addr, c: Seq<u8>)
     requires
         end_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         validated(h, a, x) && !given_up(h, cfg, l, a, x) && !too_small(h, cfg, l, a, x),
-        cid_for(h, a, c, x) && counts_for(h, a, c, x),
+        cid_for(h, a, c, x) && counts_for(h, a, c, x) && !given_again(h, a, c, x),
         forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
     assert(!no_path(h, cfg, l, a));
     lemma_gone_alive_rejects(h, cfg, l, a, at);
+}
+
+/// The near case `given_again` leaves out: an ID given twice that went nowhere, or to `x` last, keeps the state.
+pub proof fn lemma_gone_given_twice_here_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, x: Addr, c: Seq<u8>)
+    requires
+        end_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        validated(h, a, x) && !given_up(h, cfg, l, a, x) && !too_small(h, cfg, l, a, x),
+        cid_for(h, a, c, x) && twice_given(h, a, c),
+        forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && last_with(h, a, n, c) ==> y == x,
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at }),
+{
+    assert(counts_for(h, a, c, x));
+    lemma_gone_behind_id_rejects(h, cfg, l, a, at, x, c);
 }
 
 pub proof fn lemma_gone_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)

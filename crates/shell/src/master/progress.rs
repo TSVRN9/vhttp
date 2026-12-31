@@ -1097,11 +1097,27 @@ pub open spec fn one_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
 /// Every validated address was given up or carries no 1200 bytes (`too_small`), or the client left us no connection ID to send to it
-/// with: of those that may go there none counts for it (`counts_for`, as in `set_aside`). An ID that carried to a small address
-/// stays that address's (§9.5).
+/// with: of those that may go there none counts for it (`counts_for`, as in `set_aside`), but for one given twice that last went
+/// elsewhere (`given_again`). An ID that carried to a small address stays that address's (§9.5).
 pub open spec fn no_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     hs_complete(h, cfg, l, a) && forall|x: Addr| #[trigger] validated(h, a, x) ==> given_up(h, cfg, l, a, x) || too_small(h, cfg, l, a, x)
-        || forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x)
+        || forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x) || given_again(h, a, c, x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+//# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
+//# previously issued connection ID with a different Stateless Reset
+//# Token field value or a different Sequence Number field value, or if a
+//# sequence number is used for different connection IDs, the endpoint
+//# MAY treat that receipt as a connection error of type
+//# PROTOCOL_VIOLATION.
+/// The client gave the ID `c` under two numbers (`twice_given`), and the last datagram under it went to an address that is neither
+/// `x` nor one from which packets came with the same Destination Connection ID as from `x`. The server need not use it at `x`
+/// (§9.5: it "MUST NOT reuse a connection ID when sending to more than one destination address"), and may end the connection
+/// for the second number. One that went nowhere, or to `x` last, still counts.
+pub open spec fn given_again(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
+    &&& c.len() > 0 && twice_given(h, a, c)
+    &&& exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && last_with(h, a, n, c) && y != x && !one_id(h, a, x, y)
 }
 
 /// The state is dropped only once the connection's end is over, it has been idle too long, or it can send nothing.
