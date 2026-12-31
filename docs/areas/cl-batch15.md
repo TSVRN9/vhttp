@@ -59,3 +59,10 @@ What needed a choice (the statement as merged is the one of each side; nothing f
 
 Checked: `quick.sh quic/conn::cids`, `quic/path`; `dev.sh` on the merge's modules, quic cids and path on seeds 1-4; `cargo test --workspace`; the
 cheap gates. Not run: whole crates, ct-check, mutants.
+
+## phase-cl-shutrest2 eb6302bb4
+
+Its quic changes are not taken. They say (`held::hs_logged`, `shut_proved`) that a closed connection which took a Handshake packet has one
+recorded or the handshake's path validated; this side's `hs_logged` already says that the path is validated for every Handshake packet received,
+the last one too, which implies it. No shell proof of shutrest2 names them. Its shell and quictls changes are taken as they are, with `calm_acts`
+in `born_shut`'s merged ensures.

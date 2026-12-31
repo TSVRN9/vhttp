@@ -1494,6 +1494,8 @@ mod crates/shell/src/lib.rs pub one_id ;
 mod crates/shell/src/lib.rs pub credit_open ;
 mod crates/shell/src/lib.rs pub ids_count ;
 mod crates/shell/src/lib.rs pub sent_order ;
+mod crates/shell/src/lib.rs pub dgram_order ;
+mod crates/shell/src/lib.rs pub gone_later ;
 mod crates/shell/src/lib.rs pub amps_low ;
 mod crates/shell/src/lib.rs pub amps_named ;
 mod crates/shell/src/lib.rs pub gone_held ;

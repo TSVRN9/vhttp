@@ -733,7 +733,7 @@ proof fn lemma_born_closed(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         born_told(d, path, now, r, tp, q, ev, k, c, s1, s2),
-        quiet_log(q.log),
+        unprobed_log(q.log),
         !(c.v_phase_spec() is Open),
         q.h3s.conn.v_phase_spec() is Closing || q.h3s.conn.v_phase_spec() is Draining,
     ensures
@@ -743,7 +743,6 @@ proof fn lemma_born_closed(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     hide(quic::conn::conn_cids_by);
     hide(quic::api_spec::pipe_step::accept_mid);
     hide(crate::api_spec::tls_broke::born_clean);
-    hide(quiet_log);
     hide(unprobed_log);
     hide(quic::conn::conn_why_kept);
     hide(quic::conn::conn_tail_ended);
@@ -753,7 +752,6 @@ proof fn lemma_born_closed(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
     lemma_cids_ends(c, q.h3s.conn, qs_rand_cids(r));
     let (c0, f) = lemma_born_c0(d, path, now, r, tp, q, ev, k, c, s1, s2);
     assert(unprobed_log(s1.log)) by {
-        lemma_quiet_unprobed(q.log);
         lemma_born_prefix(s1.log, q.log, r);
     }
     lemma_born_period(d, path, now, r, tp, k, c0, c, s1, q, f);
@@ -778,7 +776,7 @@ pub proof fn lemma_born_first(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     -> (open: bool)
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
-        quiet_log(q.log),
+        unprobed_log(q.log),
     ensures
         open ==> crate::api_spec::qs_link::none_refused(q.log) && quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(q.h3s.conn), q.h3s.conn.rx_log,
             q.h3s.conn.out_log),
@@ -786,7 +784,7 @@ pub proof fn lemma_born_first(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
             && x >= quic::lifecycle::spec_sat_add(now, quic::lifecycle::spec_sat3(rtt_base(rtt_init(), 25_000, PacketKind::OneRtt)))),
 {
     hide(quic::rfc_conn::all_judged);
-    hide(quiet_log);
+    hide(unprobed_log);
     let (k, c, s1, s2) = lemma_born_mid(d, path, now, r, tp, q, ev);
     lemma_born_unpack(d, path, now, r, tp, q, ev, k, c, s1, s2);
     let open = c.v_phase_spec() is Open;

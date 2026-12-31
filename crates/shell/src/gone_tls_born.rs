@@ -388,7 +388,7 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// The connection at view `k`, by the acts until then: its log has no such frame.
 #[verifier::spinoff_prover]
-proof fn lemma_calm_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_calm_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

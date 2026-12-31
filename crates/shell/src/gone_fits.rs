@@ -1,7 +1,8 @@
-//! For `master::gone_ok`, a close of ours never sent that the limit of §8.1 could not hold back: the connection had taken a Handshake packet
-//! before the last packet, so its path was validated, or the last packet is an Initial of a datagram of 1200 bytes or more, which leaves
-//! room for one whatever had gone before (RFC 9000 §8.1, §14.1). So no view finds the slot held back after that packet, and the period that
-//! the server does not keep for a send it has not made is the wait it kept (`gone_held::lemma_held_timed`).
+//! For `master::gone_ok`, a close of ours never sent that the limit of §8.1 could not hold back: the connection had taken a Handshake packet,
+//! the last one too, so its path was validated, or the last packet is an Initial of a datagram of 1200 bytes or more, which leaves
+//! room for one whatever had gone before (RFC 9000 §8.1, §14.1), for all of that had gone before it came (`dgram_order`). So no
+//! view finds the slot held back after that packet, and the period that the server does not keep for a send it has not made is the wait
+//! it kept (`gone_held::lemma_held_timed`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -33,16 +34,15 @@ verus! {
 // The statement
 // =====================================================================================================================
 
-/// A Handshake packet was opened before act `s`: the client's address was proved (RFC 9000 §8.1).
-pub open spec fn shaken_before(a: Seq<Act>, s: int) -> bool {
-    exists|i: int| 0 <= i < s && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake)
+/// A Handshake packet was opened before act `n`: the client's address was proved (RFC 9000 §8.1).
+pub open spec fn shaken_before(a: Seq<Act>, n: int) -> bool {
+    exists|i: int| 0 <= i < n && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake)
 }
 
-/// Act `s` opened an Initial packet of a datagram of 1200 bytes or more, which every datagram of ours had gone before, to an address
-/// that has been sent no more than a counter holds.
+/// Act `s` opened an Initial packet of a datagram of 1200 bytes or more, to an address that has been sent no more than a counter holds.
 pub open spec fn initial_room(h: Seq<Ev>, l: Life, a: Seq<Act>, s: int) -> bool {
     &&& a[s] matches Act::Opened { at: o, p, .. } && p.kind is Initial && 0 <= o < h.len() && h[o] is Recv && ev_data(h[o]).len()
-        >= MIN_INITIAL_DATAGRAM && (forall|k: int| 0 <= k < a.len() ==> ((#[trigger] a[k]) matches Act::Sent { at, .. } ==> at < o))
+        >= MIN_INITIAL_DATAGRAM
     &&& forall|x: Addr| #[trigger] one_address(h, l, x) ==> bytes_to(h, a, x) + CLOSE_DATAGRAM_MAX <= u64::MAX
 }
 
@@ -52,7 +52,14 @@ pub open spec fn fits_close_at(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, s: int
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told(h, a, at) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
-    &&& shaken_before(a, s) || initial_room(h, l, a, s)
+    &&& shaken_before(a, s + 1) || initial_room(h, l, a, s)
+}
+
+/// Every datagram of ours of the acts went before the datagram of the packet that act `s` opened, if that is an Initial
+/// (`dgram_order`: of every life).
+pub open spec fn went_before(a: Seq<Act>, s: int) -> bool {
+    crate::dgram_order::opened_initial(a[s]) ==> forall|k: int| 0 <= k < a.len() ==> ((#[trigger] a[k]) matches Act::Sent { at, .. } ==> at
+        < a[s]->Opened_at)
 }
 
 pub open spec fn closed_fits(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int) -> bool {
@@ -411,7 +418,7 @@ proof fn lemma_view_has(h: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a: Seq<Act>, s: in
     v
 }
 
-/// The close was not held back at view `p`, where a Handshake packet came before the last.
+/// The close was not held back at view `p`, where a Handshake packet came before the last, or was the last.
 proof fn lemma_shaken_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
     c: ConnId, p: int, s: int)
     requires
@@ -423,7 +430,7 @@ proof fn lemma_shaken_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
         quiet_since(view_acts(run, units, p, j), led_of(run, units, i).0.ls[j].acts),
         crate::gone_first::took_far(ls[j].acts.drop_last(), s),
-        shaken_before(ls[j].acts.drop_last(), s),
+        shaken_before(ls[j].acts.drop_last(), s + 1),
     ensures
         false,
 {
@@ -436,20 +443,24 @@ proof fn lemma_shaken_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         crate::blind_gone::lemma_moved(h, ts[j], ls[j]);
         assert(false);
     }
-    assert(unproved(b));
+    assert(unshaken(b));
     assert(a[s] is Opened);
     let v = lemma_view_has(h, b, f, a, s);
-    let q = choose|q: int| 0 <= q < s && ((#[trigger] a[q]) matches Act::Opened { p, .. } && p.kind is Handshake);
-    let u = lemma_place(f, a, q);
-    assert(blank(f[u]) == blank(a[q]));
+    let q = choose|q: int| 0 <= q < s + 1 && ((#[trigger] a[q]) matches Act::Opened { p, .. } && p.kind is Handshake);
     reveal(quiet_since);
-    lemma_place_order(f, a, q, s, u, v);
-    assert(b[u] == f[u]) by {
-        assert(b.is_prefix_of(f));
+    reveal(unshaken);
+    if q < s {
+        let u = lemma_place(f, a, q);
+        assert(blank(f[u]) == blank(a[q]));
+        lemma_place_order(f, a, q, s, u, v);
+        assert(b[u] == f[u]) by {
+            assert(b.is_prefix_of(f));
+        }
+        assert(b[u] is Opened && b[u]->Opened_p.kind is Handshake);
+    } else {
+        assert(blank(b[v]) == blank(a[q]));
+        assert(b[v] is Opened && b[v]->Opened_p.kind is Handshake);
     }
-    assert(b[u] is Opened && b[u]->Opened_p.kind is Handshake);
-    assert(b[v] is Opened);
-    assert(!(b[u] is Opened && b[u]->Opened_p.kind is Handshake));
 }
 
 /// What the view's acts have of the later `a`, whose act `s` opened the last packet, an Initial, before which no Handshake packet was.
@@ -460,7 +471,7 @@ proof fn lemma_initial_side(h: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a: Seq<Act>, s
         starts(a) && starts(f),
         crate::gone_first::took_far(a, s),
         !asked_ever(h, a),
-        !shaken_before(a, s),
+        !shaken_before(a, s + 1),
         a[s] matches Act::Opened { at: o, p, .. } && p.kind is Initial && (forall|k: int| 0 <= k < a.len() ==> ((#[trigger] a[k]) matches Act::Sent { at, .. }
             ==> at < o)),
     ensures
@@ -519,8 +530,9 @@ proof fn lemma_initial_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         quiet_since(view_acts(run, units, p, j), led_of(run, units, i).0.ls[j].acts),
         crate::gone_first::took_far(ls[j].acts.drop_last(), s),
         !asked_ever(h, ls[j].acts.drop_last()),
-        !shaken_before(ls[j].acts.drop_last(), s),
+        !shaken_before(ls[j].acts.drop_last(), s + 1),
         initial_room(h, ls[j], ls[j].acts.drop_last(), s),
+        went_before(ls[j].acts.drop_last(), s),
     ensures
         false,
 {
@@ -562,8 +574,9 @@ proof fn lemma_initial_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         crate::gone_first::took_far(a, s),
         0 <= s < a.len(),
         !asked_ever(h, a),
-        !shaken_before(a, s),
+        !shaken_before(a, s + 1),
         initial_room(h, ls[j], a, s),
+        went_before(a, s),
     ensures
         false,
 {
@@ -840,7 +853,44 @@ pub proof fn lemma_gone_fits(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] fits_close_at(h, l, a, at, s);
     let (i, c) = crate::gone_lift::lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
+    lemma_fits_order(h, cfg, run, units, ts, ls, j, s);
     lemma_fits_after(h, cfg, run, units, ts, ls, j, x, i, c, s);
+}
+
+/// The order of the acts is the order of the datagrams, where the last packet is an Initial.
+#[verifier::spinoff_prover]
+proof fn lemma_fits_order(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, s: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        ls[j].acts.len() > 0,
+        0 <= s < ls[j].acts.drop_last().len(),
+        forall|i: int| s < i < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[i]) is Sent),
+    ensures
+        went_before(ls[j].acts.drop_last(), s),
+{
+    hide(led_of);
+    let f = ls[j].acts;
+    let a = f.drop_last();
+    if crate::dgram_order::opened_initial(a[s]) {
+        assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+            reveal(run_told);
+        }
+        crate::dgram_order::lemma_ordered_upto(h, cfg, run, units, units.len() as int);
+        let t = ts[j].acts;
+        let n = run[units.len() as int].hist.len() as int;
+        assert(crate::dgram_order::ordered(t, n));
+        assert(a[s] == f[s]);
+        assert(crate::strip::strip(t) == crate::strip::strip(f)) by {
+            reveal(crate::strip::same_life);
+        }
+        crate::dgram_order::lemma_went_before(t, f, n, s);
+        assert forall|k: int| 0 <= k < a.len() implies ((#[trigger] a[k]) matches Act::Sent { at, .. } ==> at < a[s]->Opened_at) by {
+            assert(a[k] == f[k]);
+        }
+    }
 }
 
 /// Of such a life and the unit `i` that dropped its state: the connection was never found held back, so its timer closed it.
@@ -853,6 +903,7 @@ proof fn lemma_fits_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
         fits_close_at(h, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s),
+        went_before(ls[j].acts.drop_last(), s),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
@@ -882,7 +933,8 @@ proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         holds_back(run[p], units[p], c),
         crate::gone_first::took_far(ls[j].acts.drop_last(), s),
         !asked_ever(h, ls[j].acts.drop_last()),
-        shaken_before(ls[j].acts.drop_last(), s) || initial_room(h, ls[j], ls[j].acts.drop_last(), s),
+        shaken_before(ls[j].acts.drop_last(), s + 1) || initial_room(h, ls[j], ls[j].acts.drop_last(), s),
+        went_before(ls[j].acts.drop_last(), s),
     ensures
         false,
 {
@@ -896,7 +948,7 @@ proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     lemma_who_back(h, cfg, run, units, p, i, c);
     lemma_stays_first(run, c, p, i);
     crate::gone_told::lemma_held_after(h, cfg, run, units, p, i, c);
-    if shaken_before(ls[j].acts.drop_last(), s) {
+    if shaken_before(ls[j].acts.drop_last(), s + 1) {
         lemma_shaken_unheld(h, cfg, run, units, ts, ls, j, x, i, c, p, s);
     } else {
         lemma_initial_unheld(h, cfg, run, units, ts, ls, j, x, i, c, p, s);

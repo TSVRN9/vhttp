@@ -623,7 +623,8 @@ pub proof fn lemma_kept_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
-/// Of the whole life of a connection to `x`: `ts` are the lives, `ls` the same whole.
+/// Of the whole life of a connection to `x`: `ts` are the lives, `ls` the same whole. And of one whose last packet was taken before the
+/// unit that ended it, whoever had the last word: it was waited for or kept in full (`gone_later`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
     requires
@@ -640,7 +641,27 @@ pub proof fn lemma_lift_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         one_address(h, ls[j], x),
     ensures
         gone_kept(h, cfg, ls[j]),
+        forall|i: int, c: ConnId, m: int, s: int|
+            lift_from(h, cfg, run, units, ts, ls, j, x, i, c) && #[trigger] ends_unit(run, m, i, c) && run[m].slots.contains_key(c)
+                && #[trigger] crate::gone_first::took_far(ts[j].acts.drop_last(), s) && s < led_of(run, units, m).0.ls[j].acts.len() && !spent(
+                h,
+                cfg,
+                ls[j],
+                ls[j].acts.drop_last(),
+            ) && !asked_ever(h, ls[j].acts.drop_last()) ==> (exists|n: int| #[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n))
+                || exists|n: int| #[trigger] lasted_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
 {
+    assert forall|i: int, c: ConnId, m: int, s: int|
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c) && #[trigger] ends_unit(run, m, i, c) && run[m].slots.contains_key(c)
+            && #[trigger] crate::gone_first::took_far(ts[j].acts.drop_last(), s) && s < led_of(run, units, m).0.ls[j].acts.len() && !spent(
+            h,
+            cfg,
+            ls[j],
+            ls[j].acts.drop_last(),
+        ) && !asked_ever(h, ls[j].acts.drop_last()) implies (exists|n: int| #[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n))
+        || exists|n: int| #[trigger] lasted_at(h, cfg, ls[j], ls[j].acts.drop_last(), n) by {
+        crate::gone_later::lemma_later_call(h, cfg, run, units, ts, ls, j, x, i, c, m, s);
+    }
     let g = ls[j].acts.drop_last();
     if ls[j].acts.len() > 0 && ls[j].acts.last() is Gone && exists|s: int| #[trigger] spoke_last(g, s) {
         let s = choose|s: int| #[trigger] spoke_last(g, s);

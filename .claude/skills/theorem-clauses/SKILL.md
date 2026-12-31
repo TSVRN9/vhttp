@@ -378,3 +378,8 @@ and the critic lemmas that build an address from nothing then need it to share `
   under it, and the server closed silently (docs/rca/2026-12-30-reserved-id-counted-as-taken.md). Ask of each "taken" whether the thing was used or only set aside.
 - **One `quick.sh` at a time, or each with its own `QUICK_OUT`.** Two at once on one target gave failures with no error ("0 checks replayed, 0 new"): run seeds in one
   script, in turn. A submodule is named `CRATE/conn::cids`; `conn/cids` reads as a function.
+## From cl-shutrest2
+- **"Nothing of ours went between the datagram and its reading" is one induction over the run**, once the units that read a kept datagram are named: a pump opens 1-RTT packets alone (`qs_late::late`, an ensures of
+  `pump_step`), so an Initial is read where it came (`shell::dgram_order`). Look for such a fact in a step relation before an order is put into a statement as a condition.
+- **A contract that says "of every entry but the last"** was short of one lemma of the connection, not of server code: add the pair of states that the step which adds the last one leaves (`held::shut_proved`), and the invariant takes it in.
+- **A lemma that only closes a claim made by reading** has no caller, and `proof-uncalled.txt` is full: export it as an `ensures` of the entry lemma whose area it is (`gone_lift::lemma_lift_kept`, `gone_later`).
