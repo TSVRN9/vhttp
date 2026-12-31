@@ -1333,6 +1333,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let ghost p0 = rnd@;
         proof {
+            crate::units::lemma_m_answered(v0, d@, from);
             lemma_m_vn_room(d@.len());
         }
         let rt = self.route.lookup(d, Tracked(b));
@@ -1390,6 +1391,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             r.1 is Some && calls_capped::<S, R>() ==> final(b).asked() + crate::mem_ask::m_told_all() <= asked0 + m_datagram(d@.len()),
     {
         proof {
+            crate::units::lemma_m_answered(old(self).v@, d@, from);
             lemma_m_vn_room(d@.len());
         }
         let r = self.other_route(rt, d, from, now, rnd, io, Tracked(b));

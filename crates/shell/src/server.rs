@@ -3887,9 +3887,10 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         U::capped() ==> final(b).asked() <= old(b).asked() + m_middle(r.4@),
         // a Version Negotiation datagram's unit makes only its answer
         U::capped() && !(old(u).view().backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, from)) ==> route_spec(
-            old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-            + crate::units::m_answered(old(u).view(), rx@.subrange(0, len as int), from)),
+            old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() + quic::api_spec::mem_ask::m_vn()
+            <= old(b).asked() + m_middle(r.4@)),
 {
+    hide(m_middle);
     let ghost v2 = u.view();
     proof {
         u.lemma_wf();
@@ -3936,6 +3937,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                 units,
                 Tracked(b),
             );
+            proof {
+                lemma_answered_asked(v2, rx@.subrange(0, len as int), from);
+            }
             (t, None, rt, ut, Ghost(len as nat), false, tn)
         },
         None => {
@@ -5184,11 +5188,24 @@ proof fn lemma_work_room(n0: nat, np: nat, n3: nat, b0: nat, b1: nat, b3: nat, d
     ;
 }
 
+/// The same of a datagram that the table gives to Version Negotiation and one of the token's owners may take: the look, and
+/// the unit's `m_answered`.
+proof fn lemma_answered_asked(old: SpecServer, d: Seq<u8>, from: Addr)
+    ensures
+        quic::api_spec::mem_ask::m_vn() + crate::units::m_answered(old, d, from) <= m_middle(d.len()),
+{
+    crate::units::lemma_m_answered(old, d, from);
+    quictls::api_spec::mem_ask::lemma_m_values();
+    lemma_unit_asks(d.len());
+    crate::mem_ask::lemma_m_told_room(d.len());
+    reveal(crate::mem_ask::m_told_all);
+    reveal(crate::mem_ask::m_silent_sweep);
+}
+
 /// The look at a Version Negotiation datagram's route, and its unit, are within what the work's unit may ask.
 proof fn lemma_looked_asked(din: nat)
     ensures
         2 * quic::api_spec::mem_ask::m_vn() <= m_middle(din),
-        2 * quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(din) + crate::mem_ask::m_tail() <= m_middle(din),
         m_middle(0) <= m_middle(din),
 {
     quictls::api_spec::mem_ask::lemma_m_values();
@@ -6099,8 +6116,8 @@ fn work_one<'a, U: Units<'a>, I: Io>(
         old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_middle(r.4@),
         U::capped() && !(vt.backlog.len() > 0 && !(dgrams_next && held is Some)) && ran_ahead is None ==> (held matches Some((len, from))
-            ==> route_spec(vt.route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-            + crate::units::m_answered(vt, rx@.subrange(0, len as int), from)),
+            ==> route_spec(vt.route, rx@.subrange(0, len as int)) is VersionNegotiation ==> final(b).asked() + quic::api_spec::mem_ask::m_vn()
+            <= old(b).asked() + m_middle(r.4@)),
 {
     let ghost vp = u.view();
     let ghost q0 = more@;

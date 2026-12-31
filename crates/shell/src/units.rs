@@ -360,12 +360,25 @@ pub open spec fn answers_only(old: SpecServer, d: Seq<u8>, from: Addr) -> bool {
 
 /// What the unit of a datagram that the table gives to Version Negotiation may ask: the answer's packet, or, where one of its
 /// owners takes it as a Stateless Reset (RFC 9000 §10.3.1), a call on that connection.
+#[verifier::opaque]
 pub open spec fn m_answered(old: SpecServer, d: Seq<u8>, from: Addr) -> nat {
     if answers_only(old, d, from) {
         quic::api_spec::mem_ask::m_vn()
     } else {
         quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
     }
+}
+
+/// The two sizes of `m_answered`.
+pub proof fn lemma_m_answered(old: SpecServer, d: Seq<u8>, from: Addr)
+    ensures
+        m_answered(old, d, from) == if answers_only(old, d, from) {
+            quic::api_spec::mem_ask::m_vn()
+        } else {
+            quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
+        },
+{
+    reveal(m_answered);
 }
 
 pub trait Units<'a>: Sized + private::Sealed {
