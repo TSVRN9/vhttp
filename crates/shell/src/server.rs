@@ -4020,7 +4020,6 @@ fn told_half<'a, U: Units<'a>, I: Io>(
     let ghost v5 = u.view();
     proof {
         lemma_dgram_told((v2, v3, v5), (run@, units@), (rt@, ut@), (run2, units2), t, tc, j as u64, now, tn, p, d@, from, len);
-        lemma_quiet_told(v2, v3, v5, now, t, j as u64);
     }
     (Ghost(run2), Ghost(units2))
 }
@@ -4105,16 +4104,19 @@ proof fn lemma_dgram_told(
         v.2.cfg == v.1.cfg && v.2.last_now == v.1.last_now && v.2.size == v.1.size,
         v.1.slots.contains_key(j),
         units_frame(v.1, v.2, Some(j)),
+        v.2.slots.contains_key(j),
         others_kept(v.1, Some(j), v.2),
         cids_fewer(v.1.route, v.2.route),
         ring_kept(v.1.backlog, v.2.backlog),
         now < u64::MAX && ready(v.1.slots[j].q, now) ==> !slot_due(v.2, j, now),
+        ready_kept(v.1.slots[j].q, v.2.slots[j].q, now),
     ensures
         ran(r0.0, r0.1, r2.0, r2.1, Some(tn)),
         at_draw(v.2.hist, r2.0, r2.1, 3, p.0, p.1),
         flush_over(r0.0, r0.1, r2.0, r2.1, t),
         told_kept(v.0, v.2),
         timer_kept(v.0, now, t, v.2),
+        quiet_kept(v.0, now, t, v.2),
         unit_tied(v.0, now, p.1, tn, t, v.2),
         t matches Some(c) ==> v.2.slots.contains_key(c),
         t matches Some(c) && v.0.slots.contains_key(c) ==> cids_after(v.0.route, v.2.route, p.1),
@@ -4149,6 +4151,7 @@ proof fn lemma_dgram_told(
         reveal(unit_tied);
         assert(dispatch_hist(v2.hist, Ev::Recv { now, from, bytes: d }, v5.hist));
     }
+    lemma_quiet_told(v2, v3, v5, now, t, j);
 }
 
 /// `one_unit` with nothing to do: the server and its run stay as they are.
