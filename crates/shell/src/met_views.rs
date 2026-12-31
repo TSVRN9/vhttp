@@ -380,7 +380,7 @@ proof fn lemma_run_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// What a transmit of `c`'s leaves its life with: `woven`, with no act of the road's.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64,
+pub(crate) proof fn lemma_sent_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64,
     chain: Seq<SpecQuicServer>, paths: Seq<PathId>) -> (xs: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),

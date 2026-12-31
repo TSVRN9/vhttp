@@ -259,10 +259,10 @@ pub open spec fn ev_at(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, p: PathId, e: Amp
     }
 }
 
-/// Each validation that the history of a path has as abandoned was so by the connection's clock.
+/// Each validation that the history of a path has as abandoned was so by the connection's clock, and each started was.
 pub open spec fn expired_by(c: SpecConn) -> bool {
-    forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() && (#[trigger] tr(c.paths.paths, p)[i]) is Expired
-        ==> tr(c.paths.paths, p)[i]->Expired_now <= c.now
+    forall|p: PathId, i: int| 0 <= i < tr(c.paths.paths, p).len() ==> ((#[trigger] tr(c.paths.paths, p)[i]) is Expired
+        ==> tr(c.paths.paths, p)[i]->Expired_now <= c.now) && (tr(c.paths.paths, p)[i] is Started ==> tr(c.paths.paths, p)[i]->Started_now <= c.now)
 }
 
 /// A step that sends nothing keeps it.
@@ -275,7 +275,8 @@ proof fn lemma_expired_fed(c: SpecConn, c2: SpecConn, path: Option<PathId>, len:
 {
     reveal(conn_fed);
     let (x, y) = (c.paths.paths, c2.paths.paths);
-    assert forall|p: PathId, i: int| 0 <= i < tr(y, p).len() && (#[trigger] tr(y, p)[i]) is Expired implies tr(y, p)[i]->Expired_now <= c2.now by {
+    assert forall|p: PathId, i: int| 0 <= i < tr(y, p).len() implies ((#[trigger] tr(y, p)[i]) is Expired ==> tr(y, p)[i]->Expired_now <= c2.now)
+        && (tr(y, p)[i] is Started ==> tr(y, p)[i]->Started_now <= c2.now) by {
         assert(tr_grew(tr(x, p), tr(y, p)));
         if i < tr(x, p).len() {
             assert(tr(y, p)[i] == tr(x, p)[i]);
@@ -293,7 +294,8 @@ proof fn lemma_expired_sent(c: SpecConn, c2: SpecConn, dg: SpecOutDatagram)
 {
     reveal(paths_sent);
     let (y, z) = (c.paths.paths, c2.paths.paths);
-    assert forall|p: PathId, i: int| 0 <= i < tr(z, p).len() && (#[trigger] tr(z, p)[i]) is Expired implies tr(z, p)[i]->Expired_now <= c2.now by {
+    assert forall|p: PathId, i: int| 0 <= i < tr(z, p).len() implies ((#[trigger] tr(z, p)[i]) is Expired ==> tr(z, p)[i]->Expired_now <= c2.now)
+        && (tr(z, p)[i] is Started ==> tr(z, p)[i]->Started_now <= c2.now) by {
         if p != dg.path {
             assert(tr(z, p) == tr(y, p));
         } else if i < tr(y, p).len() {

@@ -760,7 +760,7 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// What the view before the transmit gives: its packets start as `chal_sends` has them.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64,
+pub(crate) proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64,
     chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
     requires
         server_ok_run(h, cfg, run, units),

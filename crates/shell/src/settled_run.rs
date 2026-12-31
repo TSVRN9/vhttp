@@ -25,7 +25,6 @@ use crate::rtts_step::{dg_left, dg_left_at, entry_left};
 use crate::theorem::*;
 use crate::woven::*;
 use crate::ConnId;
-use quic::amp::AmpEv;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::trs_lawful;
@@ -50,20 +49,11 @@ pub open spec fn waits_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     waits_table(h, cfg, ls[led_of(run, units, k).0.who[c]], acts_of(run, units, k, c, k), run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs)
 }
 
-/// ... and no history of its paths has a challenge started or given up after its time.
-#[verifier::opaque]
-pub open spec fn clocked_at(run: Seq<SpecServer>, k: int, c: ConnId) -> bool {
-    let ps = run[k].slots[c].q.h3s.conn.paths.paths;
-    let now = run[k].last_now;
-    forall|p: PathId, e: int| ps.has(p) && 0 <= e < tr(ps, p).len() ==> (#[trigger] tr(ps, p)[e] matches AmpEv::Expired { now: w, .. } ==> w <= now)
-        && (tr(ps, p)[e] matches AmpEv::Started { now: w, .. } ==> w <= now)
-}
-
-/// The three at view `k` of every open connection.
+/// The two at every view up to `m` of every open connection.
 #[verifier::opaque]
 pub open spec fn path_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int) -> bool {
     forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] open_one(run, units, k, c) ==> due_at(h, cfg, ls, run, units, k, c)
-        && waits_at(h, cfg, ls, run, units, k, c) && clocked_at(run, k, c)
+        && waits_at(h, cfg, ls, run, units, k, c)
 }
 
 /// The conjoined invariant, up to view `m`.

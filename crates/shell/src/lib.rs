@@ -427,6 +427,8 @@ pub mod chal_went;
 #[cfg(verus_keep_ghost)]
 pub mod settled_run;
 #[cfg(verus_keep_ghost)]
+pub mod settled_waits;
+#[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
 pub mod gone_late;
