@@ -815,3 +815,15 @@ in a `requires` ran it out: the lemmas take the opaque name.
 Checked: `quick.sh quic` whole, seed 0, for the conjunct's first form; `quick.sh` seeds 0-4 on `quic/api_spec::{conn_fed,path_run}`,
 `quictls/qsg::rans` and `shell/{chal_live,chal_dgram,chal_time,chal_still,paths_valid,amps}`; `cargo test --workspace`. Whole
 `shell` not run. `dev.sh` passed `chal_time` on the seeds where `quick.sh` failed it: the module's shared process is what counts.
+
+### The transmit arm
+
+`wake::worked_run` now says of a `Transmit` unit that an open connection has no validation over on any path (`wake::sent_run`), so every run
+`theorem::run_ok` accepts has it. How the server shows it at its three transmits:
+
+- the timer half: the timer's unit leaves the connection's timers later than the clock (`served_paths::lemma_run_may_send`);
+- the second half and `Server::part`: the connection was served (again, or ahead of the work), and `served_run::lemma_may_over` keeps
+  `may_send` over the units after that. A stretch is `served_run::dry` if it has no timer's unit and transmits only for connections that are
+  no longer open (a reset's answer). The work's functions ensure it of the units they add.
+
+A lemma over a stretch of the run needs what the stretch holds: `compose::ran` says only which unit is the work's, so `dry` is its own ensures.

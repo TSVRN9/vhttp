@@ -223,6 +223,7 @@ pub proof fn lemma_served_fed(a: SpecQuicServer, b: SpecQuicServer, path: Option
     ensures
         paths_served(b, now),
 {
+    reveal(conn_fed);
     let (x, y) = (a.h3s.conn.paths.paths, b.h3s.conn.paths.paths);
     x.lemma_wf();
     y.lemma_wf();
