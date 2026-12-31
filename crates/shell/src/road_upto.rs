@@ -289,7 +289,7 @@ pub proof fn lemma_tick_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
 }
 
 /// No step ran, so the acts are put as they came.
-proof fn lemma_woven_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
+pub(crate) proof fn lemma_woven_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
     ensures
         woven(r, addrs, tx, r.steps.len() as int, b, xs) == put_all(b, xs),
 {
