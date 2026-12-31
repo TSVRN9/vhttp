@@ -827,3 +827,14 @@ Checked: `quick.sh quic` whole, seed 0, for the conjunct's first form; `quick.sh
   no longer open (a reset's answer). The work's functions ensure it of the units they add.
 
 A lemma over a stretch of the run needs what the stretch holds: `compose::ran` says only which unit is the work's, so `dry` is its own ensures.
+
+### What is left of the one fact (row mm-late-answer)
+
+To show: a server whose due timers are served is on no path the acts hold failed (`master::path_failed`). From the acts' side that takes,
+each a piece not yet proved over a run:
+
+- `chal_wait::chal_told` and `asks_told` at every view, so that `chal_due::lemma_wait_over` applies to the act `path_failed` names;
+- its premise that the data of that challenge went in one act only (`asks_at(h, a, n2, d, x) ==> n2 == n`): not found proved anywhere, and
+  quic draws the data from the unit's random bytes, so look first at whether two draws can repeat in an accepted run;
+- for each way `lemma_wait_over` says the history ended the challenge: expired (the path is then not the current one), answered (the acts
+  then have a counted answer, `taken_for`, against `path_failed`), or a later challenge (the same question of the later act).
