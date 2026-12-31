@@ -30,7 +30,7 @@ pub open spec fn brought_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     &&& s < e <= a.len() && ending(h, cfg, l, a.take(e))
     &&& forall|i: int| 0 <= i < e ==> !ending(h, cfg, l, #[trigger] a.take(i))
     &&& e == s + 1 || brought_close(h, cfg, l, a.take(e), s)
-    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !asked_ever(h, a)
 }
 
 /// `gone_ok` of such a life, whole.
@@ -135,6 +135,7 @@ proof fn lemma_from_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, e: int,
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(ending);
     let a = m.acts.drop_last();
     let b = a.take(s + 1);
     assert(0 < s < a.len() && a[s] is Opened);
