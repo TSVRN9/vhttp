@@ -80,6 +80,8 @@ pub mod sent_order;
 #[cfg(verus_keep_ghost)]
 pub mod dgram_order;
 #[cfg(verus_keep_ghost)]
+pub mod gone_later;
+#[cfg(verus_keep_ghost)]
 pub mod amps_low;
 #[cfg(verus_keep_ghost)]
 pub mod amps_named;
