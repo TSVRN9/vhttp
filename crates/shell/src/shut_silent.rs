@@ -1166,6 +1166,40 @@ proof fn lemma_pkts_then(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
     }
 }
 
+/// A client that had stayed gave the connection one path.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_one_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, m: Life, b: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        same_lives(ls, ms),
+        ms == whole(run, units, ls),
+        ticks_all(h, ls),
+        0 <= j < ms.len(),
+        life_timed(h, ls[j]),
+        life_timed(h, ms[j]),
+        crate::turn_lives::clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+        m == ms[j],
+        b == until_tick(m, run[k].hist.len() as int)->0,
+    ensures
+        forall|x: Addr| #[trigger] stayed_till(h, m, b, run[k].hist.len() as int, x) ==> !retire_end(run[k].slots[c].q.h3s.conn) && crate::gone_pn::unretired(run, c, k),
+{
+    hide(server_ok_run);
+    let n = run[k].hist.len() as int;
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    assert forall|x: Addr| #[trigger] stayed_till(h, m, b, n, x) implies !retire_end(run[k].slots[c].q.h3s.conn) && crate::gone_pn::unretired(run, c, k) by {
+        crate::uses_rest::lemma_acts_now(h, cfg, run, units, ls, ms, k, c, j);
+        crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, k, j, x);
+        crate::gone_home::lemma_one_path(h, cfg, run, units, k, c, x);
+        crate::gone_home::lemma_stayed_unretired(h, cfg, run, units, k, c, x);
+    }
+}
+
 /// Slot `c`, at view `k` where the clock is read next, has a connection that is no longer open: life `j` is ending by its acts until then, or it lapsed,
 /// or it is `unshown`.
 #[verifier::spinoff_prover]
@@ -1213,13 +1247,7 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
     lemma_within_alike(a, b, n);
     lemma_over_still(h, cfg, run, units, ls, k, c);
-    // a client that had stayed gave the connection one path
-    assert forall|x: Addr| #[trigger] stayed_till(h, m, b, n, x) implies !retire_end(run[k].slots[c].q.h3s.conn) && crate::gone_pn::unretired(run, c, k) by {
-        crate::uses_rest::lemma_acts_now(h, cfg, run, units, ls, ms, k, c, j);
-        crate::uses_rest::lemma_stayed_here(h, cfg, run, units, ls, ms, k, j, x);
-        crate::gone_home::lemma_one_path(h, cfg, run, units, k, c, x);
-        crate::gone_home::lemma_stayed_unretired(h, cfg, run, units, k, c, x);
-    }
+    lemma_shut_one_path(h, cfg, run, units, ls, ms, k, c, j, m, b);
     if timed_open(run, units, c, k) {
         lemma_shut_timer(h, cfg, run, units, ls, ms, k, c, j, l, m, a, b);
     } else {
