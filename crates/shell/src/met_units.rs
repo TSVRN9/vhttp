@@ -278,7 +278,7 @@ pub proof fn lemma_met_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// The step of a unit that sent nothing: the history gained no challenge and replaced no timed one, and the acts count its
 /// answers and have what it came to carry.
-proof fn lemma_met_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, y: SpecPath, y2: SpecPath, x: Addr)
+pub(crate) proof fn lemma_met_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, y: SpecPath, y2: SpecPath, x: Addr)
     requires
         met_told(h, a, y, x),
         a.is_prefix_of(b),

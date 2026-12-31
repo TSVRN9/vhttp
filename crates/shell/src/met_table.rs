@@ -9,6 +9,17 @@ use crate::amps::no_drop;
 use crate::chal_went::sendish;
 use crate::master::*;
 use crate::met_paths::{asked_pairs, met_told};
+use crate::met_steps::answers_new_told;
+#[cfg(verus_keep_ghost)]
+use quic::amp::AmpEv;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_on::of_send;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_heard::tr_grew;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_met::started_free;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_run::{run_may, val_may, val_run, val_step};
 use crate::slot_paths::addrs_apart;
 use crate::theorem::*;
 use crate::strip::is_rec;
@@ -268,6 +279,75 @@ proof fn lemma_home_join(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>
             assert(b[n] == a[n]);
         }
     }
+}
+
+/// A history that sent no challenge has none that went: it took no answer and gave none up.
+proof fn lemma_never_asked(t: Seq<AmpEv>, n: int)
+    requires
+        run_may(t),
+        forall|i: int| 0 <= i < t.len() ==> !((#[trigger] t[i]) is Asked),
+        0 <= n <= t.len(),
+    ensures
+        val_run(t.take(n)).challenge is None || val_run(t.take(n)).owed,
+        val_run(t.take(n)).past.len() == 0,
+        n < t.len() ==> !(t[n] is Answered),
+    decreases n,
+{
+    if n > 0 {
+        lemma_never_asked(t, n - 1);
+        let u = t.take(n);
+        assert(u.drop_last() =~= t.take(n - 1));
+        assert(u.last() == t[n - 1]);
+        assert(!(t[n - 1] is Asked));
+        assert(val_run(u) == val_step(val_run(t.take(n - 1)), t[n - 1])) by {
+            reveal_with_fuel(val_run, 2);
+        }
+        quic::api_spec::path_run::lemma_may_before(u, t);
+        assert(val_may(val_run(t.take(n - 1)), t[n - 1]));
+    } else {
+        assert(t.take(0) =~= Seq::<AmpEv>::empty());
+    }
+    if n < t.len() {
+        let u = t.take(n + 1);
+        assert(u.drop_last() =~= t.take(n));
+        assert(u.last() == t[n]);
+        quic::api_spec::path_run::lemma_may_before(u, t);
+        assert(val_may(val_run(t.take(n)), t[n]));
+    }
+}
+
+/// A path new to the table, after a datagram that sent it nothing: told, if the acts have it carry the 1200 bytes its history says.
+pub proof fn lemma_met_new(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, m: Map<PathId, Addr>, y: SpecPath, y2: SpecPath, x: Addr)
+    requires
+        sends_home(h, a, m),
+        !m.contains_value(x),
+        a.is_prefix_of(b),
+        forall|k: int| a.len() <= k < b.len() ==> !((#[trigger] b[k]) is Sent),
+        y.amp_trace.len() == 0,
+        run_may(y2.amp_trace),
+        forall|e: int| 0 <= e < y2.amp_trace.len() ==> !of_send(#[trigger] y2.amp_trace[e]),
+        val_run(y2.amp_trace).mtu_ok ==> carried_full(h, b, x),
+    ensures
+        met_told(h, b, y2, x),
+{
+    lemma_met_fresh(h, a, m, y, x);
+    let (t, t2) = (y.amp_trace, y2.amp_trace);
+    assert(t =~= Seq::<AmpEv>::empty());
+    assert forall|i: int| 0 <= i < t2.len() implies !((#[trigger] t2[i]) is Asked) by {
+        assert(!of_send(t2[i]));
+    }
+    assert(started_free(t, t2)) by {
+        assert forall|e: int| t.len() <= e < t2.len() && (#[trigger] t2[e]) is Started implies val_run(t2.take(e)).owed || val_run(t2.take(e)).challenge is None by {
+            lemma_never_asked(t2, e);
+        }
+    }
+    assert(answers_new_told(h, b, t, t2, x)) by {
+        assert forall|e: int| t.len() <= e < t2.len() implies !((#[trigger] t2[e]) is Answered) by {
+            lemma_never_asked(t2, e);
+        }
+    }
+    assert(tr_grew(t, t2));
+    crate::met_units::lemma_met_quiet(h, a, b, y, y2, x);
 }
 
 } // verus!
