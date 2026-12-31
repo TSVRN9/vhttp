@@ -1055,3 +1055,19 @@ send to it is either the challenge out, with the deadline the send's wait ends a
 history entry), or one whose wait was over when the challenge was given up. With served timers that leaves the road no send
 whose wait has just ended. It is one more joint induction with `lives_upto`, a step for each kind of unit; after it the timer's
 fall back takes `met_paths::lemma_usable_unfailed`, and `chal_live_run::lemma_lives_upto`, taken in the same induction, gives `sends_settled`.
+
+Correction to the step above, and its state. `chal_told` finds a send's wait by the challenge's data, which may go twice, so it
+does not give the wait of a particular unanswered send. `met_waits::waits_placed` matches each `Asked` of a path's history to
+the act at its place among the sends to the address. Proved: it holds on while the history gains no `Asked`
+(`lemma_waits_grown`), it takes one send with its wait (`lemma_waits_sent`), and with it an unanswered send whose wait is not
+over by the clock is the challenge out, with that deadline, or was short on a validated path (`lemma_unmet_waits`). No new
+induction is needed for that last fact beyond `waits_placed` itself. All three wait for a caller.
+
+Left, in order:
+1. `waits_placed` of each path of the table at every view. A unit that is no transmit, and a new path or connection, add no
+   `Asked`: `lemma_waits_grown`, or nothing to show. A transmit needs the chain of `met_chain` with each send's wait
+   (`waits_until == Asked_now + 3 * Asked_pto_us`, which `chal_run`'s step has for `chal_told`).
+2. `lemma_unmet_waits`'s clock premise on `Started`: `amps::expired_by` says it of `Expired` alone; `conn_fed` gives both.
+3. The road's induction over `met_road` and `met_paths::lemma_usable_unfailed`. A transmit needs the fact to begin with, and
+   the road's step (`road_joined::lemma_road_step`, from `road_left`) and `rtts_step` (from `dg_left`, a premise of the theorem)
+   are stated over whole runs, so `sends_settled` needs them taken one view at a time first.

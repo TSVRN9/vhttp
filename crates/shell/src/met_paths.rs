@@ -77,7 +77,7 @@ proof fn lemma_sends_front(h: Seq<Ev>, a: Seq<Act>, x: Addr, n: int)
     }
 }
 
-proof fn lemma_sends_order(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: int, n: int)
+pub(crate) proof fn lemma_sends_order(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: int, n: int)
     requires
         0 <= m <= n <= a.len(),
     ensures
@@ -88,7 +88,7 @@ proof fn lemma_sends_order(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: int, n: int)
 }
 
 /// The data of a send of one act stand at its place among all the sends: at `k`, which the sends before the act do not reach.
-proof fn lemma_place(h: Seq<Ev>, a: Seq<Act>, x: Addr, n: int, d: Seq<u8>) -> (k: int)
+pub(crate) proof fn lemma_place(h: Seq<Ev>, a: Seq<Act>, x: Addr, n: int, d: Seq<u8>) -> (k: int)
     requires
         asks_at(h, a, n, d, x),
         one_an_act(h, a, x),
@@ -117,7 +117,7 @@ proof fn lemma_place(h: Seq<Ev>, a: Seq<Act>, x: Addr, n: int, d: Seq<u8>) -> (k
 }
 
 /// A sent challenge's place in a history.
-proof fn lemma_asked_at(t: Seq<AmpEv>, k: int) -> (s: int)
+pub(crate) proof fn lemma_asked_at(t: Seq<AmpEv>, k: int) -> (s: int)
     requires
         0 <= k < asked_pairs(t).len(),
     ensures
@@ -175,7 +175,7 @@ proof fn lemma_asked_more(t: Seq<AmpEv>, i: int, j: int)
 }
 
 /// An answer in the history to a challenge sent at `s` or later meets the send at `s`'s place, or a later one.
-proof fn lemma_answer_meets(h: Seq<Ev>, a: Seq<Act>, t: Seq<AmpEv>, x: Addr, n: int, d: Seq<u8>, s: int)
+pub(crate) proof fn lemma_answer_meets(h: Seq<Ev>, a: Seq<Act>, t: Seq<AmpEv>, x: Addr, n: int, d: Seq<u8>, s: int)
     requires
         asks_sent_to(h, a, x) == asked_pairs(t),
         one_an_act(h, a, x),
