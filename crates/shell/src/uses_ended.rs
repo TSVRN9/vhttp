@@ -147,7 +147,7 @@ proof fn lemma_must_back(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
 // =====================================================================================================================
 
 /// The packets sent are by either history the same.
-proof fn lemma_pkts_then(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
+pub(crate) proof fn lemma_pkts_then(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
     requires
         g == h.take(g.len() as int),
         g.len() <= h.len(),
