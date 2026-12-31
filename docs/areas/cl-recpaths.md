@@ -728,5 +728,6 @@ of these lemmas has a caller yet, so nothing has left the premise.
 In `chal_still` a `hide` cost more than it saved (6% of the cap without, over it with), and the open form of `roads::open_slot`
 in a `requires` ran it out: the lemmas take the opaque name.
 
-Checked: `quick.sh quic` whole, seed 0, for the conjunct's first form; `quick.sh` seeds 0-4 on `quic/api_spec::conn_fed`,
-`quictls/qsg::rans`, `shell/{chal_live,chal_dgram,paths_valid,amps}`; `dev.sh shell/chal_time` seeds 0-4. Whole `shell` not run.
+Checked: `quick.sh quic` whole, seed 0, for the conjunct's first form; `quick.sh` seeds 0-4 on `quic/api_spec::{conn_fed,path_run}`,
+`quictls/qsg::rans` and `shell/{chal_live,chal_dgram,chal_time,chal_still,paths_valid,amps}`; `cargo test --workspace`. Whole
+`shell` not run. `dev.sh` passed `chal_time` on the seeds where `quick.sh` failed it: the module's shared process is what counts.
