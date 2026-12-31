@@ -131,7 +131,7 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
     assert_eq!(closes(&sent(&mut c, 1_000)), Vec::<PathId>::new());
     let end = c.next_timeout().unwrap();
     assert!(end < 5_000_000, "{end}");
-    c.on_timeout_b(end, &rnd(3), Tracked::assume_new());
+    c.on_timeout_b(end, &rnd(3), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closed);
 }
 

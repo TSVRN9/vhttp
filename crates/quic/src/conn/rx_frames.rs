@@ -489,7 +489,7 @@ impl Connection {
             }
             // §5.1.1 SHOULD replace.
             let ghost s1 = *self;
-            self.issue_cids(rand, Tracked(bud));
+            self.issue_cids(rand, true, Tracked(bud));
             proof {
                 old(self).local_cids.lemma_wf();
                 assert(self.issued_g@[0] == s1.issued_g@[0]);

@@ -112,10 +112,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::transmit(self, now, Tracked(b))
     }
 
-    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<
         AppEvent,
     >) {
-        H3ServerG::<C, H>::on_timeout(self, now, rand, Tracked(b))
+        H3ServerG::<C, H>::on_timeout(self, now, rand, ids, Tracked(b))
     }
 
     fn send_response(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (

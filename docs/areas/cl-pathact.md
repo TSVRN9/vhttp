@@ -244,6 +244,11 @@ continue to use the current connection ID with the new remote address"). No pack
 the RFC does not ask for what the statement asks, and arguably forbids it ("MUST NOT reuse a connection ID when sending to more
 than one destination address"). The server is left as it is.
 
-**For a ruling.** Either the statement's chain asks for an ID at each step (that widens what `no_id_for` excuses, so it is not
-mine to do), or the server takes an ID over such a chain (`cid_hist::cid_same` allows it; the reading of §9.5 above does not).
-(C) and the no-ID arm of `act_ok::path_left` wait on this: as the server stands the arm is false of this run.
+**Ruled (coordinator).** The statement is not changed, and the server does not share over chains: §9.5's MAY covers only
+keeping the current ID for a packet with the same Destination Connection ID from a new address.
+
+**Open for the owner.** In `set_aside` alone (not `cid_for`, `id_goes`, `same_id` or `without_id`, so what may be sent is
+unchanged), an ID `c` with `cid_for(h, a, c, x)` has to be accounted for by `m` only if it went to no address yet, or to `x`, or
+it is empty, or `twice_given`, or it went to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's IDs
+then counts for D, and `no_id_for(D)` holds. It loosens an excuse, so it waits for the owner as a patch,
+`docs/areas/cl-pathact-wip/`; the statement in the tree is unchanged and `path_ok` is false of this run.

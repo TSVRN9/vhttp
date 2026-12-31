@@ -469,7 +469,7 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_transmit(),
     ;
 
-    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >)
         requires
@@ -482,6 +482,8 @@ pub trait QuicServerApi<'a>: Sized {
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timeout(),
+            // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
+            !ids ==> final(self).view().h3s.conn.cids.issued_g == old(self).view().h3s.conn.cids.issued_g,
     ;
 
     /// One bounded step of backlog (D13): its events and its progress `(delivered, freed, streamed)`.

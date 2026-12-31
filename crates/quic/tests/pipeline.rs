@@ -299,7 +299,7 @@ fn timeout_settles() {
     let mut out = Vec::new();
     while transmit(&mut c, 0, &K, &mut out).is_some() {}
     let t = c.next_timeout().unwrap();
-    c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
+    c.on_timeout_b(t, &rnd(4), true, Tracked::assume_new());
     let _v = c.poll_cid_updates_b(Tracked::assume_new());
     let mut n = 0;
     while transmit(&mut c, t, &K, &mut out).is_some() {

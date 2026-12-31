@@ -799,7 +799,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 
     /// `Connection::on_timeout`, then `pump`.
     #[verifier::spinoff_prover]
-    pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<
+    pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<
         AppEvent,
     >)
         requires
@@ -826,6 +826,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 h3s_pending_events(old(self).view()),
                 old(self).mem_len(),
             ),
+            // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
+            !ids ==> final(self).view().conn.cids.issued_g == old(self).view().conn.cids.issued_g,
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.conn;
@@ -833,7 +835,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_conn_le_glue(0, self.mem_len());
         }
-        self.conn.on_timeout(now, rand, Tracked(b));
+        self.conn.on_timeout(now, rand, ids, Tracked(b));
         let ghost c1 = self.conn.view();
         proof {
             self.conn.lemma_wf();
@@ -852,6 +854,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let v1 = self.view();
             assert(h3s_conn_only(v0, vm));
             crate::h3_server_compose::lemma_h3s_composes_on_timeout(v0, vm, v1, now, rand@, Seq::empty(), r@);
+            assert(v1.conn.cids == vm.conn.cids) by {
+                reveal(crate::api_spec::h3s_compose::h3s_step_pump);
+            }
             assert(conn_step_on_timeout(v0.conn, vm.conn, now, rand@) && h3s_conn_only(v0, vm) && h3s_start_ok(vm, v1));
         }
         r

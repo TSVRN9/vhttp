@@ -407,15 +407,27 @@ pub mod road_units;
 #[cfg(verus_keep_ghost)]
 pub mod road_joined;
 #[cfg(verus_keep_ghost)]
+pub mod road_late;
+#[cfg(verus_keep_ghost)]
 pub mod rtts_step;
 #[cfg(verus_keep_ghost)]
 pub mod paths_join;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod calm_road;
+// No validation on a path is over when the connection sends (rows mm-late-answer, mm-rec-paths).
+pub mod served_paths;
+#[cfg(verus_keep_ghost)]
+pub mod served_run;
 // `master::waits_until` against the connection's `conn_chal_pto`, at a view (row mm-rec-paths).
 #[cfg(verus_keep_ghost)]
 pub mod chal_wait;
+#[cfg(verus_keep_ghost)]
+pub mod chal_answered;
+#[cfg(verus_keep_ghost)]
+pub mod chal_sends;
+#[cfg(verus_keep_ghost)]
+pub mod chal_live_run;
 #[cfg(verus_keep_ghost)]
 pub mod chal_due;
 #[cfg(verus_keep_ghost)]

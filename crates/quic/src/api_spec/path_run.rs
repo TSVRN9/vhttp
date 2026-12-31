@@ -16,7 +16,7 @@ use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
 use crate::path::newest;
 #[cfg(verus_keep_ghost)]
-use crate::path::{past_has, past_push, past_trim, past_wide, PAST_CAP};
+use crate::path::{lost_push, lost_trim, past_has, past_older, past_push, past_trim, past_wide, PAST_CAP};
 
 verus! {
 
@@ -31,6 +31,7 @@ pub struct PathVal {
     pub rcvd: Seq<[u8; 8]>,
     pub taken: Seq<[u8; 8]>,
     pub past: Seq<([u8; 8], bool)>,
+    pub lost: u8,
 }
 
 pub open spec fn val_of(p: SpecPath) -> PathVal {
@@ -44,6 +45,7 @@ pub open spec fn val_of(p: SpecPath) -> PathVal {
         rcvd: p.challenges_rcvd,
         taken: p.responses_taken,
         past: p.past,
+        lost: p.lost,
     }
 }
 
@@ -59,6 +61,7 @@ pub open spec fn val0() -> PathVal {
         rcvd: Seq::empty(),
         taken: Seq::empty(),
         past: Seq::empty(),
+        lost: 0,
     }
 }
 
@@ -101,6 +104,10 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
         },
         AmpEv::Echoed(x) => PathVal { responses: v.responses.drop_first(), taken: v.taken.push(x), ..v },
         AmpEv::Started { data, now } => PathVal {
+            lost: match v.challenge {
+                Some(c) if !v.owed => lost_push(v.past, v.lost),
+                _ => v.lost,
+            },
             past: match v.challenge {
                 Some(c) if !v.owed => past_push(v.past, (c.0, c.2)),
                 _ => v.past,
@@ -110,17 +117,19 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
-        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, past: past_trim(v.past), ..v },
+        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, past: past_trim(v.past), lost: lost_trim(v.past, v.lost), ..v },
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
-            let wide = v.mtu_ok || if cur { (v.challenge->0).2 } else { past_wide(v.past, x) };
+            let wide = v.mtu_ok || (cur && (v.challenge->0).2) || past_wide(v.past, x);
             let retire = !cur && !wide && !v.owed && (v.challenge matches Some(c) && !c.2);
+            let older = !(v.state is Validated) && !cur && past_older(v.past, x, v.lost);
             PathVal {
                 state: PathState::Validated,
+                lost: if !older { 0 } else if retire { lost_push(v.past, v.lost) } else { v.lost },
                 challenge: if cur || retire { None } else { v.challenge },
                 mtu_ok: wide,
-                mtu_failed: !cur && v.mtu_failed && !wide,
+                mtu_failed: !cur && !wide && (v.mtu_failed || older),
                 past: if retire { past_push(v.past, ((v.challenge->0).0, false)) } else { v.past },
                 ..v
             }
@@ -128,6 +137,11 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
         AmpEv::Expired { .. } => PathVal {
             state: if v.state is Validated { PathState::Validated } else { PathState::Unvalidated },
             challenge: None,
+            lost: if (v.challenge->0).2 && !v.mtu_ok {
+                (past_push(v.past, ((v.challenge->0).0, true)).len() - 1) as u8
+            } else {
+                lost_push(v.past, v.lost)
+            },
             past: past_push(v.past, ((v.challenge->0).0, (v.challenge->0).2)),
             mtu_failed: v.mtu_failed || (v.state is Validated && !v.mtu_ok),
             ..v
@@ -673,26 +687,28 @@ proof fn lemma_mtu_kept(t: Seq<AmpEv>)
     }
 }
 
-/// The index of the expiry that failed the MTU check.
+/// The index of an expiry that gave up a challenge of 1200 bytes, where the path is marked or remembers one (`lost`).
 proof fn lemma_mtu_expired(t: Seq<AmpEv>) -> (n: int)
     requires
         run_may(t),
-        val_run(t).mtu_failed,
+        val_run(t).mtu_failed || val_run(t).lost > 0,
     ensures
         0 <= n < t.len(),
         t[n] is Expired,
-        val_run(t.take(n)).state is Validated && !val_run(t.take(n)).mtu_ok,
+        !val_run(t.take(n)).owed,
+        val_run(t.take(n)).challenge matches Some(c) && c.2,
     decreases t.len(),
 {
     let d = t.drop_last();
     let n = t.len() - 1;
     assert(t.take(n) =~= d);
-    if val_run(d).mtu_failed {
+    if val_run(d).mtu_failed || val_run(d).lost > 0 {
         let m = lemma_mtu_expired(d);
         assert(d[m] == t[m]);
         assert(d.take(m) =~= t.take(m));
         m
     } else {
+        lemma_mtu_kept(d);
         n
     }
 }
@@ -728,7 +744,6 @@ pub proof fn theorem_mtu_failed_rfc9000_14_2(p: SpecPath) -> (w: (int, int))
     lemma_mtu_kept(t);
     let j = lemma_mtu_expired(t);
     lemma_run_prefix(t, j);
-    lemma_mtu_kept(t.take(j));
     let i = lemma_asked(t.take(j));
     let c = val_run(t.take(j)).challenge->0;
     assert(c.2);

@@ -2803,7 +2803,7 @@ impl Connection {
     }
 
     /// `on_timeout` on the budget: the timers on `rs` at a constant cost (QC6-CUT5).
-    pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -2831,11 +2831,13 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).view_spec().cids.issued_g == old(self).view_spec().cids.issued_g,
     {
         let ghost o_rk = *self;
         let before = self.paths.active();
         let r_rk = {
-            self.on_timeout_body_b(now, rand, Tracked(bud));
+            self.on_timeout_body_b(now, rand, ids, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
         proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); self.lemma_active_room(); self.lemma_burst_state(); o_rk.lemma_burst_state(); }
@@ -3184,7 +3186,7 @@ impl Connection {
     /// Steps 3 and 6 of `on_timeout_body_b` on an open connection: the PTOs and the timers on `rs`, then fresh CIDs.
     /// Split from `on_timeout_body_b` for the rlimit.
     #[verifier::spinoff_prover]
-    fn timeout_open_b(&mut self, t: u64, rand: &[u8; RAND_LEN], pto0: u64, Ghost(s2): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
+    fn timeout_open_b(&mut self, t: u64, rand: &[u8; RAND_LEN], ids: bool, pto0: u64, Ghost(s2): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
@@ -3219,12 +3221,14 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         proof { reveal(Connection::moved_paths); }
         let ghost s5 = *self;
         self.ptos_rs_b(t, Tracked(bud));
         let ghost s3 = *self;
-        self.issue_cids(rand, Tracked(bud));
+        self.issue_cids(rand, ids, Tracked(bud));
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             assert(self.now == t);
@@ -3478,7 +3482,7 @@ impl Connection {
 
     /// `on_timeout_body_b` when a timer is due: every step of the timeout.
     #[verifier::spinoff_prover]
-    fn timeout_fired_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    fn timeout_fired_b(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -3518,6 +3522,8 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         let ghost o = *self;
         let (pto0, Ghost(s2)) = self.timeout_ends(now, Tracked(bud));
@@ -3525,7 +3531,7 @@ impl Connection {
         // Steps 3 and 6.
         if matches!(self.lc.phase(), Phase::Open) {
             let t = self.now;
-            self.timeout_open_b(t, rand, pto0, Ghost(s2), Tracked(bud));
+            self.timeout_open_b(t, rand, ids, pto0, Ghost(s2), Tracked(bud));
             proof {
                 Connection::lemma_rs_kept_trans(o, s5, *self);
                 Connection::lemma_n9_trans(o, s5, *self, rand@);
@@ -3553,7 +3559,7 @@ impl Connection {
 
     /// `on_timeout_body_b` when nothing is due on an open connection: the clock and fresh CIDs, and no new allowance.
     #[verifier::spinoff_prover]
-    fn timeout_quiet(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    fn timeout_quiet(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_issue_cids(),
             old(self).wf(),
@@ -3591,13 +3597,15 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         let ghost o = *self;
         if now > self.now {
             self.now = now;
         }
         let ghost s1 = *self;
-        self.issue_cids(rand, Tracked(bud));
+        self.issue_cids(rand, ids, Tracked(bud));
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(s1.view_spec());
@@ -3625,7 +3633,7 @@ impl Connection {
         }
     }
 
-    pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -3663,12 +3671,14 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         let t = if now > self.now { now } else { self.now };
         if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {
-            self.timeout_quiet(now, rand, Tracked(bud));
+            self.timeout_quiet(now, rand, ids, Tracked(bud));
         } else {
-            self.timeout_fired_b(now, rand, Tracked(bud));
+            self.timeout_fired_b(now, rand, ids, Tracked(bud));
         }
     }
 }

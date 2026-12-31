@@ -448,3 +448,42 @@ fn an_answer_older_than_the_newest_sends_is_not_taken() {
     assert_eq!(answer_first_after(8), Some(1));
     assert_eq!(answer_first_after(9), None);
 }
+
+/// The data of a challenge given up can be drawn again: its answer confirms the 1200 bytes the first one went in, though the
+/// one now out went short (docs/rca/2026-12-31-the-1200-bytes-a-drawn-twice-challenge-carried.md).
+#[test]
+fn an_answer_counts_the_1200_bytes_of_a_kept_challenge_with_the_same_data() {
+    let mut p = challenged(100, true);
+    let t = 10_000_000;
+    p.start_challenge(1, D(9), t, vstd::prelude::Ghost::assume_new());
+    assert_eq!(p.take_challenge(1, false, t, 999_000), Some(D(9)));
+    assert_eq!(p.on_response(D(9)), Some(1));
+    assert!(!p.needs_mtu_probe(1));
+}
+
+/// A probe of 1200 bytes given up is not undone by an answer to an older, short challenge that comes after it: the path is
+/// validated, and marked as one that carries no 1200 bytes, as it would be had that answer come first
+/// (docs/rca/2026-12-31-a-late-answer-past-a-lost-probe.md). One to a challenge sent after the probe is as any.
+#[test]
+fn a_late_answer_older_than_a_lost_probe_leaves_the_path_marked() {
+    let lost_probe = || {
+        let mut p = challenged(0, false);
+        assert_eq!(p.on_timeout(2_997_000, 999_000), Some(1));
+        p.start_challenge(1, D(10), 3_000_000, vstd::prelude::Ghost::assume_new());
+        assert_eq!(p.take_challenge(1, true, 3_000_000, 1), Some(D(10)));
+        assert_eq!(p.on_timeout(3_000_003, 1), Some(1));
+        p
+    };
+    let mut p = lost_probe();
+    assert_eq!(p.on_response(D(9)), Some(1));
+    assert_eq!(p.state(1), PathState::Validated);
+    assert!(p.mtu_failed(1));
+    assert_eq!(p.last_validated(), Some(0));
+    let mut q = lost_probe();
+    q.start_challenge(1, D(11), 4_000_000, vstd::prelude::Ghost::assume_new());
+    assert_eq!(q.take_challenge(1, false, 4_000_000, 1), Some(D(11)));
+    assert_eq!(q.on_timeout(4_000_003, 1), Some(1));
+    assert_eq!(q.on_response(D(11)), Some(1));
+    assert!(!q.mtu_failed(1));
+    assert_eq!(q.last_validated(), Some(1));
+}

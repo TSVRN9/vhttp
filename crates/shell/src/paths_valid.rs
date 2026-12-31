@@ -147,12 +147,14 @@ proof fn lemma_quiet_tail(x: Seq<AmpEv>, y: Seq<AmpEv>)
 
 /// After a unit, a slot's connection is one whose path table keeps its invariant, or the unit took no packet on it.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_lawful(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_unit_lawful(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c),
     ensures
         trs_lawful(new.slots[c].q.h3s.conn) || (old.slots.contains_key(c) && slot_still(old, new, c)),
+        // a transmit or a backlog step that did not keep it did not touch the slot
+        u is Transmit || u is Pump ==> trs_lawful(new.slots[c].q.h3s.conn) || new.slots[c] == old.slots[c],
 {
     match u {
         Unit::Datagram { d, from, now, rnd } => {

@@ -54,7 +54,7 @@ fn a_closing_connection_at_the_limit_is_silent() {
         assert!(c.poll_transmit_b(0, Tracked::assume_new()).is_none());
         assert_eq!(c.phase(), Phase::Closing, "{kind:?}");
         let end = c.next_timeout().unwrap();
-        c.on_timeout_b(end, &rnd(3), Tracked::assume_new());
+        c.on_timeout_b(end, &rnd(3), true, Tracked::assume_new());
         assert_eq!(c.phase(), Phase::Closed, "{kind:?}");
     }
 }

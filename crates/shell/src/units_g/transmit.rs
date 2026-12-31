@@ -36,6 +36,10 @@ use crate::io::Io;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
+#[cfg(verus_keep_ghost)]
+use crate::served_paths::{lemma_served_counted, paths_served};
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
 use byteq::budget::Budget;
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
@@ -81,7 +85,10 @@ verus! {
 /// Every timer later than `t` before is later than `t` after (RFC 9002 §6.2: a record processed arms no timer).
 #[verifier::opaque]
 pub open spec fn ready_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
-    forall|t: u64| #[trigger] ready(a, t) ==> ready(b, t)
+    &&& forall|t: u64| #[trigger] ready(a, t) ==> ready(b, t)
+    // and what a send needs (`served_paths::may_send`)
+    &&& forall|t: u64| #[trigger] paths_served(a, t) ==> paths_served(b, t)
+    &&& !conn_open(a) ==> !conn_open(b)
 }
 
 /// What a counted record keeps of a slot's connection `a` as it is in `b`.
@@ -181,6 +188,7 @@ proof fn lemma_count_kept<'a, S: QsNeeds<'a>>(q0: SpecQuicServer, q: SpecQuicSer
         count_kept::<S>(q0, q),
         ready_kept(q0, q),
         quictls::api::qs_count_step(q, q2),
+        conn_inv(q2.v_conn_spec()),
     ensures
         count_kept::<S>(q0, q2),
         ready_kept(q0, q2),
@@ -211,6 +219,10 @@ proof fn lemma_count_kept<'a, S: QsNeeds<'a>>(q0: SpecQuicServer, q: SpecQuicSer
         reveal(ready_kept);
         assert forall|t: u64| #[trigger] ready(q0, t) implies ready(q2, t) by {
             assert(ready(q, t));
+        }
+        assert forall|t: u64| #[trigger] paths_served(q0, t) implies paths_served(q2, t) by {
+            assert(paths_served(q, t));
+            lemma_served_counted(q, q2, t);
         }
     }
     if tokens_held(q.v_conn_spec()) {
