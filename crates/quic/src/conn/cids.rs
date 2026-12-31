@@ -50,7 +50,7 @@ pub open spec fn c_home_first() -> nat {
 
 /// `assign_dcid` once `feed_home` has run: an unused CID, or else another path's to share.
 pub open spec fn c_assign_bare() -> nat {
-    crate::cid::c_pc_walk() + c_path_walk()
+    2 * crate::cid::c_pc_walk() + 2 * c_path_walk()
 }
 
 /// `assign_dcid`: `feed_home`, then `assign_bare`.
@@ -761,6 +761,57 @@ impl Connection {
         }
     }
 
+    /// `q` takes the current ID, if no path holds it under another of ours: `fix_current` may have marked it used with no path to
+    /// take it (docs/rca/2026-12-31-the-current-id-that-no-path-took.md). False, with nothing changed, if one does.
+    #[verifier::spinoff_prover]
+    fn current_dcid(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            old(bud).n() >= crate::cid::c_pc_walk() + c_path_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            old(self).paths.has(q),
+            old(self).paths.path(q).dcid is None,
+            q != old(self).paths.active_spec(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk() + c_path_walk(),
+            !r ==> final(bud).asked() <= old(bud).asked(),
+            !r ==> *final(self) == *old(self),
+            r ==> final(self).not_stale(q) && final(self).paths.path(q).dcid is Some,
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            kept(old(self).paths, final(self).paths, q),
+            final(self).peer_cids == old(self).peer_cids,
+            final(self).peer_used_kept(*old(self)),
+            final(self).lc == old(self).lc,
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
+        let cur = self.peer_cids.current(Tracked(bud));
+        if self.cur_taken(q, cur, Tracked(bud)) {
+            return false;
+        }
+        let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
+        proof {
+            lemma_current_used(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
+            self.lemma_cur_may(q, cur@);
+            Budget::ask(bud, m_cid());
+        }
+        self.hold_dcid(q, Some(cur.as_slice()));
+        true
+    }
+
     /// `assign_dcid` once `feed_home` has run.
     #[verifier::spinoff_prover]
     fn assign_bare(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>)
@@ -830,7 +881,7 @@ impl Connection {
             proof {
                 assert(s0.not_stale(a));
             }
-        } else if !self.fresh_dcid(q, Tracked(bud)) {
+        } else if !self.fresh_dcid(q, Tracked(bud)) && !self.current_dcid(q, Tracked(bud)) {
             match self.rebound_holder(q, Tracked(bud)) {
                 Some(r) => {
                     proof { Budget::ask(bud, m_cid()); }

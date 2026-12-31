@@ -146,6 +146,9 @@ pub mod rfc_resets;
 #[cfg(verus_keep_ghost)]
 pub mod rfc_stops;
 pub mod rfc_tokens;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod rfc_given;
 pub mod rfc_crypto;
 pub mod ring;
 pub mod route;
