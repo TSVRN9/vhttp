@@ -1131,6 +1131,19 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(reverts_to_close);
 }
 
+/// A close of a full table of sent packets is allowed, before the handshake's keys are dropped and after.
+#[verifier::spinoff_prover]
+proof fn lemma_table_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    ensures
+        full_table(h, cfg, l, crate::critic::table_close::brim()),
+        may_close(h, cfg, l, crate::critic::table_close::brim(), false, INTERNAL_ERROR),
+        hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
+            false, INTERNAL_ERROR),
+{
+    crate::critic::table_close::lemma_brim_close_witness(h, cfg, l);
+    crate::critic::table_close::lemma_done_close_witness(h, cfg, l);
+}
+
 /// The witnesses together: what a late answer, a close said again on the last validated address (above) and a close of a full table of
 /// sent packets (`table_close`) are allowed.
 #[verifier::spinoff_prover]
@@ -1155,15 +1168,13 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
             false, INTERNAL_ERROR),
 {
-    hide(path_failed);
-    hide(last_valid);
-    hide(answered_by);
-    hide(asks_sent_to);
-    hide(only_closes);
-    crate::critic::table_close::lemma_brim_close_witness(h, cfg, l);
-    crate::critic::table_close::lemma_done_close_witness(h, cfg, l);
-    lemma_kept_answer_counts(h, a, x, to, d, full, k);
-    lemma_revert_allowed(h, cfg, l, a, to, ps, m);
+    assert(answered_in(h, a.push(x), to, full)) by {
+        lemma_kept_answer_counts(h, a, x, to, d, full, k);
+    }
+    assert(reverts_to_close(h, cfg, l, a, to, ps)) by {
+        lemma_revert_allowed(h, cfg, l, a, to, ps, m);
+    }
+    lemma_table_witnesses(h, cfg, l);
 }
 
 } // verus!
