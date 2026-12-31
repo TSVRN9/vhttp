@@ -248,7 +248,7 @@ proof fn lemma_frame_there(l: Seq<RxPkt>, i: int, x: int) -> (k: int)
 
 /// An ID on record was given, open or not.
 #[verifier::spinoff_prover]
-proof fn lemma_record_given(v: SpecConn, s: u64)
+pub proof fn lemma_record_given(v: SpecConn, s: u64)
     requires
         conn_tied(v),
         v.cids.peer_cids.received_cids().dom().contains(s),
