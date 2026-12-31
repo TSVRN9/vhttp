@@ -31,7 +31,7 @@ use quic::api_spec::ld_run::LdRun;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::path_heard::{paths_step, PathWhy};
+use quic::api_spec::path_heard::{paths_step, tr, PathWhy};
 use quic::path::{Paths, SpecPath};
 
 verus! {
@@ -200,17 +200,14 @@ pub proof fn lemma_table_transmit(h: Seq<Ev>, a: Seq<Act>, s0: SpecSlot, now: u6
         forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v])->Sent_at == n0 + v && xs[v]->Sent_ps == chain[v + 1].h3s.conn.v_out_log().last().packets,
         forall|v: int| 0 <= v < xs.len() ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, v),
         table_told(h, a, s0.q.h3s.conn.paths.paths, s0.addrs),
-        s0.addrs.dom().len() > 0,
     ensures
         table_told(h, weave(r, s0.addrs, true, o, a, xs, xs.len() as int), chain[xs.len() as int].h3s.conn.paths.paths, s0.addrs),
 {
     let (m, i) = (s0.addrs, xs.len() as int);
     let c = weave(r, m, true, o, a, xs, i);
     let p = chain[i].h3s.conn.paths.paths;
-    let q0 = m.dom().choose();
-    assert(m.contains_key(q0)) by {
-        assert(!(m.dom() =~= Set::<PathId>::empty()));
-    }
+    let q0: PathId = 0;
+    assert(m.contains_key(q0));
     assert(s0.q.h3s.conn.paths.paths.has(q0));
     crate::met_chain::lemma_met_chain(h, a, s0, now, n0, chain, paths, xs, r, o, i, q0);
     assert forall|q: PathId| #[trigger] m.contains_key(q) implies met_told(h, c, p.path(q), m[q]) by {
@@ -423,6 +420,86 @@ pub proof fn lemma_table_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     crate::chal_live_run::lemma_both(h, cfg, run, units, i, c);
     reveal(acts_of);
     assert(acts_of(run, units, i + 1, c, i + 1) == acts_of(run, units, i, c, i + 1));
+}
+
+/// A table with the same histories is told as the other is.
+pub proof fn lemma_table_same(h: Seq<Ev>, a: Seq<Act>, p: Paths, p2: Paths, m: Map<PathId, Addr>)
+    requires
+        table_told(h, a, p, m),
+        p2.wf(),
+        forall|q: PathId| #[trigger] p2.has(q) == p.has(q),
+        forall|q: PathId| #[trigger] m.contains_key(q) ==> tr(p2, q) == tr(p, q),
+    ensures
+        table_told(h, a, p2, m),
+{
+    p.lemma_wf();
+    p2.lemma_wf();
+    assert forall|q: PathId| #[trigger] m.contains_key(q) implies met_told(h, a, p2.path(q), m[q]) by {
+        assert(p.has(q));
+        assert(p2.has(q) == p.has(q));
+        assert(p.ever(q) && p2.ever(q));
+        assert(tr(p2, q) == tr(p, q));
+        crate::met_chain::lemma_same_trace(h, a, p.path(q), p2.path(q), m[q]);
+    }
+    assert forall|q: PathId| #[trigger] p2.has(q) <==> m.contains_key(q) by {
+        assert(p2.has(q) == p.has(q));
+    }
+}
+
+/// A whole transmit unit: the polls that wrote its datagrams, recovery's closing acts, and the poll that found nothing more.
+#[verifier::spinoff_prover]
+pub proof fn lemma_table_sent(h: Seq<Ev>, b: Seq<Act>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>, xs: Seq<Act>, r: LdRun, o: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        new.hist.is_prefix_of(h),
+        old.hist.len() <= new.hist.len(),
+        b.len() > 0,
+        xs.len() == new.hist.len() - old.hist.len(),
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent && xs[v]->Sent_at == old.hist.len() + v && xs[v]->Sent_ps
+            == chain[v + 1].h3s.conn.v_out_log().last().packets,
+        table_told(h, b, old.slots[c].q.h3s.conn.paths.paths, old.slots[c].addrs),
+    ensures
+        table_told(h, woven(r, old.slots[c].addrs, true, o, b, xs), new.slots[c].q.h3s.conn.paths.paths, old.slots[c].addrs),
+{
+    let s0 = old.slots[c];
+    let m = s0.addrs;
+    let n0 = old.hist.len() as int;
+    let k = new.hist.len() - old.hist.len();
+    crate::chal_unit::lemma_unit_sent(h, old, c, now, new, chain, paths, xs);
+    assert forall|v: int| 0 <= v < xs.len() implies sendish(h, #[trigger] xs[v], now) by {
+        assert(sent_at(h, n0, s0, now, paths, chain, v));
+    }
+    lemma_table_transmit(h, b, s0, now, n0, chain, paths, xs, r, o);
+    let a = weave(r, m, true, o, b, xs, k);
+    lemma_home_weave(h, b, s0, now, n0, chain, paths, xs, r, o, k);
+    let at = stop(r, true, o, xs, k);
+    let ys = run_acts(r, m, at, r.steps.len() as int);
+    let ck = chain[k].h3s.conn.paths.paths;
+    crate::chal_went::lemma_run_sendish(h, r, m, at, r.steps.len() as int, 0);
+    crate::chal_went::lemma_run_sendish(h, r, m, at, r.steps.len() as int, 1);
+    assert forall|v: int| 0 <= v < ys.len() implies sendish(h, #[trigger] ys[v], 0) && !(ys[v] is Sent) by {
+        assert(sendish(h, ys[v], 0) && sendish(h, ys[v], 1));
+    }
+    lemma_table_acts(h, a, ys, ck, m, 0);
+    assert(woven(r, m, true, o, b, xs) == a + ys);
+    let q = new.slots[c].q;
+    assert(chain.last() == q);
+    if q != chain[k] {
+        assert(transmit_step(chain[k], now, q, None, Seq::empty()));
+        crate::chal_poll::lemma_send_none(chain[k], now, q);
+        let p2 = q.h3s.conn.paths.paths;
+        assert(trs_lawful(q.h3s.conn)) by {
+            reveal(transmit_step);
+        }
+        assert(p2.wf()) by {
+            reveal(trs_lawful);
+        }
+        assert forall|v: PathId| #[trigger] m.contains_key(v) implies tr(p2, v) == tr(ck, v) by {
+            reveal(quic::api_spec::path_heard::tr_same);
+        }
+        lemma_table_same(h, a + ys, ck, p2, m);
+    }
 }
 
 } // verus!

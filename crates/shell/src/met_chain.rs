@@ -151,7 +151,7 @@ proof fn lemma_at(ps: quic::path::Paths, p: PathId)
 }
 
 /// What the acts have of a path goes by its history alone.
-proof fn lemma_same_trace(h: Seq<Ev>, a: Seq<Act>, y: quic::path::SpecPath, y2: quic::path::SpecPath, x: Addr)
+pub(crate) proof fn lemma_same_trace(h: Seq<Ev>, a: Seq<Act>, y: quic::path::SpecPath, y2: quic::path::SpecPath, x: Addr)
     requires
         met_told(h, a, y, x),
         y2.amp_trace == y.amp_trace,
