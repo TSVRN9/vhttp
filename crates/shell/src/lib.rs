@@ -316,6 +316,9 @@ pub mod gone_halt;
 pub mod gone_probed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod gone_probed_room;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod gone_past;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
