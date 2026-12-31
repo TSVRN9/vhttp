@@ -71,7 +71,7 @@ verus! {
 
 /// `took_last` with and without loss recovery's acts.
 #[verifier::spinoff_prover]
-proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
+pub(crate) proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
         starts(g),
@@ -895,11 +895,11 @@ pub(crate) proof fn lemma_first_goes_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
+pub(crate) proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        i < units.len(),
+        i <= units.len(),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
@@ -944,11 +944,11 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
+pub(crate) proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        i < units.len(),
+        i <= units.len(),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
@@ -1205,7 +1205,7 @@ pub(crate) proof fn lemma_first_place(q: Seq<Act>, z: Act, f: Seq<Act>, e: Seq<A
 }
 
 /// Born and ended by one datagram, its last packet is not that datagram's first.
-proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub(crate) proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
