@@ -28,7 +28,7 @@ use quic::api_spec::ld_aloft::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::detects;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{acked_step, ld_polled, ld_step};
+use quic::api_spec::ld_run::{acked_step, ld_polled, ld_step, rec_act};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::*;
 #[cfg(verus_keep_ghost)]
@@ -422,7 +422,18 @@ proof fn lemma_counts_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     }
 }
 
+/// No act that moves no packet moves a generation.
+#[verifier::spinoff_prover]
+proof fn lemma_rec_gen(a: LdState, act: LdAct, w: SpecRecovery)
+    requires
+        rec_act(a.v, w, a, act),
+    ensures
+        w.space_gen == a.v.space_gen,
+{
+}
+
 /// Only a discard of the 1-RTT keys moves their generation.
+#[verifier::spinoff_prover]
 proof fn lemma_data_gen(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -430,6 +441,10 @@ proof fn lemma_data_gen(a: LdState, act: LdAct, b: LdState)
     ensures
         b.v.space_gen[2] == a.v.space_gen[2],
 {
+    hide(rec_act);
+    if rec_act(a.v, b.v, a, act) {
+        lemma_rec_gen(a, act, b.v);
+    }
 }
 
 proof fn lemma_front_gen(v: SpecRecovery)

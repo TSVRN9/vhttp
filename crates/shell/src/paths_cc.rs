@@ -25,8 +25,26 @@ pub open spec fn batch_of(b: SpecRecBatch, n: int, q: PathId) -> bool {
     exists|i: int| 0 <= i < n && (#[trigger] b.records[i]).path == q
 }
 
+/// ... which one more record is, or none of them more.
+proof fn lemma_batch_step(b: SpecRecBatch, n: int, q: PathId)
+    requires
+        0 < n <= b.records.len(),
+    ensures
+        batch_of(b, n, q) == (batch_of(b, n - 1, q) || b.records[n - 1].path == q),
+{
+    if batch_of(b, n, q) && b.records[n - 1].path != q {
+        let i = choose|i: int| 0 <= i < n && (#[trigger] b.records[i]).path == q;
+        assert(i < n - 1);
+    }
+    if batch_of(b, n - 1, q) {
+        let i = choose|i: int| 0 <= i < n - 1 && (#[trigger] b.records[i]).path == q;
+        assert(b.records[i].path == q);
+    }
+}
+
 /// The judgements of a lost batch, as far as the address of path `q` goes: its window is reset once if a record is of `q` and it showed
 /// persistent congestion there, and nothing else moves it.
+#[verifier::spinoff_prover]
 proof fn lemma_persists_cc(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, q: PathId, n: int)
     requires
         0 <= n <= b.records.len(),
@@ -52,19 +70,7 @@ proof fn lemma_persists_cc(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, b: SpecRecB
         let p = b.records[n - 1].path;
         let first = forall|i: int| 0 <= i < n - 1 ==> (#[trigger] b.records[i]).path != p;
         assert(first == !batch_of(b, n - 1, p));
-        assert(batch_of(b, n, q) == (batch_of(b, n - 1, q) || p == q)) by {
-            if batch_of(b, n, q) && p != q {
-                let i = choose|i: int| 0 <= i < n && (#[trigger] b.records[i]).path == q;
-                assert(i < n - 1);
-            }
-            if batch_of(b, n - 1, q) {
-                let i = choose|i: int| 0 <= i < n - 1 && (#[trigger] b.records[i]).path == q;
-                assert(b.records[i].path == q);
-            }
-            if p == q {
-                assert(b.records[n - 1].path == q);
-            }
-        }
+        lemma_batch_step(b, n, q);
         if persists_on(v, b, mad, p) && first {
             let y = Act::Persist { to: slot_addr(addrs, p) };
             assert(a + persist_acts(v, b, mad, addrs, n) =~= (a + xs).push(y));
