@@ -1413,7 +1413,7 @@ proof fn lemma_told_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// A path told validated: the acts validate its address (`lemma_paths_valid`).
-proof fn lemma_told_valid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, to: Addr)
+pub(crate) proof fn lemma_told_valid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, to: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

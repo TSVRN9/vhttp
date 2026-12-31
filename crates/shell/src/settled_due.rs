@@ -286,4 +286,292 @@ pub proof fn lemma_due_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
 }
 
+// =====================================================================================================================
+// At a view
+// =====================================================================================================================
+
+/// What a view has of the path `ps` that an open connection is on, at `x`, for the lemmas above.
+#[verifier::opaque]
+pub open spec fn path_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecPath, x: Addr, now: u64) -> bool {
+    &&& met_told(h, a, v, x)
+    &&& quic::path::path_ok(v)
+    &&& v.state is Validated ==> validated(h, a, x)
+    &&& waits_placed(h, cfg, l, a, v.amp_trace, x)
+    &&& forall|e: int| 0 <= e < v.amp_trace.len() ==> (#[trigger] v.amp_trace[e] matches AmpEv::Expired { now: w, .. } ==> w <= now)
+    &&& forall|e: int| 0 <= e < v.amp_trace.len() ==> (#[trigger] v.amp_trace[e] matches AmpEv::Started { now: w, .. } ==> w <= now)
+    &&& time_of(h, a) == now
+    &&& now < u64::MAX
+}
+
+/// The path a connection is on, at a view.
+pub open spec fn on_path(run: Seq<SpecServer>, k: int, c: ConnId) -> SpecPath {
+    let ps = run[k].slots[c].q.h3s.conn.paths.paths;
+    ps.path(ps.active_spec())
+}
+
+/// An open connection at a view has its slot, and the path it is on, with what the acts have of it.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        open_one(run, units, m, c),
+    ensures
+        led_of(run, units, m).0.who.contains_key(c),
+        run[m].slots.contains_key(c),
+        ({
+            let ps = run[m].slots[c].q.h3s.conn.paths.paths;
+            let v = on_path(run, m, c);
+            &&& ps.wf() && ps.has(ps.active_spec())
+            &&& run[m].slots[c].addrs.contains_key(ps.active_spec())
+            &&& met_told(h, acts_of(run, units, m, c, m), v, road(run[m], c))
+            &&& quic::path::path_ok(v)
+            &&& tr(ps, ps.active_spec()) == v.amp_trace
+        }),
+{
+    assert(led_of(run, units, m).0.who.contains_key(c)) by {
+        reveal(open_one);
+    }
+    assert(run[m].slots.contains_key(c)) by {
+        crate::wrote::lemma_led_heard(h, cfg, run, units, m);
+        reveal(world_ok);
+        assert(led_of(run, units, m).0.who.dom().contains(c));
+    }
+    crate::met_views::lemma_table_upto(h, cfg, run, units, m);
+    assert(crate::met_views::told_view(h, run, units, m, c));
+    lemma_told_path(h, acts_of(run, units, m, c, m), run[m].slots[c].q.h3s.conn.paths.paths, run[m].slots[c].addrs);
+}
+
+/// A table told by the acts has the active path as they have it.
+proof fn lemma_told_path(h: Seq<Ev>, a: Seq<Act>, ps: quic::path::Paths, addrs: Map<PathId, Addr>)
+    requires
+        crate::met_table::table_told(h, a, ps, addrs),
+    ensures
+        ({
+            let v = ps.path(ps.active_spec());
+            &&& ps.wf() && ps.has(ps.active_spec())
+            &&& addrs.contains_key(ps.active_spec())
+            &&& met_told(h, a, v, addrs[ps.active_spec()])
+            &&& quic::path::path_ok(v)
+            &&& tr(ps, ps.active_spec()) == v.amp_trace
+        }),
+{
+    reveal(crate::met_table::table_told);
+    let p = ps.active_spec();
+    ps.lemma_wf();
+    assert(ps.has(p) && ps.ever(p));
+    ps.lemma_val(p);
+}
+
+/// Every view of an open connection has all of that.
+#[verifier::spinoff_prover]
+proof fn lemma_path_seen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        open_one(run, units, m, c),
+        waits_at(h, cfg, ls, run, units, m, c),
+    ensures
+        path_seen(h, cfg, ls[led_of(run, units, m).0.who[c]], acts_of(run, units, m, c, m), on_path(run, m, c), road(run[m], c),
+            run[m].last_now),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, m).0;
+    let j = w.who[c];
+    let a = acts_of(run, units, m, c, m);
+    let ps = run[m].slots[c].q.h3s.conn.paths.paths;
+    let p = ps.active_spec();
+    let v = on_path(run, m, c);
+    let x = road(run[m], c);
+    lemma_slot_path(h, cfg, run, units, m, c);
+    crate::road_upto::lemma_seen_time(h, cfg, run, units, m, c);
+    assert(time_of(h, a) == run[m].last_now) by {
+        reveal(acts_of);
+    }
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, m);
+    assert(waits_placed(h, cfg, ls[j], a, v.amp_trace, x)) by {
+        reveal(waits_at);
+        reveal(crate::met_waits_table::waits_table);
+    }
+    assert(v.state is Validated ==> validated(h, a, x)) by {
+        if v.state is Validated {
+            lemma_path_valid_at(h, cfg, run, units, m, c);
+        }
+    }
+    lemma_path_clocks(h, cfg, run, units, m, c, p);
+    reveal(path_seen);
+}
+
+proof fn lemma_state_in(v: SpecPath)
+    requires
+        quic::path::path_ok(v),
+        v.state is Validated,
+    ensures
+        quic::amp::validated_in(v.amp_trace),
+{
+}
+
+/// A validated path has its address validated by the acts.
+proof fn lemma_path_valid_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        open_one(run, units, m, c),
+        on_path(run, m, c).state is Validated,
+    ensures
+        validated(h, acts_of(run, units, m, c, m), road(run[m], c)),
+{
+    lemma_slot_path(h, cfg, run, units, m, c);
+    let ps = run[m].slots[c].q.h3s.conn.paths.paths;
+    let p = ps.active_spec();
+    lemma_state_in(on_path(run, m, c));
+    assert(crate::paths_valid::path_told(run[m], c, road(run[m], c))) by {
+        assert(run[m].slots[c].addrs.contains_key(p));
+    }
+    crate::paths_valid::lemma_told_valid(h, cfg, run, units, m, c, road(run[m], c));
+    assert(acts_of(run, units, m, c, m) == whole_of(run, units, m)[led_of(run, units, m).0.who[c]]) by {
+        reveal(acts_of);
+    }
+}
+
+/// No validation of its history was abandoned or started after the view's clock.
+#[verifier::spinoff_prover]
+proof fn lemma_path_clocks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, p: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        open_one(run, units, m, c),
+    ensures
+        ({
+            let t = tr(run[m].slots[c].q.h3s.conn.paths.paths, p);
+            &&& forall|e: int| 0 <= e < t.len() ==> (#[trigger] t[e] matches AmpEv::Expired { now: w, .. } ==> w <= run[m].last_now)
+            &&& forall|e: int| 0 <= e < t.len() ==> (#[trigger] t[e] matches AmpEv::Started { now: w, .. } ==> w <= run[m].last_now)
+        }),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, m).0;
+    let q = run[m].slots[c].q.h3s.conn;
+    crate::home_pto::lemma_view_in(h, cfg, run, units, m);
+    assert(w.who.contains_key(c) && q.v_phase_spec() is Open) by {
+        reveal(open_one);
+    }
+    assert(q.now <= run[m].last_now) by {
+        assert(crate::recs::conn_rec(run[m].hist, w.ls[w.who[c]].acts, q, run[m].slots[c].addrs, run[m].last_now));
+        reveal(crate::recs::conn_rec);
+    }
+    crate::amps::lemma_amps_upto(h, cfg, run, units, m);
+    assert(crate::amps::slot_amp(h, run[m], w, c)) by {
+        reveal(crate::amps::amps_told);
+    }
+    assert(crate::amps::expired_by(q)) by {
+        reveal(crate::amps::amp_told);
+    }
+    let t = tr(q.paths.paths, p);
+    assert forall|e: int| 0 <= e < t.len() implies (#[trigger] t[e] matches AmpEv::Expired { now: n, .. } ==> n <= run[m].last_now) by {
+        assert(t[e] is Expired ==> t[e]->Expired_now <= q.now);
+    }
+    assert forall|e: int| 0 <= e < t.len() implies (#[trigger] t[e] matches AmpEv::Started { now: n, .. } ==> n <= run[m].last_now) by {
+        assert(t[e] is Started ==> t[e]->Started_now <= q.now);
+    }
+}
+
+proof fn lemma_usable_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecPath, x: Addr, now: u64)
+    requires
+        path_seen(h, cfg, l, a, v, x, now),
+        quic::path::usable(v),
+        !expired(v, now),
+        live_of(h, cfg, l, a, v, x),
+    ensures
+        !path_failed(h, cfg, l, a, x),
+{
+    reveal(path_seen);
+    reveal(live_of);
+    lemma_state_in(v);
+    assert(v.amp_trace.len() > 0);
+    crate::met_paths::lemma_usable_unfailed(h, cfg, l, a, v, x, now);
+}
+
+proof fn lemma_lives_live(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        lives_at(h, cfg, ls, run, units, m, c),
+    ensures
+        live_told(h, cfg, ls[led_of(run, units, m).0.who[c]], acts_of(run, units, m, c, m), run[m].slots[c].q.h3s.conn.paths.paths,
+            run[m].slots[c].addrs),
+{
+    reveal(lives_at);
+    reveal(crate::chal_still::told_at);
+}
+
+/// `due_at`, from the acts' word for the path or the time's.
+proof fn lemma_due_intro(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        !path_failed(h, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m)[led_of(run, units, m).0.who[c]], road(run[m], c))
+            || expired(on_path(run, m, c), run[m].last_now),
+    ensures
+        due_at(h, cfg, ls, run, units, m, c),
+{
+    reveal(due_at);
+}
+
+/// On a usable path the statement holds with nothing more: its send that is live, if it times a challenge, waits on.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_usable(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        open_one(run, units, m, c),
+        waits_at(h, cfg, ls, run, units, m, c),
+        lives_at(h, cfg, ls, run, units, m, c),
+        quic::path::usable(on_path(run, m, c)),
+    ensures
+        due_at(h, cfg, ls, run, units, m, c),
+{
+    if !expired(on_path(run, m, c), run[m].last_now) {
+        let j = led_of(run, units, m).0.who[c];
+        let a = acts_of(run, units, m, c, m);
+        lemma_path_seen(h, cfg, ls, run, units, m, c);
+        lemma_slot_path(h, cfg, run, units, m, c);
+        let ps = run[m].slots[c].q.h3s.conn.paths.paths;
+        let addrs = run[m].slots[c].addrs;
+        lemma_lives_live(h, cfg, ls, run, units, m, c);
+        lemma_told_live(h, cfg, ls[j], a, ps, addrs);
+        lemma_usable_seen(h, cfg, ls[j], a, on_path(run, m, c), road(run[m], c), run[m].last_now);
+        assert(a == whole_of(run, units, m)[j]) by {
+            reveal(acts_of);
+        }
+    }
+    lemma_due_intro(h, cfg, ls, run, units, m, c);
+}
+
+/// The challenge that the path `v` to `x` times, if it times one, has its live send.
+#[verifier::opaque]
+pub open spec fn live_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecPath, x: Addr) -> bool {
+    timed(v) ==> exists|n: int, t: int| #[trigger] crate::chal_live::live_at(h, cfg, l, a, n, x, (v.challenge->0).0@, t)
+        && quic::path::expiry(v) == crate::chal_still::clock(t)
+}
+
+/// The active path's, as `live_told` says.
+proof fn lemma_told_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: quic::path::Paths, addrs: Map<PathId, Addr>)
+    requires
+        live_told(h, cfg, l, a, ps, addrs),
+        ps.has(ps.active_spec()),
+        addrs.contains_key(ps.active_spec()),
+    ensures
+        live_of(h, cfg, l, a, ps.path(ps.active_spec()), addrs[ps.active_spec()]),
+{
+    let p = ps.active_spec();
+    if timed(ps.path(p)) {
+        assert(send_live(h, cfg, l, a, ps, p, addrs[p])) by {
+            reveal(live_told);
+        }
+        reveal(send_live);
+    }
+    reveal(live_of);
+}
+
 } // verus!
