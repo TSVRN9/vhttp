@@ -390,6 +390,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::token_marks Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::largest_acked_1rtt Unsupported
 none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::pto Unsupported
+none quic::conn::api_impl::<impl quic::api::p4d::ConnKpApi for quic::conn::Connection>::table_stuck Unsupported
 none quic::conn::api_impl::<impl quic::conn::Connection>::pass Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_release_b Unsupported
 none quic::conn::app::<impl quic::conn::Connection>::stream_release_body_b Unsupported

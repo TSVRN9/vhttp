@@ -23,6 +23,9 @@ use crate::paths_met_run::uncut;
 use crate::soon::{lemma_clock_unit, lemma_hist_kept};
 #[allow(unused_imports)]
 use crate::story::*;
+#[cfg(verus_keep_ghost)]
+use crate::own_reset::told_left;
+#[cfg(verus_keep_ghost)]
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -36,7 +39,7 @@ use crate::first_met::lemma_first_met;
 #[cfg(verus_keep_ghost)]
 use crate::packets_left::{lemma_all_opened, lemma_errors_seen, lemma_packet_heard, packet_met};
 #[cfg(verus_keep_ghost)]
-use crate::resets_left::{lemma_clock_before, lemma_reset_heard, reset_corner};
+use crate::resets_left::{lemma_behind_heard, lemma_clock_before, lemma_reset_heard, reset_corner};
 #[cfg(verus_keep_ghost)]
 use crate::strip::{same_life, same_lives};
 #[cfg(verus_keep_ghost)]
@@ -74,7 +77,7 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     // (`uses_rest::lemma_lives_asleep`)
     &&& lives_asleep_rest(t, h, cfg, ls)
     // E4: `received_ok`; of the client's reset
-    &&& resets_answered(h, cfg, y.ls, ls)
+    &&& resets_answered(h, cfg, y.run, y.units, y.ls, ls)
 }
 
 /// The datagram `h[at]` came, in a turn whose draw was of use.
@@ -93,10 +96,13 @@ pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
 }
 
 /// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram: in the corners alone
-/// (`reset_corner`, by the lives `ys` without loss recovery's acts), for of every other datagram it is proved (`resets_left::lemma_reset_heard`).
+/// (`reset_corner`, by the lives `ys` without loss recovery's acts), and of those only where the named connection kept the datagram or the
+/// token's own could not take the unit (`own_reset::told_left`); for of every other datagram it is proved
+/// (`resets_left::lemma_reset_heard`, `lemma_behind_heard`).
 #[verifier::opaque]
-pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
+pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ls: Seq<Life>) -> bool {
     forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && reset_corner(h, cfg, ys, at, j)
+        && told_left(run, units, at)
         ==> reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)
 }
 
@@ -211,20 +217,26 @@ proof fn lemma_not_first(h: Seq<Ev>, ys: Seq<Life>, ms: Seq<Life>, at: int, j: i
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>)
+proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ms: Seq<Life>)
     requires
         both_lives(h, ys, ms),
-        crate::reset_out::all_resets_heard(h, cfg, ys),
-        crate::own_reset::all_own_resets_heard(h, cfg, ys),
-        resets_answered(h, cfg, ys, ms),
+        crate::reset_out::all_resets_heard(h, cfg, ys, ms),
+        crate::own_reset::all_own_resets_heard(h, cfg, ys, ms),
+        crate::own_reset::all_behind_heard(h, cfg, run, units, ys, ms),
+        resets_answered(h, cfg, run, units, ys, ms),
     ensures
         resets_all(h, cfg, ms),
 {
     reveal(resets_all);
     assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies reset_seen(
         h, cfg, ms[j], in_turn(h, ms[j], at), at) || opened_by_one(ms, at) || given_to_another(h, ms, at, j) by {
-        if reset_corner(h, cfg, ys, at, j) {
+        if reset_corner(h, cfg, ys, at, j) && told_left(run, units, at) {
             reveal(resets_answered);
+        } else if reset_corner(h, cfg, ys, at, j) {
+            lemma_not_first(h, ys, ms, at, j);
+            reveal(both_lives);
+            lemma_behind_heard(h, cfg, run, units, ys, ms, at, j);
+            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j));
         } else {
             lemma_not_first(h, ys, ms, at, j);
             reveal(both_lives);
@@ -239,7 +251,7 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
 proof fn lemma_met_there(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>, at: int, j: int, bad: bool)
     requires
         both_lives(h, ys, ms),
-        crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
+        crate::heard_out::all_heard_out(h, cfg, ys, ms) && crate::early_home::all_early(h, cfg, ys, ms),
         came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at),
     ensures
         forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad),
@@ -261,7 +273,7 @@ proof fn lemma_met_there(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
 proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>, j: int, bad: bool)
     requires
         both_lives(h, ys, ms),
-        crate::first_out::all_first_heard(h, cfg, ys),
+        crate::first_out::all_first_heard(h, cfg, ys, ms),
         0 <= j < ms.len() && ms[j].acts.len() > 0 && came_well(h, ms, born(ms[j])),
     ensures
         forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], born(ms[j])), born(ms[j]), off, g, p, bad),
@@ -272,7 +284,7 @@ proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
         assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
             reveal(same_lives);
         }
-        lemma_first_met(h, cfg, ys, j, ms[j], at, off, g, p, bad);
+        lemma_first_met(h, cfg, ys, ms, j, ms[j], at, off, g, p, bad);
     }
 }
 
@@ -280,8 +292,8 @@ proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
 proof fn lemma_packets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>)
     requires
         both_lives(h, ys, ms),
-        crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
-        crate::first_out::all_first_heard(h, cfg, ys),
+        crate::heard_out::all_heard_out(h, cfg, ys, ms) && crate::early_home::all_early(h, cfg, ys, ms),
+        crate::first_out::all_first_heard(h, cfg, ys, ms),
     ensures
         packets_all(h, cfg, ms),
 {
@@ -303,8 +315,8 @@ proof fn lemma_packets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<L
 proof fn lemma_errors_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>)
     requires
         both_lives(h, ys, ms),
-        crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
-        crate::first_out::all_first_heard(h, cfg, ys),
+        crate::heard_out::all_heard_out(h, cfg, ys, ms) && crate::early_home::all_early(h, cfg, ys, ms),
+        crate::first_out::all_first_heard(h, cfg, ys, ms),
     ensures
         errors_all(h, cfg, ms),
 {
@@ -650,13 +662,13 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
         reveal(accounted_by);
     }
     lemma_lives_fine(t, h, cfg, y);
-    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls) && crate::own_reset::all_own_resets_heard(h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::early_home::all_early(h, cfg, y.ls, ms)
-        && crate::first_out::all_first_heard(h, cfg, y.ls)) by {
+    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls, ms) && crate::own_reset::all_own_resets_heard(h, cfg, y.ls, ms) && crate::own_reset::all_behind_heard(h, cfg, y.run, y.units, y.ls, ms) && crate::heard_out::all_heard_out(h, cfg, y.ls, ms) && crate::early_home::all_early(h, cfg, y.ls, ms)
+        && crate::first_out::all_first_heard(h, cfg, y.ls, ms)) by {
         reveal(both_lives);
         reveal(accounted_by);
         reveal(told_ok);
     }
-    lemma_resets_all(h, cfg, y.ls, ms);
+    lemma_resets_all(h, cfg, y.run, y.units, y.ls, ms);
     lemma_packets_all(h, cfg, y.ls, ms);
     lemma_errors_all(h, cfg, y.ls, ms);
     lemma_all_received(h, cfg, ms);

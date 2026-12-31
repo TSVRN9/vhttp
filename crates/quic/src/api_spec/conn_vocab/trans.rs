@@ -79,6 +79,7 @@ pub proof fn lemma_polled_quiet(a: SpecConn, b: SpecConn, o0: Seq<CidUpdate>, o1
         b.v_crypto_out() == a.v_crypto_out(),
         b.v_paths_out() == a.v_paths_out(),
         b.v_close_out() == a.v_close_out(),
+        b.v_pn_dry() == a.v_pn_dry(),
         forall|k: PacketKind| #[trigger] b.v_live(k) == a.v_live(k),
         forall|k: PacketKind| #[trigger] b.v_sent(k) == a.v_sent(k),
 {

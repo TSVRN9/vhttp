@@ -23,10 +23,12 @@ pub open spec fn poll_gave(o: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagra
     conn_step_poll_transmit(o, c, now, Some(d))
 }
 
-/// `o` is the connection `p`, or `p` closed because its keys have sealed all they may.
+/// `o` is the connection `p`, or `p` closed by the glue before the poll: because its keys have sealed all they may, or because no record
+/// is free for a frame that must go (`conn_table_stuck`; `qs_poll_close`).
 #[verifier::opaque]
 pub open spec fn poll_from(p: SpecConn, o: SpecConn, now: u64) -> bool {
-    o == p || p.v_phase_spec() is Open && conn_step_close(p, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now)
+    o == p || p.v_phase_spec() is Open && (conn_step_close(p, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now)
+        || quic::conn::conn_table_stuck(p) && conn_step_close(p, o, quic::codes::INTERNAL_ERROR, false, Seq::empty(), now))
 }
 
 /// The poll behind a step that sent `out` on `path`.
@@ -42,7 +44,7 @@ pub proof fn lemma_step_poll(old: SpecQuicServer, now: u64, new: SpecQuicServer,
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, true);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, Some(path), out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, Some(path), out);
     assert(i.h3s == old.h3s);
     assert(poll_from(old.h3s.conn, m.h3s.conn, now)) by {
         reveal(poll_from);
@@ -101,7 +103,12 @@ pub proof fn lemma_step_sized(old: SpecQuicServer, now: u64, new: SpecQuicServer
     }
     if o != old.h3s.conn {
         reveal(poll_from);
-        lemma_closed_only(old.h3s.conn, o, new.h3s.conn, now, last_dgram(new));
+        let code = if conn_step_close(old.h3s.conn, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now) {
+            quic::codes::AEAD_LIMIT_REACHED
+        } else {
+            quic::codes::INTERNAL_ERROR
+        };
+        lemma_closed_only(old.h3s.conn, o, new.h3s.conn, code, now, last_dgram(new));
         assert(false);
     }
     quic::api_spec::conn_counted::lemma_path_sized(o, new.h3s.conn, now, last_dgram(new));
@@ -129,9 +136,9 @@ pub proof fn lemma_step_some(old: SpecQuicServer, now: u64, new: SpecQuicServer,
 }
 
 /// A connection just closed sends nothing but its close.
-proof fn lemma_closed_only(p: SpecConn, o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
+proof fn lemma_closed_only(p: SpecConn, o: SpecConn, v: SpecConn, code: u64, now: u64, d: SpecOutDatagram)
     requires
-        conn_step_close(p, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now),
+        conn_step_close(p, o, code, false, Seq::empty(), now),
         p.v_phase_spec() is Open,
         conn_step_poll_transmit(o, v, now, Some(d)),
     ensures

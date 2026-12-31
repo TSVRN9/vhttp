@@ -1131,7 +1131,8 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(reverts_to_close);
 }
 
-/// The two witnesses above together: what a late answer and a close said again on the last validated address are allowed.
+/// The witnesses together: what a late answer, a close said again on the last validated address (above) and a close of a full table of
+/// sent packets (`table_close`) are allowed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int,
     ps: Seq<SpecOutPacket>, m: int)
@@ -1149,12 +1150,18 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         answered_in(h, a.push(x), to, full),
         reverts_to_close(h, cfg, l, a, to, ps),
+        full_table(h, cfg, l, crate::critic::table_close::brim()),
+        may_close(h, cfg, l, crate::critic::table_close::brim(), false, INTERNAL_ERROR),
+        hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
+            false, INTERNAL_ERROR),
 {
     hide(path_failed);
     hide(last_valid);
     hide(answered_by);
     hide(asks_sent_to);
     hide(only_closes);
+    crate::critic::table_close::lemma_brim_close_witness(h, cfg, l);
+    crate::critic::table_close::lemma_done_close_witness(h, cfg, l);
     lemma_kept_answer_counts(h, a, x, to, d, full, k);
     lemma_revert_allowed(h, cfg, l, a, to, ps, m);
 }

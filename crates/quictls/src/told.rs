@@ -107,7 +107,7 @@ proof fn lemma_told_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEven
 /// AEAD_LIMIT_REACHED's check: nothing, or the connection's close.
 proof fn lemma_told_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         h3s_told_kept(o.h3s, n.h3s),
 {
@@ -179,7 +179,7 @@ proof fn lemma_told_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     lemma_told_aead(i, m, now);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
@@ -198,7 +198,7 @@ pub proof fn lemma_transmit_rests(old: SpecQuicServer, now: u64, new: SpecQuicSe
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)

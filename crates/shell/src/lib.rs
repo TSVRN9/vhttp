@@ -14,6 +14,9 @@ pub mod act_ok;
 pub mod amps;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod beside;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod placed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -80,6 +83,18 @@ pub mod amps_low;
 pub mod amps_named;
 #[cfg(verus_keep_ghost)]
 pub mod gone_held;
+#[cfg(verus_keep_ghost)]
+pub mod early_acts;
+#[cfg(verus_keep_ghost)]
+pub mod early_facts;
+#[cfg(verus_keep_ghost)]
+pub mod early_period;
+#[cfg(verus_keep_ghost)]
+pub mod early_view;
+#[cfg(verus_keep_ghost)]
+pub mod gone_early;
+#[cfg(verus_keep_ghost)]
+pub mod gone_woken;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -233,6 +248,8 @@ pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
 #[cfg(verus_keep_ghost)]
+pub mod cut_left;
+#[cfg(verus_keep_ghost)]
 pub mod ending_heard;
 #[cfg(verus_keep_ghost)]
 pub mod rooms;
@@ -289,6 +306,20 @@ pub mod home_road;
 #[cfg(verus_keep_ghost)]
 pub mod home_owed;
 #[cfg(verus_keep_ghost)]
+pub mod table_at;
+#[cfg(verus_keep_ghost)]
+pub mod tabled;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod stuck_acts;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod done_stuck;
+#[cfg(verus_keep_ghost)]
+pub mod tabled_chain;
+#[cfg(verus_keep_ghost)]
+pub mod tabled_end;
+#[cfg(verus_keep_ghost)]
 pub mod home_held;
 #[cfg(verus_keep_ghost)]
 pub mod home_frames;
@@ -338,9 +369,17 @@ pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod gone;
 #[cfg(verus_keep_ghost)]
+pub mod gone_fed;
+#[cfg(verus_keep_ghost)]
 pub mod gone_first;
 #[cfg(verus_keep_ghost)]
+pub mod gone_halt;
+#[cfg(verus_keep_ghost)]
+pub mod gone_probed;
+#[cfg(verus_keep_ghost)]
 pub mod gone_lead;
+#[cfg(verus_keep_ghost)]
+pub mod gone_spaced;
 #[cfg(verus_keep_ghost)]
 pub mod gone_home;
 #[cfg(verus_keep_ghost)]
@@ -412,13 +451,15 @@ pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
 pub mod gone_app;
 #[cfg(verus_keep_ghost)]
+pub mod gone_aead;
+#[cfg(verus_keep_ghost)]
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
-pub mod gone_tls_lone;
+pub mod gone_tls_born;
 #[cfg(verus_keep_ghost)]
-pub mod gone_tls_fed;
+pub mod gone_tls_lone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lone;
 #[cfg(verus_keep_ghost)]
@@ -639,6 +680,9 @@ pub mod own_reset;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod over_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod moved_over;
 #[cfg(verus_keep_ghost)]
 pub mod shut_ticks;
 /// Proof only.

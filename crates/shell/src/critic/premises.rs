@@ -30,9 +30,9 @@ verus! {
 
 /// The premises of `unproved` that are said of the history and the lives alone: `ls`, and `ys`, the same without loss recovery's acts, by which one of
 /// them names its corner.
-pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
+pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ls: Seq<Life>) -> bool {
     &&& forall|held: bool, uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, held, uncut)
-    &&& resets_answered(h, cfg, ys, ls)
+    &&& resets_answered(h, cfg, run, units, ys, ls)
 }
 
 /// `life_ok`, by name alone: what is made of it must not unfold it.
@@ -108,11 +108,11 @@ proof fn lemma_one_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_resets_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
+proof fn lemma_resets_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ls: Seq<Life>)
     requires
         all_received(h, cfg, ls),
     ensures
-        resets_answered(h, cfg, ys, ls),
+        resets_answered(h, cfg, run, units, ys, ls),
 {
     reveal(resets_answered);
     assert forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) implies reset_seen(
@@ -123,32 +123,32 @@ proof fn lemma_resets_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Li
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_received_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
+proof fn lemma_received_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ls: Seq<Life>)
     requires
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
     ensures
-        resets_answered(h, cfg, ys, ls),
+        resets_answered(h, cfg, run, units, ys, ls),
 {
     assert(all_received(h, cfg, ls)) by {
         reveal(all_received);
     }
-    lemma_resets_met(h, cfg, ys, ls);
+    lemma_resets_met(h, cfg, run, units, ys, ls);
 }
 
 /// The two ask no more than the statement they are premises of, whatever lives `ys` the corners are read from.
-pub proof fn lemma_no_more_than_accounts(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
+pub proof fn lemma_no_more_than_accounts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ls: Seq<Life>)
     requires
         accounts(h, cfg, ls),
     ensures
-        of_history(h, cfg, ys, ls),
+        of_history(h, cfg, run, units, ys, ls),
 {
     lemma_lives_fine(h, cfg, ls);
     lemma_acts_allowed(h, cfg, ls);
-    lemma_received_met(h, cfg, ys, ls);
+    lemma_received_met(h, cfg, run, units, ys, ls);
 }
 
 /// A served GET meets them: a life of sixteen acts and more, with datagrams that came to a life that was there, one that began it, and a clock read between them.
-pub proof fn lemma_vacuous_past_boot_rejects(r: Run, ys: Seq<Life>)
+pub proof fn lemma_vacuous_past_boot_rejects(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>)
     requires
         good_run(r),
         sized(r),
@@ -157,13 +157,13 @@ pub proof fn lemma_vacuous_past_boot_rejects(r: Run, ys: Seq<Life>)
     ensures
         ({
             let ls = Seq::empty().push(life(r));
-            &&& of_history(hist(r), r.cfg, ys, ls)
+            &&& of_history(hist(r), r.cfg, run, units, ys, ls)
             &&& ls[0].acts.len() > 15 && ls[0].acts[13] is Sent
         }),
 {
     let ls = Seq::<Life>::empty().push(life(r));
     lemma_good_get_wire(r);
-    lemma_no_more_than_accounts(hist(r), r.cfg, ys, ls);
+    lemma_no_more_than_accounts(hist(r), r.cfg, run, units, ys, ls);
     assert(life(r).acts[13] == act(r, 13));
 }
 

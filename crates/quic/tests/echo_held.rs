@@ -1,5 +1,5 @@
-//! A PATH_CHALLENGE that comes while the server's table of packets sent is nearly full (row echo-held-records,
-//! docs/rca/2026-12-27-response-behind-the-probe-reserve.md).
+//! A PATH_CHALLENGE that comes while the server's table of packets sent is nearly full
+//! (docs/rca/2026-12-27-response-behind-the-probe-reserve.md).
 mod common;
 
 use common::*;
@@ -135,8 +135,8 @@ fn a_response_does_not_wait_for_the_probe_reserve() {
 
 /// Asked again and again, the server fills the last records too, if the client keeps the burst limit open by acknowledging one old packet at a
 /// time. Then the table has none, and no probe is owed that could have one freed (RFC 9002 §6.2.4), so the response waits. No window keeps it: the
-/// acknowledgement of a packet of less than 100 bytes lets go the response of 1200. What is asserted here is what is left of the fault (row
-/// echo-held-records), to be turned round when it is mended.
+/// acknowledgement of a packet of less than 100 bytes lets go the response of 1200. `Connection` alone does that, as asserted here; the server
+/// above it closes the connection when it finds it so (`table_stuck`).
 #[test]
 fn a_full_table_and_no_window_holds_a_response() {
     let mut r = many_held(992);

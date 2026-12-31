@@ -3,6 +3,8 @@
 //! has the later datagrams. `quictls::api_spec::qs_first` has the same of the connection.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::woven::whole;
+use crate::moved_over::over_moved;
 
 use crate::closing_frame::took;
 use crate::exact::*;
@@ -75,18 +77,19 @@ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat,
 /// Each packet of the datagram `h[at]` that began life `l`, an Initial to the ID the life has for the client's first choice: an act, or a reason why not; or what it brought ended the
 /// connection at once (`was_over`).
 #[verifier::opaque]
-pub open spec fn first_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
-    initial_od(ev_data(h[at])) == Some(l.odcid) && exists|e: int| #[trigger] birth_acts(l, at, e) && crate::later::rest_quiet(h, l, at, e) && (was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+pub open spec fn first_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int) -> bool {
+    initial_od(ev_data(h[at])) == Some(l.odcid) && exists|e: int| #[trigger] birth_acts(l, at, e) && crate::later::rest_quiet(h, l, at, e) && (over_moved(h, cfg, l, y, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
         first_shows(ev_data(h[at]), off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, ev_data(h[at]), e, off, p, bad))
 }
 
 /// Every connection's; and the history starts with `Start`, so no connection begins with its first event.
 #[verifier::opaque]
-pub open spec fn all_first_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+pub open spec fn all_first_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     h.len() > 0 && h[0] is Start && forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(ls[j]) == at ==> first_heard(
         h,
         cfg,
         ls[j],
+        ms[j],
         at,
     )
 }
@@ -538,6 +541,40 @@ proof fn lemma_one_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_first_packets(h, cfg, run[k + 1].slots[c], m, z, d, at, r, ss);
 }
 
+/// What a first datagram brought ended the connection at once.
+#[verifier::spinoff_prover]
+proof fn lemma_first_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        0 <= j < ls.len(),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == j,
+        !(run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        run[k + 1].hist.len() == at + 1,
+        run_ok(h, cfg, run, units),
+        crate::lives::ticks_ok(h, ls[j]),
+    ensures
+        ({
+            let e = led_of(run, units, k + 1).0.ls[j].acts.len() as int;
+            over_moved(h, cfg, ls[j], whole(run, units, ls)[j], e, at + 1) && had_by(ls[j], at + 1, e)
+        }),
+{
+    hide(server_ok_run);
+    let w2 = led_of(run, units, k + 1).0;
+    crate::taken::lemma_prefix(h, cfg, run, units, k + 1);
+    crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k + 1, c, j);
+    assert(had_by(ls[j], at + 1, w2.ls[j].acts.len() as int)) by {
+        crate::named::lemma_later(h, cfg, run, units, k + 1, units.len() as int);
+        crate::wrote::lemma_led_step(h, cfg, run, units, k);
+        reveal(lives_are);
+        crate::tokens_here::lemma_had(run[k + 1], w2, h, ls, j);
+    }
+}
+
 /// Of one connection.
 #[verifier::spinoff_prover]
 proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, j: int)
@@ -555,7 +592,7 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         crate::lives::ticks_ok(h, ls[j]),
         crate::fair::one_opener_a_turn(units),
     ensures
-        first_heard(h, cfg, ls[j], at),
+        first_heard(h, cfg, ls[j], whole(run, units, ls)[j], at),
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
@@ -585,16 +622,10 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_one_quiet(h, cfg, run, units, ls, k, j, at, e);
     reveal(first_heard);
     if !(new.slots[c].q.h3s.conn.v_phase_spec() is Open) {
-        crate::over_why::lemma_was_over(h, cfg, run, units, ls, k + 1, c, j);
         assert(new.hist.len() == at + 1) by {
             lemma_born_is(old, u, new, r.0, c);
         }
-        assert(had_by(z, at + 1, e)) by {
-            crate::named::lemma_later(h, cfg, run, units, k + 1, units.len() as int);
-            crate::wrote::lemma_led_step(h, cfg, run, units, k);
-            reveal(lives_are);
-            crate::tokens_here::lemma_had(new, w2, h, ls, j);
-        }
+        lemma_first_over(h, cfg, run, units, ls, k, c, j, at);
         return;
     }
     lemma_one_open(h, cfg, run, units, k, c, m, z, u->Datagram_d, at, draw_ix(old.hist), ss);
@@ -611,7 +642,7 @@ pub proof fn lemma_all_first_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         forall|j: int| 0 <= j < ls.len() ==> crate::lives::ticks_ok(h, #[trigger] ls[j]),
         crate::fair::one_opener_a_turn(units),
     ensures
-        all_first_heard(h, cfg, ls),
+        all_first_heard(h, cfg, ls, whole(run, units, ls)),
 {
     reveal(all_first_heard);
     crate::lifted::lemma_started(h, cfg, run, units);
@@ -619,6 +650,7 @@ pub proof fn lemma_all_first_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         h,
         cfg,
         ls[j],
+        whole(run, units, ls)[j],
         at,
     ) by {
         lemma_one_first(h, cfg, run, units, ls, at, j);

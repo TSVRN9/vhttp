@@ -68,7 +68,11 @@ pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     &&& c.v_paths_out()
     &&& c.v_close_out()
     &&& c.v_phase_spec() is Open ==> c.rs == Some(c.ld.now_state().v)
+    // the glue closed where a PATH_RESPONSE was owed over a full table
+    &&& !quic::conn::conn_table_stuck(c)
     &&& c.v_phase_spec() is Open ==> hs_numbers_left(c)
+    // RFC 9000 §12.3: a poll closes a connection with a space in use that can number no packet
+    &&& c.v_phase_spec() is Open ==> !c.v_pn_dry()
 }
 
 /// What a turn begins from, that waited as `slept` says and then read the clock: no connection holds output it may send, every
@@ -308,8 +312,12 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     reveal(h3s_step_transmit);
     reveal(owes_none);
     lemma_unfold_v_phase_spec(b.v_conn_spec());
-    let m = choose|m: SpecQuicServer| #[trigger] quictls::api_spec::qs_kp::qs_aead_close(quictls::api_spec::qs_kp::qs_updated(a, now, false), m, now)
-        && qs_tx_kp(m, now, b, None, Seq::empty());
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(b.v_conn_spec());
+    // stuck after the poll, it was before it, and the glue would have closed
+    let u = quictls::api_spec::qs_kp::qs_updated(a, now, false);
+    let m = choose|m: SpecQuicServer| #[trigger] quictls::api_spec::qs_kp::qs_poll_close(u, m, now) && qs_tx_kp(m, now, b, None, Seq::empty());
+    assert(!quic::conn::conn_table_stuck(m.h3s.conn));
+    assert(!quic::conn::conn_table_stuck(b.h3s.conn));
     if b.v_conn_spec().v_phase_spec() is Open {
         lemma_spent_numbers(m.h3s.conn, b.h3s.conn, now);
     }
@@ -318,7 +326,7 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
 /// A slot with no work left was last transmitted on, which leaves no record waiting, and the poll of its CID updates after it
 /// takes no step of loss recovery.
 #[verifier::spinoff_prover]
-proof fn lemma_flushed_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
+pub(crate) proof fn lemma_flushed_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         flushed(run, units, n),
@@ -347,6 +355,17 @@ proof fn lemma_swept_none(a: SpecQuicServer, b: SpecQuicServer)
     reveal(owes_none);
     let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
     lemma_polled_quiet(a.v_conn_spec(), b.v_conn_spec(), Seq::empty(), out);
+    // nor does it change what a full table with a PATH_RESPONSE owed reads
+    let (x, y) = (a.h3s.conn, b.h3s.conn);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(x);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(y);
+    lemma_unfold_v_phase_spec(x);
+    lemma_unfold_v_phase_spec(y);
+    assert forall|p: quic::datagram::PathId| #[trigger] quic::conn::owed_ch(y, p) == quic::conn::owed_ch(x, p) by {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(x, p);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(y, p);
+    }
+    assert(!quic::conn::conn_table_stuck(y));
     reveal(hs_numbers_left);
 }
 

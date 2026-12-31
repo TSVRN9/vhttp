@@ -1609,6 +1609,7 @@ proof fn lemma_sat_budget()
 /// own constructors and ops, whose ensures are the only way to know their values. Never called; compiled only with
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
+// Its own prover: in the module's shared context the generated views put it over the limit.
 #[cfg(verus_keep_ghost)]
 #[verifier::spinoff_prover]
 pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<SatOpen>)

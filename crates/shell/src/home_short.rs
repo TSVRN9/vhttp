@@ -230,7 +230,7 @@ verus! {
 // =====================================================================================================================
 
 /// The packet of frame `z` of a datagram's.
-proof fn lemma_frames_from(now: u64, to: Addr, ps: Seq<SpecOutPacket>, z: int) -> (o: (int, int))
+pub proof fn lemma_frames_from(now: u64, to: Addr, ps: Seq<SpecOutPacket>, z: int) -> (o: (int, int))
     requires
         0 <= z < frames_of(now, to, ps).len(),
     ensures

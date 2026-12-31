@@ -296,7 +296,8 @@ proof fn lemma_same_open(v: SpecConn, c: SpecConn, now: u64)
 {
     reveal(poll_from);
     if c != v {
-        assert(conn_step_close(v, c, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now));
+        assert(conn_step_close(v, c, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now) || conn_step_close(v, c, quic::codes::INTERNAL_ERROR, false,
+            Seq::empty(), now));
     }
 }
 

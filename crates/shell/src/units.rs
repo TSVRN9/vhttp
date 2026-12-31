@@ -1021,6 +1021,10 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
     } by {
         sat_Units_pump(t, q1, 5, rnd, ev, prog);
     }
+    // ... and that boot's view is one that the statement of a turn can be met from (`lemma_turn_satisfiable`)
+    assert(crate::theorem::server_ok(s0.hist, cfg)) by {
+        crate::theorem::lemma_turn_satisfiable(cfg, s0);
+    }
 }
 
 /// `s` after a step moved slot `c`'s connection to `q1` and set its timer by the slot's handshake deadline, as `settle`

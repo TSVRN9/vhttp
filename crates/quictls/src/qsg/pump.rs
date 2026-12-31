@@ -679,6 +679,7 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         v2.stash == v0.stash,
         v0.h3s.conn.v_phase_spec() is Open,
         v2.h3s.conn.v_phase_spec() is Open ==> qsg_core_ok(v2),
+        crate::api_spec::qs_second::mid_told(v2),
     ensures
         pump_mid(v0, now, r, v4, ev, v1, v2, v3),
 {
@@ -789,6 +790,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         tls::api_spec::tls_left_ok(v0.tls),
         refeed_post2(v2, v3, refed),
         pump_feed(v1, v2, now, r),
+        crate::api_spec::qs_second::mid_told(v2),
         pump_refeed(v2, v3, now, r),
         // the key phase: only the refeed opens packets
         kp_step(va, v1),
@@ -900,6 +902,7 @@ spec fn run_to(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: S
     &&& v1.h3s.conn.v_live(PacketKind::OneRtt) == was
     &&& v2.stash == v0.stash
     &&& exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v2, now, r, s2b, s3, v3)
+    &&& crate::api_spec::qs_second::mid_told(v2)
     &&& kp_ok(v3)
 }
 
@@ -1613,6 +1616,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(res.2@.1, final(self).view()),
             kp_step(old(self).view(), final(self).view()),
             crate::api_spec::tls_broke::tls_told(old(self).view(), final(self).view()),
+            crate::api_spec::qs_second::mid_told(final(self).view()),
             kp_pre(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_drain() + x_pump_step() + x_pump_crypto(),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_small() + m_h3s_backlog() + m_feed(),
@@ -1634,9 +1638,38 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_trans(v0, va, v1);
             lemma_kp_step_trans(v0, v1, v2);
             lemma_kp_step_pre(v0, v2);
+            self.lemma_mid_told();
             lemma_front_told(v0, va, v1, v2, drained);
         }
         (drained, was, Ghost((va, v1)))
+    }
+
+    /// What the feed leaves, before the refeed opens the packet kept.
+    #[verifier::spinoff_prover]
+    proof fn lemma_mid_told(&self)
+        requires
+            qsg_core_ok(self.view()),
+        ensures
+            crate::api_spec::qs_second::mid_told(self.view()),
+    {
+        let v = self.view();
+        let c = v.h3s.conn;
+        reveal(crate::api_spec::qs_second::mid_told);
+        if c.v_phase_spec() is Open && c.v_live(PacketKind::OneRtt) {
+            assert(v.tls.hs.phase is Complete) by {
+                reveal(super::inv::qsg_done_ok);
+            }
+            assert(c.hs.peer_tp is Some) by {
+                reveal(super::inv::qsg_known_ok);
+                quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(c);
+            }
+            assert(crate::api_spec::qs_tls::params_ok(v.log, v.tls)) by {
+                reveal(crate::api_spec::qs_tls::ran_ok);
+            }
+            assert(crate::api_spec::qs_view::tp_told(c, v.tls)) by {
+                reveal(super::out::qsg_tp_ok);
+            }
+        }
     }
 
     /// What `lemma_pump_end` reads of the server `pump_run` begins with.

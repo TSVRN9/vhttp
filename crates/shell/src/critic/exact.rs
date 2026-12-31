@@ -510,6 +510,16 @@ pub proof fn lemma_no_connection_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, 
 // Recovery
 // =====================================================================================================================
 
+/// What the statement says of recovery, by itself (its other parts cost the lemma after it).
+proof fn lemma_accounts_recovered(h: Seq<Ev>, cfg: SpecConfig, y: Story)
+    requires
+        accounted_by(h, cfg, y),
+    ensures
+        lives_are(y.run, y.units, y.ls) && recovered(y.run, y.units, h, y.ls),
+{
+    reveal(accounted_by);
+}
+
 /// An open connection whose own recovery history is not one of what its life sent: a packet in flight dropped, doubled or moved in
 /// the history, or in the life. That another history would do does not help (`acts_rec` asked no more).
 #[verifier::spinoff_prover]
@@ -528,7 +538,7 @@ pub proof fn lemma_own_history_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, c:
         !accounted_by(h, cfg, y),
 {
     if accounted_by(h, cfg, y) {
-        reveal(accounted_by);
+        lemma_accounts_recovered(h, cfg, y);
         reveal(lives_are);
         reveal(recovered);
         reveal(recs_are);

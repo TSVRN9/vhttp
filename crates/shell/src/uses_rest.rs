@@ -1238,6 +1238,9 @@ proof fn lemma_silent_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     assert(one_clock(h)) by {
         reveal(accounts_woven);
     }
+    assert(ms == crate::woven::whole(t.run, t.units, ls)) by {
+        reveal(told_ok);
+    }
     crate::shut_silent::lemma_shut_none(h, cfg, t.run, t.units, ls, ms, t.at[k], c, j, timer_of(t.r.views[k], c), d);
     reveal(owing);
 }

@@ -65,7 +65,7 @@ proof fn lemma_slot_clear(s: SpecServer, c: ConnId, l: Life, x: u64)
 }
 
 /// The slot that leads life `j` after a unit led it before.
-proof fn lemma_who_back(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int, d: ConnId)
+pub(crate) proof fn lemma_who_back(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int, d: ConnId)
     requires
         world_ok(old, r.0),
         0 <= j < r.0.ls.len(),

@@ -102,7 +102,7 @@ proof fn lemma_upto_low(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: na
 }
 
 /// The closing period was waited out from the CONNECTION_CLOSE's packet on (`lasted_for`).
-proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int)
+pub(crate) proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int)
     requires
         0 <= s < a.len(),
         ending(h, cfg, m, a.take(s + 1)),

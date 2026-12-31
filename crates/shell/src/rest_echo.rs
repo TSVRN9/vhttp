@@ -27,6 +27,7 @@ use crate::woven::*;
 use quic::api::recovery::MAX_RECORDS;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::echoes::to_echo;
+use quictls::api_spec::qs_view::SpecQuicServer;
 use quic::frame::SpecFrame;
 use quic::route::ConnId;
 
@@ -108,19 +109,18 @@ proof fn lemma_open_strip(h: Seq<Ev>, a: Seq<Act>, to: Addr, y: Seq<u8>)
     }
 }
 
-/// While the handshake is complete, a packet number is left and the table of packets sent has a place: no PATH_RESPONSE is owed where a
-/// full datagram may go.
+/// While the handshake is complete and a packet number is left: no PATH_RESPONSE is owed where a full datagram may go. (Over a full table of
+/// packets sent the glue closed instead.)
 #[verifier::opaque]
 pub open spec fn echoes_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a) && tracked(h, cfg, l, a) < MAX_RECORDS ==> forall|n: int, y: Seq<u8>|
+    hs_complete(h, cfg, l, a) && !spent(h, cfg, l, a) ==> forall|n: int, y: Seq<u8>|
         #[trigger] owes_echo(h, a, n, y) ==> !may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at]))
 }
 
-/// The handshake is complete, a record is left and a full datagram may go to `x`.
+/// The handshake is complete and a full datagram may go to `x`.
 #[verifier::opaque]
 pub open spec fn may_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     &&& hs_complete(h, cfg, l, a)
-    &&& tracked(h, cfg, l, a) < MAX_RECORDS
     &&& room_on(h, cfg, l, a, x)
 }
 
@@ -264,7 +264,7 @@ pub proof fn lemma_echo_quiet_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     let (g, j) = (run[k].hist, led_of(run, units, k).0.who[c]);
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     reveal(echoes_quiet);
-    if hs_complete(g, cfg, l, a) && !spent(g, cfg, l, a) && tracked(g, cfg, l, a) < MAX_RECORDS {
+    if hs_complete(g, cfg, l, a) && !spent(g, cfg, l, a) {
         assert forall|n: int, y: Seq<u8>| #[trigger] owes_echo(g, a, n, y) implies !may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])) by {
             if may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])) {
                 assert(room_on(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])));
@@ -292,6 +292,10 @@ proof fn lemma_echo_gone_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             let (g, a) = (run[k].hist, whole_of(run, units, k)[j]);
             &&& may_answer(g, cfg, ls[j], a, x)
         }),
+        ({
+            let v = run[k].slots[c].q.h3s.conn.ld.now_state().v;
+            v.space_count[0] + v.space_count[1] + v.space_count[2] < MAX_RECORDS
+        }),
     ensures
         run[k].slots[c].q.h3s.conn.paths.paths.path(0).responses.len() == 0,
 {
@@ -302,6 +306,30 @@ proof fn lemma_echo_gone_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_cut_polls(run, units, k);
     lemma_echo_wait(h, cfg, run, units, k, c, x);
     lemma_echoes_gone_at(run[k].hist, cfg, ls, r2, u2, k, c, x);
+}
+
+/// A PATH_RESPONSE queued at a wait leaves a record free: over a full table the glue had closed.
+#[verifier::spinoff_prover]
+proof fn lemma_echo_records(q: SpecQuicServer, p: quic::datagram::PathId, y: Seq<u8>)
+    requires
+        crate::settled::owes_none(q),
+        crate::dropped::slot_sound(q),
+        q.h3s.conn.v_phase_spec() is Open,
+        !quic::api::recovery::rec_has_backlog(q.h3s.conn.ld.now_state().v),
+        to_echo(q.h3s.conn, p, y),
+    ensures
+        ({
+            let v = q.h3s.conn.ld.now_state().v;
+            v.space_count[0] + v.space_count[1] + v.space_count[2] < MAX_RECORDS
+        }),
+{
+    let c = q.h3s.conn;
+    crate::home_road::lemma_slot_inv(q);
+    reveal(crate::settled::owes_none);
+    reveal(quic::api_spec::road::road_ok);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(c, p);
+    assert(quic::conn::owed_ch(c, p) > 0);
+    assert(quic::conn::table_counted(c));
 }
 
 #[verifier::spinoff_prover]
@@ -320,7 +348,6 @@ proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             let j = led_of(run, units, k).0.who[c];
             let (g, a) = (run[k].hist, whole_of(run, units, k)[j]);
             &&& hs_complete(g, cfg, ls[j], a)
-            &&& tracked(g, cfg, ls[j], a) < MAX_RECORDS
             &&& owes_echo(g, a, n, y)
             &&& room_on(g, cfg, ls[j], a, ev_peer(g[a[n]->Opened_at]))
         }),
@@ -340,13 +367,19 @@ proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     assert(may_answer(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], x)) by {
         reveal(may_answer);
     }
-    lemma_echo_gone_wait(h, cfg, run, units, ls, k, c, x);
     lemma_queued_at_wait(h, cfg, run, units, k, c, x, n, y);
     let p = choose|p: quic::datagram::PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x && to_echo(s.q.h3s.conn, p, y);
+    lemma_echo_wait(h, cfg, run, units, k, c, x);
+    assert(crate::settled::owes_none(s.q)) by {
+        reveal(crate::settled::slot_counted);
+        reveal(crate::settled::slot_sent);
+    }
+    lemma_echo_records(s.q, p, y);
+    lemma_echo_gone_wait(h, cfg, run, units, ls, k, c, x);
     assert(p == 0);
 }
 
-/// What room the acts leave is room loss recovery has, and a record.
+/// What room the acts leave is room loss recovery has.
 #[verifier::spinoff_prover]
 proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
@@ -366,7 +399,6 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         ({
             let v = run[k].slots[c].q.h3s.conn.ld.now_state().v;
-            &&& v.space_count[0] + v.space_count[1] + v.space_count[2] < MAX_RECORDS
             &&& v.cc[0].bytes_in_flight + quic::datagram::MAX_DATAGRAM <= v.cc[0].cwnd
             &&& v.burst_sent + quic::datagram::MAX_DATAGRAM <= quic::api::recovery::BURST
         }),
@@ -384,7 +416,6 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(slot_met);
         reveal(crate::home_full::stands_met);
     }
-    crate::home_owed::lemma_tracked_any(h, cfg, ls, run, units, k, c);
 }
 
 /// The queue of the client's one path is empty, where a full datagram may go there.
@@ -407,6 +438,10 @@ proof fn lemma_echoes_gone_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             let j = led_of(run, units, k).0.who[c];
             let a = whole_of(run, units, k)[j];
             &&& may_answer(h, cfg, ls[j], a, x)
+        }),
+        ({
+            let v = run[k].slots[c].q.h3s.conn.ld.now_state().v;
+            v.space_count[0] + v.space_count[1] + v.space_count[2] < MAX_RECORDS
         }),
     ensures
         run[k].slots[c].q.h3s.conn.paths.paths.path(0).responses.len() == 0,

@@ -330,7 +330,7 @@ pub proof fn lemma_mid_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 // A packet
 // =====================================================================================================================
 
-proof fn lemma_top_cat(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
+pub(crate) proof fn lemma_top_cat(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
     ensures
         top_named(fs + gs, k) == top_of(top_named(fs, k), top_named(gs, k)),
     decreases gs.len(),
@@ -345,7 +345,7 @@ proof fn lemma_top_cat(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
 }
 
 /// The largest number that a packet's ACK frames name: whatever the packet's number, time and sender.
-proof fn lemma_top_frs(k: PacketKind, k2: PacketKind, pn: u64, t: u64, p: Addr, t2: u64, p2: Addr, fs: Seq<SpecFrame>)
+pub(crate) proof fn lemma_top_frs(k: PacketKind, k2: PacketKind, pn: u64, t: u64, p: Addr, t2: u64, p2: Addr, fs: Seq<SpecFrame>)
     ensures
         top_named(frs(k, pn, t, p, fs), k2) == top_named(frs(k, pn, t2, p2, fs), k2),
         k2 != k ==> top_named(frs(k, pn, t, p, fs), k2) is None,

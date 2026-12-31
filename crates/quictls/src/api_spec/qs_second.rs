@@ -72,6 +72,17 @@ pub open spec fn sound_here(v: SpecQuicServer) -> bool {
     &&& rx_pkts(v.v_conn_spec()) == got_pkts(v.log)
 }
 
+/// Once 1-RTT is live, the client's transport parameters that an open connection goes by are those TLS answered with: what `pump_backlog`
+/// says of the state between its feed and its refeed.
+#[verifier::opaque]
+pub open spec fn mid_told(v: SpecQuicServer) -> bool {
+    v.v_conn_spec().v_phase_spec() is Open && v.v_conn_spec().v_live(PacketKind::OneRtt) ==> {
+        &&& v.h3s.conn.hs.peer_tp is Some
+        &&& tp_told(v.v_conn_spec(), v.tls)
+        &&& crate::api_spec::qs_tls::params_ok(v.log, v.tls)
+    }
+}
+
 /// So of the state between the two passes, unless the connection closed there or its keys are past the integrity limit, for which it closes after
 /// the second pass (RFC 9001 §6.6).
 #[verifier::opaque]

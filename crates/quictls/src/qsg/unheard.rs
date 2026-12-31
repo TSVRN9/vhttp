@@ -409,7 +409,7 @@ pub(super) proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: Sp
     reveal(crate::api_spec::qs_heard::log_by);
 }
 
-proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
             qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, max, ok, w, wb),
@@ -488,6 +488,15 @@ proof fn lemma_stood_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: 
     reveal(h3s_step_pump);
 }
 
+proof fn lemma_stood_polled(m: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<SpecOutDatagram>)
+    requires
+        h3s_step_transmit(m, n, now, dg),
+    ensures
+        stood(m.conn, n.conn),
+{
+    reveal(h3s_step_transmit);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_stood_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
@@ -497,11 +506,12 @@ proof fn lemma_stood_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
-    reveal(h3s_step_transmit);
+    lemma_stood_polled(m.h3s, new.h3s, now, dg);
+    assert(stood(old.h3s.conn, m.h3s.conn));
 }
 
 proof fn lemma_stood_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -617,7 +627,7 @@ pub proof fn lemma_undisturbed_transmit(old: SpecQuicServer, now: u64, new: Spec
     super::acked::lemma_tx_mid(old, now, new, p, out);
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));

@@ -623,6 +623,37 @@ proof fn lemma_clean_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     }
 }
 
+/// Filling the lives in moves none of their acts, and what the unit's end says of a life goes after them.
+#[verifier::spinoff_prover]
+proof fn lemma_clean_said_on(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, y: int)
+    requires
+        0 <= y < led_next(old, u, new, p, r).0.ls.len(),
+    ensures
+        0 <= y < moved_next(old, u, new, r.0).ls.len(),
+        led_next(old, u, new, p, r).0.ls[y].acts == acts_next(old, u, new, r.0).ls[y].acts,
+        said_on(moved_next(old, u, new, r.0).ls[y], acts_next(old, u, new, r.0).ls[y]),
+{
+    let (z, w2) = (acts_next(old, u, new, r.0), led_next(old, u, new, p, r).0);
+    lemma_led_same(old, u, new, p, r);
+    lemma_moved(old, u, new, r.0);
+}
+
+/// The acts there were took none that came after them.
+#[verifier::spinoff_prover]
+proof fn lemma_clean_old(old: SpecServer, w: World, w2: World, y: int, i: int)
+    requires
+        world_ok(old, w),
+        grows(w.ls, w2.ls),
+        0 <= y < w.ls.len(),
+        0 <= i < w.ls[y].acts.len(),
+    ensures
+        !takes(w2.ls[y].acts[i], old.hist.len() as int),
+{
+    assert(life_grows(w.ls[y], w2.ls[y]));
+    assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[i] == w.ls[y].acts[i]);
+    assert(owns(old.hist, w.owner, w.ls[y], y));
+}
+
 /// An act that the unit leaves takes no datagram of one that names `b`, which logged no packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: ConnId, y: int, i: int)
@@ -646,25 +677,16 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     ensures
         !takes(led_next(old, u, new, p, r).0.ls[y].acts[i], old.hist.len() as int),
 {
-    let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
-    let n = old.hist.len() as int;
-    let z = acts_next(old, u, new, w);
-    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
-        == w2.ls[y].acts) by {
-        reveal(led_next);
-    }
-    lemma_moved(old, u, new, w);
-    let m = moved_next(old, u, new, w);
-    assert(said_on(m.ls[y], z.ls[y]));
+    hide(unit_ok);
+    let (w, m, z) = (r.0, moved_next(old, u, new, r.0), acts_next(old, u, new, r.0));
+    lemma_clean_said_on(old, u, new, p, r, y);
     if y < w.ls.len() && i < w.ls[y].acts.len() {
-        assert(life_grows(w.ls[y], w2.ls[y]));
-        assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[i] == w.ls[y].acts[i]);
-        assert(owns(old.hist, w.owner, w.ls[y], y));
+        lemma_clean_old(old, w, led_next(old, u, new, p, r).0, y, i);
     } else if i >= m.ls[y].acts.len() {
         lemma_clean_said(old, u, new, p, r, b, y, i);
     } else {
         assert(z.ls[y].acts[i] == m.ls[y].acts[i]);
-        lemma_clean_heard(old, u, new, r.0, b, y, i);
+        lemma_clean_heard(old, u, new, w, b, y, i);
     }
 }
 

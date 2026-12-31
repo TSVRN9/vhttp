@@ -216,7 +216,7 @@ pub proof fn lemma_no_ticks(a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-proof fn lemma_before_prefix(a: Seq<Act>) -> (n: int)
+pub(crate) proof fn lemma_before_prefix(a: Seq<Act>) -> (n: int)
     ensures
         0 <= n <= a.len(),
         before_tick(a) == a.take(n),
