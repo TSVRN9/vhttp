@@ -494,6 +494,78 @@ pub(crate) proof fn lemma_acts_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     assert forall|x: int| 0 <= x < s.hist.len() implies h[x] == s.hist[x] by {}
 }
 
+/// `lemma_over_still`'s conclusion, as the lemmas under it hand it up (opaque for the rlimit).
+#[verifier::opaque]
+spec fn why_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId) -> bool {
+    let w = led_of(run, units, k).0;
+    let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
+    told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, whole(run, units, ls)[w.who[c]], a, n)
+}
+
+/// An end that the life waited for is `why_at`.
+proof fn lemma_why_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        ({
+            let w = led_of(run, units, k).0;
+            exists|n: int| #[trigger] over_still(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, n)
+                && over_moves(h, cfg, ls[w.who[c]], whole(run, units, ls)[w.who[c]], w.ls[w.who[c]].acts, n)
+        }),
+    ensures
+        why_at(h, cfg, run, units, ls, k, c),
+{
+    hide(over_still);
+    hide(over_moves);
+    hide(told_why);
+    hide(was_reset);
+    let w = led_of(run, units, k).0;
+    let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
+    let m = whole(run, units, ls)[w.who[c]];
+    let n = choose|n: int| #[trigger] over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, m, a, n);
+    assert(over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, m, a, n));
+    reveal(why_at);
+}
+
+/// What the logs said of it is `why_at`.
+proof fn lemma_why_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        ({
+            let w = led_of(run, units, k).0;
+            told_logs(h, w.ls[w.who[c]].acts)
+        }),
+    ensures
+        why_at(h, cfg, run, units, ls, k, c),
+{
+    hide(told_why);
+    hide(told_logs);
+    hide(was_reset);
+    hide(over_still);
+    hide(over_moves);
+    let w = led_of(run, units, k).0;
+    let a = w.ls[w.who[c]].acts;
+    assert(told_why(h, a)) by {
+        reveal(told_why);
+    }
+    reveal(why_at);
+}
+
+/// `why_at` in the open.
+proof fn lemma_why_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        why_at(h, cfg, run, units, ls, k, c),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
+            told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, whole(run, units, ls)[w.who[c]], a, n)
+        }),
+{
+    hide(told_why);
+    hide(was_reset);
+    hide(over_still);
+    hide(over_moves);
+    reveal(why_at);
+}
+
 /// One closed by its timer, in step `m`.
 #[verifier::spinoff_prover]
 proof fn lemma_timed_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
@@ -506,11 +578,7 @@ proof fn lemma_timed_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[k].slots.contains_key(c),
         led_of(run, units, k).0.who.contains_key(c),
     ensures
-        ({
-            let w = led_of(run, units, k).0;
-            let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-            told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, whole(run, units, ls)[w.who[c]], a, n)
-        }),
+        why_at(h, cfg, run, units, ls, k, c),
 {
     hide(server_ok_run);
     let w = led_of(run, units, k).0;
@@ -521,18 +589,27 @@ proof fn lemma_timed_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_who_back(h, cfg, run, units, m, k, c);
     let p = run[m].slots[c].q.h3s.conn.v_phase_spec();
     lemma_state(h, cfg, run, units, ls, m, c);
-    if p is Closing && !crate::gone::closed_sent(run[m].slots[c].q.h3s.conn) {
-        lemma_closing_since(h, cfg, run, units, ls, m, k, c);
+    if p is Closing {
+        lemma_closing_why(h, cfg, run, units, ls, m, k, c);
     } else if !(p is Open) {
         lemma_timer_after(h, cfg, run, units, m, k, c);
         lemma_drain_told(h, cfg, run, units, ls, m, k, c, a);
         if !peer_end(run[m].slots[c].q.h3s.conn) {
             lemma_drained_on(h, cfg, run, units, m, k, c);
         }
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
     } else if path_out(run[m], units[m], c) {
         lemma_asked_told(h, cfg, run, units, ls, m, k, c);
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
     } else {
         lemma_timed_open(h, cfg, run, units, ls, m, k, c);
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
     }
 }
 
@@ -590,6 +667,56 @@ pub proof fn lemma_over_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, whole(run, units, ls)[w.who[c]], a, n)
         }),
 {
+    lemma_over_why(h, cfg, run, units, ls, k, c);
+    lemma_why_open(h, cfg, run, units, ls, k, c);
+}
+
+/// One closing now, with no close sent.
+#[verifier::spinoff_prover]
+proof fn lemma_closing_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        !closed_sent(run[k].slots[c].q.h3s.conn),
+    ensures
+        why_at(h, cfg, run, units, ls, k, c),
+{
+    hide(server_ok_run);
+    let v = run[k].slots[c].q.h3s.conn;
+    let w = led_of(run, units, k).0;
+    let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_state(h, cfg, run, units, ls, k, c);
+    lemma_acts_in(h, cfg, run, units, k, c);
+    lemma_closing_end(h, cfg, run, units, ls, k, c);
+    assert(a.take(a.len() as int) =~= a);
+    assert(lives_told(h, cfg, ls)) by {
+        reveal(run_told);
+    }
+    lemma_moves_from(h, cfg, run, units, ls, k, c, a, a.len() as int);
+    assert(over_still(h, cfg, l, a, a.len() as int));
+    lemma_why_still(h, cfg, run, units, ls, k, c);
+}
+
+/// `lemma_over_still` by cases (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_over_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        why_at(h, cfg, run, units, ls, k, c),
+{
     hide(server_ok_run);
     let v = run[k].slots[c].q.h3s.conn;
     let w = led_of(run, units, k).0;
@@ -601,21 +728,20 @@ pub proof fn lemma_over_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_state(h, cfg, run, units, ls, k, c);
     lemma_acts_in(h, cfg, run, units, k, c);
     if v.v_phase_spec() is Closing && !crate::gone::closed_sent(v) {
-        lemma_closing_end(h, cfg, run, units, ls, k, c);
-        assert(a.take(a.len() as int) =~= a);
-        assert(lives_told(h, cfg, ls)) by {
-            reveal(run_told);
-        }
-        lemma_moves_from(h, cfg, run, units, ls, k, c, a, a.len() as int);
-        assert(over_still(h, cfg, l, a, a.len() as int));
+        lemma_closing_here(h, cfg, run, units, ls, k, c);
     } else if closed_sent(v) || peer_end(v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
         lemma_logs_told(h, cfg, run, units, k, c);
+        lemma_why_logs(h, cfg, run, units, ls, k, c);
     } else if v.v_phase_spec() is Draining {
         lemma_drained_on(h, cfg, run, units, k, k, c);
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
     } else if x.held {
         let m = choose|m: int| 0 <= m < k && stays(run, c, m, k) && #[trigger] holds_back(run[m], units[m], c);
         lemma_who_back(h, cfg, run, units, m, k, c);
         lemma_closing_since(h, cfg, run, units, ls, m, k, c);
+        lemma_why_still(h, cfg, run, units, ls, k, c);
     } else if x.timed {
         let m = choose|m: int| 0 <= m < k && stays(run, c, m, k) && #[trigger] times_out(run[m], units[m], run[m + 1], c);
         lemma_who_back(h, cfg, run, units, m, k, c);
@@ -778,11 +904,7 @@ proof fn lemma_by_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         !closed_sent(run[m + 1].slots[c].q.h3s.conn),
     ensures
-        ({
-            let w = led_of(run, units, k).0;
-            let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-            told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
-        }),
+        why_at(h, cfg, run, units, ls, k, c),
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
@@ -802,6 +924,9 @@ proof fn lemma_by_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     } else {
         lemma_logs_told(h, cfg, run, units, m + 1, c);
         lemma_told_on(h, cfg, run, units, ls, m + 1, k, c);
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
     }
 }
 
@@ -813,19 +938,25 @@ proof fn lemma_closing_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         one_clock(h),
         0 <= m <= k <= units.len(),
         stays(run, c, m, k),
+        led_of(run, units, k).0.who.contains_key(c),
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Closing,
     ensures
-        ({
-            let w = led_of(run, units, k).0;
-            let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-            told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
-        }),
+        why_at(h, cfg, run, units, ls, k, c),
 {
-    lemma_closing_since(h, cfg, run, units, ls, m, k, c);
-    let w = led_of(run, units, k).0;
-    let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-    let n = choose|n: int| #[trigger] over_still(h, cfg, l, a, n);
-    assert(over_still(h, cfg, l, a, n));
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_who_back(h, cfg, run, units, m, k, c);
+    if !closed_sent(run[m].slots[c].q.h3s.conn) {
+        lemma_state(h, cfg, run, units, ls, m, c);
+        lemma_closing_since(h, cfg, run, units, ls, m, k, c);
+        lemma_why_still(h, cfg, run, units, ls, k, c);
+    } else {
+        lemma_logs_told(h, cfg, run, units, m, c);
+        lemma_told_on(h, cfg, run, units, ls, m, k, c);
+        lemma_why_logs(h, cfg, run, units, ls, k, c);
+    }
 }
 
 /// ... by the view `m` that `shut_why::went_at` names.
@@ -838,11 +969,7 @@ proof fn lemma_by_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         led_of(run, units, k).0.who.contains_key(c),
         crate::shut_why::went_at(run, units, m, k, c),
     ensures
-        ({
-            let w = led_of(run, units, k).0;
-            let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-            told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
-        }),
+        why_at(h, cfg, run, units, ls, k, c),
 {
     hide(run_ok);
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
@@ -857,9 +984,15 @@ proof fn lemma_by_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lemma_closing_why(h, cfg, run, units, ls, m, k, c);
     } else if crate::shut_why::drained_unsaid(run[m].hist, y) {
         lemma_drained_on(h, cfg, run, units, m, k, c);
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
     } else if retire_end(y) && !(y.v_phase_spec() is Open) {
         lemma_logs_told(h, cfg, run, units, m, c);
         lemma_told_on(h, cfg, run, units, ls, m, k, c);
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
     } else {
         lemma_by_unit(h, cfg, run, units, ls, m, k, c);
     }
@@ -876,11 +1009,7 @@ proof fn lemma_by_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Closed,
     ensures
-        ({
-            let w = led_of(run, units, k).0;
-            let (l, a) = (ls[w.who[c]], w.ls[w.who[c]].acts);
-            told_why(h, a) || was_reset(a) || exists|n: int| #[trigger] over_still(h, cfg, l, a, n)
-        }),
+        why_at(h, cfg, run, units, ls, k, c),
 {
     let w = led_of(run, units, k).0;
     let a = w.ls[w.who[c]].acts;
@@ -892,9 +1021,15 @@ proof fn lemma_by_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     reveal(crate::shut_why::gone_for);
     if peer_end(v) || closed_sent(v) {
         lemma_logs_told(h, cfg, run, units, k, c);
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
         return;
     }
     if was_reset(a) {
+        assert(why_at(h, cfg, run, units, ls, k, c)) by {
+            reveal(why_at);
+        }
         return;
     }
     let m = choose|m: int| 0 <= m <= k && #[trigger] crate::shut_why::went_at(run, units, m, k, c);
