@@ -25,3 +25,5 @@ same count; its module's proof is unchanged and it is not split here.
 `scripts/quick.sh` modules, seeds 0-4: `quictls/` qsg::{hello, hello_params, keychg, logrx, feed, pipe, events, accept, gen_why,
 tls_step, apply, pump, ops, receive}, qsg, api, api_spec::{qs_view, qs_step}; `shell/` gone_tls, mad_heard, gone_tls_lone, gone_tls_fed,
 gone_latest, gone_lead, gone_idle, gone_spread, born_shut, gone_lone. No crate run whole.
+
+Ready at f6d354667.
