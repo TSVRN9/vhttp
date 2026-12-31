@@ -511,6 +511,59 @@ proof fn lemma_evict_epoch(s: Seq<SpecRecord>, lot: int, t: Seq<SpecRecord>, x: 
     assert(t[x].epoch == s[if x < 1 { x } else { x + lot }].epoch);
 }
 
+/// `lemma_epoch_flight` of a packet sent.
+proof fn lemma_sent_epoch(a: LdState, b: LdState, k2: PacketKind, r: SpecRecord, probe: bool, z: PathId, k: PacketKind, x: int)
+    requires
+        sent_step(a, b, k2, r, probe),
+        a.v.cc.dom() == set![z],
+        a.v.cc[z].epoch == 0,
+        a.fl.len() == 3,
+        forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).epoch == 0,
+        0 <= x < b.fl[sp(k)].len(),
+    ensures
+        b.fl[sp(k)][x].epoch == 0,
+{
+    assert(a.v.cc.dom().contains(r.path));
+    if sp(k2) == sp(k) && x < a.fl[sp(k)].len() {
+        assert(b.fl[sp(k)][x] == a.fl[sp(k)][x]);
+    }
+}
+
+/// ... of an acknowledgement.
+proof fn lemma_acked_epoch(a: LdState, b: LdState, k2: PacketKind, lo: u64, hi: u64, i: int, j: int, k: PacketKind, x: int)
+    requires
+        acked_step(a, b, k2, lo, hi, i, j),
+        a.fl.len() == 3,
+        forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).epoch == 0,
+        0 <= x < b.fl[sp(k)].len(),
+    ensures
+        b.fl[sp(k)][x].epoch == 0,
+{
+    if sp(k2) == sp(k) {
+        let s = a.fl[sp(k)];
+        assert(s[if x < i { x } else { x - i + j }].epoch == 0);
+    } else {
+        assert(b.fl[sp(k)] == a.fl[sp(k)]);
+    }
+}
+
+/// ... of a loss.
+proof fn lemma_lost_epoch(a: LdState, b: LdState, k2: PacketKind, now: u64, q: PathId, n: int, mad: u64, k: PacketKind, x: int)
+    requires
+        lost_step(a, b, k2, now, q, n, mad),
+        a.fl.len() == 3,
+        forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).epoch == 0,
+        0 <= x < b.fl[sp(k)].len(),
+    ensures
+        b.fl[sp(k)][x].epoch == 0,
+{
+    if sp(k2) == sp(k) {
+        assert(b.fl[sp(k)][x] == a.fl[sp(k)][x + n]);
+    } else {
+        assert(b.fl[sp(k)] == a.fl[sp(k)]);
+    }
+}
+
 /// The packets in flight after a step were before it, or it sent one in its path's epoch.
 #[verifier::spinoff_prover]
 proof fn lemma_epoch_flight(a: LdState, act: LdAct, b: LdState, z: PathId, k: PacketKind, x: int)
@@ -524,29 +577,21 @@ proof fn lemma_epoch_flight(a: LdState, act: LdAct, b: LdState, z: PathId, k: Pa
     ensures
         b.fl[sp(k)][x].epoch == 0,
 {
-    let (s, t) = (a.fl[sp(k)], b.fl[sp(k)]);
     match act {
-        LdAct::Sent { k: k2, r, .. } if sp(k2) == sp(k) => {
-            assert(a.v.cc.dom().contains(r.path));
-            if x < s.len() {
-                assert(t[x] == s[x]);
+        LdAct::Sent { k: k2, r, probe } => lemma_sent_epoch(a, b, k2, r, probe, z, k, x),
+        LdAct::Acked { k: k2, lo, hi, i, j } => lemma_acked_epoch(a, b, k2, lo, hi, i, j, k, x),
+        LdAct::Lost { k: k2, now, q, n, mad } => lemma_lost_epoch(a, b, k2, now, q, n, mad, k, x),
+        LdAct::Evicted { k: k2, mad } => {
+            assert(evicted_step(a, b, k2, mad));
+            if sp(k2) == sp(k) {
+                lemma_evict_epoch(a.fl[sp(k)], evict_n(a, k2), b.fl[sp(k)], x);
             }
-        },
-        LdAct::Acked { k: k2, i, j, .. } if sp(k2) == sp(k) => {
-            assert(s[if x < i { x } else { x - i + j }].epoch == 0);
-        },
-        LdAct::Lost { k: k2, n, .. } if sp(k2) == sp(k) => {
-            assert(t[x] == s[x + n]);
-        },
-        LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
-            lemma_evict_epoch(s, evict_n(a, k2), t, x);
         },
         LdAct::Discard { k: k2 } => {
             assert(sp(k2) != sp(k));
-            assert(t[x] == s[x]);
         },
         _ => {
-            assert(t[x] == s[x]);
+            assert(b.fl == a.fl);
         },
     }
 }

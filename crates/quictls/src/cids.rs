@@ -393,6 +393,22 @@ pub proof fn lemma_mid_cids(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, 
     }
 }
 
+/// `lemma_pipe_cids` from the middle states.
+proof fn lemma_pipe_cids_mid(w: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn,
+    c2: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+    ensures
+        conn_cids_ran(c0, c2, rand_cids(w.rand)),
+        conn_tail_ended(c0, c2),
+        quic::api_spec::conn_paths::v_armed_kept(c0, c2),
+        quic::api_spec::conn_paths::v_due_kept(c0, c2),
+        rx.packets.len() > 0 ==> quic::api_spec::conn_paths::v_due(c2),
+{
+    lemma_mid_cids(w, c0, rx, kp, f, m, c1, c2, kp1, f1);
+    lemma_cids_ran_trans(c0, c1, c2, rand_cids(w.rand));
+}
+
 /// The pipeline's receive issues from its draw only.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pipe_cids(
@@ -423,8 +439,7 @@ pub proof fn lemma_pipe_cids(
     let x = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
     let w = pass_cx(o.conn, keys, nn, d, path, now, rand);
     let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, o.conn, x.0, x.1, x.2, m, c1, n.conn, kp1, f1);
-    lemma_mid_cids(w, o.conn, x.0, x.1, x.2, m, c1, n.conn, kp1, f1);
-    lemma_cids_ran_trans(o.conn, c1, n.conn, rand_cids(rand));
+    lemma_pipe_cids_mid(w, o.conn, x.0, x.1, x.2, m, c1, n.conn, kp1, f1);
 }
 
 /// `issues_from` of the logs, from `conn_cids_by`.

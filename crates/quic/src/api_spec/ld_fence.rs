@@ -179,6 +179,57 @@ proof fn lemma_evict_marked(g: Seq<SpecRecord>, n: int, ac: ISet<u64>, p: u64)
     }
 }
 
+/// The lot it gives up, and the lots that wait, are fenced from what stays.
+#[verifier::spinoff_prover]
+proof fn lemma_evict_lots(s: LdState, k: PacketKind, ac: ISet<u64>, n: int, b: SpecRecBatch)
+    requires
+        all_fenced(s, k, ac),
+        in_order(s.fl[sp(k)]),
+        n == 1 || n == 3,
+        s.fl[sp(k)].len() >= n + 2,
+        forall|x: int| 1 <= x < 1 + n ==> !ac.contains(#[trigger] s.fl[sp(k)][x].pn),
+        b.records == s.fl[sp(k)].subrange(1, 1 + n),
+    ensures
+        ({
+            let f = evict_recs(s.fl[sp(k)], n);
+            &&& batch_fenced(b, k, f, ac)
+            &&& forall|i: int| 0 <= i < s.v.backlog.len() ==> batch_fenced(#[trigger] s.v.backlog[i], k, f, ac)
+        }),
+{
+    reveal(all_fenced);
+    let g = s.fl[sp(k)];
+    let f = evict_recs(g, n);
+    lemma_evict_recs(g, n);
+    let at = |x: int| if x < 1 { x } else { x + n };
+    assert forall|x: int| 0 <= x < f.len() implies 0 <= #[trigger] at(x) < g.len() && f[x].pn == g[at(x)].pn by {
+        let t = f[x];
+    }
+    assert(under(b.records, f)) by {
+        reveal(under);
+        assert forall|x: int, z: int, y: int| 0 <= x < b.records.len() && 0 <= z < b.records.len() && 0 <= y < f.len() && (#[trigger] b.records[x]).pn
+            < (#[trigger] f[y]).pn implies (#[trigger] b.records[z]).pn < f[y].pn by {
+            assert(b.records[x] == g[1 + x] && b.records[z] == g[1 + z] && f[y].pn == g[at(y)].pn);
+        }
+    }
+    assert(fenced(b.records, ac)) by {
+        reveal(fenced);
+        assert forall|x: int, p: u64| 1 <= x < b.records.len() && #[trigger] ac.contains(p) && b.records[x - 1].pn < p < (#[trigger] b.records[x]).pn implies b.records[x].acked_before by {
+            assert(b.records[x] == g[1 + x] && b.records[x - 1] == g[x]);
+        }
+    }
+    assert forall|i: int| 0 <= i < s.v.backlog.len() implies batch_fenced(#[trigger] s.v.backlog[i], k, f, ac) by {
+        let c = s.v.backlog[i];
+        assert(batch_fenced(c, k, g, ac));
+        if c.lost && c.space == sp(k) {
+            reveal(under);
+            assert forall|x: int, z: int, y: int| 0 <= x < c.records.len() && 0 <= z < c.records.len() && 0 <= y < f.len() && (#[trigger] c.records[x]).pn
+                < (#[trigger] f[y]).pn implies (#[trigger] c.records[z]).pn < f[y].pn by {
+                assert(f[y].pn == g[at(y)].pn);
+            }
+        }
+    }
+}
+
 /// The packets after the oldest are evicted.
 #[verifier::spinoff_prover]
 proof fn lemma_evict(s: LdState, k: PacketKind, ac: ISet<u64>, n: int, b: SpecRecBatch)
@@ -225,30 +276,7 @@ proof fn lemma_evict(s: LdState, k: PacketKind, ac: ISet<u64>, n: int, b: SpecRe
     assert(capped(f, ac, s.mark[sp(k)])) by {
         reveal(capped);
     }
-    assert(under(b.records, f)) by {
-        reveal(under);
-        assert forall|x: int, z: int, y: int| 0 <= x < b.records.len() && 0 <= z < b.records.len() && 0 <= y < f.len() && (#[trigger] b.records[x]).pn
-            < (#[trigger] f[y]).pn implies (#[trigger] b.records[z]).pn < f[y].pn by {
-            assert(b.records[x] == g[1 + x] && b.records[z] == g[1 + z] && f[y].pn == g[at(y)].pn);
-        }
-    }
-    assert(fenced(b.records, ac)) by {
-        reveal(fenced);
-        assert forall|x: int, p: u64| 1 <= x < b.records.len() && #[trigger] ac.contains(p) && b.records[x - 1].pn < p < (#[trigger] b.records[x]).pn implies b.records[x].acked_before by {
-            assert(b.records[x] == g[1 + x] && b.records[x - 1] == g[x]);
-        }
-    }
-    assert forall|i: int| 0 <= i < s.v.backlog.len() implies batch_fenced(#[trigger] s.v.backlog[i], k, f, ac) by {
-        let c = s.v.backlog[i];
-        assert(batch_fenced(c, k, g, ac));
-        if c.lost && c.space == sp(k) {
-            reveal(under);
-            assert forall|x: int, z: int, y: int| 0 <= x < c.records.len() && 0 <= z < c.records.len() && 0 <= y < f.len() && (#[trigger] c.records[x]).pn
-                < (#[trigger] f[y]).pn implies (#[trigger] c.records[z]).pn < f[y].pn by {
-                assert(f[y].pn == g[at(y)].pn);
-            }
-        }
-    }
+    lemma_evict_lots(s, k, ac, n, b);
 }
 
 /// The numbers of `f` are among those of `g`.
