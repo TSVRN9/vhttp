@@ -3036,6 +3036,16 @@ proof fn lemma_ready_kept(q0: quictls::api_spec::qs_view::SpecQuicServer, q1: qu
     reveal(ready_kept);
 }
 
+proof fn lemma_ready_chain(q0: quictls::api_spec::qs_view::SpecQuicServer, q1: quictls::api_spec::qs_view::SpecQuicServer, q2: quictls::api_spec::qs_view::SpecQuicServer, now: u64)
+    requires
+        now < u64::MAX && ready(q0, now) ==> ready(q1, now),
+        ready_kept(q1, q2, now),
+    ensures
+        ready_kept(q0, q2, now),
+{
+    reveal(ready_kept);
+}
+
 /// The transmit of a connection that drains (split off for the rlimit): `Units::transmit`'s contract where nothing is sent.
 #[verifier::spinoff_prover]
 fn sweep_tx<'a, U: Units<'a>, I: Io>(u: &mut U, j: usize, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>)
@@ -3204,7 +3214,7 @@ fn tell_after<'a, U: Units<'a>, I: Io>(
         cids_fewer(old(u).view().route, final(u).view().route),
         ring_kept(old(u).view().backlog, final(u).view().backlog),
         now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> !slot_due(final(u).view(), j as u64, now),
-        now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> ready(final(u).view().slots[j as u64].q, now),
+        ready_kept(old(u).view().slots[j as u64].q, final(u).view().slots[j as u64].q, now),
         old(b).n() - final(b).n() <= crate::units_g::costs::x_told() + crate::units_g::costs::x_silent(),
         U::capped() ==> final(b).asked() <= old(b).asked() + m_told_all(),
 {
@@ -3216,7 +3226,7 @@ fn tell_after<'a, U: Units<'a>, I: Io>(
     let (Ghost(run2), Ghost(units2)) = tell_sweep(u, j, now, io, Ghost(v3), run, units, Ghost(run1), Ghost(units1), Tracked(b));
     proof {
         lemma_told_still(v4, run1, units1, run2, units2, units@.len() as int, i);
-        reveal(ready_kept);
+        lemma_ready_chain(v3.slots[jj].q, v4.slots[jj].q, u.view().slots[jj].q, now);
         reveal(m_told_all);
         assert forall|key: Seq<u8>| #[trigger] find_key(u.view().route.cids, key) is Some implies find_key(v3.route.cids, key) is Some by {
             assert(find_key(v4.route.cids, key) is Some);
@@ -4724,13 +4734,15 @@ proof fn lemma_quiet_told(v: SpecServer, m: SpecServer, w: SpecServer, now: u64,
         others_kept(m, Some(j), w),
         t != Some(j),
         m.slots.contains_key(j),
-        now < u64::MAX && m.slots.contains_key(j) && ready(m.slots[j].q, now) ==> w.slots.contains_key(j) && ready(w.slots[j].q, now),
+        w.slots.contains_key(j),
+        ready_kept(m.slots[j].q, w.slots[j].q, now),
     ensures
         quiet_kept(v, now, t, w),
 {
     reveal(quiet_kept);
     reveal(timer_kept);
     reveal(others_kept);
+    reveal(ready_kept);
     assert forall|c: ConnId| now < u64::MAX && t != Some(c) && #[trigger] timer_quiet(v, c, now) && w.slots.contains_key(c) implies timer_quiet(w, c, now) by {
         if c != j {
             assert(m.slots.contains_key(c));
