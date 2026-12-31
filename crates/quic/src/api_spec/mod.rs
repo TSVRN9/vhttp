@@ -162,6 +162,8 @@ pub mod ld_fate;
 pub mod ld_fold;
 pub mod path_run;
 #[cfg(verus_keep_ghost)]
+pub mod path_met;
+#[cfg(verus_keep_ghost)]
 pub mod road;
 #[cfg(verus_keep_ghost)]
 pub mod road_early;
