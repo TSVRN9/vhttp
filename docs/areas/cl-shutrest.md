@@ -42,3 +42,6 @@ Left of the row, neither proved nor shown false:
 3. `bytes_to + 292 <= u64::MAX`: a connection to which the server has sent nearly `2^64` bytes.
 
 The row "a datagram of ours after the packet" is not touched by this predicate.
+
+**Checked**: `quick.sh` on `shell/{gone_fits,gone_idle,gone_told,act_ok,gone_fed,gone_pn}`, seeds 0 to 4; `cargo test --workspace`,
+`cargo check --all-targets`; the text gates as above. Not run: a whole crate, ct-check, `mutants`.
