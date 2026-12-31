@@ -524,8 +524,12 @@ pub open spec fn dgram_ids(rnd: Seq<u8>, t: SpecTable) -> Seq<Seq<u8>> {
 }
 
 /// `UnitsG::deliver` after `receive`: the slot's CIDs are the pool's, and its paths are as `record` takes them.
-proof fn lemma_receive_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>)
+proof fn lemma_receive_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>,
+    from: Addr, spare: bool)
     requires
+        spared(v0, d, from, spare),
+        !spare ==> quictls::api_spec::qs_step::stash_kept(v0.slots[c].q, d, path, now, rand_of(rnd), q, ev),
+        spare ==> q.stash is None,
         units_inv(v0),
         routes_ok::<S>(v0.slots, v0.route),
         v0.slots.contains_key(c),
@@ -539,7 +543,9 @@ proof fn lemma_receive_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: Spe
         quic::api_spec::conn_paths::conn_paths_within(v0.slots[c].q.v_conn_spec(), q.v_conn_spec(), path),
         quictls::api_spec::qs_view::stash_on_path(q),
         tail_pre::<S>(v0.route, c, q, dgram_ids(rnd, v0.route)),
+        crate::theorem::kept_unless_told(v0, c, d, from, path, now, rand_of(rnd), q, ev),
 {
+    lemma_kept_as_told(v0, c, d, from, path, now, rand_of(rnd), q, ev, spare);
     let q0 = v0.slots[c].q;
     let ks = dgram_ids(rnd, v0.route);
     quictls::api::lemma_accept_kept(q0, q);
@@ -591,6 +597,7 @@ proof fn lemma_dgram_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
 /// The end of `UnitsG::deliver`: `m`, the step's state before its tail, is the server that the datagram's delivery left.
 proof fn lemma_delivered(
     v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, rnd: SpecRand, sl: SpecSlot, ev: Seq<AppEvent>,
+    passed: bool,
 )
     requires
         v.slots.contains_key(c),
@@ -608,10 +615,17 @@ proof fn lemma_delivered(
         m.hist == v.hist.push(Ev::Recv { now, from, bytes: d }),
         units_frame(v, m, Some(c)),
         v.slots.dom().len() <= MAX_CONNS,
+        passed == (crate::told_token::took_none(v.slots[c].q, sl.q) && sl.q.stash is None),
     ensures
         dispatch_ok(v, d, from, now, rnd, m),
         admitted_ok(v, m),
+        // a connection with a path for `from` is not shut to it
+        passed == passed_by(v, c, from, m),
 {
+    assert(!shut_out(v.slots[c], from)) by {
+        assert(!(v.slots[c].addrs.contains_key(path) && v.slots[c].addrs[path] != from));
+    }
+    reveal(passed_by);
     assert(path_of(v.slots[c], from, path, m.slots[c]));
     assert(receive_step(v.slots[c].q, d, path, now, rnd, m.slots[c].q, ev));
     assert(crate::theorem::kept_unless_told(v, c, d, from, path, now, rnd, m.slots[c].q, ev));
@@ -866,10 +880,10 @@ pub open spec fn settled(m: SpecServer, c: ConnId) -> bool {
     m.slots.contains_key(c) && quictls::api::qs_inv(m.slots[c].q) && quic::api::conn::conn_inv(m.slots[c].q.v_conn_spec())
 }
 
-/// Connection `c` took nothing of the datagram and holds none for later (`told_token::tell_due`).
+/// Connection `c` took nothing of the datagram from `from` and holds none of it for later (`told_token::tell_due`).
 #[verifier::opaque]
-pub open spec fn passed_by(v: SpecServer, c: ConnId, m: SpecServer) -> bool {
-    crate::told_token::took_none(v.slots[c].q, m.slots[c].q) && m.slots[c].q.stash is None
+pub open spec fn passed_by(v: SpecServer, c: ConnId, from: Addr, m: SpecServer) -> bool {
+    crate::told_token::took_none(v.slots[c].q, m.slots[c].q) && (m.slots[c].q.stash is None || shut_out(v.slots[c], from))
 }
 
 /// The flag the datagram's unit is given: keep nothing for later, for another connection is to be told of it.
@@ -890,16 +904,6 @@ proof fn lemma_kept_as_told(v: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, pa
 {
     reveal(crate::theorem::kept_unless_told);
     reveal(spared);
-}
-
-/// `passed_by` from the gate and the stash.
-proof fn lemma_passed(v: SpecServer, m: SpecServer, c: ConnId, passed: bool)
-    requires
-        passed == (crate::told_token::took_none(v.slots[c].q, m.slots[c].q) && m.slots[c].q.stash is None),
-    ensures
-        passed == passed_by(v, c, m),
-{
-    reveal(passed_by);
 }
 
 /// What `on_datagram` says of who is to be told (`Unit::Told`): `note` is `(j, path)` with `j` due by `tell_due` of the view before and
@@ -957,6 +961,44 @@ fn passes<'a, S: QsNeeds<'a>>(q: &S, m0: quic::taken_mark::TakenMark, shut: bool
         lemma_gate(q0, x, path, now, rnd, q.view(), ev, shut);
     }
     r
+}
+
+/// `receive`, and `passes` of what it left: a fn of its own, for what `receive` ensures is much for its caller to carry along.
+#[verifier::spinoff_prover]
+fn receive_judged<'a, S: QsNeeds<'a>>(q: &mut S, d: &[u8], p: usize, now: u64, rr: &quictls::glue::Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
+    CapVec<AppEvent>, bool))
+    requires
+        old(q).wf(),
+        old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 3 * x_q(0),
+    ensures
+        final(q).wf(),
+        r.0.wf(),
+        r.0.cap() <= quictls::api_spec::qs_step::qs_ev_cap(),
+        quictls::api_spec::qs_step::receive_step(old(q).view(), d@, p as u64, now, qs_rand(*rr), final(q).view(), r.0@),
+        !spare ==> quictls::api_spec::qs_step::stash_kept(old(q).view(), d@, p as u64, now, qs_rand(*rr), final(q).view(), r.0@),
+        spare ==> final(q).view().stash is None,
+        r.1 == (crate::told_token::took_none(old(q).view(), final(q).view()) && final(q).view().stash is None),
+        old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 3 * x_q(0),
+        S::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()),
+{
+    let ghost q0 = q.view();
+    proof {
+        q.lemma_wf();
+        lemma_q_le(
+            d@.len() + quictls::api::qs_events(q0),
+            d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
+            q.mem_len(),
+        );
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    let m0 = q.taken_mark(Tracked(b));
+    let (ev, shut) = q.receive(d, p as u64, now, rr, spare, Tracked(b));
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    let passed = passes(&*q, m0, shut, Ghost(q0), Ghost(d@), Ghost(p as u64), Ghost(now), Ghost(qs_rand(*rr)), Ghost(ev@), Tracked(b));
+    (ev, passed)
 }
 
 /// The gate passes where, and only where, `b` took no packet (`told_token::took_none`).
@@ -1982,7 +2024,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@.hist == a.v@.hist.push(Ev::Recv { now, from, bytes: d@ }),
             final(self).inv(),
             settled(r.0.2@[0], c as u64),
-            r.1 == passed_by(a.v@, c as u64, r.0.2@[0]),
+            r.1 == passed_by(a.v@, c as u64, from, r.0.2@[0]),
             dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.0.2@[0]),
             admitted_ok(a.v@, r.0.2@[0]),
             unit_end(a.v@, r.0, final(self).v@),
@@ -2005,22 +2047,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let rr = pool_rand(rnd);
         let ghost q0 = g.q.view();
-        proof {
-            g.q.lemma_wf();
-            g.q.lemma_wf();
-            lemma_q_le(
-                d@.len() + quictls::api::qs_events(q0),
-                d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
-                g.q.mem_len(),
-            );
-        }
-        let m0 = g.q.taken_mark(Tracked(b));
-        let (ev, shut) = g.q.receive(d, p as u64, now, &rr, spare, Tracked(b));
+        let (ev, passed) = receive_judged(&mut g.q, d, p, now, &rr, spare, Tracked(b));
         let ghost qr = g.q.view();
         let ghost ks = dgram_ids(rnd@, v0.route);
         proof {
-            lemma_receive_pre::<S>(v0, cc, g.q.view(), d@, p as u64, now, rnd@, ev@);
-            lemma_kept_as_told(v0, cc, d@, from, p as u64, now, qs_rand(rr), g.q.view(), ev@, spare);
+            assert(qs_rand(rr) == rand_of(rnd@));
+            lemma_receive_pre::<S>(v0, cc, g.q.view(), d@, p as u64, now, rnd@, ev@, from, spare);
         }
         let Ghost(sl) = record(&mut g, p, from, Ghost(s0), Tracked(b));
         let ghost base0 = SpecServer { slots: v0.slots.insert(cc, sl), hist: recv, ..v0 };
@@ -2032,19 +2064,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             lemma_q_le(0, 0, g.q.mem_len());
         }
-        let ghost q1 = g.q.view();
-        assert(q1 == qr);
-        let passed = passes(&g.q, m0, shut, Ghost(q0), Ghost(d@), Ghost(p as u64), Ghost(now), Ghost(qs_rand(rr)), Ghost(ev@),
-            Tracked(b));
         let ghost ev0 = ev@;
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             assert(timer_left(v0, now, r, self.v@));
-            assert(q0 == s0.q && qs_rand(rr) == rand_of(rnd@));
+            assert(q0 == s0.q);
             lemma_routes_own::<S>(v0, d@, cc);
-            lemma_delivered(v0, r.2@[0], cc, d@, from, p as u64, now, rand_of(rnd@), sl, ev0);
-            assert(r.2@[0].slots[cc].q == q1);
-            lemma_passed(v0, r.2@[0], cc, passed);
+            lemma_delivered(v0, r.2@[0], cc, d@, from, p as u64, now, rand_of(rnd@), sl, ev0, passed);
         }
         (r, passed)
     }
@@ -2226,7 +2252,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             r.0.0 matches Some(x) ==> x == c,
             settled(r.0.2@[0], c as u64),
-            r.1 == passed_by(old(self).v@, c as u64, r.0.2@[0]),
+            r.1 == passed_by(old(self).v@, c as u64, from, r.0.2@[0]),
             units_frame(old(self).v@, final(self).v@, Some(c as u64)),
             dgram_pool(old(self).v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
@@ -2294,7 +2320,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             r.0.0 matches Some(x) ==> x == c,
             settled(r.0.2@[0], c as u64),
-            r.1 == passed_by(a.v@, c as u64, r.0.2@[0]),
+            r.1 == passed_by(a.v@, c as u64, from, r.0.2@[0]),
             units_frame(a.v@, final(self).v@, Some(c as u64)),
             dgram_pool(a.v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
             dispatch_ok(a.v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),
@@ -2328,7 +2354,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     g.q.lemma_wf();
                     lemma_q_le(0, 0, g.q.mem_len());
                 }
-                let kept = g.q.keeps_datagram(Tracked(b));
                 let ghost q1 = g.q.view();
                 let r = self.unserved(c, g, Ghost(a), Ghost(recv), Tracked(b));
                 proof {
@@ -2336,7 +2361,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     assert(r.2@[0].slots[cc] == s0 && q1 == s0.q);
                     assert(r.0 is None);
                 }
-                (r, !kept)
+                proof {
+                    assert(passed_by(v0, cc, from, r.2@[0])) by {
+                        reveal(passed_by);
+                        assert(quictls::told_marks::none_taken(s0.q.log, s0.q.log));
+                    }
+                }
+                (r, true)
     }
 
     /// `existing`, on the path `p` that `from` takes.
@@ -2372,7 +2403,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             r.0.0 matches Some(x) ==> x == c,
             settled(r.0.2@[0], c as u64),
-            r.1 == passed_by(a.v@, c as u64, r.0.2@[0]),
+            r.1 == passed_by(a.v@, c as u64, from, r.0.2@[0]),
             units_frame(a.v@, final(self).v@, Some(c as u64)),
             dgram_pool(a.v@, d@, old(rnd)@, final(rnd)@, r.0.1@, final(self).v@),
             dispatch_ok(a.v@, d@, from, now, rand_of(final(rnd)@), r.0.2@[0]),

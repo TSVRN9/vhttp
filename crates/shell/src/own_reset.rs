@@ -59,15 +59,13 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
         h, ls[i], x)
 }
 
-/// Unit `k` took up a datagram whose first bytes name connection `b`, its token is that of another, `c`, and `c` is not told of it: `b` did not
-/// get away with nothing of it (it processed a packet or closed for one, is gone, or keeps a datagram from before and was shut out from this one,
-/// which came to another address of the server's) (RFC 9000 §10.3.1 lets the first two be; docs/design/told-token.md). A datagram that no
-/// connection is to take for a reset is not one.
+/// Unit `k` took up a datagram whose first bytes name connection `b`, its token is that of another, `c`, and `b` did not get away with
+/// nothing of it: it is gone, or was made to drain by it, or processed a packet of it or closed for one (RFC 9000 §10.3.1 lets those two
+/// be; docs/design/told-token.md). A datagram that no connection is to take for a reset is not one.
 pub open spec fn left_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
     let (d, from, s, t) = (units[k]->Datagram_d, units[k]->Datagram_from, run[k], run[k + 1]);
-    route_spec(s.route, d) matches SpecRoute::Existing(b) && token_owner(s, d, from) matches Some(c) && c != b && (!(s.slots.contains_key(b)
+    route_spec(s.route, d) matches SpecRoute::Existing(b) && token_owner(s, d, from) matches Some(c) && c != b && !(s.slots.contains_key(b)
         && t.slots.contains_key(b) && (took_none(s.slots[b].q, t.slots[b].q) || entry_new(s.slots[b].q.log, t.slots[b].q.log)))
-        || (s.slots.contains_key(b) && t.slots.contains_key(b) && shut_out(s.slots[b], from) && t.slots[b].q.stash is Some))
 }
 
 /// The log gained a packet that the connection's life has as an act: one opened, or one refused.
@@ -1248,7 +1246,7 @@ proof fn lemma_behind_kept_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     ensures
         ({
             let b = route_spec(run[k].route, units[k]->Datagram_d)->Existing_0;
-            run[k + 1].slots.contains_key(b) && run[k + 1].slots[b].q.stash is None
+            run[k + 1].slots.contains_key(b) && (run[k + 1].slots[b].q.stash is None || shut_out(run[k].slots[b], units[k]->Datagram_from))
         }),
 {
     let (s, t, d, from) = (run[k], run[k + 1], units[k]->Datagram_d, units[k]->Datagram_from);
@@ -1310,7 +1308,7 @@ proof fn lemma_behind_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         assert(b != c);
         assert(s.slots.contains_key(c));
     }
-    assert(run[k + 1].slots[b].q.stash is None) by {
+    assert(run[k + 1].slots[b].q.stash is None || shut_out(s.slots[b], from)) by {
         lemma_behind_kept_none(h, cfg, run, units, k);
     }
     assert(left_due(s, d, from, run[k + 1]) == Some(c));

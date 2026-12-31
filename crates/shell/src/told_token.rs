@@ -47,8 +47,10 @@ pub open spec fn took_none(before: SpecQuicServer, after: SpecQuicServer) -> boo
 /// The connection that is told after `b`'s unit, `before` it and `after` it.
 pub open spec fn left_due(before: SpecServer, d: Seq<u8>, from: Addr, after: SpecServer) -> Option<ConnId> {
     match told_pair(before, d, from) {
-        // ... and `b` holds no datagram for later: one it took nothing of may be kept and opened from its backlog (D13's stash)
-        Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q) && after.slots[b].q.stash is None
+        // ... and `b` holds no datagram for later: one it took nothing of may be kept and opened from its backlog (D13's stash). A `b` with no
+        // path for the datagram never read it (`theorem::shut_out`), so what it holds is another.
+        Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q)
+            && (after.slots[b].q.stash is None || crate::theorem::shut_out(before.slots[b], from))
             // ... and `j` has no stream event that waits to be heard: one told to drain then has nothing for HTTP/3 (§10.2.2)
             && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0 => Some(j),
         _ => None,
