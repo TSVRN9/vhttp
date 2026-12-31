@@ -355,3 +355,18 @@ made an opaque atom, a wrapper for each branch, the branches in `lemma_unfit`, a
 **A second red lemma that no check had run.** `critic::fixed::lemma_rebound_unreached_rejects` was red since `counts_for` came to ask where
 an ID went last (8e31b3f41 here): its premise was `same_id`, a chain, which no longer counts. It now takes the direct join (`one_id`), as
 the statement does, and `!too_small`. The `critic` modules were not all run at that step; they are now.
+
+## Checks at the Ready after the gonemoved6 merge (2026-12-31)
+
+`critic::debt::lemma_free_able` also needed a change: with the new `no_path` it ran out on seed 1 as it was and on seed 2 with no
+`hide`; with `hide(tls::server::spec_on_crypto)` it passes seeds 0-4.
+
+`quick.sh` seeds 0-4: `shell` `later_room`, `critic::{fixed, clauses, debt, shut_silent}` users (`shut_silent`, `uses_rest`); seed 0:
+`critic::{held, cut, master_rejects, refusals, rests, silences, premises}`. `cargo test -p quic -p shell`, `textgate`, `check-quotes`,
+`duvet`. Red and left for the merge: `proof-callers` (109 lines, `MAX_UNCALLED` 84; `lemma_proof_on_dcid` and `lemma_moved_tls` have no
+caller, `lemma_rtts_step` and four others have one now). Red from the merged branches: `rfc-quantity` (`paths_unit::Dg::first`).
+
+**Step 3 is not proved** (row cl-gonemoved-stranded). What is there to build it on: `no_id::ids_kept` and `lemma_no_id` tie the record to
+the acts for an Open connection, with `never_rebound` and `one_number`. A stranded connection is Closed, and a moved one need not have
+either premise. Open before it can be true: an ID the client gave under two numbers (`twice_given`) counts for every address in
+`no_path`, though the server may not use it elsewhere; by reading only, no run.

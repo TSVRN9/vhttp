@@ -456,7 +456,7 @@ proof fn lemma_free_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         able(h, cfg, l, a, d),
 {
-    hide(ask_met);
+    hide(tls::server::spec_on_crypto);
     lemma_free_go(h, cfg, l, a);
     assert(!spent(h, cfg, l, a)) by {
         reveal(free);
