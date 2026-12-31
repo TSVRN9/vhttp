@@ -599,7 +599,7 @@ proof fn lemma_delivered(
         path_of(v.slots[c], from, path, sl),
         names_own(v.slots[c].q, d),
         receive_step(v.slots[c].q, d, path, now, rnd, sl.q, ev),
-        crate::told_token::told_pair(v, d, from) is None ==> quictls::api_spec::qs_step::stash_kept(v.slots[c].q, d, path, now, rnd, sl.q, ev),
+        crate::theorem::kept_unless_told(v, c, d, from, path, now, rnd, sl.q, ev),
         m.slots.dom() == v.slots.dom().insert(c),
         m.slots[c].q == sl.q,
         m.slots[c].addrs == sl.addrs,
@@ -614,7 +614,6 @@ proof fn lemma_delivered(
 {
     assert(path_of(v.slots[c], from, path, m.slots[c]));
     assert(receive_step(v.slots[c].q, d, path, now, rnd, m.slots[c].q, ev));
-    reveal(crate::theorem::kept_unless_told);
     assert(crate::theorem::kept_unless_told(v, c, d, from, path, now, rnd, m.slots[c].q, ev));
     assert(delivered(v, c, d, from, now, rnd, m));
     assert(m.slots.dom() =~= v.slots.dom());
@@ -871,6 +870,26 @@ pub open spec fn settled(m: SpecServer, c: ConnId) -> bool {
 #[verifier::opaque]
 pub open spec fn passed_by(v: SpecServer, c: ConnId, m: SpecServer) -> bool {
     crate::told_token::took_none(v.slots[c].q, m.slots[c].q) && m.slots[c].q.stash is None
+}
+
+/// The flag the datagram's unit is given: keep nothing for later, for another connection is to be told of it.
+#[verifier::opaque]
+pub open spec fn spared(v: SpecServer, d: Seq<u8>, from: Addr, spare: bool) -> bool {
+    spare == (crate::told_token::told_pair(v, d, from) is Some)
+}
+
+/// What `receive` under that flag says of the datagram it keeps is the statement's clause of it.
+proof fn lemma_kept_as_told(v: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, rnd: SpecRand, q: SpecQuicServer, ev: Seq<AppEvent>,
+    spare: bool)
+    requires
+        spared(v, d, from, spare),
+        !spare ==> quictls::api_spec::qs_step::stash_kept(v.slots[c].q, d, path, now, rnd, q, ev),
+        spare ==> q.stash is None,
+    ensures
+        crate::theorem::kept_unless_told(v, c, d, from, path, now, rnd, q, ev),
+{
+    reveal(crate::theorem::kept_unless_told);
+    reveal(spared);
 }
 
 /// `passed_by` from the two marks and the stash.
@@ -1896,7 +1915,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (UnitOut, bool))
         requires
-            spare ==> crate::told_token::told_pair(a.v@, d@, from) is Some,
+            spared(a.v@, d@, from, spare),
             a.inv(),
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
@@ -1949,8 +1968,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ev = g.q.receive(d, p as u64, now, &rr, spare, Tracked(b));
         let ghost ks = dgram_ids(rnd@, v0.route);
         proof {
-            assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
             lemma_receive_pre::<S>(v0, cc, g.q.view(), d@, p as u64, now, rnd@, ev@);
+            lemma_kept_as_told(v0, cc, d@, from, p as u64, now, qs_rand(rr), g.q.view(), ev@, spare);
         }
         let Ghost(sl) = record(&mut g, p, from, Ghost(s0), Tracked(b));
         let ghost base0 = SpecServer { slots: v0.slots.insert(cc, sl), hist: recv, ..v0 };
@@ -1966,8 +1985,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let kept = g.q.keeps_datagram(Tracked(b));
         let passed = stood(m0, m1) && !kept;
         let ghost q1 = g.q.view();
-        proof {
-        }
         let ghost ev0 = ev@;
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
@@ -1984,7 +2001,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// Who is to be told of datagram `d` from `from`, whose first bytes name `c`, and on which path: `told_pair` in exec (the first connection
     /// that takes its last 16 bytes, RFC 9000 §10.3.1).
     #[verifier::spinoff_prover]
-    fn owner_to_tell(&self, c: usize, d: &[u8], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(usize, usize)>)
+    fn owner_to_tell(&self, c: usize, d: &[u8], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<(usize, usize)>, bool))
         requires
             self.inv(),
             c < MAX_CONNS,
@@ -1994,7 +2011,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             old(b).n() - final(b).n() <= x_rt() + x_take_scan() + 2 * x_q(0) + quic::api::cost::x_conn(0),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked(),
-            match r {
+            r.1 == (crate::told_token::told_pair(self.v@, d@, *from) is Some),
+            match r.0 {
                 Some((j, path)) => crate::told_token::told_pair(self.v@, d@, *from) == Some((c as u64, j as u64)) && j < MAX_CONNS && d@.len() >= 21
                     && self.v@.slots[j as u64].addrs.contains_key(path as u64) && self.v@.slots[j as u64].addrs[path as u64] == *from
                     && crate::theorem::conn_open(self.v@.slots[j as u64].q)
@@ -2011,7 +2029,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(self.route.view() == v0.route);
         }
         if d.len() < 21 {
-            return None;
+            return (None, false);
         }
         proof {
             lemma_owner_room();
@@ -2025,7 +2043,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         reveal(token_owner);
                     }
                 }
-                return None;
+                return (None, false);
             },
         };
         proof {
@@ -2034,14 +2052,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
         }
         if j == c {
-            return None;
+            return (None, false);
         }
         let g = match &self.slots[j] {
             None => {
                 proof {
                     assert(false);
                 }
-                return None;
+                return (None, false);
             },
             Some(g) => g,
         };
@@ -2052,13 +2070,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_q_le(0, 0, g.q.mem_len());
         }
         if !g.q.is_open(Tracked(b)) {
-            return None;
+            return (None, false);
+        }
+        proof {
+            reveal(holds_addr);
+            assert(sl.addrs.contains_key(path as u64) && sl.addrs[path as u64] == *from);
+            assert(crate::told_token::told_pair(v0, d@, *from) == Some((c as u64, j as u64)));
         }
         if g.q.events_waiting(Tracked(b)) {
-            return None;
+            return (None, true);
         }
         if g.q.has_records(Tracked(b)) {
-            return None;
+            return (None, true);
         }
         proof {
             let t = d@.subrange(d@.len() - 16, d@.len() as int);
@@ -2066,7 +2089,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             reveal(holds_addr);
             assert(sl.addrs.contains_key(path as u64) && sl.addrs[path as u64] == *from);
         }
-        Some((j, path))
+        (Some((j, path)), true)
     }
 
     /// `existing`, and who is to be told of the datagram afterwards (`told_note`).
@@ -2103,8 +2126,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             crate::mem_ask::lemma_m_told_room(d@.len() as nat);
         }
         let ghost v0 = self.v@;
-        let tell = self.owner_to_tell(c, d, &from, Tracked(b));
-        let (r, passed) = self.existing(c, d, from, now, rnd, tell.is_some(), Tracked(b));
+        let (tell, spare) = self.owner_to_tell(c, d, &from, Tracked(b));
+        assert(spared(v0, d@, from, spare)) by {
+            reveal(spared);
+        }
+        let (r, passed) = self.existing(c, d, from, now, rnd, spare, Tracked(b));
         proof {
             reveal(passed_by);
         }
@@ -2137,7 +2163,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (UnitOut, bool))
         requires
-            spare ==> crate::told_token::told_pair(old(self).v@, d@, from) is Some,
+            spared(old(self).v@, d@, from, spare),
             old(self).inv(),
             c < MAX_CONNS,
             old(self).slots@[c as int] is Some,
@@ -2278,7 +2304,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (UnitOut, bool))
         requires
-            spare ==> crate::told_token::told_pair(a.v@, d@, from) is Some,
+            spared(a.v@, d@, from, spare),
             a.inv(),
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
