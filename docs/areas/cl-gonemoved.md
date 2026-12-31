@@ -51,6 +51,23 @@ Over `phase-cl-gonemoved4` with `phase-land-countsfor`. **`gone_excused` is unch
 - **Item 1 not done:** the unsent ID two non-active paths share, and the proof of the arm (row cl-gonemoved-stranded).
 - **Choice:** phase-srv-int was not merged; the task named phase-cl-gonemoved4 as the start, and the merge conflicts in 17 files.
 
+### Item 1, the unsent shared ID: a design, not built
+
+Share sites (`share_dcid`, `take_rebound`, `use_current`) drop `lone` on every holder, and what a path sent under is ghost, so nothing
+runs that could tell that no holder has sent. To mend it: (a) `hist_open`'s second `lone` conjunct says that every path whose history
+holds a lone path's ID still holds it; (b) a share gives the sharer the source's `lone` in place of clearing both (the `!lone` of
+`may_take`/`may_drop` goes); (c) a path that leaves a live ID clears `lone` on those still holding it (`part_from`, `yield_id`,
+`keep_id`, `leave_to`, `use_current` of an `mtu_failed` path); (d) the take-back forgets an ID from all its holders, none of them
+active and all `lone` (`lemma_forgot`, `_hist`, `_log`, `_open`, `_home` over a set), never `client_scid` on `hs_path`.
+
+### Item 2, what was found
+
+`lemma_moved_server` needs `tls_road` only for its last step. Split on `run[m].slots[c].addrs.contains_value(x)`: if it holds,
+`lemma_moved_there` asks nothing more, so the premise goes. If not, three facts are wanted that no lemma gives: the address of every
+packet the acts opened before the unit is one the slot has (so `rtt(x)` of the acts is `rtt_init`); the path added in the call keeps
+`rtt_init` in loss recovery over a quiet call (`quictls::qsg::tls_rtt::lemma_end_rtt_at` asks that the path was there before;
+`calm` needs a case for an added path); and the new slot has an address for it, for `gone_paths::lemma_pto_has`.
+
 ## cl-gonemoved4
 
 Joined over `phase-cl-pathact`. **`lives_asleep_rest` is unchanged: no arm was taken out of it.**
