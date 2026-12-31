@@ -1638,6 +1638,8 @@ proof fn lemma_send_last(
         clock_read(old.hist),
         old.slots.contains_key(slot),
         chain[new.hist.len() - old.hist.len()].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[new.hist.len() - old.hist.len()]),
+        // the call that found nothing to send, too, was on a served connection (`wake::sent_run`)
+        now < u64::MAX && conn_open(chain[new.hist.len() - old.hist.len()]) ==> paths_served(chain[new.hist.len() - old.hist.len()], now),
     ensures
         step_ok(
             send_view(old, slot, new, chain, new.hist.len() - old.hist.len()),
@@ -1695,7 +1697,7 @@ proof fn lemma_sends_prefix(
         clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
         v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
-        crate::wake::sent_run(v, slot, now, new),
+        crate::wake::sent_run(v, slot, now),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
         ran_part(run, units, r.0, r.1, None),
@@ -1763,7 +1765,7 @@ pub proof fn lemma_unit_preserves_transmit(
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
         v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
-        crate::wake::sent_run(v, slot, now, mid),
+        crate::wake::sent_run(v, slot, now),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
@@ -1809,7 +1811,7 @@ proof fn lemma_sends_run(
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
         v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
-        crate::wake::sent_run(v, slot, now, new),
+        crate::wake::sent_run(v, slot, now),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
@@ -1826,6 +1828,12 @@ proof fn lemma_sends_run(
     let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k);
     assert(v.slots.contains_key(slot));
     lemma_chain_counted(v, slot, now, new, chain, paths, k);
+    if now < u64::MAX {
+        assert(conn_open(v.slots[slot].q) ==> paths_served(v.slots[slot].q, now)) by {
+            reveal(crate::wake::sent_run);
+        }
+        crate::served_paths::lemma_chain_served(v, slot, now, new, chain, paths, k);
+    }
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);

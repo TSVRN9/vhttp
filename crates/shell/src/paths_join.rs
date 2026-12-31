@@ -73,6 +73,9 @@ proof fn lemma_join_dg(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<Spec
     let n = units.len() as int;
     crate::rtts_step::lemma_rtts_step(h, cfg, ms, run, units);
     crate::road_upto::lemma_road_rtts(h, cfg, ms, run, units, n);
+    assert forall|i: int| 0 <= i < n implies #[trigger] crate::rtts_step::dg_left_at(h, cfg, ms, run, units, i) by {
+        reveal(crate::rtts_step::dg_left);
+    }
     crate::rtts_step::lemma_dg_road(h, cfg, ms, run, units, n);
     assert(dg_held(h, cfg, ms, run, units)) by {
         reveal(dg_held);

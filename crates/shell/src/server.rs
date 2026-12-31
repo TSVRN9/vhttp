@@ -3249,7 +3249,7 @@ proof fn lemma_swept_run(v3: SpecServer, v4: SpecServer, m: SpecServer, v5: Spec
         ring_kept(v3.backlog, v5.backlog),
 {
     lemma_explained_len(v4, run1, units1);
-    crate::wake::lemma_sent_none(v4, j, now, m);
+    crate::wake::lemma_sent_none(v4, j, now);
     let (a, z) = lemma_unit_preserves_transmit(v4, run1, units1, j, now, m, v5);
     lemma_ran_trans(run, units, run1, units1, a, z, None, None);
     assert(run1.len() <= a.len() && a.take(run1.len() as int) == run1) by {
@@ -4294,7 +4294,7 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
                     reveal(explained);
                 }
                 lemma_drained_counted(v3, slot);
-                crate::wake::lemma_sent_run(v3, slot, now, m);
+                crate::wake::lemma_sent_run(v3, slot, now);
                 let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
                 reveal(sent_polled);
                 assert(sent_polled(v3, slot, now, v4));

@@ -423,6 +423,9 @@ pub mod chal_still;
 pub mod chal_unit;
 #[cfg(verus_keep_ghost)]
 pub mod chal_went;
+// the one induction over the run that gives `sends_settled` and `dg_left`
+#[cfg(verus_keep_ghost)]
+pub mod settled_run;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
