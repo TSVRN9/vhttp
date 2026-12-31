@@ -15,6 +15,8 @@ use crate::gone_moved::*;
 use crate::gone_tied::*;
 use crate::gone_told::*;
 use crate::gone_waited::*;
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
 use crate::gone_pn::numbers_out;
 use crate::heard::*;
 use crate::home_fired::lemma_viewed_count;
@@ -517,6 +519,29 @@ proof fn lemma_ender_goes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }
         assert forall|y: Act| #[trigger] poll_added(y) implies (quiet())(y) by {}
         lemma_polls_woven(end_ld(old, u->Transmit_now, new, d), new.slots[d].addrs, o, f, xs, quiet());
+    } else if cuts_here(old, u, new, w1, j) {
+        // no packet was taken: recovery did nothing that shows
+        let e = old.slots[c].q.h3s.conn.ld;
+        let z = cut_ld(old, u->Datagram_now, new, c);
+        assert forall|t: int| w.ls[j].acts.len() <= t < w1.ls[j].acts.len() implies !((#[trigger] w1.ls[j].acts[t]) is Opened) by {
+            assert(w1.ls[j].acts[t] == xs[t - w.ls[j].acts.len()]);
+            assert(slight(xs[t - w.ls[j].acts.len()]));
+        }
+        lemma_unit_at(h, cfg, run, units, m);
+        assert(j < w1.ls.len()) by {
+            reveal(crate::judged_run::unit_at);
+        }
+        lemma_went_on(h, cfg, run, units, m);
+        lemma_went_worlds(h, old, u, new, w, w1);
+        assert(led(w1, j) && leader(w1, j) == c);
+        lemma_cuts_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+        crate::gone_kept::lemma_no_got(h, cfg, run, units, m, c, j);
+        lemma_cut_lead(old, u->Datagram_now, new, c);
+        assert forall|v: int| e.steps.len() <= v < z.steps.len() implies still((#[trigger] z.steps[v]).act) by {
+            reveal(all_still);
+        }
+        lemma_woven_silent(z, new.slots[c].addrs, e.steps.len() as int, f, xs, xs.len() as int);
+        lemma_put_quiet(f, xs);
     } else {
         lemma_put_quiet(f, xs);
     }
@@ -877,11 +902,158 @@ pub(crate) proof fn lemma_paths_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 // The clause
 // =====================================================================================================================
 
+/// `lemma_paths_else` of a connection that the unit ending it found past (apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_ended_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+    l: Seq<Act>, g: Seq<Act>)
+    requires
+        one_clock(h),
+        same_life(ts[j], ls[j]),
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who[c] == j,
+        l.len() > 0 && l.last() is Gone && l.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        last_word(l.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(l) && strip(g.drop_last()) == strip(l.drop_last()),
+        starts(l.drop_last()) && starts(g.drop_last()),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ls.len(),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        moved_about(h, ts[j]) ==> never_held(run, units, j),
+        end_of(run, m, c) <= run[i].last_now,
+    ensures
+        kept_or_why(h, cfg, ls[j], g.drop_last()),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let n = units.len() as int;
+    let a = l.drop_last();
+    lemma_ender_who(h, cfg, run, units, m, i, c, v, j);
+    lemma_tps_back(h, cfg, run, units, ts, m, n);
+    lemma_tps_back(h, cfg, run, units, ls, m, n);
+    // an unbounded timeout is never past
+    assert(run[m + 1].slots[c].q.h3s.conn.v_pto_spec() != u64::MAX) by {
+        crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
+    }
+    lemma_paths_lasts(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
+}
+
+/// ... of one that its timer dropped.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+    l: Seq<Act>, g: Seq<Act>)
+    requires
+        one_clock(h),
+        same_life(ts[j], ls[j]),
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who[c] == j,
+        l.len() > 0 && l.last() is Gone && l.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        last_word(l.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(l) && strip(g.drop_last()) == strip(l.drop_last()),
+        starts(l.drop_last()) && starts(g.drop_last()),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ls.len(),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        moved_about(h, ts[j]) ==> never_held(run, units, j),
+        exists|k: int| #[trigger] timed_slot(run, units, k, i, c),
+    ensures
+        kept_or_why(h, cfg, ls[j], g.drop_last()),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let n = units.len() as int;
+    let a = l.drop_last();
+    let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+    lemma_paths_timed(h, cfg, run, units, ts, ls, k, i, c, j, l, g);
+}
+
+/// What its client asked for (apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_asked_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+    l: Seq<Act>)
+    requires
+        one_clock(h),
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who[c] == j,
+        l.len() > 0 && l.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        last_word(l.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
+        !(spent(h, cfg, ts[j], l.drop_last()) && numbers_out(h, l.drop_last())),
+        !(end_of(run, m, c) <= run[i].last_now),
+        !exists|k: int| #[trigger] timed_slot(run, units, k, i, c),
+    ensures
+        asked_ever(h, l.drop_last()),
+{
+    hide(spent);
+    lemma_kept_why(h, cfg, run, units, ts, m, i, c, v, l.drop_last());
+}
+
+/// ... of any other: its client asked for too much.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_asked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+    l: Seq<Act>, g: Seq<Act>)
+    requires
+        one_clock(h),
+        same_life(ts[j], ls[j]),
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who[c] == j,
+        l.len() > 0 && l.last() is Gone && l.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        last_word(l.drop_last(), v, led_of(run, units, m).0.ls[j].acts.len()),
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(l) && strip(g.drop_last()) == strip(l.drop_last()),
+        starts(l.drop_last()) && starts(g.drop_last()),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ls.len(),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        moved_about(h, ts[j]) ==> never_held(run, units, j),
+        !(spent(h, cfg, ts[j], l.drop_last()) && numbers_out(h, l.drop_last())),
+        !(end_of(run, m, c) <= run[i].last_now),
+        !exists|k: int| #[trigger] timed_slot(run, units, k, i, c),
+    ensures
+        kept_or_why(h, cfg, ls[j], g.drop_last()),
+{
+    let a = l.drop_last();
+    lemma_asked_for(h, cfg, run, units, ts, m, i, c, v, j, l);
+    lemma_why_blind(h, a, g.drop_last(), run[i].hist.len() as int);
+}
+
+
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
     l: Seq<Act>, g: Seq<Act>)
     requires
         one_clock(h),
+        same_life(ts[j], ls[j]),
         run_told(h, cfg, run, units, ts),
         i < units.len(),
         ends_unit(run, m, i, c),
@@ -903,32 +1075,19 @@ pub(crate) proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     ensures
         kept_or_why(h, cfg, ls[j], g.drop_last()),
 {
-    hide(server_ok_run);
-    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-        reveal(run_told);
-    }
-    let n = units.len() as int;
+    hide(spent);
     let a = l.drop_last();
-    lemma_kept_why(h, cfg, run, units, ts, m, i, c, v, a);
-    lemma_why_blind(h, a, g.drop_last(), run[i].hist.len() as int);
     if spent(h, cfg, ts[j], a) && numbers_out(h, a) {
         // its numbers are used up: the clause's own ground
-        lemma_rest_last(ts[j], ls[j]);
+        lemma_why_blind(h, a, g.drop_last(), run[i].hist.len() as int);
+        reveal(crate::strip::same_life);
         crate::gone_pn::lemma_rest_is_spent(h, cfg, ts[j], ls[j], a, g.drop_last());
-        return;
-    }
-    if end_of(run, m, c) <= run[i].last_now {
-        lemma_ender_who(h, cfg, run, units, m, i, c, v, j);
-        lemma_tps_back(h, cfg, run, units, ts, m, n);
-        lemma_tps_back(h, cfg, run, units, ls, m, n);
-        // an unbounded timeout is never past
-        assert(run[m + 1].slots[c].q.h3s.conn.v_pto_spec() != u64::MAX) by {
-            crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
-        }
-        lemma_paths_lasts(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
+    } else if end_of(run, m, c) <= run[i].last_now {
+        lemma_ended_lasts(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
     } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-        lemma_paths_timed(h, cfg, run, units, ts, ls, k, i, c, j, l, g);
+        lemma_ended_timed(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
+    } else {
+        lemma_ended_asked(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
     }
 }
 

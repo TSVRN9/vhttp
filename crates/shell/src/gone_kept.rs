@@ -1906,7 +1906,7 @@ proof fn lemma_gots_grow(a: Seq<TlsCall>, b: Seq<TlsCall>)
 }
 
 /// A datagram that gave its life no packet opened had none taken.
-proof fn lemma_no_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_no_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),

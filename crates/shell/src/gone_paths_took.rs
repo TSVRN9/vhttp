@@ -727,6 +727,7 @@ proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, m).0.ls[j].acts.len() <= v,
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
+        same_life(ts[j], ls[j]),
         0 <= j < ls.len(),
         rtts_told(h, cfg, ls, run, units),
         ends_road(h, cfg, ls, run, units),
