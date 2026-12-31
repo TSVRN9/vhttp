@@ -380,3 +380,14 @@ docs/rca/2026-12-31-an-id-given-again-counted-everywhere.md). `no_id_for` and `s
 
 **A server defect: a parted ID nothing went under** (docs/rca/2026-12-31-a-parted-id-nothing-went-under.md). Fixed for two holders
 (`unshare_dcid`). Left: three or more holders, and `use_current`.
+
+### cl-pathact3: checks and what is left
+
+Checked: `given_again`: `dev.sh`, seed 0, on the critic modules that could prove its negation, `uses_rest` and `shut_silent` (423 verified), and
+`quick.sh shell/critic::clauses`, seed 0. The server fix (42aced07d): `quick.sh` `quic/{conn::cids, path, cid}` on seeds 0-4; `cargo test` of `quic`,
+`quictls`, `shell`; `textgate`, `check-quotes`. Not run: whole crates, `ct-check`, the other gates; `proof-callers` is red as before.
+
+**Step 3 is not proved** (row cl-gonemoved-stranded). Left, in order: (a) the server still marks an unsent ID as sent where three or more
+paths hold it, or a leaving path takes a new ID (`use_current`), so `conn_stranded` cannot give "every unsent ID is taken back"; (b) the ties
+of the record to the acts for a Closed connection (`conn_tied` has `tokens_given` for Open alone); (c) the address of a path that cannot be
+used is `given_up` or never `validated`, or `too_small`, by the acts; (d) a client that reuses an ID of ours.
