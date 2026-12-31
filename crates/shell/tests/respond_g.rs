@@ -1045,7 +1045,8 @@ fn moved_client_without_a_cid() {
 
 /// Row mm-revert-too-small. RFC 9000 §14.2: no datagram but a probe or a close goes on a path found to carry no 1200 bytes. The client moves to
 /// `b`, answers the short challenge there, loses the one in 1200 bytes, and is heard at `b` again once its time is over. It then moves to `n`,
-/// which never answers. The server reverts to `a`, though it validated `b` last and heard the client there since: `master::last_valid` names `b`.
+/// which never answers. The server reverts to `a`, though it validated `b` last and heard the client there since: `master::last_valid` names `b`,
+/// which is `too_small`, so `reverts_past` lets the server go past it.
 #[test]
 fn a_revert_passes_over_a_path_that_carries_no_1200_bytes() {
     let (mut r, mut c, mut got) = (Rig::new(), Client::without_cid(), Vec::new());

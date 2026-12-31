@@ -971,11 +971,11 @@ affected path". A server that reverts to `b` can send its data nowhere. Putting 
 `fall_back`'s ensures that the path it takes is usable (`usable(active) || Closed`) to be weakened. No change was made to
 quic or master.
 
-For the statement (not done here, no change to master was asked): the revert should pass over `too_small` as it passes over a
+For the statement (done since, on the coordinator's ruling; row closed): the revert should pass over `too_small` as it passes over a
 lack of an ID, that is, `last_homed` asks `!unusable` and `reverts_past` asks `unusable(x)` in place of `no_id_for(x)`.
 
-What it means for the induction: the road after a revert cannot be proved equal to `current_path` while a marked path is one
-the statement still names. That case stays in `road_left`, named: the last validated address is `too_small`.
+Ruled and done: `reverts_past` asks `unusable(x)`, `revertible` asks `!too_small(x)`; witnesses both ways in
+`critic/lawful.rs` (`lemma_reverts_past_a_small_path_allowed`, `lemma_reverts_to_small_rejects`).
 
 ## cl-recpaths15: the joint induction over the table's paths, so far
 
