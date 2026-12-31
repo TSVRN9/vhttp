@@ -10,6 +10,7 @@ use vstd::prelude::*;
 use crate::exact::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone::*;
+use crate::gone_said::end_said;
 #[cfg(verus_keep_ghost)]
 use crate::gone_halt::{ender_said, may_end, reason_at};
 #[cfg(verus_keep_ghost)]
@@ -353,6 +354,11 @@ pub proof fn lemma_gone_probed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     assert(!end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX) by {
         reveal(probed_at);
     }
+    assert(!end_said(h, a)) by {
+        if end_said(h, a) {
+            crate::gone_said::lemma_said_told(h, a, at);
+        }
+    }
     crate::gone_halt::lemma_halted_why(h, cfg, run, units, ts, ls, j, x, i, c);
     if held_since(run, units, i, c) {
         let p = choose|p: int| 0 <= p < i && stays(run, c, p, i) && #[trigger] holds_back(run[p], units[p], c);
@@ -432,6 +438,11 @@ proof fn lemma_probed_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 {
     let a = ls[j].acts.drop_last();
     if 0 <= s < a.len() && silent_after(h, cfg, ls[j], a, s, x) {
+        assert(!end_said(h, a)) by {
+            if end_said(h, a) {
+                crate::gone_said::lemma_said_told(h, a, run[i].hist.len() as int);
+            }
+        }
         crate::gone_halt::lemma_halted_unfit(h, cfg, run, units, ts, ls, j, x, i, c, p, s);
     } else {
         reveal(crate::gone_lift::lift_from);

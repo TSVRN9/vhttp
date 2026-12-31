@@ -10,6 +10,7 @@ use crate::amps::{lemma_amps_upto, lemma_recv_more, lives_lawful, recv_by, sent_
 use crate::amps_low::{counting, lemma_lows_upto, lows_told, slot_low};
 use crate::exact::*;
 use crate::gone::*;
+use crate::gone_said::end_said;
 use crate::gone_held::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
@@ -50,7 +51,7 @@ pub open spec fn initial_room(h: Seq<Ev>, l: Life, a: Seq<Act>, s: int) -> bool 
 pub open spec fn fits_close_at(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& crate::gone_first::took_far(a, s)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
-    &&& !end_told(h, a, at) && !asked_ever(h, a)
+    &&& !end_said(h, a) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
     &&& shaken_before(a, s + 1) || initial_room(h, l, a, s)
 }

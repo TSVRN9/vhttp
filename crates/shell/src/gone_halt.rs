@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 use crate::exact::*;
 use crate::gone::*;
+use crate::gone_said::end_said;
 use crate::gone_fed::last_taken;
 use crate::gone_held::silent_after;
 use crate::gone_kept::{ends_unit, last_word, lemma_ends_unit};
@@ -47,7 +48,7 @@ pub open spec fn halted_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& may_end(h, cfg, l, a, n)
     &&& forall|m: int| 0 <= m < n ==> !#[trigger] reason_at(h, cfg, l, a, m)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
-    &&& !end_told(h, a, at) && !asked_ever(h, a)
+    &&& !end_said(h, a) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
 }
 
@@ -64,10 +65,10 @@ pub open spec fn reason_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
 }
 
 /// Such a close that the limit of §8.1 held back: the client never proved its address, and sent nothing after the packet's datagram or the
-/// server waited after the last it sent.
+/// server waited after the last it sent. A wait says so only where no datagram ended in the client's token.
 pub open spec fn closed_halted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int, t: int, n: int| #[trigger] halted_at(h, cfg, l, a, at, s, t, n) && forall|x: Addr| #[trigger] one_address(h, l, x)
-        ==> !validated(h, a, x) && (silent_after(h, cfg, l, a, s, x) || exists|k: int| #[trigger] slept_since(h, cfg, l, a, k, x))
+        ==> !validated(h, a, x) && (silent_after(h, cfg, l, a, s, x) || !token_came(h, a, at) && exists|k: int| #[trigger] slept_since(h, cfg, l, a, k, x))
 }
 
 // =====================================================================================================================
@@ -203,6 +204,7 @@ pub proof fn lemma_gone_halted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
+    hide(token_came);
     assert(server_ok_run(h, cfg, run, units)) by {
         reveal(run_told);
     }
@@ -210,10 +212,13 @@ pub proof fn lemma_gone_halted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let l = ls[j];
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
     let (s, t, n) = choose|s: int, t: int, n: int| #[trigger] halted_at(h, cfg, l, a, at, s, t, n) && forall|x: Addr| #[trigger] one_address(h, l, x)
-        ==> !validated(h, a, x) && (silent_after(h, cfg, l, a, s, x) || exists|k: int| #[trigger] slept_since(h, cfg, l, a, k, x));
+        ==> !validated(h, a, x) && (silent_after(h, cfg, l, a, s, x) || !token_came(h, a, at) && exists|k: int| #[trigger] slept_since(h, cfg, l, a, k, x));
     reveal(halted_at);
-    assert(!validated(h, a, x) && (silent_after(h, cfg, l, a, s, x) || exists|k: int| #[trigger] slept_since(h, cfg, l, a, k, x)));
+    assert(!validated(h, a, x) && (silent_after(h, cfg, l, a, s, x) || !token_came(h, a, at) && exists|k: int| #[trigger] slept_since(h, cfg, l, a, k, x)));
     let (i, c) = crate::gone_lift::lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
+    assert(at == run[i].hist.len() as int) by {
+        reveal(crate::gone_lift::lift_from);
+    }
     lemma_halted_drop(h, cfg, run, units, ts, ls, j, x, i, c, s, t, n);
 }
 
@@ -360,7 +365,8 @@ proof fn lemma_halted_drop(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         halted_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s, t, n),
         !validated(h, ls[j].acts.drop_last(), x),
-        silent_after(h, cfg, ls[j], ls[j].acts.drop_last(), s, x) || exists|k: int| #[trigger] slept_since(h, cfg, ls[j], ls[j].acts.drop_last(), k, x),
+        silent_after(h, cfg, ls[j], ls[j].acts.drop_last(), s, x) || !token_came(h, ls[j].acts.drop_last(), run[i].hist.len() as int)
+            && exists|k: int| #[trigger] slept_since(h, cfg, ls[j], ls[j].acts.drop_last(), k, x),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
@@ -384,7 +390,7 @@ pub(crate) proof fn lemma_halted_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         one_clock(h),
-        !end_told(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        !end_said(h, ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         time_of(h, ls[j].acts.drop_last()) < u64::MAX,
     ensures
@@ -447,9 +453,10 @@ pub(crate) proof fn lemma_halted_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         0 <= p < i && stays(run, c, p, i) && holds_back(run[p], units[p], c),
         0 <= s < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[s] is Opened,
-        !end_told(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
+        !end_said(h, ls[j].acts.drop_last()),
         !validated(h, ls[j].acts.drop_last(), x),
-        silent_after(h, cfg, ls[j], ls[j].acts.drop_last(), s, x) || exists|k: int| #[trigger] slept_since(h, cfg, ls[j], ls[j].acts.drop_last(), k, x),
+        silent_after(h, cfg, ls[j], ls[j].acts.drop_last(), s, x) || !token_came(h, ls[j].acts.drop_last(), run[i].hist.len() as int)
+            && exists|k: int| #[trigger] slept_since(h, cfg, ls[j], ls[j].acts.drop_last(), k, x),
     ensures
         last_tick(ls[j].acts.drop_last()) matches Some(t0) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t0 as nat, x),
 {
@@ -467,6 +474,7 @@ pub(crate) proof fn lemma_halted_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         crate::gone_held::lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s);
     } else {
         let k = choose|k: int| #[trigger] slept_since(h, cfg, l, a, k, x);
+        crate::gone_said::lemma_untold(h, a, run[i].hist.len() as int);
         crate::gone_woken::lemma_woken_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, k);
     }
 }
@@ -650,7 +658,7 @@ proof fn lemma_halted_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         last_taken(ls[j].acts.drop_last(), s),
         s < n <= whole_of(run, units, m + 1)[j].len(),
         forall|u: int| s < u < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[u]) is Sent),
-        !end_told(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
+        !end_said(h, ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
         may_end(h, cfg, ls[j], ls[j].acts.drop_last(), n),
         last_tick(ls[j].acts.drop_last()) matches Some(t0) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t0 as nat, x),
@@ -668,7 +676,7 @@ proof fn lemma_halted_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     crate::gone_lift::lemma_kept_why(h, cfg, run, units, ts, m, i, c, v, a0);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
     assert(forall|k: quic::payload::PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)) by {
-        reveal(end_told);
+        reveal(end_said);
     }
     if end_of(run, m, c) <= run[i].last_now {
         lemma_halted_lasted(h, cfg, run, units, ts, ls, j, x, i, c, m, v, s, n);

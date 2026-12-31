@@ -38,6 +38,7 @@ verus! {
 /// is asked, but that the bytes from it are not more than a counter holds.
 pub open spec fn past_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& unsent_at(h, cfg, l, a, at, s)
+    &&& !token_came(h, a, at)
     &&& forall|x: Addr| #[trigger] one_address(h, l, x) ==> !validated(h, a, x) && (last_tick(a) matches Some(t) && bytes_from(h, cfg, l, t as nat,
         x) <= u64::MAX / 4)
 }
@@ -207,6 +208,7 @@ proof fn lemma_past_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, ls[j]),
         unsent_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s),
+        !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !validated(h, ls[j].acts.drop_last(), x),
         !exists|n: int| #[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
         read_of(h, cfg, ls[j], s, x, v, k),
@@ -236,6 +238,7 @@ proof fn lemma_past_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         crate::gone_idle::clocked(h, ls[j]),
         crate::gone_first::took_whole(h, cfg, ls[j]),
         unsent_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s),
+        !token_came(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !validated(h, ls[j].acts.drop_last(), x),
         !exists|n: int| #[trigger] waited_at(h, cfg, ls[j], ls[j].acts.drop_last(), n),
         read_of(h, cfg, ls[j], s, x, v, k),
@@ -323,6 +326,7 @@ proof fn lemma_past_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         stays(run, c, p0, i),
         holds_back(run[p0], units[p0], c),
         unsent_at(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
+        !token_came(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
         !validated(h, ls[j].acts.drop_last(), x),
         read_of(h, cfg, ls[j], s, x, v, k),
         !exists|m: int| #[trigger] timed_slot(run, units, m, i, c),

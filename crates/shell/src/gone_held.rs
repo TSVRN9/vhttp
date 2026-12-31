@@ -12,6 +12,7 @@ use crate::amps_low::home_recv;
 use crate::amps_named::{counted_le, counted_within, home_is, lemma_from_counted, lemma_named_counted, lemma_slot_home};
 use crate::exact::*;
 use crate::gone::*;
+use crate::gone_said::{end_said, lemma_logs_said, lemma_said_blind};
 use crate::gone_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
@@ -67,7 +68,7 @@ pub open spec fn unsent_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& crate::gone_first::took_far(a, s)
     &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(s + 1), app, c)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
-    &&& !end_told(h, a, at) && !asked_ever(h, a)
+    &&& !end_said(h, a) && !asked_ever(h, a)
     &&& ended_for(h, cfg, l, a.take(s + 1), false) >= kept_for(h, cfg, l, a.take(s + 1), false)
     &&& time_of(h, a) < u64::MAX
 }
@@ -540,18 +541,18 @@ pub(crate) proof fn lemma_sent_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
 // Why the slot was Closed
 // =====================================================================================================================
 
-/// What `end_told` says of the acts without loss recovery's it says of the whole ones, and so of what was asked and of the time.
-proof fn lemma_acts_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
+/// What `end_said` says of the acts without loss recovery's it says of the whole ones, and so of what was asked and of the time.
+proof fn lemma_acts_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         starts(a) && starts(b),
         strip(a) == strip(b),
     ensures
-        end_told(h, b, at) ==> end_told(h, a, at),
+        end_said(h, b) ==> end_said(h, a),
         asked_ever(h, b) ==> asked_ever(h, a),
         time_of(h, a) == time_of(h, b),
 {
-    if end_told(h, b, at) {
-        crate::blind_gone::lemma_rest_told(h, b, a, at);
+    if end_said(h, b) {
+        lemma_said_blind(h, b, a);
     }
     lemma_blind(h, a);
     lemma_blind(h, b);
@@ -570,7 +571,7 @@ pub(crate) proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         0 <= j < led_of(run, units, i).0.ls.len(),
         starts(a) && starts(led_of(run, units, i).0.ls[j].acts),
         strip(a) == strip(led_of(run, units, i).0.ls[j].acts),
-        !end_told(h, a, run[i].hist.len() as int),
+        !end_said(h, a),
         !asked_ever(h, a),
         time_of(h, a) < u64::MAX,
     ensures
@@ -590,7 +591,7 @@ pub(crate) proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     assert(over_told(s.hist, s.last_now, y, q.h3s.conn)) by {
         reveal(state_told);
     }
-    lemma_acts_as(h, a, b, at);
+    lemma_acts_as(h, a, b);
     if y.held {
     } else if y.timed {
         lemma_why_timed(h, cfg, run, units, ts, i, c);
@@ -620,7 +621,7 @@ proof fn lemma_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
 #[verifier::opaque]
 pub open spec fn logged_end(t: Seq<Ev>, q: SpecQuicServer) -> bool {
     let c = q.h3s.conn;
-    closed_sent(c) || peer_end(c) || token_end(t, c) || retire_end(c) || quic::api_spec::numbered::spent_all(c.out_log)
+    closed_sent(c) || peer_end(c) || retire_end(c) || quic::api_spec::numbered::spent_all(c.out_log)
 }
 
 /// Of a connection whose logs are the acts, and have an end, the acts have it.
@@ -631,11 +632,11 @@ proof fn lemma_life_end(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer, a
         0 <= at <= h.len(),
         logged_end(h.take(at), q),
     ensures
-        end_told(h, l.acts, at),
+        end_said(h, l.acts),
 {
     reveal(logged_end);
     lemma_logs_as(h, s, l, q);
-    lemma_logs_gone(h, l.acts, at, q.h3s.conn);
+    lemma_logs_said(h, l.acts, q.h3s.conn);
 }
 
 /// Without a close held back or a timer, the connection's logs have the end.
@@ -649,7 +650,7 @@ proof fn lemma_why_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         logged_end(run[i].hist, run[i].slots[c].q),
     ensures
-        end_told(h, led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int),
+        end_said(h, led_of(run, units, i).0.ls[j].acts),
 {
     hide(server_ok_run);
     lemma_run_len(h, cfg, run, units);
@@ -711,7 +712,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 {
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
     assert(crate::gone_first::took_far(a, s));
-    reveal(end_told);
+    reveal(end_said);
 }
 
 /// A period as long as the whole packet's, from the packet on, was over.
@@ -926,7 +927,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let a0 = led_of(run, units, i).0.ls[j].acts;
     assert(at == run[i].hist.len() as int);
     assert(strip(a) == strip(a0) && starts(a) && starts(a0));
-    assert(crate::gone_first::took_far(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(crate::gone_first::took_far(a, s) && !end_said(h, a) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
     assert(!validated(h, a, x) && silent_after(h, cfg, l, a, s, x));
     assert(j < led_of(run, units, i).0.ls.len()) by {
         lemma_led_heard(h, cfg, run, units, i);

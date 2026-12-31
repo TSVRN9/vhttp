@@ -88,6 +88,7 @@ pub(crate) proof fn lemma_early_shown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         time_of(h, ls[j].acts.drop_last().take(v)) < time_of(h, ls[j].acts.drop_last().take(s + 1)) + kept_for(h, cfg, ls[j],
             ls[j].acts.drop_last().take(s + 1), false),
         unsent_at(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
+        !token_came(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
         !exists|m: int| #[trigger] timed_slot(run, units, m, i, c),
         one_clock(h),
         one_address(h, ls[j], x),
@@ -97,6 +98,7 @@ pub(crate) proof fn lemma_early_shown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 {
     hide(server_ok_run);
     let e = ls[j].acts.drop_last();
+    crate::gone_said::lemma_untold(h, e, run[i].hist.len() as int);
     lemma_lifted(h, cfg, run, units, ts, ls, j, x, i, c);
     assert(run[p].slots.contains_key(c)) by {
         assert(stays(run, c, p, i));
@@ -167,6 +169,7 @@ pub(crate) proof fn lemma_early_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         time_of(h, ls[j].acts.drop_last().take(v)) < time_of(h, ls[j].acts.drop_last().take(s + 1)) + kept_for(h, cfg, ls[j],
             ls[j].acts.drop_last().take(s + 1), false),
         unsent_at(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
+        !token_came(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
         !exists|m: int| #[trigger] timed_slot(run, units, m, i, c),
         one_clock(h),
         one_address(h, ls[j], x),
@@ -228,6 +231,7 @@ pub(crate) proof fn lemma_early_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         stays(run, c, p0, i),
         holds_back(run[p0], units[p0], c),
         unsent_at(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
+        !token_came(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
         !validated(h, ls[j].acts.drop_last(), x),
         timely_since(h, cfg, ls[j], ls[j].acts.drop_last(), s, v, x),
         !exists|m: int| #[trigger] timed_slot(run, units, m, i, c),

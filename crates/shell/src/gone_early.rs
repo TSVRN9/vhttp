@@ -8,6 +8,7 @@ use vstd::prelude::*;
 use crate::blind_gone::lemma_blind_closed;
 use crate::exact::*;
 use crate::gone::*;
+use crate::gone_said::end_said;
 use crate::gone_first::{ended_first, first_ended, took_far};
 use crate::gone_held::*;
 use crate::gone_kept::*;
@@ -54,6 +55,7 @@ pub open spec fn timely_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 /// A close of ours that the limit of §8.1 held back from a client of unvalidated address, which sent nothing more once that period was over.
 pub open spec fn early_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& unsent_at(h, cfg, l, a, at, s)
+    &&& !token_came(h, a, at)
     &&& forall|x: Addr| #[trigger] one_address(h, l, x) ==> !validated(h, a, x) && exists|v: int| #[trigger] timely_since(h, cfg, l, a, s, v, x)
 }
 
@@ -97,7 +99,7 @@ pub proof fn lemma_gone_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     let s = choose|s: int| #[trigger] early_close_at(h, cfg, l, a, at, s);
     let (i, c) = crate::gone_lift::lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
     lemma_lifted(h, cfg, run, units, ts, ls, j, x, i, c);
-    assert(took_far(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(took_far(a, s) && !end_said(h, a) && !token_came(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
     assert(!validated(h, a, x));
     let v = choose|v: int| #[trigger] timely_since(h, cfg, l, a, s, v, x);
     lemma_in_world(h, cfg, run, units, i, c);

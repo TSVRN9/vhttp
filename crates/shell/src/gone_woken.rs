@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 use crate::exact::*;
 use crate::gone::*;
+use crate::gone_said::end_said;
 use crate::gone_told::*;
 #[cfg(verus_keep_ghost)]
 use crate::gone_lift::lift_from;
@@ -47,9 +48,11 @@ pub open spec fn slept_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// A close of ours that the limit of §8.1 held back from a client of unvalidated address, the server having waited after the client's last
-/// datagram: `gone_held::closed_held` without its asking that the client sent nothing after the packet's datagram.
+/// datagram: `gone_held::closed_held` without its asking that the client sent nothing after the packet's datagram. No datagram ended in the
+/// client's token: after one the connection drains and holds nothing back at the read.
 pub open spec fn woken_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& unsent_at(h, cfg, l, a, at, s)
+    &&& !token_came(h, a, at)
     &&& forall|x: Addr| #[trigger] one_address(h, l, x) ==> !validated(h, a, x) && exists|k: int| #[trigger] slept_since(h, cfg, l, a, k, x)
 }
 
@@ -617,6 +620,7 @@ proof fn lemma_woken_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 {
     let s = choose|s: int| #[trigger] woken_close_at(h, cfg, l, a, at, s);
     let k = choose|k: int| #[trigger] slept_since(h, cfg, l, a, k, x);
+    crate::gone_said::lemma_untold(h, a, at);
     (s, k)
 }
 
