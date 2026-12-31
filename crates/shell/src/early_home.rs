@@ -325,7 +325,7 @@ proof fn lemma_slot_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(slot_known);
 }
 
-proof fn lemma_from_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
+pub(crate) proof fn lemma_from_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         run_said(h, s, w),
         w.who.contains_key(c),

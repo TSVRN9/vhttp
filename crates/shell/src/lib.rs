@@ -37,6 +37,9 @@ pub mod no_id;
 pub mod skel;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod noid_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_known;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

@@ -1089,7 +1089,7 @@ pub proof fn lemma_slot_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 /// The connection's invariant holds of the slot before a delivery, and after it too if it is open before and after
 /// (`qs_step::receive_step`).
 #[verifier::spinoff_prover]
-proof fn lemma_slot_inv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_slot_inv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

@@ -37,6 +37,10 @@ use crate::credit_open::*;
 use crate::close_said::*;
 use crate::ids_count::*;
 use crate::keys_live::{keys_there, lemma_keys_there};
+#[cfg(verus_keep_ghost)]
+use crate::no_id::{never_rebound, one_number};
+#[cfg(verus_keep_ghost)]
+use crate::noid_run::{gives_well, lemma_noid_shown, noid_shown};
 use crate::one_road::road_let;
 use crate::pathed::follows;
 use crate::roads::off_road;
@@ -215,15 +219,22 @@ pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     crate::gone_idle::gone_excused(h, cfg, l, a, at) ==> gone_ok(h, cfg, l, a)
 }
 
+/// A run left the path to the last packet's address with no connection ID, and the client has sent no ID of ours from two addresses, has
+/// given none of its own twice, and none as number 0 or empty: then no ID is left for that address (`noid_run::lemma_noid_shown`).
+pub open spec fn for_want(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    noid_shown(h, cfg, a) && never_rebound(h, a) && one_number(h, a) && gives_well(h, a)
+}
+
 /// `Act::Path`: what of `path_ok` is not proved (carryover mm-path-act), of one right after a packet that moves a connection: that the
 /// connection cannot use that packet's path, and that where it says it is, is where it was or a path it may go on at. That the act stands
-/// right after the packet and names another address than its, `roads::off_road` has.
+/// right after the packet and names another address than its, `roads::off_road` has. That the path cannot be used is proved where a run left
+/// it with no connection ID, for a client that keeps its manners (`for_want`).
 #[verifier::opaque]
 pub open spec fn path_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
     let was = current_path(h, cfg, l, a.drop_last());
     &&& a.len() > 1 && follows(a)
-    &&& unusable(h, cfg, l, a, x)
+    &&& for_want(h, cfg, a) || unusable(h, cfg, l, a, x)
     &&& to == was || validated(h, a, to) && !unusable(h, cfg, l, a, to) && unusable(h, cfg, l, a, was)
 }
 
@@ -1962,6 +1973,12 @@ proof fn lemma_path_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         assert(l.acts.take(n) == a);
     }
     assert(current_path(h, cfg, l, a) == ev_peer(h[a.last()->Opened_at]));
+    assert(unusable(h, cfg, l, a, current_path(h, cfg, l, a))) by {
+        reveal(path_left);
+        if for_want(h, cfg, a) {
+            lemma_noid_shown(h, cfg, a);
+        }
+    }
     assert(path_ok(h, cfg, l, a, to)) by {
         reveal(path_left);
         reveal(path_ok);
