@@ -367,3 +367,9 @@ and the critic lemmas that build an address from nothing then need it to share `
   server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
 - **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
   response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.
+
+## From cl-shutrest2
+- **"Nothing of ours went between the datagram and its reading" is one induction over the run**, once the units that read a kept datagram are named: a pump opens 1-RTT packets alone (`qs_late::late`, an ensures of
+  `pump_step`), so an Initial is read where it came (`shell::dgram_order`). Look for such a fact in a step relation before an order is put into a statement as a condition.
+- **A contract that says "of every entry but the last"** was short of one lemma of the connection, not of server code: add the pair of states that the step which adds the last one leaves (`held::shut_proved`), and the invariant takes it in.
+- **A lemma that only closes a claim made by reading** has no caller, and `proof-uncalled.txt` is full: export it as an `ensures` of the entry lemma whose area it is (`gone_lift::lemma_lift_kept`, `gone_later`).
