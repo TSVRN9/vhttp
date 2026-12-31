@@ -741,6 +741,7 @@ ask crates/quic/src/conn/accept.rs Vec
 ask crates/quic/src/conn/accept.rs with_capacity
 ask crates/quic/src/conn/accept.rs CapVec
 ask crates/quic/src/conn/cids.rs slice_to_vec
+ask crates/quic/src/conn/cids.rs slice_to_vec
 ask crates/quic/src/conn/cids.rs push
 ask crates/quic/src/conn/getters.rs slice_to_vec
 ask crates/quic/src/conn/helpers.rs push
