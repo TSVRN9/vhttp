@@ -20,6 +20,15 @@ use crate::outs::*;
 use crate::theorem::*;
 use crate::told_clean::{lemma_run_step, lemma_run_told, lemma_run_turn, lemma_run_view, told_run};
 use crate::wrote::*;
+use crate::strip::{starts, strip};
+use quic::codes::INTERNAL_ERROR;
+use quic::payload::PacketKind;
+use crate::tabled::done_posn;
+use crate::tabled_chain::done_full;
+use crate::woven::{put_all, whole, whole_of};
+use crate::moved_over::{reason_moves, said_from};
+use crate::over_why::{close_moves, read_ground};
+use crate::shut_silent::full_moves;
 use quic::cid_went::gone_under;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
@@ -54,12 +63,28 @@ pub open spec fn acts_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
         h, l.acts.take(i), at) || reset_shut_ok(h, cfg, l, l.acts.take(i), at)))
 }
 
+/// `reset_shut_ok` of act `i` of the plain list `a` of `l`, with what the whole life `m` needs for the reason of the end too: either the
+/// reason is one that `m` has as well (`moved_over::said_from`), or the server closed over a table that only the list with loss recovery's
+/// acts shows full (`done_full`), and the `Reset` is past that place in it.
+pub open spec fn reset_shut_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, i: int, at: int) -> bool {
+    &&& 0 <= at < h.len() && h[at] is Recv
+    &&& exists|to: Addr| #[trigger] is_held_to(h, a.take(i), ev_data(h[at]), to)
+    &&& (exists|n: int| #[trigger] said_from(h, cfg, l, m, a.take(i), n)) || exists|t: int| #[trigger] done_posn(h, cfg, m, a, i, t)
+}
+
+/// `acts_reset` of the plain life `l`, with that one ground taken from the whole life `m` (`blind_early::lemma_rest_reset`).
+#[verifier::opaque]
+pub open spec fn acts_reset_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Reset { at } ==> this_turns(h, l.acts.take(i), at) && (reset_ok(
+        h, l.acts.take(i), at) || reset_shut_beside(h, cfg, l, m, l.acts, i, at)))
+}
+
 /// If act `i` of life `j` is a `Reset`, its datagram is one of the first `n` events, and reset this one.
-pub open spec fn reset_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, n: int, w: World, j: int, i: int) -> bool {
+pub open spec fn reset_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, n: int, w: World, j: int, i: int) -> bool {
     w.ls[j].acts[i] matches Act::Reset { at } ==> {
         &&& 0 <= at < n
         &&& this_turns(h, w.ls[j].acts.take(i), at)
-        &&& reset_ok(h, w.ls[j].acts.take(i), at) || reset_shut_ok(h, cfg, ls[j], w.ls[j].acts.take(i), at)
+        &&& reset_ok(h, w.ls[j].acts.take(i), at) || reset_shut_beside(h, cfg, ls[j], ms[j], w.ls[j].acts, i, at)
     }
 }
 
@@ -82,8 +107,8 @@ pub open spec fn apart(s: SpecServer, w: World, j: int, at: int) -> bool {
 
 /// So it is of all of `w`.
 #[verifier::opaque]
-spec fn all_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World) -> bool {
-    &&& forall|j: int, i: int| 0 <= j < w.ls.len() && 0 <= i < w.ls[j].acts.len() ==> #[trigger] reset_held(h, cfg, ls, s.hist.len() as int, w, j, i)
+spec fn all_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, s: SpecServer, w: World) -> bool {
+    &&& forall|j: int, i: int| 0 <= j < w.ls.len() && 0 <= i < w.ls[j].acts.len() ==> #[trigger] reset_held(h, cfg, ls, ms, s.hist.len() as int, w, j, i)
     &&& forall|j: int, i: int| 0 <= j < w.ls.len() && 0 <= i < w.ls[j].acts.len() && (#[trigger] w.ls[j].acts[i]) is Reset ==> apart(s, w, j,
         w.ls[j].acts[i]->Reset_at)
 }
@@ -435,27 +460,48 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         lemma_unit_tabled(old.slots[c], p, d, from, now, q);
     } else {
         assert(u is Datagram);
-        let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(dispatch_ok(old, d, from, now, rnd, new));
-        let e = Ev::Recv { now, from, bytes: d };
-        match shell_route(old, d, from) {
-            SpecRoute::Existing(b) => {
-                assert(b == c);
-                assert(new.hist.last() == e);
-                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
-                lemma_unit_existing(p, d, path, now, rnd, q, ev);
-            },
-            SpecRoute::Reset(b) => {
-                assert(b == c);
-                assert(new.hist.last() == e);
-                assert(d.len() >= 21);
-                lemma_unit_tabled(old.slots[c], p, d, from, now, q);
-            },
-            _ => {
-                assert(false);
-            },
-        }
+        lemma_unit_dgram(old, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new, c);
+    }
+}
+
+/// So it is of the connection that took the datagram up itself.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_dgram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        reset_now(Some(old.slots[c].q), new.slots[c].q, d),
+        old.slots[c].q != new.slots[c].q,
+        quic::api::conn::conn_inv(old.slots[c].q.h3s.conn),
+        new.hist.len() > old.hist.len(),
+        new.hist[old.hist.len() as int] is Recv,
+        ev_data(new.hist[old.hist.len() as int]) == d,
+    ensures
+        new.hist == old.hist.push(new.hist.last()),
+        shell_route(old, d, from) == SpecRoute::Existing(c) || shell_route(old, d, from) == SpecRoute::Reset(c),
+        d.len() >= 21 && token_held(new.slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
+        reset_why(old.slots[c].q, new.slots[c].q, d),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let e = Ev::Recv { now, from, bytes: d };
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(b) => {
+            assert(b == c);
+            assert(new.hist.last() == e);
+            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+            lemma_unit_existing(p, d, path, now, rnd, q, ev);
+        },
+        SpecRoute::Reset(b) => {
+            assert(b == c);
+            assert(new.hist.last() == e);
+            assert(d.len() >= 21);
+            lemma_unit_tabled(old.slots[c], p, d, from, now, q);
+        },
+        _ => {
+            assert(false);
+        },
     }
 }
 
@@ -1062,14 +1108,333 @@ proof fn lemma_reset_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         0 <= n < h.len() && h[n] is Recv,
         exists|to: Addr| #[trigger] is_held_to(h, a, ev_data(h[n]), to),
     ensures
-        reset_shut_ok(h, cfg, ls[led_of(run, units, k).0.who[c]], a, n),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            reset_shut_beside(h, cfg, ls[j], whole(run, units, ls)[j], a.push(Act::Reset { at: n }), a.len() as int, n)
+        }),
 {
     reveal(reset_why);
+    let j = led_of(run, units, k).0.who[c];
+    assert(a.push(Act::Reset { at: n }).take(a.len() as int) =~= a);
     if run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing {
         crate::over_why::lemma_closing_drained(h, cfg, run, units, ls, k, c, a, n);
+        if done_full(h, cfg, whole(run, units, ls)[j], whole_of(run, units, k)[j]) {
+            lemma_reset_placed(h, cfg, run, units, ls, k, c, a, n);
+        } else {
+            lemma_reset_moves(h, cfg, run, units, ls, k, c, a);
+        }
     } else {
         crate::over_why::lemma_drained_end(h, cfg, run, units, ls, k + 1, c, a, n);
+        let x = run[k + 1].slots[c].q.h3s.conn.v_close_spec()->Some_0.1;
+        assert(a.take(a.len() as int) =~= a);
+        assert(close_known(h, cfg, ls[j], a.take(a.len() as int), PacketKind::OneRtt, false, x));
+        assert(said_from(h, cfg, ls[j], whole(run, units, ls)[j], a, a.len() as int));
     }
+}
+
+/// Where a closing connection's reason is in the whole life too.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k < units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts.is_prefix_of(a),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let v = led_of(run, units, k).0.ls[j].acts;
+            let (mm, wa) = (whole(run, units, ls)[j], whole_of(run, units, k)[j]);
+            !works_on(a, v.len() as int) && exists|s: PacketKind, app: bool, x: u64| #[trigger] close_moves(h, cfg, ls[j], v, mm, wa, s, app, x)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            said_from(h, cfg, ls[j], whole(run, units, ls)[j], a, led_of(run, units, k).0.ls[j].acts.len() as int)
+        }),
+{
+    hide(led_of);
+    hide(whole_of);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    let (v, mm, wa) = (w.ls[j].acts, whole(run, units, ls)[j], whole_of(run, units, k)[j]);
+    lemma_views_world(h, cfg, run, units, ls, k);
+    assert(0 <= j < w.ls.len() && j < led_of(run, units, k + 1).0.ls.len() && j < ls.len()) by {
+        lemma_views_long(h, cfg, run, units, k, c);
+    }
+    lemma_views_acts(h, cfg, run, units, ls, k, j);
+    lemma_reason_here(h, cfg, ls[j], mm, v, a, wa);
+}
+
+/// ... said of the lists alone.
+proof fn lemma_reason_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, v: Seq<Act>, a: Seq<Act>, wa: Seq<Act>)
+    requires
+        v.is_prefix_of(a),
+        !works_on(a, v.len() as int),
+        exists|s: PacketKind, app: bool, x: u64| #[trigger] close_moves(h, cfg, l, v, m, wa, s, app, x),
+        wa.is_prefix_of(m.acts),
+        strip(wa) == strip(v),
+        starts(wa),
+    ensures
+        said_from(h, cfg, l, m, a, v.len() as int),
+{
+    let (s, app, x) = choose|s: PacketKind, app: bool, x: u64| #[trigger] close_moves(h, cfg, l, v, m, wa, s, app, x);
+    assert(a.take(v.len() as int) =~= v);
+    if !app && x == INTERNAL_ERROR && !read_ground(h, cfg, l, v) {
+        assert(full_moves(h, cfg, m, wa, v));
+    }
+    assert(close_known(h, cfg, l, a.take(v.len() as int), s, app, x));
+    assert(reason_moves(h, cfg, l, m, v));
+}
+
+/// Acts that send nothing more have no datagram among them.
+proof fn lemma_unsent(v: Seq<Act>, ys: Seq<Act>)
+    ensures
+        sents(v + ys).len() >= sents(v).len(),
+        sents(v + ys).len() == sents(v).len() ==> forall|i: int| 0 <= i < ys.len() ==> !(#[trigger] ys[i] is Sent),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(v + ys =~= v);
+    } else {
+        lemma_unsent(v, ys.drop_last());
+        assert((v + ys).drop_last() =~= v + ys.drop_last());
+        assert((v + ys).last() == ys.last());
+        assert forall|i: int| 0 <= i < ys.len() && sents(v + ys).len() == sents(v).len() implies !(#[trigger] ys[i] is Sent) by {
+            if i < ys.len() - 1 {
+                assert(ys[i] == ys.drop_last()[i]);
+            }
+        }
+    }
+}
+
+/// Nor has a life that takes them.
+proof fn lemma_put_unsent(b: Seq<Act>, ys: Seq<Act>)
+    requires
+        forall|i: int| 0 <= i < ys.len() ==> !(#[trigger] ys[i] is Sent),
+    ensures
+        b.len() <= put_all(b, ys).len(),
+        forall|i: int| b.len() <= i < put_all(b, ys).len() ==> !(#[trigger] put_all(b, ys)[i] is Sent),
+    decreases ys.len(),
+{
+    if ys.len() > 0 {
+        assert forall|i: int| 0 <= i < ys.drop_last().len() implies !(#[trigger] ys.drop_last()[i] is Sent) by {
+            assert(ys.drop_last()[i] == ys[i]);
+        }
+        lemma_put_unsent(b, ys.drop_last());
+        assert(!(ys.last() is Sent)) by {
+            assert(ys.last() == ys[ys.len() - 1]);
+        }
+    }
+}
+
+/// A unit on a closing connection that leaves it not open adds no recovery act to the whole life: the `Reset` stands after what was
+/// there.
+#[verifier::spinoff_prover]
+proof fn lemma_placed_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, m: Life, a: Seq<Act>, n: int)
+    requires
+        0 <= k < units.len(),
+        world_ok(run[k + 1], led_of(run, units, k + 1).0),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        led_of(run, units, k).0.who[c] < led_of(run, units, k + 1).0.ls.len(),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        !(run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts.is_prefix_of(a),
+        led_of(run, units, k + 1).0.ls[led_of(run, units, k).0.who[c]].acts == a.push(Act::Reset { at: n }),
+        sents(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts) == sents(a.push(Act::Reset { at: n })),
+        done_full(h, cfg, m, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+        strip(whole_of(run, units, k)[led_of(run, units, k).0.who[c]]) == strip(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts),
+        whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]].is_prefix_of(m.acts),
+    ensures
+        exists|t: int| #[trigger] done_posn(h, cfg, m, a.push(Act::Reset { at: n }), a.len() as int, t),
+{
+    hide(led_of);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let j = w.who[c];
+    crate::challenged::lemma_leader(run[k + 1], w2, c);
+    let (v, wa, wn) = (w.ls[j].acts, whole_of(run, units, k)[j], whole_of(run, units, k + 1)[j]);
+    assert(wn == put_all(wa, a.push(Act::Reset { at: n }).skip(v.len() as int))) by {
+        reveal(crate::woven::whole_next);
+    }
+    lemma_placed_in(h, cfg, m, v, a, n, wa, wn);
+}
+
+/// Act `x` after `a`, which sent nothing since `v`, where the whole list `wa` of `v` shows the table full.
+#[verifier::spinoff_prover]
+proof fn lemma_placed_in(h: Seq<Ev>, cfg: SpecConfig, m: Life, v: Seq<Act>, a: Seq<Act>, at: int, wa: Seq<Act>, wn: Seq<Act>)
+    requires
+        done_full(h, cfg, m, wa),
+        strip(wa) == strip(v),
+        v.is_prefix_of(a),
+        sents(v) == sents(a.push(Act::Reset { at })),
+        wn == put_all(wa, a.push(Act::Reset { at }).skip(v.len() as int)),
+        wn.is_prefix_of(m.acts),
+    ensures
+        exists|t: int| #[trigger] done_posn(h, cfg, m, a.push(Act::Reset { at }), a.len() as int, t),
+{
+    let (b, x) = (a.push(Act::Reset { at }), Act::Reset { at });
+    let ys = a.skip(v.len() as int);
+    assert(v + ys =~= a) by {
+        assert(a.take(v.len() as int) =~= v);
+    }
+    assert(b.drop_last() =~= a);
+    lemma_unsent(v, ys);
+    assert(sents(b) == sents(a));
+    lemma_put_unsent(wa, ys);
+    crate::woven::lemma_put_all_strip(wa, ys);
+    let wb = put_all(wa, ys);
+    assert(strip(wb) == strip(a)) by {
+        crate::woven::lemma_strip_cat(v, ys);
+    }
+    let xs = b.skip(v.len() as int);
+    assert(xs.drop_last() =~= ys && xs.last() == x);
+    assert(put_all(wa, xs) =~= wb.push(x));
+    let t = wb.len() as int;
+    assert(m.acts.take(t + 1) == wb.push(x));
+    assert(m.acts.take(t) =~= wb) by {
+        assert(m.acts.take(t) =~= m.acts.take(t + 1).take(t));
+    }
+    assert(m.acts[t] == x) by {
+        assert(m.acts.take(t + 1)[t] == x);
+    }
+    crate::tabled_chain::lemma_done_on(h, cfg, m, wa, wb);
+    assert(b.take(a.len() as int) =~= a);
+    assert(done_posn(h, cfg, m, b, a.len() as int, t));
+}
+
+/// What a unit's two views say its life sent.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_views(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k < units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+    ensures
+        sents(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts) == sent_log(run[k].slots[c].q),
+        sents(led_of(run, units, k + 1).0.ls[led_of(run, units, k + 1).0.who[c]].acts) == sent_log(run[k + 1].slots[c].q),
+{
+    hide(led_of);
+    crate::over_why::lemma_slot_said(h, cfg, run, units, ls, k, c);
+    crate::over_why::lemma_slot_said(h, cfg, run, units, ls, k + 1, c);
+    reveal(crate::over_why::slot_said);
+}
+
+/// The owners at both views of a unit.
+#[verifier::spinoff_prover]
+proof fn lemma_views_world(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k < units.len(),
+    ensures
+        world_ok(run[k], led_of(run, units, k).0),
+        world_ok(run[k + 1], led_of(run, units, k + 1).0),
+        server_ok_run(h, cfg, run, units),
+        ls.len() == led_of(run, units, units.len() as int).0.ls.len(),
+{
+    hide(led_of);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_wrote_upto(h, cfg, run, units, k);
+    lemma_wrote_upto(h, cfg, run, units, k + 1);
+    assert(world_ok(run[k], led_of(run, units, k).0) && world_ok(run[k + 1], led_of(run, units, k + 1).0)) by {
+        reveal(led_at);
+    }
+    reveal(lives_are);
+}
+
+/// A connection's life is one of the view's, and of the end's.
+#[verifier::spinoff_prover]
+proof fn lemma_views_long(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        world_ok(run[k], led_of(run, units, k).0),
+        world_ok(run[k + 1], led_of(run, units, k + 1).0),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+    ensures
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        led_of(run, units, k).0.who[c] < led_of(run, units, k + 1).0.ls.len(),
+        led_of(run, units, k + 1).0.ls.len() <= led_of(run, units, units.len() as int).0.ls.len(),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    let end = units.len() as int;
+    crate::challenged::lemma_leader(run[k], led_of(run, units, k).0, c);
+    crate::challenged::lemma_leader(run[k + 1], led_of(run, units, k + 1).0, c);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k + 1, k + 1);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k + 1, end);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, end, end);
+    reveal(crate::woven::wholes);
+}
+
+/// The whole lives at both views, against the lives there and the whole lives at the end.
+#[verifier::spinoff_prover]
+proof fn lemma_views_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        j < led_of(run, units, k + 1).0.ls.len(),
+        j < ls.len(),
+    ensures
+        strip(whole_of(run, units, k)[j]) == strip(led_of(run, units, k).0.ls[j].acts),
+        j < whole_of(run, units, k + 1).len(),
+        whole_of(run, units, k + 1)[j].is_prefix_of(whole(run, units, ls)[j].acts),
+        whole_of(run, units, k)[j].is_prefix_of(whole(run, units, ls)[j].acts),
+        starts(whole_of(run, units, k)[j]),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    hide(whole_of);
+    let end = units.len() as int;
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k, k);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k + 1, k + 1);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k + 1, end);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k, end);
+    reveal(crate::woven::wholes);
+}
+
+/// Where the whole life of a closing connection shows its table full, the `Reset` that ends it stands past that place.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_placed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, n: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k < units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts.is_prefix_of(a),
+        led_of(run, units, k + 1).0.ls[led_of(run, units, k).0.who[c]].acts == a.push(Act::Reset { at: n }),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        !(run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        sent_log(run[k + 1].slots[c].q) == sent_log(run[k].slots[c].q),
+        done_full(h, cfg, whole(run, units, ls)[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+    ensures
+        exists|t: int| #[trigger] done_posn(h, cfg, whole(run, units, ls)[led_of(run, units, k).0.who[c]], a.push(Act::Reset { at: n }), a.len() as int,
+            t),
+{
+    hide(led_of);
+    hide(whole_of);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let j = w.who[c];
+    lemma_sent_views(h, cfg, run, units, ls, k, c);
+    lemma_views_world(h, cfg, run, units, ls, k);
+    assert(0 <= j < w.ls.len() && j < w2.ls.len() && j < ls.len()) by {
+        lemma_views_long(h, cfg, run, units, k, c);
+    }
+    lemma_views_acts(h, cfg, run, units, ls, k, j);
+    lemma_placed_unit(h, cfg, run, units, k, c, whole(run, units, ls)[j], a, n);
 }
 
 /// What the new view says of the life that unit `k` reset.
@@ -1118,11 +1483,21 @@ proof fn lemma_reset_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     lemma_added_right(h, h0, new, r2.0, c, j, i, t);
     assert(r2.0.ls[j].acts == r2.0.ls[j].acts.take(i).push(Act::Reset { at: n }));
-    assert(r.0.ls[j].acts.is_prefix_of(r2.0.ls[j].acts.take(i))) by {
-        assert(life_grows(r.0.ls[j], r2.0.ls[j]));
-        assert(r2.0.ls[j].acts.take(i).take(r.0.ls[j].acts.len() as int) =~= r2.0.ls[j].acts.take(r.0.ls[j].acts.len() as int));
-    }
+    assert(life_grows(r.0.ls[j], r2.0.ls[j]));
+    lemma_before_new(r.0.ls[j], r2.0.ls[j], i, n);
     c
+}
+
+/// A life that goes on to end in a `Reset` had what it had before it.
+proof fn lemma_before_new(l: Life, l2: Life, i: int, n: int)
+    requires
+        life_grows(l, l2),
+        l.acts.len() <= i < l2.acts.len(),
+        l2.acts == l2.acts.take(i).push(Act::Reset { at: n }),
+    ensures
+        l.acts.is_prefix_of(l2.acts.take(i)),
+{
+    assert(l2.acts.take(i).take(l.acts.len() as int) =~= l2.acts.take(l.acts.len() as int));
 }
 
 #[verifier::spinoff_prover]
@@ -1131,12 +1506,12 @@ proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= k < units.len(),
-        all_held(h, cfg, ls, run[k], led_of(run, units, k).0),
+        all_held(h, cfg, ls, whole(run, units, ls), run[k], led_of(run, units, k).0),
         0 <= j < led_of(run, units, k + 1).0.ls.len(),
         (if j < led_of(run, units, k).0.ls.len() { led_of(run, units, k).0.ls[j].acts.len() } else { 0 }) <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
         led_of(run, units, k + 1).0.ls[j].acts[i] is Reset,
     ensures
-        reset_held(h, cfg, ls, run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
+        reset_held(h, cfg, ls, whole(run, units, ls), run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
         apart(run[k + 1], led_of(run, units, k + 1).0, j, led_of(run, units, k + 1).0.ls[j].acts[i]->Reset_at),
 {
     assert(told_run(h, cfg, run, units)) by {
@@ -1165,16 +1540,25 @@ proof fn lemma_held_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         grows(led_of(run, units, k).0.ls, led_of(run, units, k + 1).0.ls),
         0 <= j < led_of(run, units, k).0.ls.len(),
         0 <= i < led_of(run, units, k).0.ls[j].acts.len(),
-        reset_held(h, cfg, ls, run[k].hist.len() as int, led_of(run, units, k).0, j, i),
+        reset_held(h, cfg, ls, whole(run, units, ls), run[k].hist.len() as int, led_of(run, units, k).0, j, i),
     ensures
         led_of(run, units, k + 1).0.ls[j].acts[i] == led_of(run, units, k).0.ls[j].acts[i],
-        reset_held(h, cfg, ls, run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
+        reset_held(h, cfg, ls, whole(run, units, ls), run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
 {
     let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
     let (a, b) = (r.0.ls[j].acts, r2.0.ls[j].acts);
     assert(life_grows(r.0.ls[j], r2.0.ls[j]));
     assert(b.take(a.len() as int)[i] == a[i]);
     assert(b.take(i) =~= a.take(i));
+    if let Act::Reset { at } = a[i] {
+        let m = whole(run, units, ls)[j];
+        if reset_shut_beside(h, cfg, ls[j], m, a, i, at) {
+            if exists|t: int| #[trigger] done_posn(h, cfg, m, a, i, t) {
+                let t = choose|t: int| #[trigger] done_posn(h, cfg, m, a, i, t);
+                assert(done_posn(h, cfg, m, b, i, t));
+            }
+        }
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -1183,11 +1567,11 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= k < units.len(),
-        all_held(h, cfg, ls, run[k], led_of(run, units, k).0),
+        all_held(h, cfg, ls, whole(run, units, ls), run[k], led_of(run, units, k).0),
         0 <= j < led_of(run, units, k + 1).0.ls.len(),
         0 <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
     ensures
-        reset_held(h, cfg, ls, run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
+        reset_held(h, cfg, ls, whole(run, units, ls), run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
         led_of(run, units, k + 1).0.ls[j].acts[i] is Reset ==> apart(run[k + 1], led_of(run, units, k + 1).0, j,
             led_of(run, units, k + 1).0.ls[j].acts[i]->Reset_at),
 {
@@ -1198,7 +1582,7 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     if j < w.ls.len() && i < w.ls[j].acts.len() {
         lemma_run_step(h, cfg, run, units, k);
-        assert(reset_held(h, cfg, ls, run[k].hist.len() as int, w, j, i)) by {
+        assert(reset_held(h, cfg, ls, whole(run, units, ls), run[k].hist.len() as int, w, j, i)) by {
             reveal(all_held);
         }
         lemma_held_on(h, cfg, ls, run, units, k, j, i);
@@ -1207,7 +1591,7 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
                 reveal(all_held);
             }
             assert(run[k].hist[at] is Recv && 0 <= at < run[k].hist.len()) by {
-                assert(reset_held(h, cfg, ls, run[k].hist.len() as int, w, j, i));
+                assert(reset_held(h, cfg, ls, whole(run, units, ls), run[k].hist.len() as int, w, j, i));
                 lemma_run_view(h, cfg, run, units, k);
                 assert(h[at] == run[k].hist[at]);
             }
@@ -1228,19 +1612,19 @@ proof fn lemma_held_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= k < units.len(),
-        all_held(h, cfg, ls, run[k], led_of(run, units, k).0),
+        all_held(h, cfg, ls, whole(run, units, ls), run[k], led_of(run, units, k).0),
     ensures
-        all_held(h, cfg, ls, run[k + 1], led_of(run, units, k + 1).0),
+        all_held(h, cfg, ls, whole(run, units, ls), run[k + 1], led_of(run, units, k + 1).0),
 {
     let (w2, s2) = (led_of(run, units, k + 1).0, run[k + 1]);
-    assert forall|j: int, i: int| 0 <= j < w2.ls.len() && 0 <= i < w2.ls[j].acts.len() implies #[trigger] reset_held(h, cfg, ls, s2.hist.len() as int, w2, j, i) by {
+    assert forall|j: int, i: int| 0 <= j < w2.ls.len() && 0 <= i < w2.ls[j].acts.len() implies #[trigger] reset_held(h, cfg, ls, whole(run, units, ls), s2.hist.len() as int, w2, j, i) by {
         lemma_held_act(h, cfg, run, units, ls, k, j, i);
     }
     assert forall|j: int, i: int| 0 <= j < w2.ls.len() && 0 <= i < w2.ls[j].acts.len() && (#[trigger] w2.ls[j].acts[i]) is Reset implies apart(s2, w2, j,
         w2.ls[j].acts[i]->Reset_at) by {
         lemma_held_act(h, cfg, run, units, ls, k, j, i);
     }
-    assert(all_held(h, cfg, ls, s2, w2)) by {
+    assert(all_held(h, cfg, ls, whole(run, units, ls), s2, w2)) by {
         reveal(all_held);
     }
 }
@@ -1251,7 +1635,7 @@ proof fn lemma_held_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         one_clock(h),
         0 <= k <= units.len(),
     ensures
-        all_held(h, cfg, ls, run[k], led_of(run, units, k).0),
+        all_held(h, cfg, ls, whole(run, units, ls), run[k], led_of(run, units, k).0),
     decreases k,
 {
     if k > 0 {
@@ -1262,7 +1646,8 @@ proof fn lemma_held_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-/// Every reset of the run's lives was one to take, and no datagram is two connections'.
+/// Every reset of the run's lives was one to take (the reason of an end over a full table may need the whole life), and no datagram is two
+/// connections'.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_resets(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
@@ -1272,7 +1657,7 @@ pub proof fn lemma_lift_resets(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         lives_told(h, cfg, ls),
         one_clock(h),
     ensures
-        forall|j: int| 0 <= j < ls.len() ==> acts_reset(h, cfg, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> acts_reset_beside(h, cfg, #[trigger] ls[j], whole(run, units, ls)[j]),
         owned_once(ls),
 {
     hide(server_ok_run);
@@ -1289,11 +1674,12 @@ pub proof fn lemma_lift_resets(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     lemma_world_accounts(run[k], w);
     reveal(lives_are);
     reveal(all_held);
-    assert forall|j: int| 0 <= j < ls.len() implies acts_reset(h, cfg, #[trigger] ls[j]) by {
-        reveal(acts_reset);
+    assert forall|j: int| 0 <= j < ls.len() implies acts_reset_beside(h, cfg, #[trigger] ls[j], whole(run, units, ls)[j]) by {
+        reveal(acts_reset_beside);
         assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Reset { at } ==> this_turns(
-            h, ls[j].acts.take(i), at) && (reset_ok(h, ls[j].acts.take(i), at) || reset_shut_ok(h, cfg, ls[j], ls[j].acts.take(i), at))) by {
-            assert(reset_held(h, cfg, ls, run[k].hist.len() as int, w, j, i));
+            h, ls[j].acts.take(i), at) && (reset_ok(h, ls[j].acts.take(i), at) || reset_shut_beside(h, cfg, ls[j], whole(run, units, ls)[j], ls[j].acts,
+            i, at))) by {
+            assert(reset_held(h, cfg, ls, whole(run, units, ls), run[k].hist.len() as int, w, j, i));
             assert(w.ls[j] == ls[j]);
         }
     }

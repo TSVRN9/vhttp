@@ -6,7 +6,13 @@ use vstd::prelude::*;
 
 use crate::blind_rest::*;
 #[cfg(verus_keep_ghost)]
-use crate::client_reset::acts_reset;
+use crate::beside::done_at;
+#[cfg(verus_keep_ghost)]
+use crate::client_reset::{acts_reset, acts_reset_beside, reset_shut_beside};
+#[cfg(verus_keep_ghost)]
+use crate::tabled::done_posn;
+#[cfg(verus_keep_ghost)]
+use crate::moved_over::{lemma_reason_carried, said_from};
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::spent::{dgrams_unspent, unspent};
@@ -212,52 +218,95 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     assert(is_reset_to(h, b, d, to));
 }
 
-/// So it is of one by a connection that had ended.
+/// So it is of one by a connection that had ended, for a reason that both lives have.
 #[verifier::spinoff_prover]
-pub proof fn lemma_reset_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+proof fn lemma_reset_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, x: int, at: int)
     requires
         alike(l, m, a, b),
         same_life(l, m),
         life_timed(h, l),
         life_timed(h, m),
         l.acts.len() > 0,
-        reset_shut_ok(h, cfg, l, a, at),
+        b.is_prefix_of(m.acts),
+        0 <= at < h.len() && h[at] is Recv,
+        held_to(h, a, ev_data(h[at])),
+        said_from(h, cfg, l, m, a, x),
     ensures
         reset_shut_ok(h, cfg, m, b, at),
 {
-    let d = ev_data(h[at]);
-    assert(held_to(h, a, d));
-    lemma_held(h, cfg, l, m, a, b, d);
-    let n = choose|n: int| #[trigger] shut_from(h, cfg, l, a, n);
-    let k = crate::blind_rest::lemma_cut(a, b, n);
-    if works_on(b, k) {
-        crate::blind_gone::lemma_blind_works(a, b, n, k);
-    }
-    crate::blind_gone::lemma_starts_take(a, n);
-    crate::blind_gone::lemma_starts_take(b, k);
-    let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(n), s, app, c);
-    crate::blind_rest::lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
+    lemma_held(h, cfg, l, m, a, b, ev_data(h[at]));
+    let k = lemma_reason_carried(h, cfg, l, m, a, b, x);
     assert(shut_from(h, cfg, m, b, k));
 }
 
+/// One by a connection whose table only the list with loss recovery's acts shows full: that list has the reason itself.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, n: int, i: int, at: int)
+    requires
+        same_life(l, m),
+        0 <= n < l.acts.len(),
+        0 <= i < m.acts.len(),
+        l.acts[n] == m.acts[i],
+        m.acts[i] is Reset,
+        alike(l, m, l.acts.take(n), m.acts.take(i)),
+        reset_shut_beside(h, cfg, l, m, l.acts, n, at),
+        exists|t: int| #[trigger] done_posn(h, cfg, m, l.acts, n, t),
+    ensures
+        reset_shut_ok(h, cfg, m, m.acts.take(i), at),
+{
+    let (a, b) = (l.acts.take(n), m.acts.take(i));
+    let d = ev_data(h[at]);
+    assert(held_to(h, a, d));
+    lemma_held(h, cfg, l, m, a, b, d);
+    let t = choose|t: int| #[trigger] done_posn(h, cfg, m, l.acts, n, t);
+    assert(strip(m.acts.take(t)) == strip(b)) by {
+        assert(strip(a) == strip(b));
+    }
+    assert(t == i) by {
+        if t < i {
+            crate::strip::lemma_strip_take(m.acts, t, i);
+        } else if i < t {
+            crate::strip::lemma_strip_take(m.acts, i, t);
+        }
+    }
+    let x = choose|x: int| #[trigger] done_at(h, cfg, m, b, x);
+    assert(full_at(h, cfg, m, b, x));
+    assert(may_close(h, cfg, m, b, false, INTERNAL_ERROR));
+    assert(b.take(b.len() as int) =~= b);
+    assert(close_known(h, cfg, m, b.take(b.len() as int), PacketKind::OneRtt, false, INTERNAL_ERROR));
+    assert(shut_from(h, cfg, m, b, b.len() as int));
+}
+
+/// `acts_reset` of the whole life, from the plain one's and what it takes from the whole life.
 pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
         life_timed(h, l),
         life_timed(h, m),
-        acts_reset(h, cfg, l),
+        acts_reset_beside(h, cfg, l, m),
     ensures
         acts_reset(h, cfg, m),
 {
     reveal(acts_reset);
+    reveal(acts_reset_beside);
     assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Reset { at } ==> this_turns(h, m.acts.take(i), at)
         && (reset_ok(h, m.acts.take(i), at) || reset_shut_ok(h, cfg, m, m.acts.take(i), at))) by {
         if let Act::Reset { at } = m.acts[i] {
             let n = lemma_at(l, m, i);
             assert(l.acts[n] == m.acts[i]);
             lemma_reset(h, cfg, l, m, l.acts.take(n), m.acts.take(i), at);
-            if reset_shut_ok(h, cfg, l, l.acts.take(n), at) {
-                lemma_reset_shut(h, cfg, l, m, l.acts.take(n), m.acts.take(i), at);
+            if reset_shut_beside(h, cfg, l, m, l.acts, n, at) {
+                let (a, b) = (l.acts.take(n), m.acts.take(i));
+                if exists|x: int| #[trigger] said_from(h, cfg, l, m, a, x) {
+                    let x = choose|x: int| #[trigger] said_from(h, cfg, l, m, a, x);
+                    assert(held_to(h, a, ev_data(h[at])));
+                    assert(b.is_prefix_of(m.acts)) by {
+                        assert(m.acts.take(i) =~= b);
+                    }
+                    lemma_reset_said(h, cfg, l, m, a, b, x, at);
+                } else {
+                    lemma_reset_done(h, cfg, l, m, n, i, at);
+                }
             }
         }
     }

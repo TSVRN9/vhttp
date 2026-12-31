@@ -2,7 +2,7 @@
 //! sent of it (`reasons.rs` has it of the closes sent), or it was closed by the client or reset, or its time was up (`gone_told.rs`). So the excuse
 //! that a life takes nothing in any more (`over::over_since`) is no excuse for a server that goes deaf.
 #![allow(unused_imports)]
-use crate::tabled_chain::{echo_at, echo_table};
+use crate::tabled_chain::{done_full, echo_at, echo_table};
 use vstd::prelude::*;
 
 use crate::aead_cause::{lemma_spent_may, lemma_worn_for};
@@ -130,11 +130,13 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
     }
 }
 
-/// A close of INTERNAL_ERROR that the connection's record gives no reason for, and that has not been sent, stands over a full table of Echo
-/// records by the acts. (One that has been sent is read off the log instead, `lemma_logs_end`.)
+/// A close of INTERNAL_ERROR that the connection's record gives no reason for stands over a full table by the acts: of Echo records in both
+/// lists, or, once a close went out, of a HANDSHAKE_DONE dropped under it, of which the plain list, saying of no loss, knows nothing.
 pub open spec fn table_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: Life, wa: Seq<Act>, q: SpecQuicServer) -> bool {
-    q.h3s.conn.v_closes() == 0 ==> q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && c == INTERNAL_ERROR && !reason_by((false, false),
-        q, c) ==> echo_table(h, cfg, l, a) && echo_table(h, cfg, m, wa)
+    q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && c == INTERNAL_ERROR && !reason_by((false, false), q, c) ==> {
+        ||| echo_table(h, cfg, l, a) && echo_table(h, cfg, m, wa)
+        ||| q.h3s.conn.v_closes() != 0 && done_full(h, cfg, m, wa)
+    }
 }
 
 /// The grounds of a close of INTERNAL_ERROR that read a life's acts but for how full the table is.
@@ -170,17 +172,18 @@ proof fn lemma_table_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     reveal(crate::tabled::slots_tabled);
     reveal(quictls::why_known::why_so);
     reveal(crate::tabled_chain::both_echo);
+    reveal(crate::tabled_chain::both_full);
 }
 
-/// A closing connection's close has a reason in the acts, sent or not.
+/// A closing connection's close has a reason in the acts, sent or not; but for one sent over a table that only the whole list shows full.
 proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer, m: Life, wa: Seq<Act>)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
         q.h3s.conn.v_phase_spec() is Closing,
-        q.h3s.conn.v_closes() == 0,
         table_why(h, cfg, ls[j], l.acts, m, wa, q),
     ensures
-        exists|k: PacketKind, app: bool, c: u64| #[trigger] close_moves(h, cfg, ls[j], l.acts, m, wa, k, app, c),
+        (exists|k: PacketKind, app: bool, c: u64| #[trigger] close_moves(h, cfg, ls[j], l.acts, m, wa, k, app, c)) || q.h3s.conn.v_closes() != 0
+            && done_full(h, cfg, m, wa),
 {
     let (a, z, k) = (l.acts, ls[j], PacketKind::OneRtt);
     lemma_view_worn(h, cfg, ls, o, j, h1, l, q);
@@ -200,6 +203,9 @@ proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
         }
     } else if c == INTERNAL_ERROR {
         // no reason in the record: the glue's, over a full table
+        if !(echo_table(h, cfg, z, a) && echo_table(h, cfg, m, wa)) {
+            return;
+        }
         assert(close_moves(h, cfg, z, a, m, wa, k, false, c));
         return;
     }
@@ -410,7 +416,7 @@ proof fn lemma_none_sent_by(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
 
 /// The slot `c` at view `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+pub(crate) proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
@@ -517,6 +523,7 @@ proof fn lemma_before_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
         q.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == c,
     ensures
         close_known(h, cfg, ls[j], a, PacketKind::OneRtt, false, c),
+        c == INTERNAL_ERROR ==> read_ground(h, cfg, ls[j], a),
 {
     let (b, z, k) = (l.acts, ls[j], PacketKind::OneRtt);
     let why = q.h3s.conn.v_close_spec()->Some_0.2;
@@ -575,6 +582,9 @@ proof fn lemma_before_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
     } else {
         assert(exists|od: Seq<u8>, x: int| #[trigger] ids_told(h, cfg, z.tp, od, x));
         lemma_reason_judged(h, cfg, z, a, Seq::empty(), q, c);
+        assert(c == INTERNAL_ERROR ==> read_ground(h, cfg, z, a)) by {
+            reveal(crate::closing_frame::acts_so);
+        }
     }
     lemma_known_so(h, cfg, z, a, k, false, c, Seq::empty());
     lemma_so_known(h, cfg, z, a, k, false, c, Seq::empty());
@@ -594,7 +604,10 @@ pub proof fn lemma_drained_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
-            shut_from(h, cfg, ls[j], a, a.len() as int)
+            let x = run[k].slots[c].q.h3s.conn.v_close_spec()->Some_0.1;
+            &&& shut_from(h, cfg, ls[j], a, a.len() as int)
+            &&& close_known(h, cfg, ls[j], a, PacketKind::OneRtt, false, x)
+            &&& x == INTERNAL_ERROR ==> read_ground(h, cfg, ls[j], a)
         }),
 {
     let w = led_of(run, units, k).0;
@@ -623,7 +636,7 @@ proof fn lemma_no_more(v: Seq<Act>, b: Seq<Act>, i: int)
 }
 
 /// A closing connection that the unit reset: the acts before the `Reset` have the close it had sent or held back, and nothing of an open one
-/// since.
+/// since. Or the whole acts have it, a full table that the plain ones do not show.
 pub proof fn lemma_closing_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, at: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -638,13 +651,24 @@ pub proof fn lemma_closing_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         run[k + 1].slots[c].q.h3s.conn.rx_log == run[k].slots[c].q.h3s.conn.rx_log,
         sent_log(run[k + 1].slots[c].q) == sent_log(run[k].slots[c].q),
     ensures
-        exists|m: int| #[trigger] shut_from(h, cfg, ls[led_of(run, units, k).0.who[c]], a, m),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let v = led_of(run, units, k).0.ls[j].acts;
+            let (mm, wa) = (whole(run, units, ls)[j], whole_of(run, units, k)[j]);
+            done_full(h, cfg, mm, wa) || !works_on(a, v.len() as int) && exists|s: PacketKind, app: bool, x: u64| #[trigger] close_moves(h, cfg, ls[j],
+                v, mm, wa, s, app, x)
+        }),
 {
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     let j = w.who[c];
     let (v, b, p, q) = (w.ls[j].acts, w2.ls[j].acts, run[k].slots[c].q, run[k + 1].slots[c].q);
-    lemma_closing_end(h, cfg, run, units, ls, k, c);
     lemma_slot_said(h, cfg, run, units, ls, k, c);
+    lemma_table_why(h, cfg, run, units, ls, k, c);
+    let (mm, wa) = (whole(run, units, ls)[j], whole_of(run, units, k)[j]);
+    lemma_view_closing(h, cfg, ls, w.owner, j, run[k].hist, w.ls[j], p, mm, wa);
+    if done_full(h, cfg, mm, wa) {
+        return;
+    }
     lemma_slot_said(h, cfg, run, units, ls, k + 1, c);
     lemma_view_ground(h, cfg, ls, w.owner, j, run[k].hist, w.ls[j], p);
     lemma_view_ground(h, cfg, ls, w2.owner, j, run[k + 1].hist, w2.ls[j], q);
@@ -666,7 +690,6 @@ pub proof fn lemma_closing_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
             lemma_no_more(v, b, i);
         }
     }
-    assert(shut_from(h, cfg, ls[j], a, v.len() as int));
 }
 
 /// ... and so a close held back was for a reason that the acts show, then and later (`shut_from`).

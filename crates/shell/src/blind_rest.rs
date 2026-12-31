@@ -894,7 +894,7 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     }
     assert forall|j: int| 0 <= j < ms.len() implies crate::client_reset::acts_reset(h, cfg, #[trigger] ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && dgrams_spun(ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(crate::client_reset::acts_reset(h, cfg, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_spun(l));
+        assert(crate::client_reset::acts_reset_beside(h, cfg, l, m) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_spun(l));
         crate::blind_early::lemma_rest_reset(h, cfg, l, m);
         crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
         crate::blind_early::lemma_rest_spun(l, m);

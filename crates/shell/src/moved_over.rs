@@ -329,7 +329,7 @@ proof fn lemma_reset_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::client_reset::lemma_lift_resets(h, cfg, run, units, ls);
     crate::tabled::lemma_life_here(h, cfg, run, units, ls, k, c);
     assert(l.acts[0] == ls[j].acts[0]);
-    lemma_reset_told(h, cfg, l, a, at);
+    lemma_reset_told(h, cfg, l, whole(run, units, ls)[j], a, at);
     lemma_token_end(h, a, at);
 }
 
@@ -398,9 +398,9 @@ pub proof fn lemma_end_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// A Reset that the acts hold came of a token of a NEW_CONNECTION_ID that they hold, in a datagram that had come.
-proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int)
     requires
-        crate::client_reset::acts_reset(h, cfg, l),
+        crate::client_reset::acts_reset_beside(h, cfg, l, m),
         a.is_prefix_of(l.acts),
         was_reset(a),
         crate::still::all_within(a, at),
@@ -413,15 +413,15 @@ proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     assert(l.acts[i] == a[i]);
     let b = a.take(i);
     assert(l.acts.take(i) =~= b);
-    lemma_reset_of(h, cfg, l, i);
+    lemma_reset_of(h, cfg, l, m, i);
     lemma_frames_first(h, a, i);
     lemma_token_frame(h, b, a, t, at);
 }
 
 /// The datagram of a `Reset` was one for a token that the acts before it gave.
-proof fn lemma_reset_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+proof fn lemma_reset_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
     requires
-        crate::client_reset::acts_reset(h, cfg, l),
+        crate::client_reset::acts_reset_beside(h, cfg, l, m),
         0 <= i < l.acts.len(),
         l.acts[i] is Reset,
     ensures
@@ -436,16 +436,16 @@ proof fn lemma_reset_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     hide(shut_from);
     hide(this_turns);
     hide(reset_ok);
-    hide(reset_shut_ok);
+    hide(crate::client_reset::reset_shut_beside);
     let (t, b) = (l.acts[i]->Reset_at, l.acts.take(i));
-    assert(reset_ok(h, b, t) || reset_shut_ok(h, cfg, l, b, t)) by {
-        reveal(crate::client_reset::acts_reset);
+    assert(reset_ok(h, b, t) || crate::client_reset::reset_shut_beside(h, cfg, l, m, l.acts, i, t)) by {
+        reveal(crate::client_reset::acts_reset_beside);
         assert(l.acts[i] is Reset);
     }
     if reset_ok(h, b, t) {
         reveal(reset_ok);
     } else {
-        reveal(reset_shut_ok);
+        reveal(crate::client_reset::reset_shut_beside);
     }
 }
 

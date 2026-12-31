@@ -47,14 +47,15 @@ pub open spec fn closes_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life) ->
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> dgram_beside(h, cfg, l, m, i, ps))
 }
 
-/// `accounts_proved` of the plain lives `ls`, whose whole lives are `ms`: word for word but for `closes_beside`.
+/// `accounts_proved` of the plain lives `ls`, whose whole lives are `ms`: word for word but for `closes_beside` and
+/// `acts_reset_beside`.
 pub open spec fn accounts_beside(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     &&& accounts_woven(h, cfg, ls)
     &&& forall|j: int| 0 <= j < ls.len() ==> closes_beside(h, cfg, #[trigger] ls[j], ms[j]) && errors_end(h, cfg, ls[j]) && dgrams_sealed(h, cfg, ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset_beside(h, cfg, #[trigger] ls[j], ms[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_spun(#[trigger] ls[j])
