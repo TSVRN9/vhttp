@@ -1615,6 +1615,31 @@ proof fn lemma_sat_budget()
     assert(crate::amp::recv_sum(t3) == 1600 && crate::amp::sent_sum(t3) == 1200);
 }
 
+/// The three closing states of `sat_ConnApi_open`, each for three PTOs of 1,024,000: a fn of its own for the rlimit.
+#[cfg(verus_keep_ghost)]
+fn sat_open_closing() -> (r: (Lifecycle, Lifecycle, Lifecycle))
+    ensures
+        sat_unsent(r.0) && sat_unsent(r.1) && sat_unsent(r.2),
+        r.0.phase_spec() is Closing && r.0.close_spec() == Some((false, 0x178u64, Seq::<u8>::empty())),
+        r.0.deadline_spec() == Some(3_072_000u64),
+        r.1.phase_spec() is Closing && r.1.close_spec() == Some((true, 0x100u64, Seq::<u8>::empty())),
+        r.1.deadline_spec() == Some(3_072_000u64),
+        r.2.phase_spec() is Closing && r.2.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty())),
+        r.2.deadline_spec() == Some(3_072_000u64),
+{
+    let reason: Vec<u8> = Vec::new();
+    proof {
+        assert(reason@.take(0) =~= Seq::<u8>::empty());
+    }
+    let mut lx = Lifecycle::new();
+    lx.enter_closing(0, 1_024_000, false, 0x178, reason.as_slice());
+    let mut lcl = Lifecycle::new();
+    lcl.enter_closing(0, 1_024_000, true, 0x100, reason.as_slice());
+    let mut la = Lifecycle::new();
+    la.enter_closing(0, 1_024_000, false, 0x128, reason.as_slice());
+    (lx, lcl, la)
+}
+
 /// `ConnApi`'s Open witness (SAT-OPEN; §7.3, as `sat_ConnApi`): the trace `SatOpen` names, built by the components'
 /// own constructors and ops, whose ensures are the only way to know their values. Never called; compiled only with
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
@@ -1654,13 +1679,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         Paths::lemma_budget_open(&paths, 0);
     }
     let lc = Lifecycle::new();
-    let reason: Vec<u8> = Vec::new();
-    let mut lx = Lifecycle::new();
-    lx.enter_closing(0, 3_072_000, false, 0x178, reason.as_slice());
-    let mut lcl = Lifecycle::new();
-    lcl.enter_closing(0, 3_072_000, true, 0x100, reason.as_slice());
-    let mut la = Lifecycle::new();
-    la.enter_closing(0, 3_072_000, false, 0x128, reason.as_slice());
+    let (lx, lcl, la) = sat_open_closing();
     let idle = IdleTimer::new(0);
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
@@ -1846,7 +1865,6 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
             reveal(crate::ack_track::RecvPns::noted);
             reveal(sat_owed);
         }
-        assert(reason@.take(0) =~= Seq::<u8>::empty());
         crate::api_spec::refusals::lemma_plain(recv_i);
         crate::api_spec::refusals::lemma_plain(recv_h);
         crate::api_spec::refusals::lemma_plain(recv_1);
