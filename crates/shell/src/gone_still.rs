@@ -7,7 +7,7 @@
 use vstd::prelude::*;
 
 use crate::gone::*;
-use crate::gone_first::{closed_app, lasted_whole, took_whole};
+use crate::gone_first::{closed_whole, lasted_whole, took_whole};
 use crate::gone_closed::{lemma_before, lemma_by_waited, lemma_end_time, lemma_ended_by, lemma_same_kept};
 use crate::gone_idle::{clocked, lemma_time_on};
 use crate::home::*;
@@ -20,7 +20,7 @@ use quic::payload::PacketKind;
 verus! {
 
 /// We closed after a packet: the last thing the connection did while open was to take it (`gone_first::took_far`), nothing had ended the connection before,
-/// a close of ours is in the acts, the client had proved its address or the first close went at the packet's time (`close_timely`), the close is an application's or that packet's frames gave no shorter
+/// a close of ours is in the acts, the client had proved its address or the first close went at the packet's time (`close_timely`), the close is an application's or the AEAD limit's, or that packet's frames gave no shorter
 /// period than the whole of it, and no other ground of a drop is there.
 pub open spec fn closed_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int| #[trigger] after_close_at(h, cfg, l, a, at, s)
@@ -29,7 +29,7 @@ pub open spec fn closed_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 /// ... act `s` of `a` is that packet.
 pub open spec fn after_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& crate::gone_first::took_far(a, s)
-    &&& ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false) || closed_app(h, a)
+    &&& ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false) || closed_whole(h, a)
     &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -82,9 +82,9 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
     assert(crate::gone_first::took_far(a, s));
 }
 
-/// It was kept from the packet on: for the whole packet's period, if it is an application's close.
+/// It was kept from the packet on: for the whole packet's period, if it is an application's close or the AEAD limit's.
 pub open spec fn took_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
-    lasted_for(h, cfg, l, a, s + 1) && (closed_app(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
+    lasted_for(h, cfg, l, a, s + 1) && (closed_whole(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
 }
 
 /// The wait had run out, or the three PTOs: from the packet on, or from a later end.

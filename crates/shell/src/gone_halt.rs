@@ -118,7 +118,7 @@ proof fn lemma_closes_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 /// The clock read that stands in the whole acts `f` after unit `m` stands in the lives' own no later than where `m` began: the unit, which ended
 /// the connection, is no clock read's, or gave the life nothing else.
 #[verifier::spinoff_prover]
-proof fn lemma_before_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int, f: Seq<Act>, t: int) -> (t1: int)
+pub(crate) proof fn lemma_before_ender(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int, f: Seq<Act>, t: int) -> (t1: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),
@@ -251,7 +251,7 @@ pub open spec fn ender_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_ender_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
+pub(crate) proof fn lemma_ender_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
     p: int) -> (m: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -380,7 +380,7 @@ proof fn lemma_halted_drop(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// What took a slot of which the acts tell no end.
 #[verifier::spinoff_prover]
-proof fn lemma_halted_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
+pub(crate) proof fn lemma_halted_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         one_clock(h),
@@ -435,7 +435,7 @@ proof fn lemma_halted_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// The close of a slot held back at view `p` did not fit: by the datagrams of the client's that came before the read the server waited from.
 #[verifier::spinoff_prover]
-proof fn lemma_halted_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
+pub(crate) proof fn lemma_halted_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
     p: int, s: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -544,7 +544,7 @@ proof fn lemma_halted_place(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// A `Tick` among the first acts.
-proof fn lemma_tick_whole(a: Seq<Act>, f: Seq<Act>, t: int)
+pub(crate) proof fn lemma_tick_whole(a: Seq<Act>, f: Seq<Act>, t: int)
     requires
         f.len() <= a.len() && a.take(f.len() as int) == f,
         0 <= t < f.len(),
