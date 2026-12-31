@@ -303,21 +303,6 @@ pub(crate) proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
     lemma_end_first(h, cfg, l, a, e);
 }
 
-/// `Gone` is mild too.
-pub(crate) proof fn lemma_mild_gone(a: Seq<Act>)
-    requires
-        a.len() > 0 && a.last() is Gone,
-        mild_acts(a.drop_last()),
-    ensures
-        mild_acts(a),
-{
-    assert forall|v: int| 0 <= v < a.len() implies mild(#[trigger] a[v]) by {
-        if v < a.len() - 1 {
-            assert(a.drop_last()[v] == a[v]);
-        }
-    }
-}
-
 // =====================================================================================================================
 // Acts and logs
 // =====================================================================================================================
@@ -2433,96 +2418,6 @@ pub(crate) proof fn lemma_born_first(d: Seq<u8>, now: u64, r: SpecRand, tp: quic
     let od = quictls::cids::initial_od(d)->Some_0;
     let b = seq![TlsCall::Born { odcid: od }];
     assert(q.log.take(1)[0] == b[0]);
-}
-
-/// The slot that unit `m`, a first datagram, made, and the call that accepted it.
-#[verifier::spinoff_prover]
-proof fn lemma_newborn_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId) -> (r: (
-    Seq<u8>,
-    u64,
-    SpecRand,
-    quic::tp::TransportParams,
-    Seq<AppEvent>,
-))
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-    ensures
-        accepted_ok(r.0, 0, r.1, r.2, r.3, Some(run[m + 1].slots[c].q), r.4),
-        r.1 == run[m].last_now,
-        run[m + 1].last_now == run[m].last_now,
-        !(units[m] is Timer),
-        run[m + 1].cfg.chains == cfg.chains,
-        run[m + 1].slots[c].addrs.contains_key(0),
-        crate::slot_paths::slot_on_paths(run[m + 1].slots[c]),
-{
-    hide(server_ok_run);
-    let (old, new) = (run[m], run[m + 1]);
-    lemma_unit_of(h, cfg, run, units, m);
-    lemma_born_is(old, units[m], new, led_of(run, units, m).0, c);
-    let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, units[m], new, c);
-    assert(now == old.last_now);
-    assert(new.cfg.chains == cfg.chains) by {
-        lemma_cfg_upto(h, cfg, run, units, m + 1);
-    }
-    assert(new.slots[c].addrs.contains_key(0));
-    assert(crate::slot_paths::slot_on_paths(new.slots[c])) by {
-        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, m + 1);
-        reveal(crate::slot_paths::slots_on_paths);
-    }
-    (d, now, r, tp, ev)
-}
-
-/// The probe timeout of a connection that its first datagram opened and ended, by what TLS had read.
-#[verifier::spinoff_prover]
-proof fn lemma_newborn_pto(cs: Seq<SpecCertChain>, ltp: Seq<u8>, s: SpecSlot, d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>)
-    requires
-        accepted_ok(d, 0, now, r, tp, Some(s.q), ev),
-        !(s.q.h3s.conn.v_phase_spec() is Open),
-        quictls::qsg::born_rtt::quiet_log(s.q.log),
-        crate::slot_paths::slot_on_paths(s),
-        s.addrs.contains_key(0),
-        ran_ok(s.q.log, s.q.tls),
-        s.q.tls.cfg == cs && s.q.tls.tp == ltp,
-    ensures
-        s.q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), floor_mad(tls_fold(cs, ltp, s.q.log).1), PacketKind::OneRtt),
-{
-    quictls::qsg::born_rtt::lemma_born_rtt(d, 0, now, r, tp, s.q, ev);
-    assert(quictls::api_spec::qs_view::peer_told(s.q.h3s.conn, s.q.tls)) by {
-        reveal(accepted_ok);
-    }
-    lemma_goes_by(s.q);
-    lemma_answers(cs, ltp, s.q);
-    lemma_slot_zero();
-    lemma_floor(s, tls_fold(cs, ltp, s.q.log).1, rtt_init());
-}
-
-/// A connection that its first datagram, unit `m`, opened and ended.
-#[verifier::spinoff_prover]
-pub(crate) proof fn lemma_newborn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= m < units.len(),
-        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
-        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
-        mild_acts(ls[j].acts),
-        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-    ensures
-        run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt_init(), floor_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
-        state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
-        run[m + 1].last_now == run[m].last_now,
-        !(units[m] is Timer),
-{
-    hide(server_ok_run);
-    reveal(viewed_tls);
-    let (d, now, r, tp, ev) = lemma_newborn_slot(h, cfg, run, units, m, c);
-    lemma_after_call(h, cfg, run, units, ls, m + 1, c, j);
-    lemma_newborn_pto(cfg.chains, ls[j].tp, run[m + 1].slots[c], d, now, r, tp, ev);
-    lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
 }
 
 proof fn lemma_born_told(d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
