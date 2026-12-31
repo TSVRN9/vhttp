@@ -73,6 +73,14 @@ shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable fro
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
 shell::theorem_every_step_gated	theorem for review (catalog C10): over every run, what a stranger can make the server keep grows only on a packet that opened; the statement itself, so no caller
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
+shell::chal_still::lemma_told_unit	staged (row mm-late-answer): called on phase-cl-recpaths14 (chal_live_run, chal_sends), goes with that merge
+shell::lemma_chals_upto	staged (row mm-late-answer): called on phase-cl-recpaths14 (chal_live_run, chal_sends), goes with that merge
+shell::lemma_live_start	staged (row mm-late-answer): called on phase-cl-recpaths14 (chal_live_run, chal_sends), goes with that merge
+shell::lemma_road_strayed	staged (row mm-rec-paths): a timer's unit that writes where it went keeps the road; for the timer's road step, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_served_datagram	staged (row mm-late-answer): called by chal_live_run on phase-cl-recpaths14, goes with that merge
+shell::lemma_served_pump	staged (row mm-late-answer): called by chal_live_run on phase-cl-recpaths14, goes with that merge
+shell::lemma_told_failed	staged (row mm-late-answer): a challenge timed past the clock has failed by the acts; for the failed arms of dg_left, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_wait_over	staged (row mm-rec-paths): the converse of chal_told, for the failed arms of dg_left; no caller yet (docs/areas/cl-recpaths.md)
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow (and token_lives::lemma_tokens_given, closed row aud-s5); no caller by design
 tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
