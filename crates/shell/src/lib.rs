@@ -425,6 +425,8 @@ pub mod chal_unit;
 pub mod chal_went;
 // the one induction over the run that gives `sends_settled` and `dg_left`
 #[cfg(verus_keep_ghost)]
+pub mod settled_due;
+#[cfg(verus_keep_ghost)]
 pub mod settled_run;
 #[cfg(verus_keep_ghost)]
 pub mod settled_waits;

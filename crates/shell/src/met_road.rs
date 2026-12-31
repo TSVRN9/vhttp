@@ -37,7 +37,7 @@ pub proof fn lemma_followed_unfailed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 }
 
 /// What the path had carried, the longer acts have it carry.
-proof fn lemma_carried_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
+pub(crate) proof fn lemma_carried_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
     requires
         a.is_prefix_of(b),
         crate::amps::no_drop(b),
