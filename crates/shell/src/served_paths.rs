@@ -213,6 +213,42 @@ pub proof fn lemma_served_on(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     }
 }
 
+/// A step quic feeds the connection sends nothing, and a path it adds has no history (`conn_fed`): so it keeps them so.
+#[verifier::spinoff_prover]
+pub proof fn lemma_served_fed(a: SpecQuicServer, b: SpecQuicServer, path: Option<PathId>, n: nat, now: u64)
+    requires
+        conn_fed(a.h3s.conn, b.h3s.conn, path, n),
+        b.h3s.conn.paths.paths.wf(),
+        paths_served(a, now),
+    ensures
+        paths_served(b, now),
+{
+    let (x, y) = (a.h3s.conn.paths.paths, b.h3s.conn.paths.paths);
+    x.lemma_wf();
+    y.lemma_wf();
+    assert forall|p: PathId| #[trigger] y.has(p) implies !expired(y.path(p), now) by {
+        let (t, u) = (tr(x, p), tr(y, p));
+        assert(tr_grew(t, u));
+        assert(u.take(t.len() as int) =~= t);
+        assert forall|i: int| t.len() <= i < u.len() implies !((#[trigger] u[i]) is Asked) by {
+            assert(!of_send(u[i]));
+        }
+        assert(waits(val_run(t), now)) by {
+            if x.has(p) {
+                assert(x.ever(p));
+                x.lemma_val(p);
+                assert(!expired(x.path(p), now));
+            } else {
+                assert(!x.ever(p));
+                assert(t =~= Seq::empty());
+            }
+        }
+        lemma_quiet_waits(t, u, now);
+        assert(y.ever(p));
+        y.lemma_val(p);
+    }
+}
+
 /// A connection the datagram `d` made has sent no challenge: none of its validations is over at any time.
 #[verifier::spinoff_prover]
 pub proof fn lemma_born_served(d: Seq<u8>, path: PathId, at: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>, now: u64)
@@ -279,6 +315,27 @@ pub proof fn lemma_later_served(q: SpecQuicServer, now: u64)
     }
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timers_later(q.v_conn_spec(), now);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(q.v_conn_spec());
+}
+
+/// A view whose connections are as kept and whose timers on `c` are all later than `now`: `c` may be sent from.
+pub proof fn lemma_run_may_send(v: SpecServer, c: ConnId, now: u64)
+    requires
+        crate::dropped::slots_sound(v),
+        crate::wake::timers_run(v, c, now),
+        v.slots.contains_key(c),
+        now < u64::MAX,
+    ensures
+        may_send(v.slots[c].q, now),
+{
+    let q = v.slots[c].q;
+    if conn_open(q) {
+        assert(conn_inv(q.v_conn_spec())) by {
+            reveal(crate::dropped::slots_sound);
+            reveal(crate::dropped::slot_sound);
+        }
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(q.v_conn_spec());
+        lemma_later_served(q, now);
+    }
 }
 
 /// A send keeps them so.
