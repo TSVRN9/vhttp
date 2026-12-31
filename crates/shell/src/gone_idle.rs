@@ -15,6 +15,7 @@ use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
 use crate::exact::*;
 use crate::gone_closed::{closed_by_server, closed_by_packet};
 use crate::gone_still::closed_after;
+use crate::gone_brought::closed_brought;
 use crate::gone_stop::closed_by_stop;
 use crate::gone_held::closed_held;
 use crate::gone_early::closed_early;
@@ -77,7 +78,7 @@ pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         ||| gone_else_unasked(h, cfg, l, a, at) && !asked_ever(h, a) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
             && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_tls_born(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
             && !closed_woken(h, cfg, l, a, at) && !closed_early(h, cfg, l, a, at) && !closed_past(h, cfg, l, a, at) && !closed_halted(h, cfg, l, a, at)
-            && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at) && !closed_led(h, cfg, l, a, at)
+            && !closed_at_birth(h, cfg, l, a, at) && !closed_after(h, cfg, l, a, at) && !closed_brought(h, cfg, l, a, at) && !closed_led(h, cfg, l, a, at)
             && !closed_late(h, cfg, l, a) && !closed_probed(h, cfg, l, a, at)
     }
 }
@@ -870,6 +871,12 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
             }
             assert(ticks_ok(h, ts[j]));
             crate::gone_probed::lemma_gone_probed(h, cfg, run, units, ts, ls, j, x);
+        } else if closed_brought(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            assert(clocked(h, m)) by {
+                reveal(same_life);
+                lemma_whole_clocked(h, ts[j], m);
+            }
+            crate::gone_brought::lemma_gone_brought(h, cfg, m, x);
         } else if closed_after(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
             assert(clocked(h, m)) by {
                 reveal(same_life);

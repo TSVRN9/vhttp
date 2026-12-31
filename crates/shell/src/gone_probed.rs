@@ -140,7 +140,7 @@ proof fn lemma_probed_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, u: i
 }
 
 /// The end that began with the first act after which the connection was ending.
-proof fn lemma_first_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+pub(crate) proof fn lemma_first_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
     requires
         0 < n <= a.len(),
         ending(h, cfg, l, a.take(n)),

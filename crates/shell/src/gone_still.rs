@@ -135,7 +135,7 @@ proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
 
 /// The connection ended no later than the time `lasted_at` counts from, and its probe timeout did not move in between.
 #[verifier::spinoff_prover]
-proof fn lemma_after_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
+pub(crate) proof fn lemma_after_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
     requires
         one_clock(h),
         clocked(h, m),

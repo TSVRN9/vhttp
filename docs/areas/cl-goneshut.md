@@ -20,7 +20,7 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
 ## The arm: what `gone_excused` still excuses at one address
 
 `gone_else_unasked` (a close of ours or of the client's is in the acts, or a reset token; or `unproved` or numbers used up, with `shut_said`) and none
-of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_early`, `closed_halted`, `closed_probed`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
+of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_early`, `closed_halted`, `closed_probed`, `closed_brought`, `closed_past`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
 every history not marked proved.
 
 | History | State | Where / what is needed |
@@ -31,7 +31,7 @@ every history not marked proved.
 | The same with H3_NO_ERROR, whatever the ACK did | proved | `closed_by_stop` |
 | An application's close (any code) after that packet, whatever the ACK did | proved | `closed_after`: HTTP/3 closes only once all the frames are taken (quictls `lemma_one_app`, `gone_first::took_whole`, `gone_app`) |
 | Our close for AEAD_LIMIT_REACHED after that packet, whatever the ACK did (and after a packet of an earlier call) | proved | `closed_after`: the glue closes for the AEAD's limits only once the call's packets are through, so all the frames were taken (quictls `qsg::aead_end::lemma_one_aead`, `gone_aead::lemma_aead_ended`, `gone_first::took_whole`) |
-| Any other transport close of ours found in that packet's datagram, with an ACK frame that raised the probe timeout | left; for part of it the server is right and the statement asks more (below) | a frame the server may close for, or a later packet of the datagram it refuses |
+| Any other transport close of ours found in that packet's datagram, with an ACK frame that raised the probe timeout: one the server may close for and need not (`brought_close`), or one that ended the connection with the packet; wherever the ACK is among the frames | proved (cl-shutwords; the statement's `ended_for` mended, docs/rca/2026-12-31-period-from-an-ack-never-taken.md) | `gone_brought::lemma_gone_brought`, `closed_brought` |
 | Any other transport close of ours of a later call (a full table of packets sent) with no datagram of ours before it, the packet's ACK having raised the probe timeout | left | `lasted_at` or `waited_at` should hold, but `closed_after` asks the ACK condition of them too |
 | The closing packet (ours found, or the client's CLOSE) not first of its datagram, no two packets of the datagram up to it, it too, with an ACK frame in one packet number space (as Initial, Handshake and 1-RTT packets all acknowledging, the last closing) | proved | `gone_lead::lemma_gone_led`, `closed_led` (`gone_spaced::acks_apart`), `cut_left::lemma_closing_left`; `quictls::qsg::heard_lead`, `gone_alike` |
 | Two packets of one packet number space in the closing (or failing) datagram, each with an ACK frame | left (carryover `goneshut-acks`) | since the merge into phase-land-goneshut the acts of the datagram that ended a connection are woven with recovery's (`ending_heard::cuts_here`), so they judge the second ACK as recovery did; what is left is to drop `gone_spaced::acks_apart` from `gone_lead::led_last` and its like from `gone_lone` |
@@ -46,7 +46,7 @@ every history not marked proved.
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, the client having sent more after the packet, its address still unproved, and the server having waited after the last of those datagrams (a clock read with `slept`, before the last clock read, no datagram of the client's between them) | proved | `gone_woken::lemma_gone_woken`, `closed_woken` |
 | The same, the clock read after the client's last datagram ending no wait, the read before that one not yet past the period from the packet (`kept_for` from the packet, RFC 9000 §10.2) | proved | `gone_early::lemma_gone_early`, `closed_early` (`early_period::lemma_period_over`: a connection still Closed has that period over) |
-| The same, the read before that one already past the period: the client's last datagram came in a turn that began after the period was over | left; cannot be proved as stated (below) | the server is within RFC 9000 §10.2, the statement asks more here |
+| The same, the read before that one already past the period: the client's last datagram came in a turn that began after the period was over | proved (cl-shutwords; `shut_unsaid` mended, docs/rca/2026-12-31-room-read-after-the-period.md) | `gone_past::lemma_gone_past`, `closed_past`, which holds of `closed_held`'s, `closed_woken`'s and `closed_early`'s histories too |
 | A close never sent, a datagram of ours after the packet, a clock read before that datagram, and the reason first standing after it: the reason had to end the connection (no earlier acts did), or it may, and the client never proved its address and sent nothing after some packet's datagram or the server waited after its last | proved | `gone_probed::lemma_gone_probed`, `closed_probed`: the datagram is where the period counts from; the ending unit left the reason in its acts (`gone_halt::lemma_ender_said`), so it came three PTOs before the drop (RFC 9000 §10.2) |
 | A close never sent and a datagram of ours after the packet, outside that row | left | a reason that stood before our last datagram (the server went on sending); the datagram sent in the connection's first turn, before any clock read; the client's datagrams as in the two "left" rows on a held close |
 | A close never sent, `ended_for < kept_for` (the packet's first frames gave a shorter probe timeout than all of them) | left: no statement change needed, a proof is missing (below) | no packet's close can be held back where `ended_for < kept_for`; `closed_halted` and `closed_probed` ask nothing of `ended_for` |
@@ -79,7 +79,7 @@ with a different Stateless Reset Token field value or a different Sequence Numbe
 connection IDs, the endpoint MAY treat that receipt as a connection error of type PROTOCOL_VIOLATION." And of the period (§10.2): "These states
 SHOULD persist for at least three times the current PTO interval as defined in [QUIC-RECOVERY]."
 
-The smallest change of words (not made; master is the owner's): `ended_for` takes its `Opened` arm, the least over the packet's cuts, also where
+The smallest change of words (ruled on and made by cl-shutwords, for `brought_close` alone): `ended_for` takes its `Opened` arm, the least over the packet's cuts, also where
 the connection is first ending by our close whose reason that packet brought: "A packet that ends it, or brings the reason it is closed for,
 does so at one of its frames".
 
@@ -354,7 +354,7 @@ the changed ones and their direct users (22 modules of `shell`), seeds 0-4 of `g
 `dev.sh` (every fn under 8M), the cheap gates and `cargo test --workspace`. Not run: a whole crate, ct-check, `closes`, `mutants`; no
 run is exhibited that satisfies `closed_halted`.
 
-## A close held back, the state still there after its period (left, for the owner to rule on)
+## A close held back, the state still there after its period (ruled on and mended, cl-shutwords)
 
 **The reason in step 1 cannot be a packet's** (by the argument under "decided, not proved" above, read, not proved): a packet that gives a
 reason comes validated or in a datagram of 1200 bytes, so its close fits. The history stands for a reason that no packet brought, as the
@@ -380,7 +380,7 @@ N+1's. There is room there, so `shut_unsaid` fails, and no other disjunct holds 
 SHOULD persist for at least three times the current PTO interval as defined in [QUIC-RECOVERY]." The server discards once the period is
 over; bytes that arrive after that give it no duty to send.
 
-**Smallest change of words** (in `shut_unsaid`; not made). "and by the last reading of the clock the limit of §8.1 had no room for its
+**Smallest change of words** (in `shut_unsaid`; ruled on and made by cl-shutwords). "and by the last reading of the clock the limit of §8.1 had no room for its
 CONNECTION_CLOSE" becomes "and by the first reading of the clock at or past the end of those three PTOs the limit of §8.1 had no room
 for its CONNECTION_CLOSE". In the body, `t` is the first `Tick` of `a` whose time is at least
 `time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false)` in place of `last_tick(a)`; the line above it already says there is one.

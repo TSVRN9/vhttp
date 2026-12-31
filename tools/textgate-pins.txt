@@ -1613,6 +1613,7 @@ mod crates/shell/src/lib.rs pub gone_first ;
 mod crates/shell/src/lib.rs pub gone_halt ;
 mod crates/shell/src/lib.rs pub gone_probed ;
 mod crates/shell/src/lib.rs pub gone_past ;
+mod crates/shell/src/lib.rs pub gone_brought ;
 mod crates/shell/src/lib.rs pub gone_lead ;
 mod crates/shell/src/lib.rs pub gone_spaced ;
 mod crates/shell/src/lib.rs pub gone_home ;

@@ -42,6 +42,18 @@ pub proof fn lemma_brought(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
     reveal(brought_close);
 }
 
+/// After a brought reason the least time is no more than the period that packet's cuts give.
+pub proof fn lemma_brought_least(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int)
+    requires
+        brought_close(h, cfg, l, a, s),
+    ensures
+        ended_closed(h, cfg, l, a, false) <= kept_upto(h, cfg, l, a.take(s + 1), a[s]->Opened_p.frames.len(), false),
+{
+    let t = choose|t: int| #[trigger] brought_close(h, cfg, l, a, t);
+    lemma_one_bringer(h, cfg, l, a, s, t);
+    reveal(ended_closed);
+}
+
 /// The one packet that brought it.
 pub proof fn lemma_one_bringer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int, t: int)
     requires
