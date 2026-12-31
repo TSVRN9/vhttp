@@ -749,6 +749,7 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             whole_next(run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, whole_of(run, units, k))[led_of(run, units, k).0.who[c]],
             run[k + 1].slots[c].q.h3s.conn.paths.paths, run[k + 1].slots[c].addrs),
 {
+    hide(open_one);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (w, g) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     let j = lemma_sent_led(h, cfg, run, units, k, c, now);
