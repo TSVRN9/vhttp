@@ -208,7 +208,7 @@ proof fn lemma_still_at(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr, n: int)
 }
 
 /// What the acts `a` had of a path's carrying 1200 bytes, the longer acts `b` have.
-proof fn lemma_carried_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
+pub(crate) proof fn lemma_carried_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
     requires
         a.is_prefix_of(b),
         no_drop(a),

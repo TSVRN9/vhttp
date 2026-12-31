@@ -278,7 +278,7 @@ proof fn lemma_act_of(h: Seq<Ev>, a: Seq<Act>, x: Addr, k: int) -> (n: int)
 }
 
 /// The packet of a datagram that a challenge's data came from.
-proof fn lemma_asked_packet(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, full: bool, k: int) -> (j: int)
+pub(crate) proof fn lemma_asked_packet(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, full: bool, k: int) -> (j: int)
     requires
         0 <= k < asks_in(frames_of(now, to, ps), full).len(),
     ensures
