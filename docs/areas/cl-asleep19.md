@@ -8,9 +8,12 @@ Draining slot. No server behaviour changed and no server fault was found.
   earlier **and no later**, and the PTO of a connection that is no longer open stays as it is (`==`, was `<=`). Also
   `conn::timers::lemma_pumped_pto_spec`, `quictls::shut::lemma_shut_same`.
 - `quictls::ends::ended_in`: the same two sides for a connection that one unit ended.
-- `shell::gone_early::lemma_end_exact`: with one path, the deadline of a connection that a unit ended without hearing anything is three
-  times the PTO of the unit's whole acts after the unit's time (the upper side of `gone_kept::lemma_end_late`).
 - `shell::gone_tls::lemma_born_mad` was over the rlimit on two seeds before this branch; split (`born_prep`, `born_read`).
+
+## Written, not in the tree
+Commit 7f4a5b64b has `shell::gone_early::lemma_end_exact` (verified on seeds 1-4): with one path, the deadline of a connection that a unit
+ended without hearing anything is three times the PTO of the unit's whole acts after the unit's time, the upper side of
+`gone_kept::lemma_end_late`. It is reverted because nothing calls it yet (proof-callers). Take it back with the lemma that does.
 
 ## What a case needs next
 `Duty::Wake(t)` is owed for an ending connection iff `end_at(.., true) == Some(t)` and the slot's timer is later than `t`. With
