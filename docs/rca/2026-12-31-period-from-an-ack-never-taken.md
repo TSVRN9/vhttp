@@ -5,5 +5,5 @@
 - **Escape**: `ended_for` took the least over the packet's cuts only where the last act opened the packet, which is so where the close is a MUST.
 - **Class**: C6, as MM-182, of which this is the other half.
 - **Fix** (ruled on by the coordinator): where the reason of our first CONNECTION_CLOSE came in the last packet opened, the close is one the server may make (`brought_close`: a transport error of `may_close_read` but the AEAD's, and nothing that must end it), the least time also is the least over that packet's cuts (`ended_closed`). The most is as before. RFC 9000 §10.2: "These states SHOULD persist for at least three times the current PTO interval".
-- **Catch**: `critic::ended::lemma_close_before_ack_rejects` accepts it; `lemma_reason_before_last_packet_ends_whole` and `lemma_other_close_ends_whole` keep the whole period where the server read on, must close, or closes for the application or the AEAD's limits.
+- **Catch**: `critic::ended::lemma_close_before_ack_rejects` accepts it; `lemma_reason_before_last_packet_rejects` and `lemma_other_close_rejects` keep the whole period where the server read on, must close, or closes for the application or the AEAD's limits.
 - **Sweep**: `lasted_for` (`gone_took`) took the cuts already; `shut_unsaid` asks `kept_for` of a close never sent, which no such packet can have (row in docs/areas/cl-goneshut.md).

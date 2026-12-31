@@ -159,7 +159,7 @@ proof fn lemma_packet_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
 
 /// The near case: the reason stood before the last packet was opened, so the server went on reading after it. The whole of what it took counts, and
 /// a state gone sooner is refused.
-pub proof fn lemma_reason_before_last_packet_ends_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int)
+pub proof fn lemma_reason_before_last_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int)
     requires
         a.len() > 0 && a.last() is Sent,
         ending(h, cfg, l, a),
@@ -185,7 +185,7 @@ pub proof fn lemma_reason_before_last_packet_ends_whole(h: Seq<Ev>, cfg: SpecCon
 
 /// ... and so of a reason that the server MUST close for, which ends the connection with its packet (`ending`), and of the other closes of ours that
 /// no frame refused brought: the application's, and the AEAD's limits', which close once the packets are through.
-pub proof fn lemma_other_close_ends_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_other_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         a.len() > 0 && a.last() is Sent,
         ending(h, cfg, l, a),
