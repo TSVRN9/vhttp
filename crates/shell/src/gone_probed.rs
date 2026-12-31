@@ -1,5 +1,5 @@
 //! `master::gone_ok` of a connection that sent a datagram of its own after the last thing it took, and whose close, for a reason that the acts
-//! first show after that datagram, never went. The datagram is one of an open connection, so it is where the period counts from as the packet is
+//! show after that datagram (or showed before it, the server sending on), never went. The datagram is one of an open connection, so it is where the period counts from as the packet is
 //! in `gone_halt`: the unit that ended the connection left a reason in its acts, so the connection was kept three PTOs from no earlier than the
 //! first one (RFC 9000 §10.2). Either the reason had to end the connection (`end_at`), or the close still did not fit by §8.1 when the state
 //! went (`shut_unsaid`). No clock read need come between the datagram and the reason.
@@ -56,14 +56,15 @@ pub open spec fn ends_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: i
 
 /// Act `u` of `a` is a datagram of ours, the last thing an open connection did: none went after it, and nothing was heard. A clock read
 /// stands before it (so it went in no turn that the connection began in). The close was
-/// never sent, and a reason to close first stands at the first `n` acts, which hold that datagram.
+/// never sent, and the first `n` acts, which hold that datagram, give a reason to close: the first that do, or the ones up to the datagram
+/// itself, where the reason stood before the server sent it.
 #[verifier::opaque]
 pub open spec fn probed_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, u: int, n: int) -> bool {
     &&& 0 < u < a.len() && a[u] is Sent && live_act(a[u])
     &&& forall|i: int| u < i < a.len() ==> !((#[trigger] a[i]) is Sent) && !heard_act(a[i])
     &&& exists|w: int| 0 < w < u && (#[trigger] a[w]) is Tick
     &&& u < n <= a.len()
-    &&& forall|m: int| 0 <= m < n ==> !#[trigger] reason_at(h, cfg, l, a, m)
+    &&& n == u + 1 || forall|m: int| 0 <= m < n ==> !#[trigger] reason_at(h, cfg, l, a, m)
     &&& !end_told(h, a, at) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
 }
@@ -436,6 +437,7 @@ proof fn lemma_probed_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let m = crate::gone_halt::lemma_ender_said(h, cfg, run, units, ts, ls, j, x, i, c, p);
     let l = ls[j];
     let f = whole_of(run, units, m + 1)[j];
+    lemma_ender_quiet(h, cfg, run, units, ts, ls, j, x, i, c, m);
     lemma_probed_within(h, cfg, run, units, l, m, i, c, j, l.acts.last()->Gone_at, u, n);
     let a0 = led_of(run, units, i).0.ls[j].acts;
     assert(strip(l.acts.drop_last()) == strip(a0) && led_of(run, units, i).0.who[c] == j) by {
@@ -457,6 +459,7 @@ proof fn lemma_probed_within(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     requires
         ender_said(h, cfg, run, units, l, m, i, c, j),
         probed_at(h, cfg, l, l.acts.drop_last(), at, u, n),
+        !works_on(l.acts.drop_last(), whole_of(run, units, m + 1)[j].len() as int),
     ensures
         0 < u < n <= whole_of(run, units, m + 1)[j].len() <= l.acts.drop_last().len(),
         l.acts.drop_last()[u] is Sent && live_act(l.acts.drop_last()[u]),
@@ -469,10 +472,37 @@ proof fn lemma_probed_within(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     assert(f.len() <= a.len() && exists|n2: int| 0 <= n2 <= f.len() && #[trigger] reason_at(h, cfg, l, a, n2)) by {
         reveal(ender_said);
     }
-    let n2 = choose|n2: int| 0 <= n2 <= f.len() && #[trigger] reason_at(h, cfg, l, a, n2);
-    if n2 < n {
-        assert(!reason_at(h, cfg, l, a, n2));
+    // the datagram is one of an open connection, so it went before the connection ended
+    assert(u < f.len()) by {
+        if f.len() <= u {
+            assert(live_act(a[u]));
+            assert(works_on(a, f.len() as int));
+        }
     }
+    if n != u + 1 {
+        let n2 = choose|n2: int| 0 <= n2 <= f.len() && #[trigger] reason_at(h, cfg, l, a, n2);
+        if n2 < n {
+            assert(!reason_at(h, cfg, l, a, n2));
+        }
+    }
+}
+
+/// Nothing that an open connection does stands after the unit that ended it.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
+    m: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        0 <= j < ts.len(),
+        ender_said(h, cfg, run, units, ls[j], m, i, c, j),
+    ensures
+        !works_on(ls[j].acts.drop_last(), whole_of(run, units, m + 1)[j].len() as int),
+{
+    reveal(ender_said);
+    reveal(crate::gone_lift::lift_from);
+    let l = ls[j];
+    assert(!moved_about(h, ts[j]) && strip(l.acts) == strip(ts[j].acts));
+    lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
 }
 
 /// The slot was there before the unit: the clock read of act `w` was in the life's acts by then.
