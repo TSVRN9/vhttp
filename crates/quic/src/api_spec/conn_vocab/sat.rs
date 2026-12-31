@@ -327,6 +327,7 @@ proof fn lemma_sat_held(z: SpecConn)
 proof fn lemma_sat_logged(z: SpecConn)
     requires
         z.rx_log.len() <= 1,
+        z.rx_log.len() > 0 ==> !(z.rx_log[0].p.kind is Handshake),
         z.paths.paths.ids() == seq![0u64],
         z.hs.hs_path == 0,
         z.out_log.len() == 0 || z.out_log == seq![sat_ping()],
@@ -1255,13 +1256,13 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& sat_unsent(w.zx.lc.lc) && sat_unsent(w.zc.lc.lc) && sat_unsent(w.za.lc.lc)
     &&& w.zx.lc.lc.phase_spec() is Closing
     &&& w.zx.lc.lc.close_spec() == Some((false, 0x178u64, Seq::<u8>::empty()))
-    &&& w.zx.lc.lc.deadline_spec() == Some(u64::MAX)
+    &&& w.zx.lc.lc.deadline_spec() == Some(3_072_000u64)
     &&& w.zc.lc.lc.phase_spec() is Closing
     &&& w.zc.lc.lc.close_spec() == Some((true, 0x100u64, Seq::<u8>::empty()))
-    &&& w.zc.lc.lc.deadline_spec() == Some(u64::MAX)
+    &&& w.zc.lc.lc.deadline_spec() == Some(3_072_000u64)
     &&& w.za.lc.lc.phase_spec() is Closing
     &&& w.za.lc.lc.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty()))
-    &&& w.za.lc.lc.deadline_spec() == Some(u64::MAX)
+    &&& w.za.lc.lc.deadline_spec() == Some(3_072_000u64)
     &&& sat_open_path(w.zd.paths.paths, seq![AmpEv::Recv(400)], 1200)
     &&& sat_open_path(w.zy.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200)], 0)
     &&& sat_open_path(w.zs.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)], w.zs.paths.paths.path(0).budget)
@@ -3177,6 +3178,14 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
+    super::unfold::lemma_unfold_v_pto_spec(w.zx);
+    reveal(crate::api_spec::ld_run::sat_d1);
+    reveal(crate::api_spec::ld_run::sat_d2);
+    reveal(crate::api_spec::ld_run::sat_d3);
+    reveal_with_fuel(crate::conn::pto_max, 3);
+    assert(crate::api_spec::evict::slots(w.zx.paths.paths.ids()) =~= seq![0u64]);
+    assert(w.zx.rs->0.rtt[0] == crate::api::recovery::rtt_init());
+    assert(w.zx.v_pto_spec() == 1_024_000);
     reveal(crate::api_spec::conn_paths::v_armed);
     lemma_sat_only_path0(w.zp);
     lemma_sat_open_h2_rec(w, p);
@@ -4370,6 +4379,14 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_close(w.zu, w.zc, 0x100, true, Seq::empty(), 0),
 {
+    super::unfold::lemma_unfold_v_pto_spec(w.zc);
+    reveal(crate::api_spec::ld_run::sat_d1);
+    reveal(crate::api_spec::ld_run::sat_d2);
+    reveal(crate::api_spec::ld_run::sat_d3);
+    reveal_with_fuel(crate::conn::pto_max, 3);
+    assert(crate::api_spec::evict::slots(w.zc.paths.paths.ids()) =~= seq![0u64]);
+    assert(w.zc.rs->0.rtt[0] == crate::api::recovery::rtt_init());
+    assert(w.zc.v_pto_spec() == 1_024_000);
     lemma_sat_open_limits(w, p);
     crate::conn::lemma_rec_kept_same(w.zu, w.zc);
     lemma_sat_refl(w.zu, p.s6);
@@ -4387,6 +4404,14 @@ proof fn lemma_sat_open_alert(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_on_tls_alert(w.zu, w.za, 0x28, 0),
 {
+    super::unfold::lemma_unfold_v_pto_spec(w.za);
+    reveal(crate::api_spec::ld_run::sat_d1);
+    reveal(crate::api_spec::ld_run::sat_d2);
+    reveal(crate::api_spec::ld_run::sat_d3);
+    reveal_with_fuel(crate::conn::pto_max, 3);
+    assert(crate::api_spec::evict::slots(w.za.paths.paths.ids()) =~= seq![0u64]);
+    assert(w.za.rs->0.rtt[0] == crate::api::recovery::rtt_init());
+    assert(w.za.v_pto_spec() == 1_024_000);
     lemma_sat_open_limits(w, p);
     crate::conn::lemma_rec_kept_same(w.zu, w.za);
     lemma_sat_refl(w.zu, p.s6);

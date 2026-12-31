@@ -31,7 +31,7 @@ pub proof fn lemma_unit_received(p: SpecQuicServer, d: Seq<u8>, path: PathId, no
         quic::api::conn::conn_inv(p.h3s.conn),
     ensures
         d.len() >= 21 && token_held(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
-        reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) || p.h3s.conn.v_phase_spec() is Closing || (reasoned_by(false, q)
+        reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) || p.h3s.conn.v_phase_spec() is Closing || (reasoned_by((false, false), q)
             && (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app)),
 {
     hide(quic::api_spec::p4d_pipe::rx_of_kp);

@@ -245,7 +245,7 @@ pub proof fn lemma_drain_known(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
         new.h3s.conn.v_close_spec() is Some,
         !crate::resets::peer_closed(old.h3s.conn, new.h3s.conn),
     ensures
-        reasoned_by(false, new),
+        reasoned_by((false, false), new),
         new.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app,
 {
     reveal(receive_step);
@@ -259,23 +259,23 @@ pub proof fn lemma_drain_known(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     assert(c.v_phase_spec() is Draining && !crate::resets::peer_closed(a, c));
     assert(c.v_close_spec() == e.v_close_spec());
     reveal(rx_logged);
-    assert(why_so(true, false, s1) && (c.v_close_spec() matches Some((app, _, _)) && !app)) by {
+    assert(why_so(true, (false, false), s1) && (c.v_close_spec() matches Some((app, _, _)) && !app)) by {
         reveal(why_so);
         reveal(closed_told);
     }
-    lemma_tls_known(true, false, s1, s2);
+    lemma_tls_known(true, (false, false), s1, s2);
     crate::resets::lemma_drained_tls(s1, s2, now, r, feed_max(d));
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         crate::resets::lemma_drained_refed(s2, d, path, now, r, s2b, s3, feed_max(d));
-        lemma_refed_known(true, false, s2, d, path, now, r.refeed, s2b, s3, s3c);
+        lemma_refed_known(true, (false, false), s2, d, path, now, r.refeed, s2b, s3, s3c);
     } else {
         lemma_aead_aside(s3, s3c, now);
-        lemma_aside_known(true, false, s3, s3c);
+        lemma_aside_known(true, (false, false), s3, s3c);
     }
     let s4 = SpecQuicServer { stash: new.stash, ..s3c };
-    lemma_stash_known(true, false, s3c, s4);
+    lemma_stash_known(true, (false, false), s3c, s4);
     lemma_settle_aside(s4, new, ev);
-    lemma_aside_known(true, false, s4, new);
+    lemma_aside_known(true, (false, false), s4, new);
     reveal(why_so);
 }
 

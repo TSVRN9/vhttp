@@ -513,7 +513,7 @@ proof fn lemma_before_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
         slot_said(h, cfg, ls, o, j, h1, l, q),
         l.acts == a.push(Act::Reset { at }),
         !(q.h3s.conn.v_phase_spec() is Open),
-        reasoned_by(false, q),
+        reasoned_by((false, false), q),
         q.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == c,
     ensures
         close_known(h, cfg, ls[j], a, PacketKind::OneRtt, false, c),
@@ -589,7 +589,7 @@ pub proof fn lemma_drained_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         led_of(run, units, k).0.who.contains_key(c),
         led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts == a.push(Act::Reset { at }),
         !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
-        reasoned_by(false, run[k].slots[c].q),
+        reasoned_by((false, false), run[k].slots[c].q),
         run[k].slots[c].q.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app,
     ensures
         ({

@@ -392,7 +392,7 @@ pub open spec fn taken_at(old: SpecServer, u: Unit) -> int {
 spec fn reset_why(p: SpecQuicServer, q: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& !(q.h3s.conn.v_phase_spec() is Open)
     &&& p.h3s.conn.v_phase_spec() is Closing ==> q.h3s.conn.rx_log == p.h3s.conn.rx_log && sent_log(q) == sent_log(p)
-    &&& reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) || p.h3s.conn.v_phase_spec() is Closing || (reasoned_by(false, q)
+    &&& reset_told(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) || p.h3s.conn.v_phase_spec() is Closing || (reasoned_by((false, false), q)
         && (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app))
 }
 
