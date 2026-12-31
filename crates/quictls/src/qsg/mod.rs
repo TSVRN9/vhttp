@@ -42,6 +42,7 @@ pub mod given;
 pub mod given_pump;
 pub mod got;
 pub mod hello;
+#[cfg(verus_keep_ghost)]
 pub mod hello_params;
 pub mod inv;
 pub mod keychg;

@@ -7,7 +7,7 @@ Branch `phase-cl-goneshut`, on `phase-cl-gone`.
 | Item | What | Where |
 |---|---|---|
 | 1 | of a connection to one address that a server asked to stop closed (`CONNECTION_CLOSE`, application, `H3_NO_ERROR`) after a packet that did not end it, its client having proved its address: it is kept three PTOs from a time no later than the close (RFC 9000 §10.2, RFC 9114 §5.2) | `gone_stop::lemma_gone_stop`, from `closed_h3::lemma_shut_part` |
-| 2 | of a connection to one address whose handshake TLS failed, also in its first datagram, no packet of the last opened datagram having an ACK, PATH_RESPONSE or retiring NEW_CONNECTION_ID, the client's `max_ack_delay` (as TLS had read it) at most 25 ms or read before a datagram of the server's that a later packet followed (`read_before`), no token, nobody asked and no packet number space used up: it is kept three PTOs (RFC 9000 §10.2) | `gone_tls::lemma_gone_tls`; `quictls::qsg::born_rtt::lemma_born_rtt`, `lemma_end_rtt` |
+| 2 | of a connection to one address whose handshake TLS failed, also in its first datagram, no packet of the last opened datagram having an ACK, PATH_RESPONSE or retiring NEW_CONNECTION_ID, at any `max_ack_delay` of the client's (`mad_heard::lemma_mad_heard`), no token, nobody asked and no packet number space used up: it is kept three PTOs (RFC 9000 §10.2) | `gone_tls::lemma_gone_tls`; `quictls::qsg::born_rtt::lemma_born_rtt`, `lemma_end_rtt` |
 | 3 | of a connection to one address whose close for a `may_close` packet the amplification limit held back (first packet of its datagram, the last an open connection did, nothing sent and nothing heard after, the address never proved, `ended_for >= kept_for`): it is kept three PTOs (RFC 9000 §10.2, §8.1) | `gone_held::lemma_gone_held`, `amps`, `amps_named` |
 
 The server changed for item 3: it validates the path on a Handshake packet it opens also when that packet closes the connection (RFC 9000 §8.1;
@@ -66,9 +66,6 @@ uses; `gone_lift::lemma_drop_side` will ask `gone_pn::few`, which `lemma_late_th
   datagram had more than one packet, or the packet was 1-RTT or of the first datagram: the round trip has to be read off a call
   that ran TLS (`tls_rtt` reads only a call whose packets have none). The one packet of its datagram, not 1-RTT and not of
   the first, is proved (`gone_lone::lone_last`, `gone_tls_lone::lemma_lone_call`).
-- The client's `max_ack_delay` is over 25 ms and no packet followed a datagram of the server's after it was read: the connection's first
-  datagram, or a failure before the server sent anything. The server keeps the client's value once read (`peer_told`), so no change of it is
-  needed; what is missing is that a first datagram's connection applied the parameters of an answer it then failed after.
 - A token came, the server was asked, or a space's packet numbers were used up.
 
 ## Checked (the one-packet case)
