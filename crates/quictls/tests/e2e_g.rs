@@ -520,7 +520,7 @@ fn accept(c: &mut Client) -> (QuicServer, Vec<(bool, Pkts)>) {
 }
 
 fn send(s: &mut QuicServer, d: &[u8], n: u8) -> CapVec<AppEvent> {
-    s.receive(d, 0, NOW, &R(n), Tracked::assume_new())
+    s.receive(d, 0, NOW, &R(n), false, Tracked::assume_new()).0
 }
 
 /// Shuttles both ways until the client's handshake and the server's are complete.

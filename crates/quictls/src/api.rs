@@ -439,17 +439,20 @@ pub trait QuicServerApi<'a>: Sized {
 
     /// A datagram routed to this connection: the pipeline, TLS, the refeed, the stash, h3 (T2's per-datagram step). `spare`:
     /// no datagram is kept for later, this one or one before it (RFC 9001 §5.7 leaves keeping it to us).
-    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (ev:
-        CapVec<AppEvent>)
+    /// Returned with h3's events: whether the pipeline ended an open connection (`told_marks::shut_said`).
+    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (out:
+        (CapVec<AppEvent>, bool))
         requires
             old(self).wf(),
             old(b).n() >= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
         ensures
             final(self).wf(),
-            ev.wf(),
-            ev.cap() <= qs_ev_cap(),
-            receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
-            !spare ==> crate::api_spec::qs_step::stash_kept(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
+            out.0.wf(),
+            out.0.cap() <= qs_ev_cap(),
+            receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), out.0@),
+            crate::told_marks::shut_said(old(self).view().log, final(self).view().log, old(self).view().h3s.conn,
+                final(self).view().h3s.conn, out.1),
+            !spare ==> crate::api_spec::qs_step::stash_kept(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), out.0@),
             spare ==> final(self).view().stash is None,
             old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()),

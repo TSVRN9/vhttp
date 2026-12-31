@@ -214,7 +214,7 @@ fn bytewise(ch: &[u8]) -> (Vec<Call>, QuicServer) {
         match server.as_mut() {
             None => server = Some(QuicServer::accept(cfg, &d, 0, 0, &r, &qc::ltp(), Tracked::assume_new()).0.expect("accepted")),
             Some(s) => {
-                let _ = s.receive(&d, 0, 0, &r, Tracked::assume_new());
+                let _ = s.receive(&d, 0, 0, &r, false, Tracked::assume_new());
             }
         }
         let k1 = K.with(|k| k.get());

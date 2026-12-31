@@ -892,13 +892,10 @@ proof fn lemma_kept_as_told(v: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, pa
     reveal(spared);
 }
 
-/// `passed_by` from the two marks and the stash.
+/// `passed_by` from the gate and the stash.
 proof fn lemma_passed(v: SpecServer, m: SpecServer, c: ConnId, passed: bool)
     requires
-        passed == (quic::taken_mark::mark_stood(
-            quic::taken_mark::taken_mark_of(v.slots[c].q.v_conn_spec()),
-            quic::taken_mark::taken_mark_of(m.slots[c].q.v_conn_spec()),
-        ) && m.slots[c].q.stash is None),
+        passed == (crate::told_token::took_none(v.slots[c].q, m.slots[c].q) && m.slots[c].q.stash is None),
     ensures
         passed == passed_by(v, c, m),
 {
@@ -921,12 +918,65 @@ pub open spec fn told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer,
     }
 }
 
-/// `stood` in exec.
-fn stood(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark) -> (r: bool)
+/// Whether the datagram left `b`'s marks as they tell it took none of it: the same packets counted, no draining begun, and
+/// no connection ended by the datagram itself (`shut`, `QuicServerG::receive`).
+fn stood(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark, shut: bool) -> (r: bool)
     ensures
-        r == quic::taken_mark::mark_stood(a, b),
+        r == took_gate(a, b, shut),
 {
-    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && (!a.open || b.open || b.aead)
+    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && !shut
+}
+
+/// `stood`.
+pub open spec fn took_gate(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark, shut: bool) -> bool {
+    quictls::told_marks::counts_same(a, b) && (b.draining ==> a.draining) && !shut
+}
+
+/// `passed_by` of the connection `q` that a datagram `x` left, from its mark before (`m0`) and what `receive` returned.
+fn passes<'a, S: QsNeeds<'a>>(q: &S, m0: quic::taken_mark::TakenMark, shut: bool, Ghost(q0): Ghost<quictls::api_spec::qs_view::SpecQuicServer>,
+    Ghost(x): Ghost<Seq<u8>>, Ghost(path): Ghost<quic::datagram::PathId>, Ghost(now): Ghost<u64>,
+    Ghost(rnd): Ghost<quictls::api_spec::qs_view::SpecRand>, Ghost(ev): Ghost<Seq<AppEvent>>, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        q.wf(),
+        quictls::api_spec::qs_step::receive_step(q0, x, path, now, rnd, q.view(), ev),
+        quictls::api::qs_inv(q0),
+        quic::api::conn::conn_inv(q0.v_conn_spec()),
+        quictls::told_marks::shut_said(q0.log, q.view().log, q0.h3s.conn, q.view().h3s.conn, shut),
+        m0 == quic::taken_mark::taken_mark_of(q0.v_conn_spec()),
+        old(b).n() >= 2 * quictls::api::x_qs_call(q.mem_len()),
+    ensures
+        r == (crate::told_token::took_none(q0, q.view()) && q.view().stash is None),
+        old(b).n() - final(b).n() <= 2 * quictls::api::x_qs_call(q.mem_len()),
+        S::capped() ==> final(b).asked() <= old(b).asked(),
+{
+    let m1 = q.taken_mark(Tracked(b));
+    let kept = q.keeps_datagram(Tracked(b));
+    let r = stood(m0, m1, shut) && !kept;
+    proof {
+        q.lemma_wf();
+        lemma_gate(q0, x, path, now, rnd, q.view(), ev, shut);
+    }
+    r
+}
+
+/// The gate passes where, and only where, `b` took no packet (`told_token::took_none`).
+#[verifier::spinoff_prover]
+proof fn lemma_gate(p: quictls::api_spec::qs_view::SpecQuicServer, x: Seq<u8>, path: quic::datagram::PathId, now: u64, rnd: quictls::api_spec::qs_view::SpecRand,
+    q: quictls::api_spec::qs_view::SpecQuicServer, ev: Seq<AppEvent>, shut: bool)
+    requires
+        quictls::api_spec::qs_step::receive_step(p, x, path, now, rnd, q, ev),
+        quictls::api::qs_inv(p),
+        quic::api::conn::conn_inv(p.v_conn_spec()),
+        quictls::api::qs_inv(q),
+        quic::api::conn::conn_inv(q.v_conn_spec()),
+        quictls::told_marks::shut_said(p.log, q.log, p.h3s.conn, q.h3s.conn, shut),
+    ensures
+        took_gate(quic::taken_mark::taken_mark_of(p.v_conn_spec()), quic::taken_mark::taken_mark_of(q.v_conn_spec()), shut)
+            == crate::told_token::took_none(p, q),
+{
+    quictls::told_marks::lemma_receive_marks(p, x, path, now, rnd, q, ev);
+    reveal(quictls::told_marks::shut_said);
+    assert(p.v_conn_spec() == p.h3s.conn && q.v_conn_spec() == q.h3s.conn);
 }
 
 /// What the scan for a path that takes the token costs at most (`taking_path`).
@@ -1965,7 +2015,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             );
         }
         let m0 = g.q.taken_mark(Tracked(b));
-        let ev = g.q.receive(d, p as u64, now, &rr, spare, Tracked(b));
+        let (ev, shut) = g.q.receive(d, p as u64, now, &rr, spare, Tracked(b));
+        let ghost qr = g.q.view();
         let ghost ks = dgram_ids(rnd@, v0.route);
         proof {
             lemma_receive_pre::<S>(v0, cc, g.q.view(), d@, p as u64, now, rnd@, ev@);
@@ -1981,10 +2032,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             lemma_q_le(0, 0, g.q.mem_len());
         }
-        let m1 = g.q.taken_mark(Tracked(b));
-        let kept = g.q.keeps_datagram(Tracked(b));
-        let passed = stood(m0, m1) && !kept;
         let ghost q1 = g.q.view();
+        assert(q1 == qr);
+        let passed = passes(&g.q, m0, shut, Ghost(q0), Ghost(d@), Ghost(p as u64), Ghost(now), Ghost(qs_rand(rr)), Ghost(ev@),
+            Tracked(b));
         let ghost ev0 = ev@;
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
