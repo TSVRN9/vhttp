@@ -2535,14 +2535,13 @@ proof fn lemma_sat_open_inv_zr(w: SatOpen, p: SatOpenParts)
     lemma_sat_halves(w.zr, w.tp);
 }
 
-/// The events polled and the backlog step.
+/// The events polled.
 #[verifier::spinoff_prover]
-proof fn lemma_sat_open_inv_c(w: SatOpen, p: SatOpenParts)
+proof fn lemma_sat_open_inv_ze(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.ze),
-        conn_inv(w.zb),
 {
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -2551,8 +2550,34 @@ proof fn lemma_sat_open_inv_c(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_tied(w, p);
     assert(w.ze.tls_out.h =~= w.ze.crypto.ctx_h.all_written());
     lemma_sat_open_inv1(w.ze, w.tp);
+}
+
+/// The backlog step.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_zb(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zb),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     assert(w.zb.tls_out.h =~= w.zb.crypto.ctx_h.all_written());
     lemma_sat_open_inv1(w.zb, w.tp);
+}
+
+proof fn lemma_sat_open_inv_c(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.ze),
+        conn_inv(w.zb),
+{
+    lemma_sat_open_inv_ze(w, p);
+    lemma_sat_open_inv_zb(w, p);
 }
 
 /// The write.

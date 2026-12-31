@@ -249,7 +249,7 @@ proof fn lemma_run_flight(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new:
     requires
         crate::api_spec::qs_ate::all_queued(v0),
         quic::api::conn::conn_inv(v0.h3s.conn),
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
     ensures
         crate::api_spec::qs_ate::flight_shown(v0, new),
@@ -268,7 +268,7 @@ proof fn lemma_run_flight(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new:
 #[verifier::spinoff_prover]
 proof fn lemma_hello_from_open(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
         v0.v_conn_spec().v_out_log().len() < new.v_conn_spec().v_out_log().len(),
         crate::api_spec::qs_ate::carries_hello(new.v_conn_spec().v_out_log().last()),
@@ -882,6 +882,30 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         (r, out)
     }
 
+    /// The end of `transmit_run`, from what `seal` leaves (split from it for the rlimit).
+    proof fn lemma_run_end(&self, v0: SpecQuicServer, m0: SpecQuicServer, now: u64, r: Option<PathId>, out: Seq<u8>)
+        requires
+            self.wf(),
+            qs_inv(v0),
+            crate::api_spec::qs_gone::timer_told(v0),
+            quic::api::conn::conn_inv(v0.h3s.conn),
+            crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
+            crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
+            qs_poll_close(v0, m0, now),
+            qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, self.view(), r, out),
+            r is Some ==> out.len() == quic::datagram::packets_len(self.view().h3s.conn.v_out_log().last().packets),
+            quic::conn::conn_ld_ok(v0.v_conn_spec()),
+        ensures
+            transmit_step(v0, now, self.view(), r, out),
+    {
+        self.s.lemma_wf();
+        assert(h3s_held_ok(self.view().h3s));
+        lemma_inv_pn(self.view().h3s.conn);
+        assert(v_tls_sent(self.view())) by { self.lemma_wf(); }
+        self.lemma_credit();
+        lemma_run_composes(v0, m0, now, self.view(), r, out);
+    }
+
     /// `transmit` within its parts' charges: AEAD_LIMIT_REACHED when due, then the poll and what it seals.
     #[verifier::spinoff_prover]
     fn transmit_run(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
@@ -919,12 +943,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));
         proof {
-            self.s.lemma_wf();
-            assert(h3s_held_ok(self.view().h3s));
-            lemma_inv_pn(self.view().h3s.conn);
-            assert(v_tls_sent(self.view())) by { self.lemma_wf(); }
-            self.lemma_credit();
-            lemma_run_composes(v0, m0, now, self.view(), r, out@);
+            self.lemma_run_end(v0, m0, now, r, out@);
         }
         (r, out)
     }

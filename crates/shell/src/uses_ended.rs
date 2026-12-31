@@ -230,10 +230,33 @@ pub(crate) proof fn lemma_end_over(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: L
     }
     lemma_same_kept(g, cfg, l, a, s + 1, p, x);
     lemma_same_kept(g, cfg, l, a, s + 1, e, x);
+    lemma_end_from(h, g, cfg, l, a, p, e);
+}
+
+/// `lemma_end_over`'s end, from the first prefix that ended the connection: split from it for the rlimit.
+#[verifier::spinoff_prover]
+proof fn lemma_end_from(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: int, e: int)
+    requires
+        one_clock(h),
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(a, g.len() as int),
+        clocked(h, l),
+        a.is_prefix_of(l.acts),
+        0 < e <= p <= a.len(),
+        ending(g, cfg, l, a.take(e)),
+        forall|i: int| 0 <= i < e ==> !ending(g, cfg, l, #[trigger] a.take(i)),
+        kept_for(g, cfg, l, a.take(p), false) == kept_for(g, cfg, l, a.take(e), false),
+        time_of(g, a.take(p)) + kept_for(g, cfg, l, a.take(p), false) <= time_of(g, a),
+    ensures
+        end_at(g, cfg, l, a, false) matches Some(t) && t <= time_of(g, a),
+{
     let b = a.take(e);
     assert(ended_for(g, cfg, l, b, false) <= kept_for(g, cfg, l, b, false)) by {
         if let Act::Opened { p: q, .. } = b.last() {
             lemma_upto_low(g, cfg, l, b, q.frames.len());
+        } else {
+            crate::closing_period::lemma_closed_bound(g, cfg, l, b, false);
         }
     }
     assert(time_of(g, b) <= time_of(g, a.take(p))) by {
@@ -297,6 +320,20 @@ proof fn lemma_stays_back(run: Seq<SpecServer>, c: ConnId, m: int, i: int)
     }
 }
 
+/// ... and by the run cut there.
+proof fn lemma_stays_cut(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, m: int, i: int)
+    requires
+        0 <= m <= i < run.len(),
+        stays(run, c, m, i),
+    ensures
+        stays(cut(run, units, i).0, c, m, i),
+{
+    let r2 = cut(run, units, i).0;
+    assert forall|k: int| m <= k <= i implies (#[trigger] r2[k]).slots.contains_key(c) by {
+        assert(r2[k] == run[k]);
+    }
+}
+
 /// Where the client had stayed by view `i`, it had by each view before.
 #[verifier::spinoff_prover]
 proof fn lemma_stayed_twice(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, m: int, i: int, j: int, x: Addr)
@@ -338,11 +375,8 @@ proof fn lemma_cut_ready(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_cut_at(h, cfg, run, units, ms, i, m, c, j, x);
     reveal(cut_at);
     lemma_stays_back(run, c, m, i);
-    assert(stays(r2, c, m, i)) by {
-        assert forall|k: int| m <= k <= i implies #[trigger] r2[k] == run[k] by {
-            lemma_run_len(h, cfg, run, units);
-        }
-    }
+    lemma_run_len(h, cfg, run, units);
+    lemma_stays_cut(run, units, c, m, i);
     crate::gone_told::lemma_who_back(g, cfg, r2, u2, m, i, c);
     crate::gone_told::lemma_who_back(g, cfg, r2, u2, m + 1, i, c);
     lemma_stayed_twice(g, cfg, r2, u2, ms, m, i, j, x);

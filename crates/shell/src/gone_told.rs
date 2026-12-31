@@ -407,15 +407,16 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
     reveal(logs_as);
     reveal(end_told);
     let rx = c.rx_log;
-    if closed_sent(c) {
-        lemma_closed_told(h, a, c);
-        lemma_closed_on(h, a, b);
-    } else if peer_end(c) {
+    if peer_end(c) {
         let n = choose|n: int| 0 <= n < rx.len() && pkt_closes(#[trigger] rx[n]);
         let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && (#[trigger] rx[n].p.frames[i]) is ConnectionClose;
         let m = lemma_frame_came(h, a, rx, n, i);
         lemma_close_there(frames_in(h, a), m);
-    } else {
+    }
+    if closed_sent(c) {
+        lemma_closed_told(h, a, c);
+        lemma_closed_on(h, a, b);
+    } else if !peer_end(c) {
         let (n, x) = choose|n: int, x: Seq<u8>| 0 <= n < h.take(at).len() && #[trigger] ends_with(h.take(at)[n], x) && #[trigger] token_told(rx, x);
         let (i, j) = choose|i: int, j: int| #[trigger] token_at(rx, i, j, x);
         let m = lemma_frame_came(h, a, rx, i, j);
