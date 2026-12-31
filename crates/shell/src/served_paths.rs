@@ -9,6 +9,12 @@ use crate::chal_poll::lemma_send_open;
 #[cfg(verus_keep_ghost)]
 use crate::chal_wait::asks_one;
 #[cfg(verus_keep_ghost)]
+use crate::theorem::{conn_open, sends_chain, sent_at, sent_ok, SpecServer};
+#[allow(unused_imports)]
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
 use quic::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_paths::{conn_chal_pto, conn_paths_sent};
@@ -25,7 +31,11 @@ use quic::api_spec::chals_by::asked_data;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::{conn_fed, trs_lawful};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_on::of_send;
+use quic::api_spec::conn_on::{conn_on, lemma_on_counted, of_send, trs_on};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_heard::tr_grew;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::conn_paths;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_run::lemma_out_sent;
 #[cfg(verus_keep_ghost)]
@@ -47,7 +57,85 @@ verus! {
 /// No validation on a path `q` holds is over at `now`.
 pub open spec fn paths_served(q: SpecQuicServer, now: u64) -> bool {
     let ps = q.h3s.conn.paths.paths;
-    forall|p: PathId| #[trigger] ps.has(p) ==> !expired(ps.path(p), now)
+    ps.wf() && forall|p: PathId| #[trigger] ps.has(p) ==> !expired(ps.path(p), now)
+}
+
+/// No challenge was ever sent on a path `q` holds: what a connection that has sent nothing is like.
+pub open spec fn unasked(q: SpecQuicServer) -> bool {
+    let ps = q.h3s.conn.paths.paths;
+    ps.wf() && forall|p: PathId, i: int| ps.has(p) && 0 <= i < tr(ps, p).len() ==> !((#[trigger] tr(ps, p)[i]) is Asked)
+}
+
+/// What a connection may be sent from: it is not open, or its timers are later than `now`, or no challenge of it ever went.
+pub open spec fn may_send(q: SpecQuicServer, now: u64) -> bool {
+    !conn_open(q) || crate::wake::ready(q, now) || unasked(q)
+}
+
+/// Either gives what an open one's send needs.
+pub proof fn lemma_may_send(q: SpecQuicServer, now: u64)
+    requires
+        conn_inv(q.v_conn_spec()),
+        may_send(q, now),
+        conn_open(q),
+    ensures
+        paths_served(q, now),
+{
+    if unasked(q) {
+        lemma_unasked_served(q, now);
+    } else {
+        lemma_later_served(q, now);
+    }
+}
+
+proof fn lemma_unasked_served(q: SpecQuicServer, now: u64)
+    requires
+        unasked(q),
+    ensures
+        paths_served(q, now),
+{
+    let ps = q.h3s.conn.paths.paths;
+    ps.lemma_wf();
+    assert forall|p: PathId| #[trigger] ps.has(p) implies !expired(ps.path(p), now) by {
+        assert(ps.ever(p));
+        let t = tr(ps, p);
+        assert forall|i: int| 0 <= i < t.len() implies !((#[trigger] t[i]) is Asked) by {}
+        lemma_none_asked(t);
+        if timed(ps.path(p)) {
+            assert(path_ok(ps.path(p)));
+            lemma_out_sent(ps.path(p));
+        }
+    }
+}
+
+/// A record counted sends nothing, so asks nothing.
+pub proof fn lemma_unasked_counted(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        quictls::api::qs_count_step(a, b),
+        conn_paths(b.v_conn_spec()) == conn_paths(a.v_conn_spec()),
+        conn_inv(b.v_conn_spec()),
+        unasked(a),
+    ensures
+        unasked(b),
+{
+    let (x, y) = (a.h3s.conn, b.h3s.conn);
+    lemma_on_counted(x, y);
+    reveal(conn_on);
+    reveal(trs_on);
+    assert(y.paths.paths.wf()) by {
+        reveal(trs_lawful);
+    }
+    x.paths.paths.lemma_wf();
+    assert forall|p: PathId, i: int| y.paths.paths.has(p) && 0 <= i < tr(y.paths.paths, p).len() implies !((#[trigger] tr(y.paths.paths, p)[i]) is Asked) by {
+        assert(conn_paths(y).contains(p));
+        assert(x.paths.paths.has(p));
+        assert(x.paths.paths.ever(p));
+        assert(tr_grew(tr(x.paths.paths, p), tr(y.paths.paths, p)));
+        if i < tr(x.paths.paths, p).len() {
+            assert(tr(y.paths.paths, p)[i] == tr(x.paths.paths, p)[i]);
+        } else {
+            assert(!of_send(tr(y.paths.paths, p)[i]));
+        }
+    }
 }
 
 /// No challenge sent and waited for has been waited for long enough.
@@ -160,13 +248,13 @@ proof fn lemma_none_asked(t: Seq<AmpEv>)
     }
 }
 
-/// A connection the datagram `d` made has sent no challenge: none of its validations is over at any time.
+/// A connection the datagram `d` made has sent no challenge.
 #[verifier::spinoff_prover]
-pub proof fn lemma_born_served(d: Seq<u8>, path: PathId, at: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>, now: u64)
+pub proof fn lemma_born_unasked(d: Seq<u8>, path: PathId, at: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, at, r, tp, Some(q), ev),
     ensures
-        paths_served(q, now),
+        unasked(q),
 {
     let c0 = lemma_feds_accept(d, path, at, r, tp, q, ev);
     let ps = q.h3s.conn.paths.paths;
@@ -175,30 +263,26 @@ pub proof fn lemma_born_served(d: Seq<u8>, path: PathId, at: u64, r: SpecRand, t
         reveal(trs_lawful);
     }
     ps.lemma_wf();
-    assert forall|p: PathId| #[trigger] ps.has(p) implies !expired(ps.path(p), now) by {
+    assert forall|p: PathId, i: int| ps.has(p) && 0 <= i < tr(ps, p).len() implies !((#[trigger] tr(ps, p)[i]) is Asked) by {
+        reveal(conn_fed);
         assert(ps.ever(p));
-        let t = tr(ps, p);
-        assert forall|i: int| 0 <= i < t.len() implies !((#[trigger] t[i]) is Asked) by {
-            reveal(conn_fed);
-            assert(tr(c0.paths.paths, p).len() == 0);
-            assert(!of_send(t[i]));
-        }
-        lemma_none_asked(t);
-        if timed(ps.path(p)) {
-            assert(path_ok(ps.path(p)));
-            lemma_out_sent(ps.path(p));
-        }
+        assert(tr(c0.paths.paths, p).len() == 0);
+        assert(!of_send(tr(ps, p)[i]));
     }
 }
 
 /// The connection's timers later than `now`, its paths' are.
 pub proof fn lemma_later_served(q: SpecQuicServer, now: u64)
     requires
+        conn_inv(q.v_conn_spec()),
         q.v_conn_spec().v_phase_spec() is Open,
         q.v_conn_spec().v_timers_later(now),
     ensures
         paths_served(q, now),
 {
+    assert(q.h3s.conn.paths.paths.wf()) by {
+        reveal(trs_lawful);
+    }
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timers_later(q.v_conn_spec(), now);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(q.v_conn_spec());
 }
@@ -208,7 +292,6 @@ pub proof fn lemma_later_served(q: SpecQuicServer, now: u64)
 pub proof fn lemma_transmit_served(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: PathId, out: Seq<u8>)
     requires
         transmit_step(a, now, b, Some(p), out),
-        a.h3s.conn.paths.paths.wf(),
         b.h3s.conn.paths.paths.wf(),
         paths_served(a, now),
         now < u64::MAX,
@@ -219,6 +302,36 @@ pub proof fn lemma_transmit_served(a: SpecQuicServer, now: u64, b: SpecQuicServe
     let pto = conn_chal_pto(s, d.path);
     assert(pto > 0);
     lemma_sent_served(s.paths.paths, b.h3s.conn.paths.paths, d, b.h3s.conn.now, now, pto);
+}
+
+/// So does each state of a transmit unit's sends.
+pub proof fn lemma_chain_served(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        sent_ok(old, slot, now, new),
+        sends_chain(old, slot, now, new, chain, paths),
+        conn_open(old.slots[slot].q) ==> paths_served(old.slots[slot].q, now),
+        0 <= i <= new.hist.len() - old.hist.len(),
+        now < u64::MAX,
+    ensures
+        conn_open(chain[i]) ==> paths_served(chain[i], now),
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_served(old, slot, now, new, chain, paths, i - 1);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i - 1));
+        let (a, b) = (chain[i - 1], chain[i]);
+        let e = new.hist[old.hist.len() + i - 1];
+        if conn_open(b) {
+            let out = e->Sent_bytes;
+            assert(transmit_step(a, now, b, Some(paths[i - 1]), out));
+            let (s, d) = lemma_send_open(a, now, b, paths[i - 1], out);
+            assert(b.h3s.conn.paths.paths.wf()) by {
+                reveal(transmit_step);
+                reveal(trs_lawful);
+            }
+            lemma_transmit_served(a, now, b, paths[i - 1], out);
+        }
+    }
 }
 
 } // verus!

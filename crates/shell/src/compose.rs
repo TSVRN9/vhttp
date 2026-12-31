@@ -17,6 +17,8 @@ use quictls::api::qs_told;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::tp_for;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::served_paths::paths_served;
+#[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use crate::fair::{head_pumped, Turn};
@@ -1560,6 +1562,7 @@ proof fn lemma_send_step(
         i < new.hist.len() - old.hist.len(),
         old.slots.contains_key(slot),
         chain[i].h3s.conn.v_phase_spec() is Open ==> queue_counted(chain[i]),
+        now < u64::MAX && conn_open(chain[i]) ==> paths_served(chain[i], now),
     ensures
         step_ok(
             send_view(old, slot, new, chain, i),
@@ -1578,6 +1581,9 @@ proof fn lemma_send_step(
         assert(new.hist.take(old.hist.len() as int) == old.hist);
     }
     assert(units_frame(a, b, Some(slot)));
+    assert(crate::wake::worked_run(a, Unit::Transmit { slot, now }, b)) by {
+        reveal(crate::wake::sent_run);
+    }
     let c2 = seq![chain[i], chain[i + 1], chain[i + 1]];
     let p2 = seq![paths[i]];
     assert(b.hist[a.hist.len() as int] == new.hist[old.hist.len() + i]);
@@ -1646,6 +1652,9 @@ proof fn lemma_send_last(
     assert(a.hist =~= new.hist);
     assert(new.hist.take(a.hist.len() as int) =~= a.hist);
     assert(units_frame(a, new, Some(slot)));
+    assert(crate::wake::worked_run(a, Unit::Transmit { slot, now }, new)) by {
+        reveal(crate::wake::sent_run);
+    }
     let c2 = seq![chain[k], chain[k + 1]];
     let p2 = Seq::<PathId>::empty();
     lemma_chain_waiting(old, slot, now, new, chain, paths, k);
@@ -1686,6 +1695,7 @@ proof fn lemma_sends_prefix(
         clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
         v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
+        now < u64::MAX && new.hist.len() > v.hist.len() && v.slots.contains_key(slot) && conn_open(v.slots[slot].q) ==> paths_served(v.slots[slot].q, now),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
         ran_part(run, units, r.0, r.1, None),
@@ -1708,6 +1718,9 @@ proof fn lemma_sends_prefix(
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
         assert(v.slots.contains_key(slot));
         lemma_chain_counted(v, slot, now, new, chain, paths, i - 1);
+        if now < u64::MAX {
+            crate::served_paths::lemma_chain_served(v, slot, now, new, chain, paths, i - 1);
+        }
         lemma_send_step(v, slot, now, new, chain, paths, i - 1);
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
@@ -1740,6 +1753,7 @@ pub proof fn lemma_unit_preserves_transmit(
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
         v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
+        now < u64::MAX && mid.hist.len() > v.hist.len() && v.slots.contains_key(slot) && conn_open(v.slots[slot].q) ==> paths_served(v.slots[slot].q, now),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),
@@ -1780,6 +1794,7 @@ proof fn lemma_sends_run(
         v.slots.dom().len() <= MAX_CONNS,
         clock_read(v.hist),
         v.slots.contains_key(slot) && v.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(v.slots[slot].q),
+        now < u64::MAX && new.hist.len() > v.hist.len() && v.slots.contains_key(slot) && conn_open(v.slots[slot].q) ==> paths_served(v.slots[slot].q, now),
     ensures
         explained(new, r.0, r.1),
         ran(run, units, r.0, r.1, None),

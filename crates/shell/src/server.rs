@@ -60,6 +60,8 @@ use crate::cost::mem_shipped;
 use crate::settled::{clocked_ok, lemma_clocked};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
+#[cfg(verus_keep_ghost)]
+use crate::served_paths::{lemma_may_send, may_send};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::requests::{lemma_rested, rested};
 use byteq::budget::{mint, Budget};
@@ -4134,6 +4136,8 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
         clock_read(old(u).view().hist),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit(out_max(), old(u).view().size),
+        // what it sends on has no path validation over (`served_paths`)
+        touched matches Some(c) ==> now < u64::MAX ==> may_send(old(u).view().slots[c].q, now),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -4188,6 +4192,9 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
                     reveal(explained);
                 }
                 lemma_drained_counted(v3, slot);
+                if now < u64::MAX && v3.slots.contains_key(slot) && conn_open(v3.slots[slot].q) {
+                    lemma_may_send(v3.slots[slot].q, now);
+                }
                 let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
                 reveal(sent_polled);
                 assert(sent_polled(v3, slot, now, v4));
@@ -4293,6 +4300,8 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         clock_read(old(u).view().hist),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_drain() + x_transmit(out_max(), old(u).view().size),
+        // what it sends on has no path validation over (`served_paths`)
+        touched matches Some(c) ==> now < u64::MAX ==> may_send(old(u).view().slots[c].q, now),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
