@@ -2782,6 +2782,7 @@ fn tell_drain<'a, U: Units<'a>>(
         U::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset_quiet(),
 
 {
+    hide(crate::told_token::tell_due);
     let ghost v3 = u.view();
     let ghost jj = j as u64;
     proof {
