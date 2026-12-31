@@ -21,6 +21,17 @@ same count; its module's proof is unchanged and it is not split here.
 - A connection that was already ending before our close.
 - An end before the last live datagram.
 
+## Item 2 (ends a later act of the packet's unit shows): not proved; what blocks it, by reading
+It is two cases, and `took_over` as it stands serves neither.
+- **A later `Read`.** `took_far(a, s)` holds, only `ending` comes at a later prefix. `Read`s are mild, so how long the acts keep the
+  connection is `kept_for` of the acts up to the packet (`gone_kept`'s `lemma_said_one`). The unit gives only
+  `3 p >= ended_for` of that packet (`took_run::took_in`), the **least** over the frames a server may have taken. Needed: that a packet
+  whose processing did not end the connection was taken whole, so `p` is at least `kept_cut` of all its frames (`gone_took::lemma_left_kept`
+  at `n` = their number), from `quic` through `gone_first::ended_first`. `gone_kept::lemma_end_late`, which cl-asleep18 suggested, does
+  not apply: its `last_word` asks a `Sent`, or an act older than the unit.
+- **A later `Tls` act.** `heard_act` holds of `Tls`, so `took_far(a, s)` is false with one after `s`: the case needs its own predicate in
+  the premise, not a wider `ending` in `took_and_ended`.
+
 ## Checked
 `scripts/quick.sh` modules, seeds 0-4: `quictls/` qsg::{hello, hello_params, keychg, logrx, feed, pipe, events, accept, gen_why,
 tls_step, apply, pump, ops, receive}, qsg, api, api_spec::{qs_view, qs_step}; `shell/` gone_tls, mad_heard, gone_tls_lone, gone_tls_fed,
