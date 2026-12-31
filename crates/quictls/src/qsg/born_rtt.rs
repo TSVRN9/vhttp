@@ -214,7 +214,7 @@ proof fn lemma_born_rest(s1: SpecQuicServer, s2: SpecQuicServer, q: SpecQuicServ
 }
 
 /// `s1`, the server with the datagram's packets taken, and `s2`, it after TLS's step.
-proof fn lemma_born_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+pub(super) proof fn lemma_born_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     -> (m: (Seq<Option<SpecKeyPair>>, SpecConn, SpecQuicServer, SpecQuicServer))
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
@@ -681,7 +681,7 @@ proof fn lemma_born_passed(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyP
 
 /// What the steps after the datagram's kept of the state it left.
 #[verifier::spinoff_prover]
-proof fn lemma_born_same(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_born_same(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         born_told(d, path, now, r, tp, q, ev, k, c, s1, s2),

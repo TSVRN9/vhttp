@@ -27,6 +27,13 @@ That row of `cl-goneshut.md` rested on a reading of `lemma_lasts`.
 whose packets have ACK frames is no excuse any more. The server has sent nothing, so they give no round-trip sample:
 `quictls::qsg::born_rtt::lemma_born_first` now asks only `unprobed_log` (it used no more).
 
+## The first datagram's frames
+
+`closed_at_birth` and `closed_tls_born` asked `calm_acts` (no PATH_RESPONSE, no retiring NEW_CONNECTION_ID in any packet). Both are gone:
+when a first datagram is taken the server has the Initial keys only and TLS has installed none, so each packet the log takes is an Initial
+(`key_is`), and an Initial may carry neither frame (RFC 9000 §12.4). `quictls::qsg::born_frames::lemma_born_frames` says so of the accepted
+connection. The first datagram's excuses now ask nothing of its frames.
+
 ## A token that reset nothing, after a close of ours that went
 
 `closed_after`, `closed_brought` and `closed_led` asked `!(token_came && !was_reset)`; their proofs never needed it, and it is gone. The excuses
