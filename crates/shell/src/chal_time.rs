@@ -70,6 +70,7 @@ proof fn lemma_strip_concat(a: Seq<Act>, b: Seq<Act>)
 
 /// Where `a` and `b` say the same without recovery's acts as `x` and `y`, `y` adds no clock read to `x`, and `t` lies between
 /// `a` and `b`, `t` says the time of `x`.
+#[verifier::spinoff_prover]
 proof fn lemma_between(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: Seq<Act>, b: Seq<Act>, k: int)
     requires
         strip(a) == strip(x),
@@ -111,6 +112,12 @@ proof fn lemma_between(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: Seq<Act>, b: Seq
             assert(strip(b) == strip(t) + strip(rest));
             assert(strip(y) == strip(x) + strip(new));
             assert(strip(b)[n] == strip(z)[v]);
+            assert(strip(b).len() == strip(a).len() + strip(z).len() + strip(rest).len()) by {
+                assert(strip(t).len() == strip(a).len() + strip(z).len());
+                assert(strip(b).len() == strip(t).len() + strip(rest).len());
+            }
+            assert(strip(y).len() == strip(x).len() + strip(new).len());
+            assert(strip(x).len() == strip(a).len());
             assert(v < strip(new).len());
             assert(strip(y)[n] == strip(new)[v]);
         }
