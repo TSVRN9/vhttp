@@ -881,3 +881,31 @@ each a piece not yet proved over a run:
   quic draws the data from the unit's random bytes, so look first at whether two draws can repeat in an accepted run;
 - for each way `lemma_wait_over` says the history ended the challenge: expired (the path is then not the current one), answered (the acts
   then have a counted answer, `taken_for`, against `path_failed`), or a later challenge (the same question of the later act).
+
+## cl-recpaths13: `live_told` at every view (`shell/chal_live_run`), recpaths12 merged
+
+`lemma_lives_upto` takes `chal_still::live_told` over a run, to every view of every open connection, beside `chal_run`:
+a connection born in the unit times no challenge; a unit that is no transmit is `lemma_told_unit` (where it opened a
+packet, the connection's due timers were served); a transmit of this connection is `chal_sends::lemma_told_transmit`; one
+of another leaves its acts. The path table's invariant goes with it: receive, accept, timeout, pump and transmit give it,
+and the shell's own calls and a reset leave the table as it was (`quictls::qsg::feds`).
+
+Its hypotheses, none a premise of the theorem: `sends_settled` (the path the acts are on has not failed where a transmit
+begins), and `road_upto` and `rtts_upto` to the same view. `lemma_lives_step` is one view on, for the joint induction
+that the proof of `sends_settled` will need. Still without a caller: nothing has left the premise.
+
+Cost: every `hide` in this module was a loss (move 14 of verus-proof-techniques); it has none.
+
+### What is left, in order
+
+1. A server whose due timers are served is on no path the acts hold failed (`sends_settled`, `road_late::left_behind`).
+   With `live_told` at every view a challenge sent and past its wait is, at a view, answered in the history, expired, or
+   followed by a later challenge. Each still has to be tied to the acts: an answer in the history counted by them, an expiry
+   to the path the server is then on (the timer's road step).
+2. The validated path (`carried_full` and `mtu_ok` against the acts), in `lemma_told_failed`.
+3. `dg_left`'s failed arms and `entry_left`.
+
+Checked: `quick.sh shell/{chal_live_run,chal_run,road_upto,paths_valid,chal_answered,chal_still,chal_sends}` seeds 0-4,
+`cargo test --workspace`, textgate. proof-callers is red: six lemmas of this line still have no caller
+(`lemma_lives_upto`, `lemma_told_failed`, `lemma_history_counted`, `lemma_road_strayed`, `lemma_address_came`,
+`lemma_came_stayed`), each waiting for item 1 or 3 above. Whole `shell` not run.
