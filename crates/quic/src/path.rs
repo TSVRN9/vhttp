@@ -3676,6 +3676,7 @@ impl Paths {
         self.paths.at_mut(i).lone = lone;
         proof {
             lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            reveal(sent_told);
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -3722,6 +3723,7 @@ impl Paths {
                 self.paths.at_mut(i).lone = false;
                 proof {
                     lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            reveal(sent_told);
                     Paths::lemma_set(a, *self, i as int);
                     assert(self.ids() =~= a.ids());
                     assert forall|q: PathId| lone_off(s0.path(q), #[trigger] self.path(q)) by {
@@ -3761,6 +3763,7 @@ impl Paths {
         self.paths.at_mut(i).lone = false;
         proof {
             lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            reveal(sent_told);
             Paths::lemma_set(a, *self, i as int);
         }
     }
