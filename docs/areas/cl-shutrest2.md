@@ -23,7 +23,7 @@ That row of `cl-goneshut.md` rested on a reading of `lemma_lasts`.
 
 ## The first datagram with ACK frames
 
-`born_shut::closed_at_birth` asks `calm_acts` (no PATH_RESPONSE, no retiring NEW_CONNECTION_ID) where it asked `mild_acts`, so a first datagram
+`born_shut::closed_at_birth` then asked `calm_acts` (no PATH_RESPONSE, no retiring NEW_CONNECTION_ID) where it had asked `mild_acts`, so a first datagram
 whose packets have ACK frames is no excuse any more. The server has sent nothing, so they give no round-trip sample:
 `quictls::qsg::born_rtt::lemma_born_first` now asks only `unprobed_log` (it used no more).
 
