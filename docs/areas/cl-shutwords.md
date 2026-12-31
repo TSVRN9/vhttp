@@ -31,3 +31,18 @@ connection's first turn, before any clock read, or the client sent more and the 
 with `ended_for < kept_for` (no statement change needed, a proof is missing: cl-goneshut.md, "decided, not proved").
 
 No run is exhibited that satisfies `closed_past`, `closed_brought` or the new arm of `probed_at`.
+
+## Checked
+
+One `Ready` for the three cases together, not one after each.
+
+- `quick.sh`, seeds 0-4, at de2a1b5a1 (before the last merge), of `shell/{late_room,closing_period,gone_past,gone_brought,gone_idle,gone_still,
+  gone_held,gone_halt,gone_probed,gone_woken,born_shut,gone_closed,gone_tls,gone_late,gone_first,gone_aead,gone_tls_born,gone_latest,gone_lead,
+  gone_early}` and `critic::{cut_short,ended,acts,goodbye,clauses,fixed,gone,debt}`. Two runs were killed for memory with two going at once
+  (`gone_tls` seed 1, `gone_held` seed 3) and pass alone.
+- On the merged tree (4b6f7555e): the same 28 modules on seed 0; `shell/{act_ok,gone_stop,early_acts,early_facts,early_period,early_view,
+  uses_held}` on seeds 0-4; `cargo test --workspace`; textgate, deps-gate, cost-charge, gates-wired, proof-callers, exec-callers, ask-sites,
+  shell-calls, stub-gate, check-quotes, acceptance, rfc-quantity, lint-scripts, duvet.
+- Red as on `phase-land-goneshut`: `carryovers` (roadmap row `cl-rulings`), `doclint` (old audit notes). `requirements` cannot walk a shallow
+  clone's history here.
+- Not run: a whole crate, ct-check, `closes`, `mutants`, the generated-file checks.
