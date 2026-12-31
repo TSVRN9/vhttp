@@ -365,7 +365,7 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
         forall|i: int| 0 <= i < pkts(g.h, g.b).len() && (#[trigger] pkts(g.h, g.b)[i]).counts ==> pkts(g.h, g.b)[i].eliciting,
     ensures
         g.begun(),
-        queued(g.h, g.first(), g.c.now_state(), g.m),
+        queued(g.h, g.opening(), g.c.now_state(), g.m),
 {
     hide(view_all);
     hide(queue_ok);
@@ -374,7 +374,7 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
     let t = run_acts(x, m, o, n);
     let a = b + t;
     lemma_pg_decided(e, x, r, m);
-    assert(g.first() == a);
+    assert(g.opening() == a);
     lemma_pg_bare(h, cfg, l, b, t);
     lemma_pg_quiet(h, cfg, l, e, x, m, b);
     assert(x.now_state().clock == e.now_state().clock) by {
@@ -846,7 +846,7 @@ proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
             &&& g.unit_runs()
             &&& g.begun()
             &&& g.state(old.slots[c].q.log.len() as int).1 == old.slots[c].q.h3s.conn.paths.paths
-            &&& queued(h, g.first(), g.c.now_state(), g.m)
+            &&& queued(h, g.opening(), g.c.now_state(), g.m)
         }),
 {
     let e = old.slots[c].q.h3s.conn.ld;
@@ -911,7 +911,7 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& w2.who.contains_key(c) && w2.who[c] == j && 0 <= j < w2.ls.len()
             &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
                 && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
-            &&& queued(h, g.first(), g.c.now_state(), g.m)
+            &&& queued(h, g.opening(), g.c.now_state(), g.m)
         }),
 {
     hide(server_ok_run);
@@ -969,7 +969,7 @@ pub proof fn lemma_pg_queued(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     ensures
         ({
             let g = pg_of(cfg, ls, run, units, h, i, c);
-            queued(h, g.first(), g.c.now_state(), g.m)
+            queued(h, g.opening(), g.c.now_state(), g.m)
         }),
 {
     hide(server_ok_run);
