@@ -112,6 +112,36 @@ pub proof fn lemma_gens(a: LdState, act: LdAct, b: LdState, i: int)
     }
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_gen_sent(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        act is Sent,
+    ensures
+        b.v.space_gen == a.v.space_gen,
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_gen_named(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        act is Named || act is Acked,
+    ensures
+        b.v.space_gen == a.v.space_gen,
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_gen_lost(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        act is Lost || act is Evicted,
+    ensures
+        b.v.space_gen == a.v.space_gen,
+{
+}
+
 pub(crate) proof fn lemma_gen_same(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -119,6 +149,13 @@ pub(crate) proof fn lemma_gen_same(a: LdState, act: LdAct, b: LdState)
     ensures
         b.v.space_gen == a.v.space_gen,
 {
+    if act is Sent {
+        lemma_gen_sent(a, act, b);
+    } else if act is Named || act is Acked {
+        lemma_gen_named(a, act, b);
+    } else if act is Lost || act is Evicted {
+        lemma_gen_lost(a, act, b);
+    }
 }
 
 /// The space of the packets in flight that `act` detects, and which of them it does: `x` to `y`.
