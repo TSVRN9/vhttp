@@ -106,11 +106,11 @@ pub open spec fn same_packet(p: SpecRecord, q: SpecRecord) -> bool {
 }
 
 /// Where packet `x` in flight in space `k` after `act` was before it.
-spec fn came(act: LdAct, k: PacketKind, x: int) -> int {
+spec fn came(a: LdState, act: LdAct, k: PacketKind, x: int) -> int {
     match act {
         LdAct::Acked { k: k2, i, j, .. } => if sp(k2) != sp(k) || x < i { x } else { x - i + j },
         LdAct::Lost { k: k2, n, .. } => if sp(k2) == sp(k) { x + n } else { x },
-        LdAct::Evicted { k: k2 } => if sp(k2) == sp(k) && x >= 1 { x + 1 } else { x },
+        LdAct::Evicted { k: k2, .. } => if sp(k2) == sp(k) && x >= 1 { x + evict_n(a, k2) } else { x },
         _ => x,
     }
 }
@@ -127,8 +127,8 @@ proof fn lemma_came_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         shaped(a),
         act is Sent,
     ensures
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
-            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(a, act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(a, act, k, x)], #[trigger] b.fl[sp(k)][x]),
         forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
         act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
 {
@@ -168,8 +168,8 @@ proof fn lemma_came_acked(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         shaped(a),
         act is Acked,
     ensures
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
-            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(a, act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(a, act, k, x)], #[trigger] b.fl[sp(k)][x]),
         forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
         act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
 {
@@ -194,8 +194,8 @@ proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         !(act is Sent),
         !(act is Acked),
     ensures
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
-            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(a, act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(a, act, k, x)], #[trigger] b.fl[sp(k)][x]),
         forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
         act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
 {
@@ -206,17 +206,21 @@ proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     hide(may_send);
     hide(acked_step);
     hide(detected);
+    if let LdAct::Evicted { k: k2, .. } = act {
+        lemma_evict_recs(a.fl[sp(k2)], evict_n(a, k2));
+    }
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
 }
 
 /// What is in flight after a step was before it, or was sent by it.
+#[verifier::spinoff_prover]
 proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
         shaped(a),
     ensures
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
-            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(a, act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(a, act, k, x)], #[trigger] b.fl[sp(k)][x]),
         forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
         act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
 {
@@ -226,6 +230,13 @@ proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         lemma_came_acked(a, act, b, k);
     } else {
         lemma_came_kept(a, act, b, k);
+    }
+    assert forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) implies 0 <= came(a, act, k, x) < a.fl[sp(k)].len()
+        && same_packet(a.fl[sp(k)][came(a, act, k, x)], #[trigger] b.fl[sp(k)][x]) by {
+        let t = b.fl[sp(k)][x];
+        assert(0 <= came(a, act, k, x));
+        assert(came(a, act, k, x) < a.fl[sp(k)].len());
+        assert(same_packet(a.fl[sp(k)][came(a, act, k, x)], t));
     }
 }
 
@@ -258,7 +269,7 @@ pub proof fn lemma_flight(r: LdRun, m: int, k: PacketKind)
                 assert(sent_at(r, i, k, t[x]));
                 lemma_sent_spent(r, i, k, t[x]);
             } else {
-                let y = came(act, k, x);
+                let y = came(r.at(i), act, k, x);
                 assert(same_packet(s[y], t[x]));
                 lemma_spent(r, i, m, k, s[y].pn);
                 let (j, p) = choose|j: int, p: SpecRecord| 0 <= j < i && #[trigger] sent_at(r, j, k, p) && same_packet(p, s[y]);
@@ -268,13 +279,13 @@ pub proof fn lemma_flight(r: LdRun, m: int, k: PacketKind)
         assert forall|x: int, y: int| 0 <= x < y < t.len() implies (#[trigger] t[x]).pn < (#[trigger] t[y]).pn by {
             if fresh(r.at(i), act, k, x) {
                 assert(!fresh(r.at(i), act, k, y));
-                assert(same_packet(s[came(act, k, y)], t[y]));
+                assert(same_packet(s[came(r.at(i), act, k, y)], t[y]));
                 assert(false);
             }
-            assert(same_packet(s[came(act, k, x)], t[x]));
+            assert(same_packet(s[came(r.at(i), act, k, x)], t[x]));
             if !fresh(r.at(i), act, k, y) {
-                assert(same_packet(s[came(act, k, y)], t[y]));
-                assert(came(act, k, x) < came(act, k, y)) by { lemma_came_order(r.at(i), act, r.at(m), k, x, y); }
+                assert(same_packet(s[came(r.at(i), act, k, y)], t[y]));
+                assert(came(r.at(i), act, k, x) < came(r.at(i), act, k, y)) by { lemma_came_order(r.at(i), act, r.at(m), k, x, y); }
             }
         }
     }
@@ -285,7 +296,7 @@ proof fn lemma_came_order(a: LdState, act: LdAct, b: LdState, k: PacketKind, x: 
         ld_step(a, act, b),
         x < y,
     ensures
-        came(act, k, x) < came(act, k, y),
+        came(a, act, k, x) < came(a, act, k, y),
 {
 }
 
@@ -302,7 +313,7 @@ pub open spec fn detected_at(r: LdRun, i: int, k: PacketKind, x: int) -> bool {
     &&& match r.steps[i].act {
         LdAct::Acked { k: k2, i: a, j: b, .. } => k2 == k && a <= x < b,
         LdAct::Lost { k: k2, n: c, .. } => k2 == k && x < c,
-        LdAct::Evicted { k: k2 } => k2 == k && x == 1,
+        LdAct::Evicted { k: k2, .. } => k2 == k && 1 <= x < 1 + evict_n(r.at(i), k2),
         _ => false,
     }
 }
@@ -332,8 +343,38 @@ proof fn lemma_absent(r: LdRun, i: int, m: int, k: PacketKind, pn: u64)
         lemma_came(r.at(l), r.steps[l].act, r.at(m), k);
         assert forall|x: int| 0 <= x < t.len() implies (#[trigger] t[x]).pn != pn by {
             if !fresh(r.at(l), r.steps[l].act, k, x) {
-                assert(s[came(r.steps[l].act, k, x)].pn == t[x].pn);
+                assert(s[came(r.at(l), r.steps[l].act, k, x)].pn == t[x].pn);
             }
+        }
+    }
+}
+
+/// The step that detected a packet took it out of flight.
+proof fn lemma_gone(r: LdRun, i: int, k: PacketKind, x: int)
+    requires
+        ld_ok(r),
+        detected_at(r, i, k, x),
+    ensures
+        absent(r, i + 1, k, r.at(i).fl[sp(k)][x].pn),
+        i + 1 <= r.steps.len(),
+{
+    let (s, t) = (r.at(i).fl[sp(k)], r.at(i + 1).fl[sp(k)]);
+    let pn = s[x].pn;
+    lemma_flight(r, i, k);
+    lemma_spent(r, i, i + 1, k, pn);
+    lemma_shaped(r, i);
+    lemma_at(r, i);
+    let act = r.steps[i].act;
+    lemma_came(r.at(i), act, r.at(i + 1), k);
+    assert forall|z: int| 0 <= z < t.len() implies (#[trigger] t[z]).pn != pn by {
+        let w = came(r.at(i), act, k, z);
+        assert(!fresh(r.at(i), act, k, z));
+        assert(same_packet(s[w], t[z]));
+        assert(w != x);
+        if w < x {
+            assert(s[w].pn < s[x].pn);
+        } else {
+            assert(s[x].pn < s[w].pn);
         }
     }
 }
@@ -348,29 +389,8 @@ pub proof fn theorem_detected_once(r: LdRun, i: int, j: int, k: PacketKind, x: i
     ensures
         r.at(i).fl[sp(k)][x].pn != r.at(j).fl[sp(k)][y].pn,
 {
-    let (s, t) = (r.at(i).fl[sp(k)], r.at(i + 1).fl[sp(k)]);
-    let pn = s[x].pn;
-    lemma_flight(r, i, k);
-    lemma_spent(r, i, i + 1, k, pn);
-    lemma_shaped(r, i);
-    lemma_at(r, i);
-    assert forall|z: int| 0 <= z < t.len() implies (#[trigger] t[z]).pn != pn by {
-        let w = match r.steps[i].act {
-            LdAct::Acked { i: a, j: b, .. } => if z < a { z } else { z - a + b },
-            LdAct::Lost { n, .. } => z + n,
-            _ => if z < 1 { z } else { z + 1 },
-        };
-        if r.steps[i].act is Evicted {
-            lemma_evict_recs(s);
-        }
-        assert(s[w].pn == t[z].pn);
-        assert(w != x);
-        if w < x {
-            assert(s[w].pn < s[x].pn);
-        } else {
-            assert(s[x].pn < s[w].pn);
-        }
-    }
+    let pn = r.at(i).fl[sp(k)][x].pn;
+    lemma_gone(r, i, k, x);
     lemma_absent(r, i + 1, j, k, pn);
 }
 
@@ -560,12 +580,7 @@ proof fn lemma_owed_len(r: LdRun, i: int)
     ensures
         r.at(i).v.probes_owed.len() == 3,
 {
-    hide(ld_step);
-    reveal(ld_ok);
-    reveal(ld_fit);
-    if i > 0 {
-        assert(ld_fit(r.steps[i - 1].to));
-    }
+    crate::api_spec::ld_fate::lemma_fit(r, i);
 }
 
 /// Only a PTO raises what a space owes, to one probe, and a probe sent lowers it.

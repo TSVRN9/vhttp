@@ -62,6 +62,7 @@ pub open spec fn ack_told(s: LdState, n: LdState, k: PacketKind, a: SpecAck, t: 
         backlog: n.v.backlog,
         rtt: n.v.rtt,
         acked_at: n.v.acked_at,
+        acked_sent: n.v.acked_sent,
         pto_count: if w { 0 } else { s.v.pto_count },
         loss_time: if w { s.v.loss_time.update(i, rfc_loss_at(n.fl[i], n.la[i], loss_delay_spec(n.v.rtt[q]))) } else { s.v.loss_time },
         ..s.v
@@ -75,7 +76,7 @@ spec fn ranged(s: LdState, m: LdState, k: PacketKind, a: SpecAck) -> bool {
     &&& forall|j: int| 0 <= j < 3 && j != i ==> #[trigger] m.fl[j] == s.fl[j]
     &&& forall|x: int| 0 <= x < s.fl[i].len() ==> has(m.fl[i], #[trigger] s.fl[i][x]) || ack_contains(a, s.fl[i][x].pn)
     &&& forall|y: int| 0 <= y < m.fl[i].len() ==> has(s.fl[i], #[trigger] m.fl[i][y])
-    &&& m.v == (SpecRecovery { backlog: m.v.backlog, ..s.v })
+    &&& m.v == (SpecRecovery { backlog: m.v.backlog, acked_sent: m.v.acked_sent, ..s.v })
 }
 
 proof fn lemma_has(s: Seq<SpecRecord>, y: int, r: SpecRecord)
@@ -186,11 +187,23 @@ pub proof fn lemma_three(r: LdRun, i: int)
         r.at(i).fl.len() == 3 && r.at(i).la.len() == 3 && r.at(i).next.len() == 3 && r.at(i).mark.len() == 3,
     decreases i,
 {
+    hide(ld_step);
     if i > 0 {
         lemma_three(r, i - 1);
+        lemma_step_at(r, i - 1);
+        lemma_three_step(r.at(i - 1), r.steps[i - 1].act, r.at(i));
+    } else {
         reveal(ld_ok);
-        assert(ld_step(r.at(i - 1), r.steps[i - 1].act, r.steps[i - 1].to));
     }
+}
+
+proof fn lemma_three_step(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        a.fl.len() == 3 && a.la.len() == 3 && a.next.len() == 3 && a.mark.len() == 3,
+    ensures
+        b.fl.len() == 3 && b.la.len() == 3 && b.next.len() == 3 && b.mark.len() == 3,
+{
 }
 
 /// A frame that acknowledges nothing in flight only names its Largest Acknowledged.
@@ -209,7 +222,7 @@ proof fn lemma_told_still(s: LdState, b: LdState, n: LdState, k: PacketKind, a: 
 
 /// After the ranges (`m`): the sample if one is due (`c`), the backoff's reset (`d`), the loss pass (`e`) and the loss time (`n`).
 #[verifier::spinoff_prover]
-proof fn lemma_told_moved(s: LdState, b: LdState, m: LdState, c: LdState, d: LdState, e: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId, cnt: int)
+proof fn lemma_told_moved(s: LdState, b: LdState, m: LdState, c: LdState, d: LdState, e: LdState, n: LdState, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId, cnt: int, mad: u64)
     requires
         s.fl.len() == 3 && s.la.len() == 3,
         named_step(s, b, k, a.largest),
@@ -218,7 +231,7 @@ proof fn lemma_told_moved(s: LdState, b: LdState, m: LdState, c: LdState, d: LdS
         rtt_told(s, c.v.rtt, k, a, t, tp),
         c == (LdState { v: SpecRecovery { rtt: c.v.rtt, ..m.v }, ..m }),
         ld_step(c, LdAct::Newly { k, now: t }, d),
-        ld_step(d, LdAct::Lost { k, now: t, q, n: cnt }, e),
+        ld_step(d, LdAct::Lost { k, now: t, q, n: cnt, mad }, e),
         ld_step(e, LdAct::LossTime { k, q }, n),
         forall|y: int| 0 <= y < n.fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.fl[sp(k)][y]).pn),
     ensures
@@ -373,6 +386,7 @@ proof fn lemma_tail(n: LdRun, s: LdState, b: LdState, cut: int, k: PacketKind, a
     let z = n.steps.len() as int;
     let (m, c, d, e) = (n.at(cut), n.at(z - 3), n.at(z - 2), n.at(z - 1));
     let cnt = match n.steps[z - 2].act { LdAct::Lost { n, .. } => n, _ => 0 };
+    let mad = match n.steps[z - 2].act { LdAct::Lost { mad, .. } => mad, _ => 0 };
     assert(ld_step(c, n.steps[z - 3].act, d) && ld_step(d, n.steps[z - 2].act, e) && ld_step(e, n.steps[z - 1].act, n.now_state())) by {
         reveal(ld_ok);
         assert(n.steps[z - 3].to == d && n.steps[z - 2].to == e);
@@ -389,7 +403,7 @@ proof fn lemma_tail(n: LdRun, s: LdState, b: LdState, cut: int, k: PacketKind, a
             assert(sampled(n.steps, z - 4, k, a, t, tp, sent_as(s.fl[sp(k)][y])));
         }
     }
-    lemma_told_moved(s, b, m, c, d, e, n.now_state(), k, a, t, tp, q, cnt);
+    lemma_told_moved(s, b, m, c, d, e, n.now_state(), k, a, t, tp, q, cnt, mad);
 }
 
 /// The steps since `o` neither start a path nor start one again.

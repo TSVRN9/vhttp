@@ -82,6 +82,7 @@ proof fn lemma_turned_same(a: Seq<Act>, i: int, to: Addr)
         forall|k: PacketKind, pn: u64| #[trigger] is_lost(turned(a, i, to), k, pn) == is_lost(a, k, pn),
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(turned(a, i, to), k, pn) == is_counted(a, k, pn),
         forall|k: PacketKind, pn: u64| #[trigger] est_of(turned(a, i, to), k, pn) == est_of(a, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] mad_of(turned(a, i, to), k, pn) == mad_of(a, k, pn),
     decreases a.len() - i,
 {
     let b = turned(a, i, to);
@@ -104,6 +105,16 @@ proof fn lemma_turned_same(a: Seq<Act>, i: int, to: Addr)
             assert(b.drop_last() == turned(c, i, to));
             assert(is_lost(turned(c, i, to), k, pn) == is_lost(c, k, pn));
             assert(est_of(turned(c, i, to), k, pn) == est_of(c, k, pn));
+        }
+    }
+    assert forall|k: PacketKind, pn: u64| #[trigger] mad_of(turned(a, i, to), k, pn) == mad_of(a, k, pn) by {
+        if i == a.len() {
+            assert(b.drop_last() =~= a);
+        } else {
+            let c = a.drop_last();
+            assert(b.drop_last() == turned(c, i, to));
+            assert(is_lost(turned(c, i, to), k, pn) == is_lost(c, k, pn));
+            assert(mad_of(turned(c, i, to), k, pn) == mad_of(c, k, pn));
         }
     }
     assert(b =~= d.push(y));
@@ -764,7 +775,7 @@ proof fn lemma_polls_unacked(r: LdRun, m: Map<PathId, Addr>, o: int, i: int, j: 
         let st = r.at(j - 1);
         if r.steps[j - 1].act is Pump && st.v.backlog.len() > 0 {
             let q = st.v.backlog[0];
-            crate::home_cc::lemma_persist_kind(r.steps[j - 1].to.v, q, r.steps[j - 1].act->Pump_mad, m, q.records.len() as int);
+            crate::home_cc::lemma_persist_kind(r.steps[j - 1].to.v, q, m, q.next + 1int);
         }
         assert forall|x: int| 0 <= x < ys.len() implies !((#[trigger] ys[x]) is Acked) by {}
         let xs = run_acts(r, m, i, j - 1);

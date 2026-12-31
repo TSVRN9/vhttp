@@ -135,11 +135,12 @@ proof fn lemma_step_flight(a: LdState, act: LdAct, b: LdState, k: PacketKind, x:
             assert(t[x] == s[x + n]);
             assert(same_sent(s[x + n], t[x]));
         },
-        LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
-            // main gives up the second oldest record, so the head and its loss time stay
-            let y = if x < 1 { x } else { x + 1 };
-            quic::api_spec::ld_run::lemma_evict_recs(s);
-            assert(t[x] == quic::api_spec::ld_run::evict_recs(s)[x]);
+        LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
+            // the records after the oldest are given up, so the head and its loss time stay
+            let lot = quic::api_spec::ld_run::evict_n(a, k2);
+            let y = if x < 1 { x } else { x + lot };
+            quic::api_spec::ld_run::lemma_evict_recs(s, lot);
+            assert(t[x] == quic::api_spec::ld_run::evict_recs(s, lot)[x]);
             assert(same_sent(s[y], t[x]));
         },
         LdAct::Discard { k: k2 } => {

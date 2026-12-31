@@ -739,7 +739,7 @@ proof fn lemma_new_silent(h: Seq<Ev>, b: Seq<Act>, e: LdRun, at: LdRun, r: LdRun
     }
 }
 
-/// What `Dg::runs` asks of the log.
+/// What `Dg::turn_runs` asks of the log.
 #[verifier::opaque]
 pub open spec fn log_facts(h: Seq<Ev>, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n0: nat, rd: int) -> bool {
     &&& quictls::api_spec::qs_acts::acts_ok(cfg, tp, log)
@@ -904,13 +904,13 @@ proof fn lemma_runs_new(g: Dg, t: Paths)
         chain_of(g.ts, g.c, g.r, g.ts[0].1, t, g.log, g.n0, g.now, g.hs, g.path),
         g.m.contains_key(g.path) && g.m[g.path] == ev_peer(g.h[g.at]),
     ensures
-        g.runs(),
+        g.turn_runs(),
 {
     reveal(log_facts);
     lemma_runs_make(g, t);
 }
 
-/// The entries from the split have what `Dg::runs` asks.
+/// The entries from the split have what `Dg::turn_runs` asks.
 #[verifier::spinoff_prover]
 proof fn lemma_new_runs(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, g: Dg)
     requires
@@ -926,7 +926,7 @@ proof fn lemma_new_runs(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
         new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec())),
         new.slots[c].q.h3s.conn.ld.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0,
     ensures
-        g.runs(),
+        g.turn_runs(),
 {
     let e = old.slots[c].q.h3s.conn.ld;
     let t = new.slots[c].q.h3s.conn.paths.paths;
@@ -960,10 +960,10 @@ proof fn lemma_begun_from(g: Dg)
         apart_all(pkts(g.h, g.b)),
         forall|i: int| 0 <= i < pkts(g.h, g.b).len() && (#[trigger] pkts(g.h, g.b)[i]).counts ==> pkts(g.h, g.b)[i].eliciting,
     ensures
-        g.first() == g.b,
+        g.head_acts() == g.b,
         g.begun(),
 {
-    assert(g.first() =~= g.b);
+    assert(g.head_acts() =~= g.b);
     reveal(Dg::begun);
 }
 
@@ -986,7 +986,7 @@ proof fn lemma_new_begun(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, 
         forall|i: int| 0 <= i < pkts(h, b).len() && (#[trigger] pkts(h, b)[i]).counts ==> pkts(h, b)[i].eliciting,
     ensures
         g.begun(),
-        g.first() == b,
+        g.head_acts() == b,
         queued(h, b, old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].addrs) ==> queued(h, b, g.r.at(g.c.steps.len() as int), g.m),
 {
     let e = old.slots[c].q.h3s.conn.ld;
@@ -1036,9 +1036,9 @@ pub proof fn lemma_new_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServe
     ensures
         g == new_of(dg_at(h, cfg, l, old, u, new, c, b, n), old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths),
         split_facts(h, cfg, l, old, u, new, c, b, g),
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
-        g.first() == b,
+        g.head_acts() == b,
         queued(h, b, old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].addrs) ==> queued(h, b, g.r.at(g.c.steps.len() as int), g.m),
 {
     let g = lemma_new_split(h, cfg, l, old, u, new, c, b, n);

@@ -13,7 +13,7 @@ use crate::recs::*;
 use crate::slot_paths::addrs_apart;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{est_dur, lemma_est_dur, pc_duration, sp};
+use quic::api::recovery::{est_dur, lemma_est_dur, pc_due, pc_duration, pc_takes, rec_inv, sp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
@@ -23,11 +23,13 @@ use quic::api_spec::ld_fate::lemma_sents_grow;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fence::{acked, acks_at};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_floor::floored;
+use quic::api_spec::ld_floor::{floored, stamped};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_order::lemma_sents_rise;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_persist::{loses_at, ordered, theorem_persistent};
+use quic::api_spec::ld_run::lot_lo;
+use quic::api_spec::ld_fate::lemma_fit;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::{declares, lemma_sents_eliciting};
 #[cfg(verus_keep_ghost)]
@@ -165,11 +167,13 @@ proof fn lemma_tab_none_acked(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>,
     }
 }
 
-/// The batch `c` is counted, and was not both at an earlier persistent congestion counted of the address `x`.
+/// The records of the batch `c` up to the one taken are counted, and those of a persistent congestion judged now were not both at an
+/// earlier one of the address `x` (`home_lasting::counted_anew`, of one address).
 pub open spec fn counted_at(b: Seq<Act>, c: SpecRecBatch, x: Addr) -> bool {
     let k = space_kind(c.space);
-    &&& forall|y: int| 0 <= y < c.records.len() ==> is_counted(b, k, (#[trigger] c.records[y]).pn)
-    &&& forall|y: int, n: int| 0 <= y < c.records.len() - 1 && 0 <= n < b.len() && (#[trigger] b[n]) == (Act::Persist { to: x }) ==> !is_counted(b.take(n), k, (#[trigger] c.records[y]).pn)
+    &&& forall|y: int| 0 <= y <= c.next ==> is_counted(b, k, (#[trigger] c.records[y]).pn)
+    &&& forall|y: int, n: int| (if c.space < 2 { y == c.next } else { 0 <= y < c.records.len() - 1 }) && 0 <= n < b.len() && (#[trigger] b[n]) == (Act::Persist { to: x })
+        ==> !is_counted(b.take(n), k, (#[trigger] c.records[y]).pn)
 }
 
 /// A packet of the batch's path `q`, of the path's current epoch `e`, left after its address was last confirmed (RFC 9000 §9.4).
@@ -189,6 +193,7 @@ pub proof fn lemma_tab_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         known(a, r, v),
         declares(r.at(v), r.steps[v].act, r.at(v + 1).v, q),
         floored(r, v),
+        forall|k: PacketKind| #[trigger] stamped(r, v, k),
         ordered(r.at(v)),
         forall|u: int| 0 <= u < v ==> (#[trigger] r.at(u)).v.rtt.contains_key(q),
         level(h, cfg, l, a, m[q], r.at(v + 1).v.rtt[q], r.steps[v].act->Pump_mad),
@@ -201,7 +206,6 @@ pub proof fn lemma_tab_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     hide(est_of);
     hide(est_dur);
     let t = r.at(v + 1).v;
-    let mad = r.steps[v].act->Pump_mad;
     let x = m[q];
     assert(ld_ok(r) && apart_all(pkts(h, a))) by {
         reveal(abreast);
@@ -209,7 +213,16 @@ pub proof fn lemma_tab_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     let (u, k, y, z) = theorem_persistent(r, v, q, t);
     let (p1, p2) = (r.at(u).fl[sp(k)][y], r.at(u).fl[sp(k)][z]);
     let c = r.at(v).v.backlog[0];
-    assert(c.records[y] == p1 && c.records[z] == p2);
+    assert(c.next < c.records.len()) by {
+        lemma_fit(r, v);
+        reveal(declares);
+        reveal(rec_inv);
+    }
+    let lo = lot_lo(r.steps[u].act);
+    assert(z - lo <= c.next) by {
+        reveal(declares);
+    }
+    assert(c.records[y - lo] == p1 && c.records[z - lo] == p2);
     assert(p1.path == q && p2.path == q && p1.epoch == t.cc[q].epoch && p2.epoch == t.cc[q].epoch);
     let o = lemma_tab_found(h, a, r, fs, m, v, u, k, y);
     let w = lemma_tab_found(h, a, r, fs, m, v, u, k, z);
@@ -229,13 +242,22 @@ pub proof fn lemma_tab_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
     assert(!too_old(h, a, xs[i]));
     reveal(level);
-    assert(pc_duration(est_of(a, k, p2.pn), mad) == est_dur(r.at(u).v.rtt, q, mad)) by {
+    assert(pc_duration(est_of(a, k, p2.pn), c.mad) == est_dur(r.at(u).v.rtt, q, c.mad)) by {
         assert(r.at(u).v.rtt.contains_key(q));
-        lemma_est_dur(r.at(u).v.rtt, q, mad);
+        lemma_est_dur(r.at(u).v.rtt, q, c.mad);
+    }
+    assert(mad_of(a, k, p2.pn) == c.mad) by {
+        reveal(known);
     }
     assert(persistent_loss(h, cfg, l, a, x, i, j));
     assert(persist_new(h, a, x, i, j)) by {
         assert(space_kind(c.space) == k);
+        let w = if c.space < 2 { z - lo } else { y - lo };
+        assert(is_counted(a, k, c.records[y - lo].pn) && is_counted(a, k, c.records[z - lo].pn));
+        assert forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) == (Act::Persist { to: x }) implies !(is_counted(a.take(n), k, c.records[y - lo].pn) && is_counted(
+            a.take(n), k, c.records[z - lo].pn)) by {
+            assert(!is_counted(a.take(n), k, c.records[w].pn));
+        }
     }
     reveal(lasts_anew);
 }
@@ -273,7 +295,7 @@ proof fn lemma_young_persist(h: Seq<Ev>, a: Seq<Act>, to: Addr, x: Pkt)
 pub open spec fn ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, m: Map<PathId, Addr>) -> bool {
     let (s, t) = (r.at(v), r.at(v + 1).v);
     let (b, mad) = (s.v.backlog[0], r.steps[v].act->Pump_mad);
-    forall|q: PathId| #[trigger] persists_on(t, b, mad, q) && m.contains_key(q) ==> {
+    forall|q: PathId| #[trigger] persists_on(t, b, q) && m.contains_key(q) ==> {
         &&& level(h, cfg, l, a, m[q], t.rtt[q], mad)
         &&& forall|u: int| 0 <= u < v ==> (#[trigger] r.at(u)).v.rtt.contains_key(q)
         &&& fresh(h, a, b, t.cc[q].epoch, q, m[q])
@@ -285,14 +307,14 @@ pub open spec fn ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRu
 pub open spec fn shown_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, fs: Seq<Flown>, m: Map<PathId, Addr>, n: int) -> bool {
     let (s, t) = (r.at(v), r.at(v + 1).v);
     let (b, mad) = (s.v.backlog[0], r.steps[v].act->Pump_mad);
-    let g = a + persist_acts(t, b, mad, m, n);
+    let g = a + persist_acts(t, b, m, n);
     &&& all_lasting(h, cfg, l, g)
     &&& abreast(h, g, r, fs, m)
     &&& pkts(h, g) == pkts(h, a) && flights(h, g) == flights(h, a) && tls(h, cfg, l, g) == tls(h, cfg, l, a)
     &&& known(g, r, v)
-    &&& forall|y: int| 0 <= y < b.records.len() ==> is_counted(g, space_kind(b.space), (#[trigger] b.records[y]).pn)
+    &&& forall|y: int| 0 <= y <= b.next ==> is_counted(g, space_kind(b.space), (#[trigger] b.records[y]).pn)
     // no `Persist` since the step's own acts but to the paths of the first `n` records
-    &&& forall|q: PathId| #[trigger] persists_on(t, b, mad, q) && m.contains_key(q) && (forall|i: int| 0 <= i < n ==> (#[trigger] b.records[i]).path != q) ==> {
+    &&& forall|q: PathId| #[trigger] persists_on(t, b, q) && m.contains_key(q) && (forall|i: int| 0 <= i < n ==> (#[trigger] b.records[i]).path != q) ==> {
         &&& level(h, cfg, l, g, m[q], t.rtt[q], mad)
         &&& counted_at(g, b, m[q])
         &&& fresh(h, g, b, t.cc[q].epoch, q, m[q])
@@ -312,10 +334,11 @@ proof fn lemma_shown_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         r.at(v).v.teardown == 0 && r.at(v).v.backlog.len() > 0,
         ({
             let b = r.at(v).v.backlog[0];
-            b.gen == r.at(v).v.space_gen[b.space as int] && b.lost && b.next + 1 >= b.records.len()
+            b.lost && pc_takes(b) && pc_due(r.at(v).v, b) && b.next < b.records.len()
         }),
+        forall|k: PacketKind| #[trigger] stamped(r, v, k),
         batch_known(r.at(v).v, m),
-        0 <= n < r.at(v).v.backlog[0].records.len(),
+        0 <= n <= r.at(v).v.backlog[0].next,
         ripe(h, cfg, l, a, r, v, m),
         shown_upto(h, cfg, l, a, r, v, fs, m, n),
     ensures
@@ -326,17 +349,17 @@ proof fn lemma_shown_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     let (b, mad) = (s.v.backlog[0], r.steps[v].act->Pump_mad);
     let q = b.records[n].path;
     assert(m.contains_key(q));
-    let g = a + persist_acts(t, b, mad, m, n);
-    if persists_on(t, b, mad, q) && forall|i: int| 0 <= i < n ==> (#[trigger] b.records[i]).path != q {
+    let g = a + persist_acts(t, b, m, n);
+    if persists_on(t, b, q) && forall|i: int| 0 <= i < n ==> (#[trigger] b.records[i]).path != q {
         assert(addrs_apart(m)) by {
             reveal(abreast);
         }
         lemma_own_slot(m, q);
         let y = Act::Persist { to: m[q] };
         let g2 = g.push(y);
-        assert(a + persist_acts(t, b, mad, m, n + 1) =~= g2);
+        assert(a + persist_acts(t, b, m, n + 1) =~= g2);
         lemma_shown_one(h, cfg, l, g, r, v, fs, m, q);
-        assert forall|p: PathId| #[trigger] persists_on(t, b, mad, p) && m.contains_key(p) && (forall|i: int| 0 <= i < n + 1 ==> (#[trigger] b.records[i]).path != p) implies {
+        assert forall|p: PathId| #[trigger] persists_on(t, b, p) && m.contains_key(p) && (forall|i: int| 0 <= i < n + 1 ==> (#[trigger] b.records[i]).path != p) implies {
             &&& level(h, cfg, l, g2, m[p], t.rtt[p], mad)
             &&& counted_at(g2, b, m[p])
             &&& fresh(h, g2, b, t.cc[p].epoch, p, m[p])
@@ -347,8 +370,8 @@ proof fn lemma_shown_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
             lemma_other_after(h, cfg, l, g, m[q], b, t.cc[p].epoch, p, m[p], t.rtt[p], mad);
         }
     } else {
-        assert(persist_acts(t, b, mad, m, n + 1) == persist_acts(t, b, mad, m, n));
-        assert forall|p: PathId| #[trigger] persists_on(t, b, mad, p) && m.contains_key(p) && (forall|i: int| 0 <= i < n + 1 ==> (#[trigger] b.records[i]).path != p) implies {
+        assert(persist_acts(t, b, m, n + 1) == persist_acts(t, b, m, n));
+        assert forall|p: PathId| #[trigger] persists_on(t, b, p) && m.contains_key(p) && (forall|i: int| 0 <= i < n + 1 ==> (#[trigger] b.records[i]).path != p) implies {
             &&& level(h, cfg, l, g, m[p], t.rtt[p], mad)
             &&& counted_at(g, b, m[p])
             &&& fresh(h, g, b, t.cc[p].epoch, p, m[p])
@@ -395,14 +418,15 @@ proof fn lemma_shown_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, r: L
         r.at(v).v.teardown == 0 && r.at(v).v.backlog.len() > 0,
         ({
             let b = r.at(v).v.backlog[0];
-            b.gen == r.at(v).v.space_gen[b.space as int] && b.lost && b.next + 1 >= b.records.len()
+            b.lost && pc_takes(b) && pc_due(r.at(v).v, b) && b.next < b.records.len()
         }),
+        forall|k: PacketKind| #[trigger] stamped(r, v, k),
         m.contains_key(q),
-        persists_on(r.at(v + 1).v, r.at(v).v.backlog[0], r.steps[v].act->Pump_mad, q),
+        persists_on(r.at(v + 1).v, r.at(v).v.backlog[0], q),
         all_lasting(h, cfg, l, g),
         abreast(h, g, r, fs, m),
         known(g, r, v),
-        forall|y: int| 0 <= y < r.at(v).v.backlog[0].records.len() ==> is_counted(g, space_kind(r.at(v).v.backlog[0].space), (#[trigger] r.at(v).v.backlog[0].records[y]).pn),
+        forall|y: int| 0 <= y <= r.at(v).v.backlog[0].next ==> is_counted(g, space_kind(r.at(v).v.backlog[0].space), (#[trigger] r.at(v).v.backlog[0].records[y]).pn),
         level(h, cfg, l, g, m[q], r.at(v + 1).v.rtt[q], r.steps[v].act->Pump_mad),
         counted_at(g, r.at(v).v.backlog[0], m[q]),
         fresh(h, g, r.at(v).v.backlog[0], r.at(v + 1).v.cc[q].epoch, q, m[q]),
@@ -415,7 +439,7 @@ proof fn lemma_shown_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, r: L
             &&& abreast(h, g2, r, fs, m)
             &&& pkts(h, g2) == pkts(h, g) && flights(h, g2) == flights(h, g) && tls(h, cfg, l, g2) == tls(h, cfg, l, g)
             &&& known(g2, r, v)
-            &&& forall|y: int| 0 <= y < b.records.len() ==> is_counted(g2, space_kind(b.space), (#[trigger] b.records[y]).pn)
+            &&& forall|y: int| 0 <= y <= b.next ==> is_counted(g2, space_kind(b.space), (#[trigger] b.records[y]).pn)
         }),
 {
     let (s, t) = (r.at(v), r.at(v + 1).v);
@@ -432,7 +456,7 @@ proof fn lemma_shown_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, r: L
     }
     assert(g2 =~= g + seq![y]);
     lemma_known_more(g, seq![y], r, v);
-    assert forall|j: int| 0 <= j < b.records.len() implies is_counted(g2, space_kind(b.space), (#[trigger] b.records[j]).pn) by {
+    assert forall|j: int| 0 <= j <= b.next implies is_counted(g2, space_kind(b.space), (#[trigger] b.records[j]).pn) by {
         lemma_counted_stays(g, y, space_kind(b.space), b.records[j].pn);
     }
 }
@@ -473,10 +497,10 @@ proof fn lemma_counted_other(a: Seq<Act>, to: Addr, b: SpecRecBatch, x: Addr)
     let y = Act::Persist { to };
     let g = a.push(y);
     let k = space_kind(b.space);
-    assert forall|j: int| 0 <= j < b.records.len() implies is_counted(g, k, (#[trigger] b.records[j]).pn) by {
+    assert forall|j: int| 0 <= j <= b.next implies is_counted(g, k, (#[trigger] b.records[j]).pn) by {
         lemma_counted_stays(a, y, k, b.records[j].pn);
     }
-    assert forall|j: int, n: int| 0 <= j < b.records.len() - 1 && 0 <= n < g.len() && (#[trigger] g[n]) == (Act::Persist { to: x }) implies !is_counted(g.take(n), k, (#[trigger] b.records[j]).pn) by {
+    assert forall|j: int, n: int| (if b.space < 2 { j == b.next } else { 0 <= j < b.records.len() - 1 }) && 0 <= n < g.len() && (#[trigger] g[n]) == (Act::Persist { to: x }) implies !is_counted(g.take(n), k, (#[trigger] b.records[j]).pn) by {
         assert(n < a.len());
         assert(g[n] == a[n]);
         assert(g.take(n) =~= a.take(n));
@@ -515,10 +539,11 @@ proof fn lemma_shown_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         r.at(v).v.teardown == 0 && r.at(v).v.backlog.len() > 0,
         ({
             let b = r.at(v).v.backlog[0];
-            b.gen == r.at(v).v.space_gen[b.space as int] && b.lost && b.next + 1 >= b.records.len()
+            b.lost && pc_takes(b) && pc_due(r.at(v).v, b) && b.next < b.records.len()
         }),
+        forall|k: PacketKind| #[trigger] stamped(r, v, k),
         batch_known(r.at(v).v, m),
-        0 <= n <= r.at(v).v.backlog[0].records.len(),
+        0 <= n <= r.at(v).v.backlog[0].next + 1,
         ripe(h, cfg, l, a, r, v, m),
         shown_upto(h, cfg, l, a, r, v, fs, m, 0),
     ensures
@@ -552,6 +577,8 @@ pub proof fn lemma_tab_step_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
                 &&& known(a1, r, v)
                 &&& counted_anew(a1, s.v.backlog[0])
                 &&& ripe(h, cfg, l, a1, r, v, m)
+                &&& forall|k: PacketKind| #[trigger] stamped(r, v, k)
+                &&& s.v.backlog[0].next < s.v.backlog[0].records.len()
             }
         }),
     ensures
@@ -569,17 +596,17 @@ pub proof fn lemma_tab_step_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         assert(c is Counted);
         lemma_lasting_more(h, cfg, l, a, seq![c]);
         assert(a1 =~= a + seq![c]);
-        if b.lost && b.next + 1 >= b.records.len() {
-            let n = b.records.len() as int;
-            assert(a + ys =~= a1 + persist_acts(t, b, mad, m, n));
+        if b.lost && pc_takes(b) && pc_due(s.v, b) {
+            let n = b.next + 1int;
+            assert(a + ys =~= a1 + persist_acts(t, b, m, n));
             assert(shown_upto(h, cfg, l, a1, r, v, fs, m, 0)) by {
                 reveal(shown_upto);
-                assert(a1 + persist_acts(t, b, mad, m, 0) =~= a1);
+                assert(a1 + persist_acts(t, b, m, 0) =~= a1);
                 assert(ld_ok(r)) by {
                     reveal(abreast);
                 }
-                assert forall|q: PathId| #[trigger] persists_on(t, b, mad, q) && m.contains_key(q) implies counted_at(a1, b, m[q]) by {
-                    assert forall|y: int, i: int| 0 <= y < b.records.len() - 1 && 0 <= i < a1.len() && (#[trigger] a1[i]) == (Act::Persist { to: m[q] }) implies !is_counted(a1.take(i), space_kind(b.space), (#[trigger] b.records[y]).pn) by {
+                assert forall|q: PathId| #[trigger] persists_on(t, b, q) && m.contains_key(q) implies counted_at(a1, b, m[q]) by {
+                    assert forall|y: int, i: int| (if b.space < 2 { y == b.next } else { 0 <= y < b.records.len() - 1 }) && 0 <= i < a1.len() && (#[trigger] a1[i]) == (Act::Persist { to: m[q] }) implies !is_counted(a1.take(i), space_kind(b.space), (#[trigger] b.records[y]).pn) by {
                         assert(a1[i] is Persist);
                     }
                 }

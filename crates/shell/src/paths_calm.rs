@@ -10,7 +10,7 @@ use crate::slot_paths::addrs_apart;
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{est_dur, pc_declared, pc_rtt, rec_inv};
+use quic::api::recovery::{est_dur, pc_before, pc_declared, pc_due, pc_rtt, pc_takes, pc_upto, rec_inv};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::rtt_init;
@@ -62,7 +62,7 @@ proof fn lemma_persists_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, w
     ensures
         ({
             let r = rtt(h, cfg, l, a, m[z]);
-            rtt(h, cfg, l, a + persist_acts(w, b, mad, m, n), m[z]) == if persists_on(w, b, mad, z) && exists|i: int| 0 <= i < n && (#[trigger] b.records[i]).path == z {
+            rtt(h, cfg, l, a + persist_acts(w, b, m, n), m[z]) == if persists_on(w, b, z) && exists|i: int| 0 <= i < n && (#[trigger] b.records[i]).path == z {
                 SpecPathRtt { min: r.latest, ..r }
             } else {
                 r
@@ -72,10 +72,10 @@ proof fn lemma_persists_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, w
 {
     let r = rtt(h, cfg, l, a, m[z]);
     if n <= 0 {
-        assert(a + persist_acts(w, b, mad, m, n) =~= a);
+        assert(a + persist_acts(w, b, m, n) =~= a);
     } else {
         lemma_persists_rtt(h, cfg, l, a, w, b, mad, m, z, n - 1);
-        let (xs, q) = (persist_acts(w, b, mad, m, n - 1), b.records[n - 1].path);
+        let (xs, q) = (persist_acts(w, b, m, n - 1), b.records[n - 1].path);
         assert(m.contains_key(q));
         let before = exists|i: int| 0 <= i < n - 1 && (#[trigger] b.records[i]).path == z;
         assert((exists|i: int| 0 <= i < n && (#[trigger] b.records[i]).path == z) == (before || q == z)) by {
@@ -84,14 +84,14 @@ proof fn lemma_persists_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, w
                 assert(b.records[i].path == z);
             }
         }
-        if persists_on(w, b, mad, q) && forall|i: int| 0 <= i < n - 1 ==> (#[trigger] b.records[i]).path != q {
+        if persists_on(w, b, q) && forall|i: int| 0 <= i < n - 1 ==> (#[trigger] b.records[i]).path != q {
             lemma_own_slot(m, q);
             let y = Act::Persist { to: m[q] };
-            assert(a + persist_acts(w, b, mad, m, n) =~= (a + xs).push(y));
+            assert(a + persist_acts(w, b, m, n) =~= (a + xs).push(y));
             lemma_mute_push(h, cfg, l, a + xs, y, m[z]);
             assert((m[q] == m[z]) == (q == z));
         } else {
-            assert(persist_acts(w, b, mad, m, n) == xs);
+            assert(persist_acts(w, b, m, n) == xs);
         }
     }
 }
@@ -171,17 +171,19 @@ proof fn lemma_still(s: LdState, act: LdAct, t: LdState, z: PathId)
 
 /// A batch that shows persistent congestion on `z` has a record sent on it.
 #[verifier::spinoff_prover]
-proof fn lemma_on_record(w: SpecRecovery, b: SpecRecBatch, mad: u64, z: PathId)
+proof fn lemma_on_record(w: SpecRecovery, b: SpecRecBatch, z: PathId)
+    requires
+        b.next < b.records.len(),
     ensures
-        persists_on(w, b, mad, z) ==> exists|i: int| 0 <= i < b.records.len() && (#[trigger] b.records[i]).path == z,
+        persists_on(w, b, z) ==> exists|i: int| 0 <= i < b.next + 1 && (#[trigger] b.records[i]).path == z,
 {
-    if persists_on(w, b, mad, z) {
-        let dur = est_dur(b.est, z, mad);
-        let (c, rt) = (w.cc[z], pc_rtt(w.rtt[z], b.floor));
-        assert(pc_declared(b.records, z, c, rt, dur));
+    if persists_on(w, b, z) {
+        let dur = est_dur(b.est, z, b.mad);
+        let (c, rt, u) = (w.cc[z], pc_rtt(w.rtt[z], b.floor), pc_upto(b));
+        assert(pc_declared(u, z, c, rt, dur));
         let (i, j) = choose|i: int, j: int|
-            0 <= i < j < b.records.len() && quic::api::recovery::pc_eligible(#[trigger] b.records[i], z, c, rt) && quic::api::recovery::pc_eligible(
-                #[trigger] b.records[j], z, c, rt) && b.records[j].time - b.records[i].time > dur && forall|k: int| i < k <= j ==> !(#[trigger] b.records[k]).acked_before;
+            0 <= i < j < u.len() && quic::api::recovery::pc_eligible(#[trigger] u[i], z, c, rt) && quic::api::recovery::pc_eligible(
+                #[trigger] u[j], z, c, rt) && u[j].time - u[i].time > dur && forall|k: int| i < k <= j ==> !(#[trigger] u[k]).acked_before;
         assert(b.records[i].path == z);
     }
 }
@@ -204,25 +206,25 @@ proof fn lemma_paths_pump(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
     let ys = step_acts(s, LdAct::Pump { mad, now }, t, m);
     assert(ys == pump_acts(v, t.v, mad, m));
     lemma_pump_rtt(s, mad, now, t, z);
-    if v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int] {
+    if v.teardown > 0 || v.backlog.len() == 0 || !v.backlog[0].lost && v.backlog[0].gen != v.space_gen[v.backlog[0].space as int] {
         assert(a + ys =~= a);
     } else {
         let x = v.backlog[0];
         let c = ys[0];
         lemma_mute_push(h, cfg, l, a, c, m[z]);
-        if x.lost && x.next + 1 >= x.records.len() {
-            let ps = persist_acts(t.v, x, mad, m, x.records.len() as int);
+        if x.lost && pc_takes(x) && pc_due(v, x) {
+            let ps = persist_acts(t.v, x, m, x.next + 1int);
             assert(a + ys =~= a.push(c) + ps);
-            lemma_persists_rtt(h, cfg, l, a.push(c), t.v, x, mad, m, z, x.records.len() as int);
-            lemma_on_record(t.v, x, mad, z);
+            lemma_persists_rtt(h, cfg, l, a.push(c), t.v, x, mad, m, z, x.next + 1int);
+            lemma_on_record(t.v, x, z);
         } else {
             assert(a + ys =~= a.push(c));
         }
     }
 }
 
-/// The controller's step on the round trip of `z`: the least goes to the latest iff it ends a lost batch of its space that shows
-/// persistent congestion there.
+/// The controller's step on the round trip of `z`: the least goes to the latest iff the lost batch it takes shows persistent
+/// congestion there that was not judged before.
 #[verifier::spinoff_prover]
 proof fn lemma_pump_rtt(s: LdState, mad: u64, now: u64, t: LdState, z: PathId)
     requires
@@ -233,8 +235,8 @@ proof fn lemma_pump_rtt(s: LdState, mad: u64, now: u64, t: LdState, z: PathId)
         t.v.cc.contains_key(z),
         ({
             let v = s.v;
-            let fires = v.teardown == 0 && v.backlog.len() > 0 && v.backlog[0].gen == v.space_gen[v.backlog[0].space as int] && v.backlog[0].lost
-                && v.backlog[0].next + 1 >= v.backlog[0].records.len() && persists_on(t.v, v.backlog[0], mad, z);
+            let fires = v.teardown == 0 && v.backlog.len() > 0 && v.backlog[0].lost && pc_takes(v.backlog[0]) && pc_due(v, v.backlog[0])
+                && persists_on(t.v, v.backlog[0], z);
             t.v.rtt[z] == if fires { SpecPathRtt { min: v.rtt[z].latest, ..v.rtt[z] } } else { v.rtt[z] }
         }),
 {
@@ -243,11 +245,12 @@ proof fn lemma_pump_rtt(s: LdState, mad: u64, now: u64, t: LdState, z: PathId)
     if v.teardown == 0 && v.backlog.len() > 0 {
         let x = v.backlog[0];
         let r = x.records[x.next as int];
-        if x.gen == v.space_gen[x.space as int] && x.next + 1 >= x.records.len() && x.lost {
-            let done = SpecRecovery { backlog: v.backlog.skip(1), ..quic::api::recovery::pump_account(v, x, r, now) };
-            assert(t.v == quic::api::recovery::pc_apply(done, x.records, x.floor, x.est, mad));
+        if x.lost && pc_takes(x) && pc_due(v, x) {
+            let done = SpecRecovery { backlog: t.v.backlog, ..quic::api::recovery::pump_mid(v, x, r, now) };
+            assert(t.v == quic::api::recovery::pc_apply(done, pc_before(x), pc_upto(x), x.floor, x.est, x.mad));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
-            lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, mad));
+            lemma_declared_same(pc_upto(x), z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
+            lemma_declared_same(pc_before(x), z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
         }
     }
 }

@@ -35,16 +35,16 @@ pub open spec fn capped(s: Seq<SpecRecord>, ac: ISet<u64>, mark: bool) -> bool {
     s.len() > 0 ==> forall|p: u64| #[trigger] ac.contains(p) && s.last().pn < p ==> mark
 }
 
-/// The batch's packets were sent before those of `s`.
+/// No packet of `s` was numbered between two of the batch's: it lies below the batch or above it.
 #[verifier::opaque]
 pub open spec fn under(b: Seq<SpecRecord>, s: Seq<SpecRecord>) -> bool {
-    forall|x: int, y: int| 0 <= x < b.len() && 0 <= y < s.len() ==> (#[trigger] b[x]).pn < (#[trigger] s[y]).pn
+    forall|x: int, z: int, y: int| 0 <= x < b.len() && 0 <= z < b.len() && 0 <= y < s.len() && (#[trigger] b[x]).pn < (#[trigger] s[y]).pn ==> (
+    #[trigger] b[z]).pn < s[y].pn
 }
 
-/// A batch of one packet has nothing between two of its own: it need not lie below those in flight (an evicted
-/// packet lies above the oldest).
+/// The batch's own packets are fenced, and no packet in flight lies among them (an evicted batch lies above the oldest).
 pub open spec fn batch_fenced(b: SpecRecBatch, k: PacketKind, s: Seq<SpecRecord>, ac: ISet<u64>) -> bool {
-    b.lost && b.space == sp(k) ==> fenced(b.records, ac) && (b.records.len() > 1 ==> under(b.records, s))
+    b.lost && b.space == sp(k) ==> fenced(b.records, ac) && under(b.records, s)
 }
 
 #[verifier::opaque]
@@ -138,31 +138,60 @@ proof fn lemma_shed(s: LdState, k: PacketKind, ac: ISet<u64>, n: int, b: SpecRec
         assert(f.last() == g.last());
     }
     reveal(under);
-    assert forall|x: int, y: int| 0 <= x < b.records.len() && 0 <= y < f.len() implies (#[trigger] b.records[x]).pn < (#[trigger] f[y]).pn by {
-        assert(b.records[x] == g[x] && f[y] == g[n + y]);
+    assert forall|x: int, z: int, y: int| 0 <= x < b.records.len() && 0 <= z < b.records.len() && 0 <= y < f.len() && (#[trigger] b.records[x]).pn
+        < (#[trigger] f[y]).pn implies (#[trigger] b.records[z]).pn < f[y].pn by {
+        assert(b.records[z] == g[z] && f[y] == g[n + y]);
     }
     assert forall|i: int| 0 <= i < s.v.backlog.len() implies batch_fenced(#[trigger] s.v.backlog[i], k, f, ac) by {
         let c = s.v.backlog[i];
-        if c.lost && c.space == sp(k) && c.records.len() > 1 {
-            assert forall|x: int, y: int| 0 <= x < c.records.len() && 0 <= y < f.len() implies (#[trigger] c.records[x]).pn < (#[trigger] f[y]).pn by {
+        assert(batch_fenced(c, k, g, ac));
+        if c.lost && c.space == sp(k) {
+            assert forall|x: int, z: int, y: int| 0 <= x < c.records.len() && 0 <= z < c.records.len() && 0 <= y < f.len() && (#[trigger] c.records[x]).pn
+                < (#[trigger] f[y]).pn implies (#[trigger] c.records[z]).pn < f[y].pn by {
                 assert(f[y] == g[n + y]);
             }
         }
     }
 }
 
-/// The second packet in flight is evicted.
+/// A number among those of an evicted batch and above the oldest is passed to the packet after the batch.
+proof fn lemma_evict_marked(g: Seq<SpecRecord>, n: int, ac: ISet<u64>, p: u64)
+    requires
+        fenced(g, ac),
+        n == 1 || n == 3,
+        g.len() >= n + 2,
+        ac.contains(p),
+        g[0].pn < p < g[n + 1].pn,
+        forall|x: int| 1 <= x < 1 + n ==> (#[trigger] g[x]).pn != p,
+    ensures
+        lot_marked(g, n) || g[n + 1].acked_before,
+{
+    reveal(fenced);
+    if p < g[1].pn {
+        assert(g[1].acked_before);
+    } else if n == 3 && p < g[2].pn {
+        assert(g[2].acked_before);
+    } else if n == 3 && p < g[3].pn {
+        assert(g[3].acked_before);
+    } else {
+        assert(g[n].pn != p);
+        assert(g[n + 1].acked_before);
+    }
+}
+
+/// The packets after the oldest are evicted.
 #[verifier::spinoff_prover]
-proof fn lemma_evict(s: LdState, k: PacketKind, ac: ISet<u64>, b: SpecRecBatch)
+proof fn lemma_evict(s: LdState, k: PacketKind, ac: ISet<u64>, n: int, b: SpecRecBatch)
     requires
         all_fenced(s, k, ac),
         in_order(s.fl[sp(k)]),
-        s.fl[sp(k)].len() >= 3,
-        !ac.contains(s.fl[sp(k)][1].pn),
-        b.records == s.fl[sp(k)].subrange(1, 2),
+        n == 1 || n == 3,
+        s.fl[sp(k)].len() >= n + 2,
+        forall|x: int| 1 <= x < 1 + n ==> !ac.contains(#[trigger] s.fl[sp(k)][x].pn),
+        b.records == s.fl[sp(k)].subrange(1, 1 + n),
     ensures
         ({
-            let f = evict_recs(s.fl[sp(k)]);
+            let f = evict_recs(s.fl[sp(k)], n);
             &&& fenced(f, ac) && capped(f, ac, s.mark[sp(k)])
             &&& batch_fenced(b, k, f, ac)
             &&& forall|i: int| 0 <= i < s.v.backlog.len() ==> batch_fenced(#[trigger] s.v.backlog[i], k, f, ac)
@@ -170,38 +199,53 @@ proof fn lemma_evict(s: LdState, k: PacketKind, ac: ISet<u64>, b: SpecRecBatch)
 {
     reveal(all_fenced);
     let g = s.fl[sp(k)];
-    let f = evict_recs(g);
-    lemma_evict_recs(g);
-    let at = |x: int| if x < 1 { x } else { x + 1 };
+    let f = evict_recs(g, n);
+    lemma_evict_recs(g, n);
+    let at = |x: int| if x < 1 { x } else { x + n };
     assert forall|x: int| 0 <= x < f.len() implies 0 <= #[trigger] at(x) < g.len() && f[x].pn == g[at(x)].pn && (g[at(x)].acked_before
-        ==> f[x].acked_before) && (x == 1 && g[1].acked_before ==> f[x].acked_before) by {
+        ==> f[x].acked_before) && (x == 1 && lot_marked(g, n) ==> f[x].acked_before) by {
         let t = f[x];
     }
-    reveal(fenced);
-    reveal(capped);
-    assert forall|x: int, p: u64| 1 <= x < f.len() && #[trigger] ac.contains(p) && f[x - 1].pn < p < (#[trigger] f[x]).pn implies f[x].acked_before by {
-        assert(f[x].pn == g[at(x)].pn && f[x - 1].pn == g[at(x - 1)].pn);
-        if x >= 2 {
-            assert(at(x) == at(x - 1) + 1);
-            assert(g[at(x)].acked_before);
-        } else {
-            assert(at(x) == 2 && at(x - 1) == 0);
-            assert(p != g[1].pn);
-            if p < g[1].pn {
-                assert(g[1].acked_before);
+    assert(fenced(f, ac)) by {
+        reveal(fenced);
+        assert forall|x: int, p: u64| 1 <= x < f.len() && #[trigger] ac.contains(p) && f[x - 1].pn < p < (#[trigger] f[x]).pn implies f[x].acked_before by {
+            assert(f[x].pn == g[at(x)].pn && f[x - 1].pn == g[at(x - 1)].pn);
+            if x >= 2 {
+                assert(at(x) == at(x - 1) + 1);
+                assert(g[at(x)].acked_before);
             } else {
-                assert(g[2].acked_before);
+                assert forall|z: int| 1 <= z < 1 + n implies (#[trigger] g[z]).pn != p by {
+                    assert(!ac.contains(g[z].pn));
+                }
+                lemma_evict_marked(g, n, ac, p);
             }
         }
     }
     assert(f.last().pn == g[at(f.len() - 1)].pn && at(f.len() - 1) == g.len() - 1);
+    assert(capped(f, ac, s.mark[sp(k)])) by {
+        reveal(capped);
+    }
+    assert(under(b.records, f)) by {
+        reveal(under);
+        assert forall|x: int, z: int, y: int| 0 <= x < b.records.len() && 0 <= z < b.records.len() && 0 <= y < f.len() && (#[trigger] b.records[x]).pn
+            < (#[trigger] f[y]).pn implies (#[trigger] b.records[z]).pn < f[y].pn by {
+            assert(b.records[x] == g[1 + x] && b.records[z] == g[1 + z] && f[y].pn == g[at(y)].pn);
+        }
+    }
+    assert(fenced(b.records, ac)) by {
+        reveal(fenced);
+        assert forall|x: int, p: u64| 1 <= x < b.records.len() && #[trigger] ac.contains(p) && b.records[x - 1].pn < p < (#[trigger] b.records[x]).pn implies b.records[x].acked_before by {
+            assert(b.records[x] == g[1 + x] && b.records[x - 1] == g[x]);
+        }
+    }
     assert forall|i: int| 0 <= i < s.v.backlog.len() implies batch_fenced(#[trigger] s.v.backlog[i], k, f, ac) by {
         let c = s.v.backlog[i];
-        if c.lost && c.space == sp(k) && c.records.len() > 1 {
+        assert(batch_fenced(c, k, g, ac));
+        if c.lost && c.space == sp(k) {
             reveal(under);
-            assert forall|x: int, y: int| 0 <= x < c.records.len() && 0 <= y < f.len() implies (#[trigger] c.records[x]).pn < (#[trigger] f[y]).pn by {
+            assert forall|x: int, z: int, y: int| 0 <= x < c.records.len() && 0 <= z < c.records.len() && 0 <= y < f.len() && (#[trigger] c.records[x]).pn
+                < (#[trigger] f[y]).pn implies (#[trigger] c.records[z]).pn < f[y].pn by {
                 assert(f[y].pn == g[at(y)].pn);
-                assert(c.records[x].pn < g[at(y)].pn);
             }
         }
     }
@@ -290,16 +334,16 @@ proof fn lemma_batch_hole(c: SpecRecBatch, k: PacketKind, g: Seq<SpecRecord>, f:
         let s = c.records;
         assert forall|x: int, p: u64| 1 <= x < s.len() && #[trigger] ad.contains(p) && s[x - 1].pn < p < (#[trigger] s[x]).pn implies s[x].acked_before by {
             if !ac.contains(p) {
-                let z = choose|z: int| 0 <= z < g.len() && (#[trigger] g[z]).pn == p;
-                assert(s[x].pn < g[z].pn);
+                let w = choose|w: int| 0 <= w < g.len() && (#[trigger] g[w]).pn == p;
+                assert(s[x - 1].pn < g[w].pn);
+                assert(s[x].pn < g[w].pn);
             }
         }
-        if s.len() > 1 {
-            assert forall|x: int, y: int| 0 <= x < s.len() && 0 <= y < f.len() implies (#[trigger] s[x]).pn < (#[trigger] f[y]).pn by {
-                assert(has_pn(g, f[y].pn));
-                let z = choose|z: int| 0 <= z < g.len() && (#[trigger] g[z]).pn == f[y].pn;
-                assert(s[x].pn < g[z].pn);
-            }
+        assert forall|x: int, z: int, y: int| 0 <= x < s.len() && 0 <= z < s.len() && 0 <= y < f.len() && (#[trigger] s[x]).pn < (#[trigger] f[y]).pn
+            implies (#[trigger] s[z]).pn < f[y].pn by {
+            assert(has_pn(g, f[y].pn));
+            let w = choose|w: int| 0 <= w < g.len() && (#[trigger] g[w]).pn == f[y].pn;
+            assert(s[x].pn < g[w].pn);
         }
     }
 }
@@ -352,8 +396,8 @@ pub open spec fn same_batch(c: SpecRecBatch, d: SpecRecBatch) -> bool {
 pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     match act {
         LdAct::Acked { k, i, j, .. } => !c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(i, j),
-        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
-        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(1, 2) && c.est == a.v.rtt,
+        LdAct::Lost { k, n, mad, .. } => c.mad == mad && c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
+        LdAct::Evicted { k, mad } => c.mad == mad && c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(1, 1 + evict_n(a, k)) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
         _ => false,
     }
 }
@@ -396,6 +440,7 @@ pub proof fn lemma_pump_from(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u6
     ensures
         forall|i: int| 0 <= i < w.backlog.len() ==> exists|j: int| 0 <= j < v.backlog.len() && same_batch(#[trigger] v.backlog[j], #[trigger] w.backlog[i]),
         w.acked_at == v.acked_at,
+        w.acked_sent == v.acked_sent,
 {
     assert forall|i: int| 0 <= i < w.backlog.len() implies exists|j: int| 0 <= j < v.backlog.len() && same_batch(
         #[trigger] v.backlog[j],
@@ -487,10 +532,12 @@ pub proof fn theorem_fenced(r: LdRun, n: int, k: PacketKind)
             }
             lemma_batches_spent(r, i, k);
         }
-        if act matches LdAct::Evicted { k: k3 } && k3 == k {
-            assert(loses_at(r, i, k, 1));
-            lemma_not_both(r, n, k, i, 1);
-            assert(ad == ac);
+        if act matches LdAct::Evicted { k: k3, .. } && k3 == k {
+            assert forall|x: int| 1 <= x < 1 + evict_n(a, k) implies !ac.contains(#[trigger] a.fl[sp(k)][x].pn) by {
+                assert(loses_at(r, i, k, x));
+                lemma_not_both(r, n, k, i, x);
+                assert(ad == ac);
+            }
         }
         lemma_fence_step(r, i, k, ac, ad);
     }
@@ -563,8 +610,8 @@ proof fn lemma_fence_lost(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
         r.steps[i].act is Acked && r.steps[i].act->Acked_k == k || ad == ac,
         forall|p: u64| #[trigger] ad.contains(p) ==> ac.contains(p) || exists|x: int| #[trigger] acks_at(r, i, k, x) && r.at(i).fl[sp(k)][x].pn == p,
         r.steps[i].act is Sent && r.steps[i].act->Sent_k == k ==> batches_spent(r, i, k) && forall|q: u64| #[trigger] ac.contains(q) ==> q < r.steps[i].act->Sent_r.pn,
-        r.steps[i].act matches LdAct::Evicted { k: k3 } && k3 == k ==> !ac.contains(r.at(i).fl[sp(k)][1].pn),
-        (r.steps[i].act matches LdAct::Lost { k: k2, .. } && k2 == k) || (r.steps[i].act matches LdAct::Evicted { k: k2 } && k2 == k),
+        r.steps[i].act matches LdAct::Evicted { k: k3, .. } && k3 == k ==> forall|x: int| 1 <= x < 1 + evict_n(r.at(i), k) ==> !ac.contains(#[trigger] r.at(i).fl[sp(k)][x].pn),
+        (r.steps[i].act matches LdAct::Lost { k: k2, .. } && k2 == k) || (r.steps[i].act matches LdAct::Evicted { k: k2, .. } && k2 == k),
     ensures
         ({
             let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
@@ -585,13 +632,13 @@ proof fn lemma_fence_lost(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
             assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
                 lemma_shed(a, k, ac, n, c);
             }
-            lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0, est: Map::empty() });
+            lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0, est: Map::empty(), mad: 0 });
         },
-        LdAct::Evicted { k: k2 } if k2 == k => {
+        LdAct::Evicted { k: k2, .. } if k2 == k => {
             assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
-                lemma_evict(a, k, ac, c);
+                lemma_evict(a, k, ac, evict_n(a, k), c);
             }
-            lemma_evict(a, k, ac, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.subrange(1, 2), next: 0, floor: 0, est: Map::empty() });
+            lemma_evict(a, k, ac, evict_n(a, k), SpecRecBatch { lost: true, space: 0, gen: 0, records: g.subrange(1, 1 + evict_n(a, k)), next: 0, floor: 0, est: Map::empty(), mad: 0 });
         },
         _ => {},
     }
@@ -632,11 +679,13 @@ proof fn lemma_fence_sent(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
             lemma_joined(g, ac, a.mark[sp(k)], p);
             assert forall|m: int| 0 <= m < a.v.backlog.len() implies batch_fenced(#[trigger] a.v.backlog[m], k, f, ad) by {
                 let c = a.v.backlog[m];
-                if c.lost && c.space == sp(k) && c.records.len() > 1 {
+                if c.lost && c.space == sp(k) {
                     reveal(under);
                     reveal(batches_spent);
-                    assert forall|x: int, y: int| 0 <= x < c.records.len() && 0 <= y < f.len() implies (#[trigger] c.records[x]).pn < (#[trigger] f[y]).pn by {
-                        assert(spent(r, i, k, a.v.backlog[m].records[x].pn));
+                    assert(batch_fenced(c, k, g, ac));
+                    assert forall|x: int, z: int, y: int| 0 <= x < c.records.len() && 0 <= z < c.records.len() && 0 <= y < f.len() && (#[trigger] c.records[x]).pn
+                        < (#[trigger] f[y]).pn implies (#[trigger] c.records[z]).pn < f[y].pn by {
+                        assert(spent(r, i, k, a.v.backlog[m].records[z].pn));
                         if y < g.len() {
                             assert(f[y] == g[y]);
                         }
@@ -661,7 +710,7 @@ proof fn lemma_fence_step(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
         r.steps[i].act is Acked && r.steps[i].act->Acked_k == k || ad == ac,
         forall|p: u64| #[trigger] ad.contains(p) ==> ac.contains(p) || exists|x: int| #[trigger] acks_at(r, i, k, x) && r.at(i).fl[sp(k)][x].pn == p,
         r.steps[i].act is Sent && r.steps[i].act->Sent_k == k ==> batches_spent(r, i, k) && forall|q: u64| #[trigger] ac.contains(q) ==> q < r.steps[i].act->Sent_r.pn,
-        r.steps[i].act matches LdAct::Evicted { k: k3 } && k3 == k ==> !ac.contains(r.at(i).fl[sp(k)][1].pn),
+        r.steps[i].act matches LdAct::Evicted { k: k3, .. } && k3 == k ==> forall|x: int| 1 <= x < 1 + evict_n(r.at(i), k) ==> !ac.contains(#[trigger] r.at(i).fl[sp(k)][x].pn),
     ensures
         all_fenced(r.at(i + 1), k, ad),
 {
@@ -678,7 +727,7 @@ proof fn lemma_fence_step(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
         match act {
             LdAct::Acked { k: k2, .. } if k2 == k => { lemma_fence_acked(r, i, k, ac, ad); },
             LdAct::Lost { k: k2, .. } if k2 == k => { lemma_fence_lost(r, i, k, ac, ad); },
-            LdAct::Evicted { k: k2 } if k2 == k => { lemma_fence_lost(r, i, k, ac, ad); },
+            LdAct::Evicted { k: k2, .. } if k2 == k => { lemma_fence_lost(r, i, k, ac, ad); },
             LdAct::Sent { k: k2, .. } if k2 == k => { lemma_fence_sent(r, i, k, ac, ad); },
             LdAct::Discard { k: k2 } if k2 == k => {
                 reveal(fenced);

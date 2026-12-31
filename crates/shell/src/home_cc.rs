@@ -59,7 +59,7 @@ pub open spec fn windowed(h: Seq<Ev>, a: Seq<Act>, s: LdState, x: Addr) -> bool 
 }
 
 pub open spec fn queue_told(a: Seq<Act>, s: LdState) -> bool {
-    forall|n: int| 0 <= n < waiting(s.v.backlog).len() && live(s.v, waiting(s.v.backlog)[n]) ==> told_as(a, #[trigger] waiting(s.v.backlog)[n])
+    forall|n: int| 0 <= n < waiting(s.v.backlog).len() && (waiting(s.v.backlog)[n].lost || live(s.v, waiting(s.v.backlog)[n])) ==> told_as(a, #[trigger] waiting(s.v.backlog)[n])
 }
 
 pub open spec fn told_as(a: Seq<Act>, f: Fate) -> bool {
@@ -344,7 +344,7 @@ pub proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
         queue_told(a, r.at(i)),
         detects(r.at(i), r.steps[i].act).len() > 0,
         pumps(r.at(i), r.steps[i].act).len() == 0,
-        ys == Seq::new(detects(r.at(i), r.steps[i].act).len(), |m: int| verdict(detects(r.at(i), r.steps[i].act)[m], r.at(i).v.rtt)),
+        ys == Seq::new(detects(r.at(i), r.steps[i].act).len(), |m: int| verdict(detects(r.at(i), r.steps[i].act)[m], r.at(i).v.rtt, crate::woven::act_mad(r.steps[i].act))),
     ensures
         queue_told(a + ys, r.at(i + 1)),
 {
@@ -358,7 +358,7 @@ pub proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
         reveal(agrees);
         assert(sp(space_kind(d[m].space)) == d[m].space);
     }
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies told_as(a + ys, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && (w2[n].lost || live(t.v, w2[n])) implies told_as(a + ys, #[trigger] w2[n]) by {
         let f = w2[n];
         let (k, pn) = (space_kind(f.space), f.r.pn);
         lemma_acked_cat(a, ys, k, pn);
@@ -374,7 +374,7 @@ pub proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
             assert(told_as(a, w[n]));
         } else {
             let e = n - w.len();
-            assert(d[e] == f && ys[e] == verdict(f, s.v.rtt));
+            assert(d[e] == f && ys[e] == verdict(f, s.v.rtt, crate::woven::act_mad(r.steps[i].act)));
             assert(!decided(a, k, pn));
             if f.lost && is_acked(ys, k, pn) {
                 let g = choose|g: int| 0 <= g < ys.len() && ((#[trigger] ys[g]) matches Act::Acked { k: k2, pn: n, .. } && k2 == k && n == pn);
@@ -403,14 +403,14 @@ pub proof fn lemma_told_on(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
     assert(w =~= p + w2) by {
         assert(w + detects(s, act) =~= w);
     }
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies told_as(a + ys, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && (w2[n].lost || live(t.v, w2[n])) implies told_as(a + ys, #[trigger] w2[n]) by {
         assert(w[n + p.len()] == w2[n]);
         assert(told_as(a, w[n + p.len()]));
         lemma_acked_cat(a, ys, space_kind(w2[n].space), w2[n].r.pn);
     }
 }
 
-/// Step `i`, that takes nothing under live keys.
+/// Step `i`, that hands the controller nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_window_still(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, addrs: Map<PathId, Addr>, x: Addr)
     requires
@@ -418,7 +418,7 @@ proof fn lemma_window_still(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<F
         0 <= i < r.steps.len(),
         agrees(a, r, i),
         windowed(h, a, r.at(i), x),
-        !(pumps(r.at(i), r.steps[i].act).len() > 0 && live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0])),
+        !(pumps(r.at(i), r.steps[i].act).len() > 0 && (pumps(r.at(i), r.steps[i].act)[0].lost || live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0]))),
     ensures
         windowed(h, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), x),
 {
@@ -445,7 +445,7 @@ proof fn lemma_window_still(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<F
 /// What the controller takes is one act, and one more if the batch showed persistent congestion.
 pub proof fn lemma_take_acts(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>)
     requires
-        pumps(s, act).len() > 0 && live(s.v, pumps(s, act)[0]),
+        pumps(s, act).len() > 0 && (pumps(s, act)[0].lost || live(s.v, pumps(s, act)[0])),
         rec_inv(s.v),
         s.v.cc.dom() == set![0],
         t.v.cc.dom() == set![0],
@@ -465,7 +465,7 @@ pub proof fn lemma_take_acts(s: LdState, act: LdAct, t: LdState, addrs: Map<Path
         assert(s.v.cc.contains_key(b.records[j].path));
         assert(s.v.cc.dom().contains(b.records[j].path));
     }
-    lemma_persist_one(t.v, b, mad, addrs, b.records.len() as int, 0);
+    lemma_persist_one(t.v, b, mad, addrs, b.next + 1int, 0);
     let f = pumps(s, act)[0];
     let c = Act::Counted { k: space_kind(f.space), pn: f.r.pn, grow: !f.lost && !s.v.cc[0].app_limited };
     if declares(s, act, t.v, 0) {
@@ -491,14 +491,14 @@ proof fn lemma_take_window(h: Seq<Ev>, a: Seq<Act>, c: Act, x: Addr, e: SpecPath
     }
 }
 
-/// What waits first when the controller takes a packet under live keys, and the window after.
+/// What waits first when the controller takes a packet, and the window after.
 pub proof fn lemma_take_front(r: LdRun, i: int)
     requires
         ld_ok(r),
         homed(r, 0),
         unreset(r),
         0 <= i < r.steps.len(),
-        pumps(r.at(i), r.steps[i].act).len() > 0 && live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0]),
+        pumps(r.at(i), r.steps[i].act).len() > 0 && (pumps(r.at(i), r.steps[i].act)[0].lost || live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0])),
     ensures
         ({
             let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
@@ -534,7 +534,7 @@ proof fn lemma_take_counted(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<F
         0 <= i <= r.steps.len(),
         n_sent(r, i) <= flights(h, a).len(),
         windowed(h, a, r.at(i), x),
-        waiting(r.at(i).v.backlog).len() > 0 && live(r.at(i).v, waiting(r.at(i).v.backlog)[0]),
+        waiting(r.at(i).v.backlog).len() > 0 && (waiting(r.at(i).v.backlog)[0].lost || live(r.at(i).v, waiting(r.at(i).v.backlog)[0])),
         n_sent(r, i) > 0 ==> on_time(flights(h, a), r.at(i).clock),
     ensures
         ({
@@ -568,7 +568,7 @@ proof fn lemma_window_take(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Fl
         agrees(a, r, i),
         windowed(h, a, r.at(i), x),
         slot_addr(addrs, 0) == x,
-        pumps(r.at(i), r.steps[i].act).len() > 0 && live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0]),
+        pumps(r.at(i), r.steps[i].act).len() > 0 && (pumps(r.at(i), r.steps[i].act)[0].lost || live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0])),
         n_sent(r, i) > 0 ==> on_time(flights(h, a), r.at(i).clock),
     ensures
         windowed(h, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), x),
@@ -623,7 +623,7 @@ pub proof fn lemma_beside_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, f
     lemma_pkts_rec(h, a, ys);
 }
 
-proof fn lemma_pkts_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_pkts_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|n: int| 0 <= n < ys.len() ==> is_rec(#[trigger] ys[n]),
     ensures
@@ -678,7 +678,7 @@ proof fn lemma_window_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, f
         lemma_not_dropped(r, m, i, n);
         lemma_beside_rec(h, a, zs, r, fs, m, x);
         let p = pumps(r.at(n), r.steps[n].act);
-        if p.len() > 0 && live(r.at(n).v, p[0]) {
+        if p.len() > 0 && (p[0].lost || live(r.at(n).v, p[0])) {
             lemma_window_take(h, b, r, n, fs, m, m, x);
         } else {
             lemma_window_still(h, b, r, n, fs, m, m, x);
@@ -701,7 +701,7 @@ pub proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
         assert forall|n: int| 0 <= n < ys.len() implies !((#[trigger] ys[n]) is Dropped) by {
             if let LdAct::Pump { mad, .. } = act {
                 if s.v.backlog.len() > 0 {
-                    lemma_persist_kind(t.v, s.v.backlog[0], mad, m, s.v.backlog[0].records.len() as int);
+                    lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].next + 1int);
                 }
             }
         }
@@ -716,13 +716,13 @@ pub proof fn lemma_not_dropped(r: LdRun, m: Map<PathId, Addr>, i: int, j: int)
     }
 }
 
-pub proof fn lemma_persist_kind(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_kind(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Persist,
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> (#[trigger] persist_acts(v, b, addrs, n)[i]) is Persist,
     decreases n,
 {
     if n > 0 {
-        lemma_persist_kind(v, b, mad, addrs, n - 1);
+        lemma_persist_kind(v, b, addrs, n - 1);
     }
 }
 
@@ -968,7 +968,7 @@ proof fn lemma_window_put(h: Seq<Ev>, a: Seq<Act>, y: Act, s: LdState, x: Addr)
         assert(a.push(z) =~= a + ys);
         reveal(windowed);
         let w = waiting(s.v.backlog);
-        assert forall|n: int| 0 <= n < w.len() && live(s.v, w[n]) implies told_as(a + ys, #[trigger] w[n]) by {
+        assert forall|n: int| 0 <= n < w.len() && (w[n].lost || live(s.v, w[n])) implies told_as(a + ys, #[trigger] w[n]) by {
             assert(told_as(a, w[n]));
             lemma_acked_cat(a, ys, space_kind(w[n].space), w[n].r.pn);
         }

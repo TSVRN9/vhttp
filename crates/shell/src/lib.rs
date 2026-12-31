@@ -110,6 +110,8 @@ pub mod flushed;
 pub mod handler;
 pub mod fed;
 pub mod fed_once;
+#[cfg(verus_keep_ghost)]
+pub mod flags;
 pub mod tp_ids;
 pub mod story;
 pub mod strip;
@@ -224,6 +226,8 @@ pub mod paths_fresh;
 #[cfg(verus_keep_ghost)]
 pub mod paths_pumped;
 #[cfg(verus_keep_ghost)]
+pub mod sent_persisted;
+#[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
@@ -249,6 +253,18 @@ pub mod probe_owed;
 pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
+#[cfg(verus_keep_ghost)]
+pub mod home_lots;
+#[cfg(verus_keep_ghost)]
+pub mod home_timed;
+#[cfg(verus_keep_ghost)]
+pub mod home_judged;
+#[cfg(verus_keep_ghost)]
+pub mod home_excepted;
+#[cfg(verus_keep_ghost)]
+pub mod home_told;
+#[cfg(verus_keep_ghost)]
+pub mod home_judged_life;
 #[cfg(verus_keep_ghost)]
 pub mod linked_all;
 #[cfg(verus_keep_ghost)]

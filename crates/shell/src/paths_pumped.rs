@@ -258,7 +258,7 @@ pub open spec fn counted_only(t: Seq<Act>) -> bool {
 
 proof fn lemma_persists(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
-        counted_only(persist_acts(v, b, mad, addrs, n)),
+        counted_only(persist_acts(v, b, addrs, n)),
     decreases n,
 {
     if n > 0 {
@@ -327,10 +327,10 @@ proof fn lemma_pg_decided(e: LdRun, x: LdRun, r: LdRun, m: Map<PathId, Addr>)
         assert(run_acts(x, m, o, n) =~= ys);
         assert(run_acts(r, m, o, n) =~= ys);
         let (v, w, mad) = (x.at(o).v, s.to.v, s.act->Pump_mad);
-        if !(v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
+        if !(v.teardown > 0 || v.backlog.len() == 0 || !v.backlog[0].lost && v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
             let bt = v.backlog[0];
-            lemma_persists(w, bt, mad, m, bt.records.len() as int);
-            let ps = persist_acts(w, bt, mad, m, bt.records.len() as int);
+            lemma_persists(w, bt, mad, m, bt.next + 1int);
+            let ps = persist_acts(w, bt, m, bt.next + 1int);
             assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]) is Counted || ys[i] is Persist by {
                 if i > 0 {
                     assert(ys[i] == ps[i - 1]);
@@ -365,7 +365,7 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
         forall|i: int| 0 <= i < pkts(g.h, g.b).len() && (#[trigger] pkts(g.h, g.b)[i]).counts ==> pkts(g.h, g.b)[i].eliciting,
     ensures
         g.begun(),
-        queued(g.h, g.first(), g.c.now_state(), g.m),
+        queued(g.h, g.head_acts(), g.c.now_state(), g.m),
 {
     hide(view_all);
     hide(queue_ok);
@@ -374,7 +374,7 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
     let t = run_acts(x, m, o, n);
     let a = b + t;
     lemma_pg_decided(e, x, r, m);
-    assert(g.first() == a);
+    assert(g.head_acts() == a);
     lemma_pg_bare(h, cfg, l, b, t);
     lemma_pg_quiet(h, cfg, l, e, x, m, b);
     assert(x.now_state().clock == e.now_state().clock) by {
@@ -620,7 +620,7 @@ pub proof fn lemma_pg_runs(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer
     ensures
         ({
             let g = pg_at(h, cfg, l, old, new, c, b, n, at);
-            &&& g.runs()
+            &&& g.turn_runs()
             &&& g.state(g.n0 as int).1 == old.slots[c].q.h3s.conn.paths.paths
         }),
 {
@@ -794,7 +794,7 @@ proof fn lemma_pg_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_ledger_at(h, cfg, run, units, i, c);
 }
 
-/// The entries of a pump have `Dg::runs` and `Dg::begun`, from what held of the slot and the life before it.
+/// The entries of a pump have `Dg::turn_runs` and `Dg::begun`, from what held of the slot and the life before it.
 #[verifier::spinoff_prover]
 proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat, at: int)
     requires
@@ -832,10 +832,10 @@ proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
     ensures
         ({
             let g = pg_at(h, cfg, l, old, new, c, b, n, at);
-            &&& g.runs()
+            &&& g.turn_runs()
             &&& g.begun()
             &&& g.state(old.slots[c].q.log.len() as int).1 == old.slots[c].q.h3s.conn.paths.paths
-            &&& queued(h, g.first(), g.c.now_state(), g.m)
+            &&& queued(h, g.head_acts(), g.c.now_state(), g.m)
         }),
 {
     let e = old.slots[c].q.h3s.conn.ld;
@@ -890,7 +890,7 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }),
     ensures
         run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
-        pg_of(cfg, ls, run, units, h, i, c).runs(),
+        pg_of(cfg, ls, run, units, h, i, c).turn_runs(),
         pg_of(cfg, ls, run, units, h, i, c).begun(),
         pg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
         ({
@@ -900,7 +900,7 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& w2.who.contains_key(c) && w2.who[c] == j && 0 <= j < w2.ls.len()
             &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
                 && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
-            &&& queued(h, g.first(), g.c.now_state(), g.m)
+            &&& queued(h, g.head_acts(), g.c.now_state(), g.m)
         }),
 {
     hide(server_ok_run);
@@ -958,7 +958,7 @@ pub proof fn lemma_pg_queued(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     ensures
         ({
             let g = pg_of(cfg, ls, run, units, h, i, c);
-            queued(h, g.first(), g.c.now_state(), g.m)
+            queued(h, g.head_acts(), g.c.now_state(), g.m)
         }),
 {
     hide(server_ok_run);

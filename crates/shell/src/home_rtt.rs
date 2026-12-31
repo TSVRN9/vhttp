@@ -643,8 +643,51 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
         lemma_hears_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     } else {
         lemma_made_unit(h, cfg, ls, old, u, new, w, w2, fs, c);
+        lemma_view_mad(h, cfg, ls, old, w, fs, c, x);
         lemma_quiets_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     }
+}
+
+/// At a view, the delay the slot's calls go by is the one the acts have.
+#[verifier::spinoff_prover]
+proof fn lemma_view_mad(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        tally_at(h, cfg, ls, s, w, fs),
+        w.who.contains_key(c),
+        s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ls[w.who[c]].tp == w.ls[w.who[c]].tp,
+        stayed(h, w, w.who[c], x),
+    ensures
+        ack_tp_in(s.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
+{
+    let l = ls[w.who[c]];
+    assert(gone_told(s.slots[c].q) && !given_up(s.slots[c].q.h3s.conn.ld.now_state(), PacketKind::OneRtt)) by {
+        reveal(tally_at);
+        reveal(tally_slot);
+    }
+    lemma_spaces(h, cfg, l, s, w, fs, c);
+    crate::home_fired::lemma_view_tls(h, cfg, l, s, w, fs, c, x);
+}
+
+/// The steps of a unit that hears nothing go by the delay that TLS has.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_delays(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>)
+    requires
+        unit_ok(old, u, new),
+        !hears(old, u, new, c),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, l, a).1),
+    ensures
+        crate::late::delays_as(h, cfg, l, a, new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int,
+            new.slots[c].q.h3s.conn.ld.steps.len() as int),
+{
+    let (s, n) = (old.slots[c], new.slots[c]);
+    crate::home_unit::lemma_unit_quiet(old, u, new, c);
+    crate::late::lemma_delays_by(h, cfg, l, a, n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, n.q.h3s.conn.ld.steps.len() as int, ack_tp_in(s.q.log).mad);
 }
 
 /// At a view, loss recovery gave up the spaces the acts discarded.
@@ -674,6 +717,7 @@ pub proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: Spec
 proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
+        ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
         unit_ok(old, u, new),
         world_ok(old, w),
         new.hist.is_prefix_of(h),
@@ -721,6 +765,7 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         lemma_unit_quiet(old, u, new, c);
         lemma_unit_risen(h, cfg, ls, old, u, new, w, w2, fs, c, x);
         lemma_unit_tied(h, old, u, new, w, w2, fs, c);
+        lemma_quiet_delays(h, cfg, l, old, u, new, c, a);
         lemma_quiet_slot(h, cfg, l, s, n, a, xs, u is Transmit, old.last_now, x);
     }
 }

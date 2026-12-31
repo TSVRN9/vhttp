@@ -416,10 +416,10 @@ proof fn lemma_pumped_calm(h: Seq<Ev>, got: Seq<Fr>, v: SpecRecovery, w: SpecRec
     ensures
         forall|m: int| 0 <= m < pump_acts(v, w, mad, addrs).len() ==> calm(h, got, #[trigger] pump_acts(v, w, mad, addrs)[m], x),
 {
-    if !(v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
+    if !(v.teardown > 0 || v.backlog.len() == 0 || !v.backlog[0].lost && v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
         let b = v.backlog[0];
-        lemma_persist_calm(h, got, w, b, mad, addrs, b.records.len() as int, x);
-        let ys = persist_acts(w, b, mad, addrs, b.records.len() as int);
+        lemma_persist_calm(h, got, w, b, mad, addrs, b.next + 1int, x);
+        let ys = persist_acts(w, b, addrs, b.next + 1int);
         let a = pump_acts(v, w, mad, addrs);
         assert forall|m: int| 0 <= m < a.len() implies calm(h, got, #[trigger] a[m], x) by {
             if m > 0 {
@@ -431,13 +431,13 @@ proof fn lemma_pumped_calm(h: Seq<Ev>, got: Seq<Fr>, v: SpecRecovery, w: SpecRec
 
 proof fn lemma_persist_calm(h: Seq<Ev>, got: Seq<Fr>, v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int, x: Addr)
     ensures
-        forall|m: int| 0 <= m < persist_acts(v, b, mad, addrs, n).len() ==> calm(h, got, #[trigger] persist_acts(v, b, mad, addrs, n)[m], x),
+        forall|m: int| 0 <= m < persist_acts(v, b, addrs, n).len() ==> calm(h, got, #[trigger] persist_acts(v, b, addrs, n)[m], x),
     decreases n,
 {
     if n > 0 {
         lemma_persist_calm(h, got, v, b, mad, addrs, n - 1, x);
-        let xs = persist_acts(v, b, mad, addrs, n - 1);
-        let ys = persist_acts(v, b, mad, addrs, n);
+        let xs = persist_acts(v, b, addrs, n - 1);
+        let ys = persist_acts(v, b, addrs, n);
         assert(ys == xs || ys == xs.push(Act::Persist { to: slot_addr(addrs, b.records[n - 1].path) }));
         assert forall|m: int| 0 <= m < ys.len() implies calm(h, got, #[trigger] ys[m], x) by {
             if m < xs.len() {

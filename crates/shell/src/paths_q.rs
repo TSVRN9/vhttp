@@ -57,7 +57,7 @@ pub open spec fn of_queue(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Ad
 pub open spec fn queue_ok(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>) -> bool {
     &&& queue_told(a, s)
     &&& batches_in(s, m)
-    &&& forall|n: int| 0 <= n < waiting(s.v.backlog).len() && live(s.v, waiting(s.v.backlog)[n]) ==> of_queue(h, a, s, m, #[trigger] waiting(s.v.backlog)[n])
+    &&& forall|n: int| 0 <= n < waiting(s.v.backlog).len() && (live(s.v, waiting(s.v.backlog)[n]) || waiting(s.v.backlog)[n].lost) ==> of_queue(h, a, s, m, #[trigger] waiting(s.v.backlog)[n])
 }
 
 /// Every record of every batch that waits for the controller is of a path of the table.
@@ -169,7 +169,7 @@ proof fn lemma_pump_quiet(v: SpecRecovery, w: SpecRecovery, mad: u64, m: Map<Pat
 {
     if v.backlog.len() > 0 {
         let b = v.backlog[0];
-        crate::home::lemma_persists_only(w, b, mad, m, b.records.len() as int);
+        crate::home::lemma_persists_only(w, b, m, b.next + 1int);
     }
 }
 
@@ -181,7 +181,7 @@ proof fn lemma_pump_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
         0 <= i < r.steps.len(),
         r.steps[i].act is Pump,
         takes(r.at(i), r.steps[i].act).len() > 0,
-        live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
+        live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]) || takes(r.at(i), r.steps[i].act)[0].lost,
         addrs_apart(m),
         own_slots(m),
         batches_in(r.at(i), m),
@@ -229,16 +229,25 @@ proof fn lemma_pump_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
     assert(slot_addr(m, q) == m[q] && slot_addr(m, b.records[b.next as int].path) == m[b.records[b.next as int].path]);
     lemma_pump_window_on(h, a, s.v, t.v, mad, m, q, y, s.clock);
     lemma_cwnd_step_on(r, i, q);
-    let declared = b.lost && b.next + 1 >= b.records.len() && batch_of(b, b.records.len() as int, q) && persists_on(t.v, b, mad, q);
+    let declared = b.lost && pc_takes(b) && pc_due(s.v, b) && batch_of(b, b.next + 1int, q) && persists_on(t.v, b, q);
     assert(declares(s, act, t.v, q) == declared) by {
-        if declares(s, act, t.v, q) {
-            let c = t.v.cc[q];
-            let rt = pc_rtt(t.v.rtt[q], b.floor);
-            let j = choose|j: int, k: int|
-                0 <= j < k < b.records.len() && pc_eligible(#[trigger] b.records[j], q, c, rt) && pc_eligible(#[trigger] b.records[k], q, c, rt)
-                    && b.records[k].time - b.records[j].time > est_dur(b.est, q, mad) && forall|l: int| j < l <= k ==> !(#[trigger] b.records[l]).acked_before;
-            assert(b.records[j.0].path == q);
-        }
+        lemma_declared_batch(b, q, t.v.cc[q], pc_rtt(t.v.rtt[q], b.floor), est_dur(b.est, q, b.mad));
+    }
+}
+
+/// Persistent congestion of the records a batch has had taken is shown by one of them on the path.
+proof fn lemma_declared_batch(b: SpecRecBatch, q: PathId, c: SpecPathCc, rt: quic::api_spec::conn_api::SpecPathRtt, dur: u64)
+    requires
+        b.next < b.records.len(),
+    ensures
+        pc_declared(pc_upto(b), q, c, rt, dur) ==> batch_of(b, b.next + 1int, q),
+{
+    if pc_declared(pc_upto(b), q, c, rt, dur) {
+        let u = pc_upto(b);
+        let (j, k) = choose|j: int, k: int|
+            0 <= j < k < u.len() && pc_eligible(#[trigger] u[j], q, c, rt) && pc_eligible(#[trigger] u[k], q, c, rt) && u[k].time - u[j].time > dur
+                && forall|l: int| j < l <= k ==> !(#[trigger] u[l]).acked_before;
+        assert(b.records[j].path == q);
     }
 }
 
@@ -250,7 +259,7 @@ pub proof fn lemma_pump_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
         0 <= i < r.steps.len(),
         r.steps[i].act is Pump,
         takes(r.at(i), r.steps[i].act).len() > 0,
-        live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
+        live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]) || takes(r.at(i), r.steps[i].act)[0].lost,
         addrs_apart(m),
         own_slots(m),
         batches_in(r.at(i), m),
@@ -299,10 +308,10 @@ pub proof fn lemma_pump_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
         assert(quiet_act(ys[j]));
     }
     lemma_told_on(a, r, i, ys);
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && (live(t.v, w2[n]) || w2[n].lost) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
         let g = w2[n];
         assert(w[n + 1] == g);
-        assert(live(s.v, g));
+        assert(live(s.v, g) || g.lost);
         assert(of_queue(h, a, s, m, w[n + 1]));
         lemma_cwnd_step_on(r, i, g.r.path);
         let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
@@ -341,7 +350,7 @@ pub proof fn lemma_still_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
         0 <= i < r.steps.len(),
         !(r.steps[i].act is Reset),
         detects(r.at(i), r.steps[i].act).len() == 0,
-        takes(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
+        takes(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]) && !takes(r.at(i), r.steps[i].act)[0].lost,
         win_all(h, a, r.at(i), m),
         queue_ok(h, a, r.at(i), m),
     ensures
@@ -380,10 +389,10 @@ pub proof fn lemma_still_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
         lemma_pto_win(h, a, ys, m[q]);
     }
     lemma_told_on(a, r, i, ys);
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && (live(t.v, w2[n]) || w2[n].lost) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
         let g = w2[n];
         assert(w[n + p.len()] == g);
-        assert(live(s.v, g));
+        assert(live(s.v, g) || g.lost);
         assert(of_queue(h, a, s, m, w[n + p.len()]));
         lemma_cwnd_step_on(r, i, g.r.path);
         let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
@@ -397,7 +406,7 @@ proof fn lemma_still_acts(r: LdRun, i: int, m: Map<PathId, Addr>)
         ld_ok(r),
         0 <= i < r.steps.len(),
         detects(r.at(i), r.steps[i].act).len() == 0,
-        takes(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]),
+        takes(r.at(i), r.steps[i].act).len() > 0 ==> !live(r.at(i).v, takes(r.at(i), r.steps[i].act)[0]) && !takes(r.at(i), r.steps[i].act)[0].lost,
     ensures
         forall|j: int| 0 <= j < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m).len() ==> (#[trigger] step_acts(
             r.at(i), r.steps[i].act, r.steps[i].to, m)[j]) is Pto,
@@ -446,10 +455,10 @@ pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     assert(w2 =~= w + d) by {
         assert(takes(s, act) + w2 =~= w2);
     }
-    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt)));
+    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt, act_mad(act))));
     assert(forall|n: int| 0 <= n < d.len() ==> (#[trigger] d[n]).lost);
     assert forall|j: int| 0 <= j < ys.len() implies (#[trigger] ys[j]) is Lost by {
-        assert(ys[j] == verdict(d[j], s.v.rtt));
+        assert(ys[j] == verdict(d[j], s.v.rtt, act_mad(act)));
         assert(d[j].lost);
     }
     assert forall|j: int| 0 <= j < ys.len() implies quiet_act(#[trigger] ys[j]) by {
@@ -465,7 +474,7 @@ pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
         lemma_pto_win(h, a, ys, m[q]);
     }
     lemma_told_detect(a, r, i, ys);
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && (live(t.v, w2[n]) || w2[n].lost) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
         let g = w2[n];
         if n < w.len() {
             assert(w[n] == g);
@@ -506,11 +515,11 @@ pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun,
     lemma_fate_step(r, i);
     lemma_fit(r, i);
     quic::api_spec::ld_after::lemma_step_at(r, i);
-    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt))) by {
+    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt, act_mad(act)))) by {
         assert forall|k: quic::payload::PacketKind| #[trigger] space_kind(sp(k) as nat) == k by {}
     }
     assert forall|j: int| 0 <= j < ys.len() implies silent_act(#[trigger] ys[j]) by {
-        assert(ys[j] == verdict(d[j], s.v.rtt));
+        assert(ys[j] == verdict(d[j], s.v.rtt, act_mad(act)));
     }
     lemma_quiet_add(h, a, ys);
     assert forall|n: int| 0 <= n < d.len() implies m.contains_key(#[trigger] d[n].r.path) by {
@@ -521,7 +530,7 @@ pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun,
         assert(takes(s, act) + w2 =~= w2);
     }
     lemma_told_detect(a, r, i, ys);
-    assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
+    assert forall|n: int| 0 <= n < w2.len() && (live(t.v, w2[n]) || w2[n].lost) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
         let g = w2[n];
         if n < w.len() {
             assert(w[n] == g);

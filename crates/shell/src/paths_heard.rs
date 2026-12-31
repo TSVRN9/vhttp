@@ -1,6 +1,6 @@
 //! A datagram delivered to a slot that was there, of a connection that may have several paths (row mm-rec-paths,
 //! docs/areas/cl-recpaths.md): what `paths_unit::lemma_dg_views` asks of the history, the table, the log and of what holds where the
-//! entries begin (`Dg::runs`, `Dg::begun`), from the run. Of the packets themselves it asks `Dg::all_held`.
+//! entries begin (`Dg::turn_runs`, `Dg::begun`), from the run. Of the packets themselves it asks `Dg::all_held`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -216,7 +216,7 @@ proof fn lemma_dg_half(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
     ensures
         ({
             let g = dg_at(h, cfg, l, old, u, new, c, b, n);
-            &&& g.runs()
+            &&& g.turn_runs()
             &&& g.begun()
             &&& g.state(g.n0 as int).1 == old.slots[c].q.h3s.conn.paths.paths
         }),
@@ -509,7 +509,7 @@ proof fn lemma_chain_path(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
 }
 
-/// `Dg::runs` from its parts.
+/// `Dg::turn_runs` from its parts.
 pub proof fn lemma_runs_make(g: Dg, t: Paths)
     requires
         ld_ok(g.r),
@@ -527,7 +527,7 @@ pub proof fn lemma_runs_make(g: Dg, t: Paths)
         chain_of(g.ts, g.c, g.r, g.ts[0].1, t, g.log, g.n0, g.now, g.hs, g.path),
         forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> g.m.contains_key(g.path) && g.m[g.path] == ev_peer(g.h[g.at]),
     ensures
-        g.runs(),
+        g.turn_runs(),
 {
     assert forall|k: int| g.n0 <= k < g.log.len() implies entry_moved(g.state(k).0, g.state(k + 1).0, g.state(k).1, g.state(k + 1).1, g.log.take(k),
         #[trigger] g.log[k], g.now, g.hs, g.path) && entry_ran(g.state(k).0, g.state(k + 1).0, g.log.take(k), g.log[k], g.now) by {
@@ -540,7 +540,7 @@ pub proof fn lemma_runs_make(g: Dg, t: Paths)
             assert(quic::api_spec::ld_resp::gap(g.ts.last().0, g.r, g.ts.last().1, t, g.hs, g.path));
         }
     }
-    reveal(Dg::runs);
+    reveal(Dg::turn_runs);
 }
 
 /// `Dg::begun` from the view before the unit.
@@ -558,7 +558,7 @@ proof fn lemma_begun_make(g: Dg)
         g.begun(),
 {
     assert(run_acts(g.r, g.m, g.o, g.o) =~= Seq::<Act>::empty());
-    assert(g.first() =~= g.b);
+    assert(g.head_acts() =~= g.b);
     reveal(Dg::begun);
 }
 
@@ -739,13 +739,13 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         lasting_new(h, cfg, ls, run, units, i, c),
     ensures
         !new_case(run, units, i, c) ==> run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
-        dg_of(cfg, ls, run, units, h, i, c).runs(),
+        dg_of(cfg, ls, run, units, h, i, c).turn_runs(),
         new_case(run, units, i, c) ==> split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, dg_of(cfg, ls, run, units, h, i, c).b,
             dg_of(cfg, ls, run, units, h, i, c)),
         units[i] is Datagram ==> dg_of(cfg, ls, run, units, h, i, c).b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
         dg_of(cfg, ls, run, units, h, i, c).begun(),
         !new_case(run, units, i, c) ==> dg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
-        units[i] is Datagram ==> dg_of(cfg, ls, run, units, h, i, c).first() == dg_of(cfg, ls, run, units, h, i, c).b,
+        units[i] is Datagram ==> dg_of(cfg, ls, run, units, h, i, c).head_acts() == dg_of(cfg, ls, run, units, h, i, c).b,
         ({
             let g = dg_of(cfg, ls, run, units, h, i, c);
             let (e, m0) = (run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
@@ -1011,11 +1011,11 @@ proof fn lemma_dg_new(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
         }),
         lasting_new(h, cfg, ls, run, units, i, c),
     ensures
-        dg_of(cfg, ls, run, units, h, i, c).runs(),
+        dg_of(cfg, ls, run, units, h, i, c).turn_runs(),
         split_facts(h, cfg, ls[led_of(run, units, i).0.who[c]], run[i], units[i], run[i + 1], c, dg_of(cfg, ls, run, units, h, i, c).b, dg_of(cfg, ls, run, units, h, i, c)),
         dg_of(cfg, ls, run, units, h, i, c).b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
         dg_of(cfg, ls, run, units, h, i, c).begun(),
-        dg_of(cfg, ls, run, units, h, i, c).first() == dg_of(cfg, ls, run, units, h, i, c).b,
+        dg_of(cfg, ls, run, units, h, i, c).head_acts() == dg_of(cfg, ls, run, units, h, i, c).b,
         ({
             let g = dg_of(cfg, ls, run, units, h, i, c);
             let (e, m0) = (run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
@@ -1166,7 +1166,7 @@ proof fn lemma_from_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 #[verifier::spinoff_prover]
 proof fn lemma_dg_shook(g: Dg, k: int, q: SpecQuicServer)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.n0 <= k < g.log.len(),
         g.log[k] matches TlsCall::Got { p, .. } && p.kind is OneRtt,
         g.log.take(g.n0 as int) == q.log,
@@ -1177,7 +1177,7 @@ proof fn lemma_dg_shook(g: Dg, k: int, q: SpecQuicServer)
     hide(tls::server::spec_on_crypto);
     let a = g.log.take(k);
     assert(acts_ok(g.cfg.chains, g.l.tp, g.log)) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     assert(may_follow(g.cfg.chains, g.l.tp, a, g.log[k])) by {
         reveal(acts_ok);
@@ -1569,12 +1569,12 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 
 proof fn lemma_dg_at_c(g: Dg)
     requires
-        g.runs(),
+        g.turn_runs(),
     ensures
         g.r.at(g.c.steps.len() as int) == g.c.now_state(),
 {
     assert(g.r.grew(g.c) && ld_ok(g.r)) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     quic::api_spec::ld_run::lemma_grew_refl(g.c);
     quic::api_spec::ld_after::lemma_before(g.c, g.c, g.r);
@@ -1585,17 +1585,17 @@ proof fn lemma_dg_heard_first(g: Dg)
     requires
         g.c.steps.len() == g.o,
     ensures
-        g.first() == g.b,
+        g.head_acts() == g.b,
 {
     assert(run_acts(g.r, g.m, g.o, g.o) =~= Seq::<Act>::empty());
-    assert(g.first() =~= g.b);
+    assert(g.head_acts() =~= g.b);
 }
 
 /// `lemma_dg_views`, with the said acts after the entries'.
 #[verifier::spinoff_prover]
 proof fn lemma_dg_said(g: Dg, ss: Seq<Act>)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
         g.all_held(),
         forall|n: int| 0 <= n < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[n]),
@@ -1604,7 +1604,7 @@ proof fn lemma_dg_said(g: Dg, ss: Seq<Act>)
             let a = woven(g.r, g.m, false, g.o, g.b, g.all() + ss);
             &&& view_all(g.h, g.cfg, g.l, a, g.r.now_state(), g.m)
             &&& ledger(g.h, a, g.r, g.r.steps.len() as int, g.m)
-            &&& queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
+            &&& queued(g.h, g.head_acts(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
         }),
 {
     hide(tls::server::spec_on_crypto);

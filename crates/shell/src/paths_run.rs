@@ -449,8 +449,8 @@ proof fn lemma_step_flat(a: LdState, act: LdAct, b: LdState, m: Map<PathId, Addr
     if let LdAct::Pump { mad, .. } = act {
         if a.v.backlog.len() > 0 {
             let x = a.v.backlog[0];
-            crate::home_cc::lemma_persist_kind(b.v, x, mad, m, x.records.len() as int);
-            let ps = persist_acts(b.v, x, mad, m, x.records.len() as int);
+            crate::home_cc::lemma_persist_kind(b.v, x, m, x.next + 1int);
+            let ps = persist_acts(b.v, x, m, x.next + 1int);
             assert forall|v: int| 0 <= v < ys.len() implies flat(#[trigger] ys[v]) by {
                 if v > 0 && ys.len() > 1 {
                     assert(ys[v] == ps[v - 1]);

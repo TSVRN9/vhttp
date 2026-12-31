@@ -155,9 +155,11 @@ pub open spec fn acked_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
     find_pkt(pkts(h, a), k, pn) matches Some(y) ==> !discarded(h, cfg, l, a, k) && fated(h, cfg, l, a, y) == Some(false)
 }
 
-/// ... and of a `Lost`: its space is in use, the round trip it names is the one it was lost by, and why it was (`master::lost_ok`).
-pub open spec fn lost_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt) -> bool {
-    find_pkt(pkts(h, a), k, pn) matches Some(x) ==> !discarded(h, cfg, l, a, k) && est == est_lost(h, cfg, l, a, x, x.to) && {
+/// ... and of a `Lost`: its space is in use, the round trip it names is the one it was lost by, the delay the client's, and why it was
+/// (`master::lost_ok`).
+pub open spec fn lost_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt, mad: u64) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(x) ==> !discarded(h, cfg, l, a, k) && est == est_lost(h, cfg, l, a, x, x.to)
+        && mad == their_mad(tls(h, cfg, l, a).1) && {
         ||| fated(h, cfg, l, a, x) == Some(true)
         ||| fated(h, cfg, l, a, x) is None && overtaken(
             x,
@@ -175,7 +177,7 @@ pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> b
     let a = l.acts.take(n);
     match l.acts[n] {
         Act::Acked { k, pn } => stays(h, l) || acked_rest(h, cfg, l, a, k, pn),
-        Act::Lost { k, pn, est } => stays(h, l) || lost_rest(h, cfg, l, a, k, pn, est),
+        Act::Lost { k, pn, est, mad } => stays(h, l) || lost_rest(h, cfg, l, a, k, pn, est, mad),
         Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
         // of a client that does not stay, a count that does not grow the window is proved (`paths_counted`)
         Act::Counted { grow, .. } => grow ==> stays(h, l),
@@ -1447,15 +1449,15 @@ proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
-        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est, l.acts[n]->Lost_mad),
         l.acts[n] is Lost,
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
-    let (k, pn, est) = (l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est);
+    let (k, pn, est, mad) = (l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est, l.acts[n]->Lost_mad);
     assert(l.acts.take(n).last() == l.acts[n - 1]);
-    lost_act::lemma_lost_act(h, cfg, l, l.acts.take(n), k, pn, est);
-    assert(l.acts[n] == (Act::Lost { k, pn, est }));
+    lost_act::lemma_lost_act(h, cfg, l, l.acts.take(n), k, pn, est, mad);
+    assert(l.acts[n] == (Act::Lost { k, pn, est, mad }));
 }
 
 
@@ -1466,7 +1468,7 @@ proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         ruled(h, cfg, l, n),
         l.acts[n] is Lost,
     ensures
-        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est, l.acts[n]->Lost_mad),
 {
     reveal(ruled);
 }
@@ -1481,22 +1483,22 @@ proof fn lemma_moved_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         !stays(h, l),
         l.acts[n] is Lost,
     ensures
-        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est, l.acts[n]->Lost_mad),
 {
-    let (a, k, pn, est) = (l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est);
+    let (a, k, pn, est, mad) = (l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est, l.acts[n]->Lost_mad);
     assert(decides_new(h, a, l.acts[n]));
-    assert(lost_rest(h, cfg, l, a, k, pn, est)) by {
+    assert(lost_rest(h, cfg, l, a, k, pn, est, mad)) by {
         reveal(verdict_left);
     }
-    lemma_lost_of(h, cfg, l, a, k, pn, est);
+    lemma_lost_of(h, cfg, l, a, k, pn, est, mad);
 }
 
-proof fn lemma_lost_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
+proof fn lemma_lost_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt, mad: u64)
     requires
-        decides_new(h, a, Act::Lost { k, pn, est }),
-        lost_rest(h, cfg, l, a, k, pn, est),
+        decides_new(h, a, Act::Lost { k, pn, est, mad }),
+        lost_rest(h, cfg, l, a, k, pn, est, mad),
     ensures
-        lost_ok(h, cfg, l, a, k, pn, est),
+        lost_ok(h, cfg, l, a, k, pn, est, mad),
 {
     lemma_found_is(pkts(h, a), k, pn);
 }
@@ -1533,7 +1535,7 @@ proof fn lemma_found_is(xs: Seq<Pkt>, k: PacketKind, pn: u64)
 /// What a `Counted` act needs.
 #[verifier::opaque]
 spec fn count_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool) -> bool {
-    &&& find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
+    &&& find_pkt(pkts(h, a), k, pn) matches Some(y) && takeable(h, cfg, l, a, y, grow)
     &&& grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)
 }
 
@@ -1547,7 +1549,7 @@ proof fn lemma_was_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         count_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Counted_k, l.acts[n]->Counted_pn, l.acts[n]->grow),
 {
     let (a, k, pn) = (l.acts.take(n), l.acts[n]->Counted_k, l.acts[n]->Counted_pn);
-    assert(to_count(h, cfg, l, a, k, pn)) by {
+    assert(to_count(h, cfg, l, a, k, pn, l.acts[n]->grow)) by {
         reveal(ruled);
     }
     assert(l.acts[n]->grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)) by {
@@ -1559,7 +1561,7 @@ proof fn lemma_was_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 #[verifier::spinoff_prover]
 proof fn lemma_count_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool)
     requires
-        to_count(h, cfg, l, a, k, pn),
+        to_count(h, cfg, l, a, k, pn, grow),
         grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn),
     ensures
         count_fine(h, cfg, l, a, k, pn, grow),
@@ -1707,7 +1709,7 @@ proof fn lemma_arm_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     let k = l.acts[n]->Counted_k;
     let pn = l.acts[n]->Counted_pn;
     let grow = l.acts[n]->grow;
-    assert(to_count(h, cfg, l, l.acts.take(n), k, pn));
+    assert(to_count(h, cfg, l, l.acts.take(n), k, pn, grow));
     if grow {
         assert(stays(h, l)) by {
             reveal(verdict_left);
@@ -2329,12 +2331,12 @@ pub mod lost_act {
     use quic::api_spec::conn_api::SpecPathRtt;
     use quic::payload::PacketKind;
 
-    pub proof fn lemma_lost_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
+    pub proof fn lemma_lost_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt, mad: u64)
         requires
             a.len() > 0 && !(a.last() is Gone),
-            lost_ok(h, cfg, l, a, k, pn, est),
+            lost_ok(h, cfg, l, a, k, pn, est, mad),
         ensures
-            act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
+            act_ok(h, cfg, l, a, Act::Lost { k, pn, est, mad }),
     {
         hide(lost_ok);
     }

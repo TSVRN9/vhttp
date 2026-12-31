@@ -27,7 +27,7 @@ pub open spec fn batch_of(b: SpecRecBatch, n: int, q: PathId) -> bool {
 
 /// The judgements of a lost batch, as far as the address of path `q` goes: its window is reset once if a record is of `q` and it showed
 /// persistent congestion there, and nothing else moves it.
-proof fn lemma_persists_cc(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, q: PathId, n: int)
+proof fn lemma_persists_cc(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, q: PathId, n: int)
     requires
         0 <= n <= b.records.len(),
         apart_from(b, addrs, q),
@@ -35,7 +35,7 @@ proof fn lemma_persists_cc(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, b: SpecRecB
         ({
             let x = slot_addr(addrs, q);
             let c = cc(h, a, x);
-            cc(h, a + persist_acts(v, b, mad, addrs, n), x) == if batch_of(b, n, q) && persists_on(v, b, mad, q) {
+            cc(h, a + persist_acts(v, b, addrs, n), x) == if batch_of(b, n, q) && persists_on(v, b, q) {
                 window_reset(c)
             } else {
                 c
@@ -45,10 +45,10 @@ proof fn lemma_persists_cc(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, b: SpecRecB
 {
     let x = slot_addr(addrs, q);
     if n <= 0 {
-        assert(a + persist_acts(v, b, mad, addrs, n) =~= a);
+        assert(a + persist_acts(v, b, addrs, n) =~= a);
     } else {
-        lemma_persists_cc(h, a, v, b, mad, addrs, q, n - 1);
-        let xs = persist_acts(v, b, mad, addrs, n - 1);
+        lemma_persists_cc(h, a, v, b, addrs, q, n - 1);
+        let xs = persist_acts(v, b, addrs, n - 1);
         let p = b.records[n - 1].path;
         let first = forall|i: int| 0 <= i < n - 1 ==> (#[trigger] b.records[i]).path != p;
         assert(first == !batch_of(b, n - 1, p));
@@ -65,13 +65,13 @@ proof fn lemma_persists_cc(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, b: SpecRecB
                 assert(b.records[n - 1].path == q);
             }
         }
-        if persists_on(v, b, mad, p) && first {
+        if persists_on(v, b, p) && first {
             let y = Act::Persist { to: slot_addr(addrs, p) };
-            assert(a + persist_acts(v, b, mad, addrs, n) =~= (a + xs).push(y));
+            assert(a + persist_acts(v, b, addrs, n) =~= (a + xs).push(y));
             assert((a + xs).push(y).drop_last() =~= a + xs);
             assert((slot_addr(addrs, p) == x) == (p == q));
         } else {
-            assert(persist_acts(v, b, mad, addrs, n) == xs);
+            assert(persist_acts(v, b, addrs, n) == xs);
         }
     }
 }
@@ -196,7 +196,7 @@ pub proof fn lemma_pump_window_on(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, w: S
     requires
         v.teardown == 0,
         v.backlog.len() > 0,
-        v.backlog[0].gen == v.space_gen[v.backlog[0].space as int],
+        v.backlog[0].lost || v.backlog[0].gen == v.space_gen[v.backlog[0].space as int],
         0 <= v.backlog[0].next < v.backlog[0].records.len(),
         v.cc.contains_key(q),
         v.cc.contains_key(v.backlog[0].records[v.backlog[0].next as int].path),
@@ -222,7 +222,7 @@ pub proof fn lemma_pump_window_on(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, w: S
             } else {
                 c
             };
-            let declared = b.lost && b.next + 1 >= b.records.len() && batch_of(b, b.records.len() as int, q) && persists_on(w, b, mad, q);
+            let declared = b.lost && pc_takes(b) && pc_due(v, b) && batch_of(b, b.next + 1int, q) && persists_on(w, b, q);
             same_cwnd(cc(h, a + pump_acts(v, w, mad, addrs), slot_addr(addrs, q)), if declared { window_reset(e) } else { e })
         }),
 {
@@ -247,14 +247,14 @@ pub proof fn lemma_pump_window_on(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, w: S
     let m = a.push(d);
     assert((slot_addr(addrs, b.records[b.next as int].path) == x) == (b.records[b.next as int].path == q));
     lemma_counted_cc(h, a, x, v.cc[q], y, r, r.path == q, b.lost, grow, now);
-    let ps = if b.lost && b.next + 1 >= b.records.len() {
-        persist_acts(w, b, mad, addrs, b.records.len() as int)
+    let ps = if b.lost && pc_takes(b) && pc_due(v, b) {
+        persist_acts(w, b, addrs, b.next + 1int)
     } else {
         Seq::empty()
     };
     assert(a + pump_acts(v, w, mad, addrs) =~= m + ps);
-    if b.lost && b.next + 1 >= b.records.len() {
-        lemma_persists_cc(h, m, w, b, mad, addrs, q, b.records.len() as int);
+    if b.lost && pc_takes(b) && pc_due(v, b) {
+        lemma_persists_cc(h, m, w, b, addrs, q, b.next + 1int);
     } else {
         assert(m + ps =~= m);
     }

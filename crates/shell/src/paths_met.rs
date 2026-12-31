@@ -166,10 +166,10 @@ proof fn lemma_step_grows(h: Seq<Ev>, g: Seq<Act>, r: LdRun, o: int, m: Map<Path
     if act is Pump {
         let mad = act->Pump_mad;
         let w = a.v;
-        if !(w.teardown > 0 || w.backlog.len() == 0 || w.backlog[0].gen != w.space_gen[w.backlog[0].space as int]) {
+        if !(w.teardown > 0 || w.backlog.len() == 0 || !w.backlog[0].lost && w.backlog[0].gen != w.space_gen[w.backlog[0].space as int]) {
             let b = w.backlog[0];
             if i > 0 {
-                crate::home_cc::lemma_persist_kind(r.steps[v].to.v, b, mad, m, b.records.len() as int);
+                crate::home_cc::lemma_persist_kind(r.steps[v].to.v, b, m, b.next + 1int);
             } else if y->Counted_grow {
                 let rec = b.records[b.next as int];
                 assert(!b.lost && lets_on(a, rec.path));
@@ -204,7 +204,7 @@ proof fn lemma_step_grows(h: Seq<Ev>, g: Seq<Act>, r: LdRun, o: int, m: Map<Path
     if calm && y is Acked {
         if act is Pump && i > 0 {
             let b = a.v.backlog[0];
-            crate::home_cc::lemma_persist_kind(r.steps[v].to.v, b, act->Pump_mad, m, b.records.len() as int);
+            crate::home_cc::lemma_persist_kind(r.steps[v].to.v, b, m, b.next + 1int);
         }
         assert(act is Acked);
     }

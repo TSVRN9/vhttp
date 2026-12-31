@@ -116,11 +116,11 @@ pub proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
             Act::Acked { k, pn } => {
                 assert(verdict_ok(h, cfg, l, a.take(i), k, pn, None));
             },
-            Act::Lost { k, pn, est } => {
-                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)));
+            Act::Lost { k, pn, est, mad } => {
+                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, Some((est, mad))));
             },
-            Act::Counted { k, pn, .. } => {
-                assert(to_count(h, cfg, l, a.take(i), k, pn));
+            Act::Counted { k, pn, grow } => {
+                assert(to_count(h, cfg, l, a.take(i), k, pn, grow));
             },
             _ => {},
         }
@@ -986,7 +986,7 @@ proof fn lemma_cut_split(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// ... of a unit that is not the slot's own datagram: nothing of it was heard.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+pub(crate) proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1010,6 +1010,7 @@ proof fn lemma_cut_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let b = whole_of(run, units, i)[j];
             let zs = Seq::<Act>::empty();
             &&& j < w.ls.len()
+            &&& z.steps.len() == o
             &&& none_opened(led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int), 0)
             &&& 0 <= o <= z.steps.len() && stop(z, false, o, zs, 0) == z.steps.len()
             &&& woven(z, addrs, false, o, b, zs) == b
@@ -1209,7 +1210,7 @@ proof fn lemma_cut_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 
 /// What the view before the datagram and the log say of the cut.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Rx, int))
+pub(crate) proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Rx, int))
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1550,6 +1551,20 @@ proof fn lemma_cut_laid(log: Seq<TlsCall>, n: int, jc: int, at: int, rd: int, m:
     assert(zs =~= xs.take(zs.len() as int));
 }
 
+/// The first of acts that are at home are at home.
+proof fn lemma_home_front(h: Seq<Ev>, xs: Seq<Act>, zs: Seq<Act>, x: Addr)
+    requires
+        homebody(h, xs, x),
+        zs.is_prefix_of(xs),
+    ensures
+        homebody(h, zs, x),
+{
+    reveal(homebody);
+    assert forall|v: int| 0 <= v < zs.len() implies home_act(h, #[trigger] zs[v], x) by {
+        assert(zs[v] == xs[v]);
+    }
+}
+
 /// The acts of those entries are the first the datagram did, and at home.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, jc: int)
@@ -1616,12 +1631,7 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         assert(life_grows(w.ls[j], w2.ls[j]));
     }
     lemma_home_skip(h, w2.ls[j].acts, n, x);
-    assert(homebody(h, zs, x)) by {
-        reveal(homebody);
-        assert forall|v: int| 0 <= v < zs.len() implies home_act(h, #[trigger] zs[v], x) by {
-            assert(zs[v] == xs[v]);
-        }
-    }
+    lemma_home_front(h, xs, zs, x);
     assert forall|k: int| n0 <= k < jc && (#[trigger] q.log[k]) is Got implies no_reply(q.log[k]->Got_p.frames) by {
         lemma_cut_entry_quiet(h, old, u, new, w, w2, j, x, k);
     }

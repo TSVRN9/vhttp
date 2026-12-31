@@ -164,7 +164,7 @@ proof fn lemma_any_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, k: int, m: Map<PathId
         assert(sents(r.steps.take(k)).len() <= flights(h, a).len());
         assert forall|n: int| 0 <= n < detects(s, act).len() implies of_queue(h, a, s, m, #[trigger] detects(s, act)[n]) by {}
         lemma_loss_step(h, a, r, k, m);
-    } else if t.len() > 0 && live(s.v, t[0]) {
+    } else if t.len() > 0 && (live(s.v, t[0]) || t[0].lost) {
         assert(act is Pump);
         lemma_apart_prefix(h, a, f);
         lemma_clock_last(h, a, r, k, fs, m);
@@ -251,10 +251,10 @@ proof fn lemma_put_ok(h: Seq<Ev>, a: Seq<Act>, y: Act, s: LdState, m: Map<PathId
             }
         }
         let w = waiting(s.v.backlog);
-        assert forall|n: int| 0 <= n < w.len() && live(s.v, w[n]) implies told_as(b, #[trigger] w[n]) by {
+        assert forall|n: int| 0 <= n < w.len() && (live(s.v, w[n]) || w[n].lost) implies told_as(b, #[trigger] w[n]) by {
             assert(told_as(a, w[n]));
         }
-        assert forall|n: int| 0 <= n < w.len() && live(s.v, w[n]) implies of_queue(h, b, s, m, #[trigger] w[n]) by {
+        assert forall|n: int| 0 <= n < w.len() && (live(s.v, w[n]) || w[n].lost) implies of_queue(h, b, s, m, #[trigger] w[n]) by {
             assert(of_queue(h, a, s, m, w[n]));
             lemma_of_push(h, a, z, s, m, w[n]);
         }

@@ -165,6 +165,7 @@ pub open spec fn rec_init(first: PathId) -> SpecRecovery {
         ack_only_last: seq![None, None, None],
         mark_next: seq![false, false, false],
         acked_at: seq![0, 0, 0],
+        acked_sent: seq![0, 0, 0],
         space_bytes: seq![Map::empty(), Map::empty(), Map::empty()],
         space_count: seq![0, 0, 0],
         space_gen: seq![0, 0, 0],
@@ -202,6 +203,7 @@ pub open spec fn rec_inv(v: SpecRecovery) -> bool {
     &&& v.ack_only_last.len() == 3
     &&& v.mark_next.len() == 3
     &&& v.acked_at.len() == 3
+    &&& v.acked_sent.len() == 3
     &&& v.space_bytes.len() == 3
     &&& v.space_count.len() == 3
     &&& v.space_gen.len() == 3
@@ -476,12 +478,9 @@ pub proof fn lemma_est_dur(est: Map<PathId, SpecPathRtt>, q: PathId, mad: u64)
 // NewReno (RFC 9002 §7; D8, D9)
 // =====================================================================================================================
 
-/// A lost record of a current batch not yet declared (D9).
+/// A lost record not yet declared (D9), also of a space discarded since it was detected: it is still the controller's (`rec_step_pump`).
 pub open spec fn lost_pending(v: SpecRecovery) -> bool {
-    exists|i: int|
-        0 <= i < v.backlog.len() && (#[trigger] v.backlog[i]).lost && v.backlog[i].gen == v.space_gen[
-            v.backlog[i].space as int
-        ]
+    exists|i: int| 0 <= i < v.backlog.len() && (#[trigger] v.backlog[i]).lost
 }
 
 /// D9: the window a non-probe packet is gated on: `cwnd`, and nothing while a lost record waits in the backlog. Until it is
@@ -741,6 +740,25 @@ pub open spec fn pc_floor(v: SpecRecovery, k: PacketKind) -> u64 {
     }
 }
 
+/// The floor of a batch of space `k` holding `recs`: `pc_floor`, and no lower than the instant before its first record was
+/// sent (`recs` is in send order, so that rules no record of it out).
+pub open spec fn lot_floor(v: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>) -> u64 {
+    if recs.len() > 0 {
+        max64(pc_floor(v, k), sub0(recs[0].time, 1))
+    } else {
+        pc_floor(v, k)
+    }
+}
+
+/// The latest time a packet of a space other than `k` that was acknowledged had been sent.
+pub open spec fn sent_floor(v: SpecRecovery, k: PacketKind) -> u64 {
+    match k {
+        PacketKind::Initial => max64(v.acked_sent[1], v.acked_sent[2]),
+        PacketKind::Handshake => max64(v.acked_sent[0], v.acked_sent[2]),
+        PacketKind::OneRtt => max64(v.acked_sent[0], v.acked_sent[1]),
+    }
+}
+
 /// The time after which a packet is a candidate: the path's first sample's, and `floor`.
 pub open spec fn pc_since(first: Option<u64>, floor: u64) -> Option<u64> {
     match first {
@@ -765,6 +783,34 @@ pub open spec fn pc_declared(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, rt
             && recs[j].time - recs[i].time > dur && forall|l: int| i < l <= j ==> !(#[trigger] recs[l]).acked_before
 }
 
+/// The records `recs` show persistent congestion that the records `before`, the first of them, did not show.
+pub open spec fn pc_hit(before: Seq<SpecRecord>, recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, rt: SpecPathRtt, dur: u64) -> bool {
+    pc_declared(recs, q, c, rt, dur) && !pc_declared(before, q, c, rt, dur)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# OnPacketsLost(lost_packets):
+/// The take of the lost batch `b`'s next record judges persistent congestion. A space that can be discarded (Initial, Handshake) is
+/// judged at every take, over the records taken: what two of them show is declared as soon as the controller has both, so no datagram
+/// read between two takes can undo it (docs/rca/2026-12-29-lot-judged-late.md). The 1-RTT space is judged at the batch's last.
+pub open spec fn pc_takes(b: SpecRecBatch) -> bool {
+    b.space < 2 || b.next + 1 >= b.records.len()
+}
+
+/// The records of `b` taken with the next one.
+pub open spec fn pc_upto(b: SpecRecBatch) -> Seq<SpecRecord> {
+    b.records.take(b.next + 1int)
+}
+
+/// Those of them judged already.
+pub open spec fn pc_before(b: SpecRecBatch) -> Seq<SpecRecord> {
+    if b.space < 2 {
+        b.records.take(b.next as int)
+    } else {
+        Seq::empty()
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
 //# When persistent congestion is declared, the sender's congestion
 //# window MUST be reduced to the minimum congestion window
@@ -773,8 +819,8 @@ pub open spec fn pc_declared(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, rt
 /// D8: a lost batch's persistent congestion, per path once the batch is processed: `cwnd = kMinimumWindow`, no
 /// recovery period, and (§5.2's SHOULD) `min_rtt` reset to the latest sample. The duration is by the estimates `est` held when the
 /// batch was declared lost, as in RFC 9002 B.8: a sample taken while the batch waits does not move it.
-pub open spec fn pc_apply(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64) -> SpecRecovery {
-    let hit = |q: PathId| pc_declared(recs, q, v.cc[q], pc_rtt(v.rtt[q], floor), est_dur(est, q, mad));
+pub open spec fn pc_apply(v: SpecRecovery, before: Seq<SpecRecord>, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64) -> SpecRecovery {
+    let hit = |q: PathId| pc_hit(before, recs, q, v.cc[q], pc_rtt(v.rtt[q], floor), est_dur(est, q, mad));
     SpecRecovery {
         cc: Map::new(
             v.cc.dom(),
@@ -978,11 +1024,17 @@ pub open spec fn rec_step_push(
     k: PacketKind,
     lost: bool,
     recs: Seq<SpecRecord>,
+    mad: u64,
 ) -> bool {
     new == SpecRecovery {
         backlog: old.backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k), est: old.rtt },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(old, k, recs), est: old.rtt, mad },
         ),
+        acked_sent: if lost || recs.len() == 0 {
+            old.acked_sent
+        } else {
+            old.acked_sent.update(sp(k), max64(old.acked_sent[sp(k)], recs.last().time))
+        },
         ..old
     }
 }
@@ -990,6 +1042,56 @@ pub open spec fn rec_step_push(
 /// R7: a stale record (or teardown node) freed: it leaves `records_total`.
 pub open spec fn pump_skip(v: SpecRecovery) -> SpecRecovery {
     SpecRecovery { records_total: (v.records_total - 1) as nat, ..v }
+}
+
+/// A lost record of a space discarded since it was detected: its controller still takes the loss (RFC 9002 B.8 answers the whole
+/// lot when it is declared lost), and its bytes left the flight with the discard (§6.4).
+pub open spec fn pump_late(v: SpecRecovery, r: SpecRecord, now: u64) -> SpecRecovery {
+    SpecRecovery {
+        cc: v.cc.insert(r.path, cc_on_lost(v.cc[r.path], SpecRecord { size: 0, ..r }, now)),
+        ..pump_skip(v)
+    }
+}
+
+/// The front record `r` of batch `b` processed: accounted if its space is live, else its loss answered, else skipped.
+pub open spec fn pump_mid(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: u64) -> SpecRecovery {
+    if b.gen == v.space_gen[b.space as int] {
+        pump_account(v, b, r, now)
+    } else if b.lost {
+        pump_late(v, r, now)
+    } else {
+        pump_skip(v)
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# *  across all packet number spaces, none of the packets sent between
+//#    the send times of these two packets are acknowledged;
+/// A lost batch `b` done is judged for persistent congestion in `v`, by what was known when it was declared (B.8): a live
+/// space's always, a discarded one's while no packet of another space sent after `b.floor` has been acknowledged. An ACK
+/// frame can follow the discard before the last record is taken, and could name a packet sent between two of the batch's.
+pub open spec fn pc_due(v: SpecRecovery, b: SpecRecBatch) -> bool {
+    b.gen == v.space_gen[b.space as int] || sent_floor(v, if b.space == 0 {
+        PacketKind::Initial
+    } else if b.space == 1 {
+        PacketKind::Handshake
+    } else {
+        PacketKind::OneRtt
+    }) <= b.floor
+}
+
+/// The record the controller takes next: a live space's, or any lost one.
+pub open spec fn controller_takes(v: SpecRecovery) -> Option<(bool, SpecRecord)> {
+    if v.teardown > 0 || v.backlog.len() == 0 {
+        None
+    } else {
+        let b = v.backlog[0];
+        if b.lost || b.gen == v.space_gen[b.space as int] {
+            Some((b.lost, b.records[b.next as int]))
+        } else {
+            None
+        }
+    }
 }
 
 /// The record `pump_step` processes next and reports (acknowledged `false`, lost `true`): the front batch's next one,
@@ -1030,10 +1132,11 @@ pub open spec fn pump_account(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, n
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.4
 //# Endpoints MUST NOT ignore the loss of packets that were sent after
 //# the earliest acknowledged packet in a given packet number space.
-/// D18: one step of the backlog: a teardown node freed, else the front batch's next record processed (a discarded
-/// space's record only skipped, D11; either leaves `records_total`, R7); a batch done leaves the FIFO, and a lost one
-/// of a live space then applies §7.6's persistent congestion. Every detected record of a live space reaches
-/// `cc_on_lost` or `cc_on_acked`.
+/// D18: one step of the backlog: a teardown node freed, else the front batch's next record processed (`pump_mid`: a
+/// discarded space's acknowledged record is only skipped, D11; either way it leaves `records_total`, R7); a batch done
+/// leaves the FIFO, and a lost one then applies §7.6's persistent congestion (`pc_due`). Every detected record of a live space reaches
+/// `cc_on_lost` or `cc_on_acked`, and every lost one `cc_on_lost`.
+/// A lost batch is judged by its own `mad`, held since it was declared; the step's `mad`, the peer's now, judges nothing.
 pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64) -> bool {
     if old.teardown > 0 {
         new == SpecRecovery { teardown: (old.teardown - 1) as nat, ..pump_skip(old) }
@@ -1042,21 +1145,19 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
     } else {
         let b = old.backlog[0];
         let r = b.records[b.next as int];
-        let live = b.gen == old.space_gen[b.space as int];
-        let mid = if live {
-            pump_account(old, b, r, now)
-        } else {
-            pump_skip(old)
-        };
-        if b.next + 1 >= b.records.len() {
-            let done = SpecRecovery { backlog: old.backlog.skip(1), ..mid };
-            new == if live && b.lost {
-                pc_apply(done, b.records, b.floor, b.est, mad)
+        let mid = pump_mid(old, b, r, now);
+        let done = SpecRecovery {
+            backlog: if b.next + 1 >= b.records.len() {
+                old.backlog.skip(1)
             } else {
-                done
-            }
+                old.backlog.update(0, SpecRecBatch { next: b.next + 1, ..b })
+            },
+            ..mid
+        };
+        new == if b.lost && pc_takes(b) && pc_due(old, b) {
+            pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad)
         } else {
-            new == SpecRecovery { backlog: old.backlog.update(0, SpecRecBatch { next: b.next + 1, ..b }), ..mid }
+            done
         }
     }
 }
@@ -1526,6 +1627,7 @@ pub trait RecoveryApi: Sized {
         k: PacketKind,
         lost: bool,
         tree: Tree<SentRecord>,
+        mad: u64,
         recs: Ghost<Seq<SpecRecord>>,
         Tracked(b): Tracked<&mut Budget>,
     )
@@ -1557,7 +1659,7 @@ pub trait RecoveryApi: Sized {
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf(),
-            rec_step_push(old(self).view(), final(self).view(), k, lost, recs@),
+            rec_step_push(old(self).view(), final(self).view(), k, lost, recs@, mad),
             old(b).n() - final(b).n() <= x_rec(0),
         final(b).asked() <= old(b).asked(),
     ;
@@ -1659,7 +1761,7 @@ pub open spec fn sat_v1r() -> SpecRecovery {
 }
 
 pub open spec fn sat_batch() -> SpecRecBatch {
-    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0, est: rec_init(0).rtt }
+    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0, est: rec_init(0).rtt, mad: 0 }
 }
 
 pub open spec fn sat_v2() -> SpecRecovery {
@@ -1737,7 +1839,7 @@ pub proof fn lemma_sat_rec_chain()
         rec_inv(sat_v1r()),
         rec_weight(sat_v1r()) == rec_weight(sat_v1()),
         rec_step_burst_reset(sat_v1(), sat_v1r()),
-        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
+        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()], 0),
         rec_inv(sat_v2()),
         seq(sat_tree()).len() == 1,
         // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
@@ -1757,6 +1859,8 @@ pub proof fn lemma_sat_rec_chain()
     let v0 = rec_init(0);
     let vd = sat_rec_done();
     lemma_burst_open(vd);
+    assert(seq![sat_rec()].last() == sat_rec());
+    assert(sat_v1().acked_sent.update(0, max64(sat_v1().acked_sent[0], 0)) =~= sat_v1().acked_sent);
     assert(rec_completed(v0, vd, true, true)) by {
         reveal(rec_completed);
         let m = SpecRecovery { space_gen: seq![1, 0, 0], ..v0 };
@@ -2015,7 +2119,7 @@ pub proof fn sat_RecoveryApi()
         rec_step_sent(rec_init(0), sat_v1(), PacketKind::Initial, 0, 0, 0, MAX_DATAGRAM as u64, true, false),
         MAX_DATAGRAM <= send_room_spec(rec_init(0), 0),
         rec_inv(sat_v1()),
-        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
+        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()], 0),
         seq(sat_tree()).len() == 1,
         // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
         forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|

@@ -921,15 +921,15 @@ pub open spec fn poll_added(y: Act) -> bool {
     y is Lost || y is Counted || y is Persist
 }
 
-proof fn lemma_persist_added(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+proof fn lemma_persist_added(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> poll_added(#[trigger] persist_acts(v, b, mad, addrs, n)[i]),
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> poll_added(#[trigger] persist_acts(v, b, addrs, n)[i]),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_added(v, b, mad, addrs, n - 1);
-        let ys = persist_acts(v, b, mad, addrs, n - 1);
-        let zs = persist_acts(v, b, mad, addrs, n);
+        lemma_persist_added(v, b, addrs, n - 1);
+        let ys = persist_acts(v, b, addrs, n - 1);
+        let zs = persist_acts(v, b, addrs, n);
         assert forall|i: int| 0 <= i < zs.len() implies poll_added(#[trigger] zs[i]) by {
             if i < ys.len() {
                 assert(zs[i] == ys[i]);
@@ -944,9 +944,9 @@ proof fn lemma_step_added(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId,
     ensures
         forall|i: int| 0 <= i < step_acts(a, act, b, addrs).len() ==> poll_added(#[trigger] step_acts(a, act, b, addrs)[i]),
 {
-    if let LdAct::Pump { mad, .. } = act {
+    if act is Pump {
         if a.v.backlog.len() > 0 {
-            lemma_persist_added(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].records.len() as int);
+            lemma_persist_added(b.v, a.v.backlog[0], addrs, a.v.backlog[0].next + 1int);
         }
     }
 }
@@ -1315,13 +1315,24 @@ proof fn lemma_flew_found(h: Seq<Ev>, l: Life, i: int, k: PacketKind, pn: u64)
     ensures
         find_pkt(pkts(h, l.acts.take(i)), k, pn) matches Some(y) && y.counts,
 {
+    hide(pkts);
     let a = l.acts.take(i);
     let m = choose|m: int| 0 <= m < flights(h, a).len() && (#[trigger] flights(h, a)[m]).p.kind == k && flights(h, a)[m].p.pn == pn && elic(flights(h, a)[m].p);
     let n = lemma_flew_pkt(h, a, m);
     lemma_pkts_cat(h, a, l.acts.skip(i));
     assert(a + l.acts.skip(i) =~= l.acts);
-    let xs = pkts(h, a);
-    let ys = pkts(h, l.acts);
+    lemma_find_in_prefix(pkts(h, a), pkts(h, l.acts), n);
+}
+
+/// `lemma_find_at` in a prefix of a list with rising numbers.
+proof fn lemma_find_in_prefix(xs: Seq<Pkt>, ys: Seq<Pkt>, n: int)
+    requires
+        0 <= n < xs.len(),
+        xs.is_prefix_of(ys),
+        forall|i: int, j: int| 0 <= i < j < ys.len() && (#[trigger] ys[i]).k == (#[trigger] ys[j]).k ==> ys[i].pn < ys[j].pn,
+    ensures
+        find_pkt(xs, xs[n].k, xs[n].pn) == Some(xs[n]),
+{
     assert forall|i: int, j: int| 0 <= i < j < xs.len() && (#[trigger] xs[i]).k == (#[trigger] xs[j]).k implies xs[i].pn < xs[j].pn by {
         assert(xs[i] == ys[i] && xs[j] == ys[j]);
     }

@@ -125,13 +125,13 @@ impl Dg {
     }
 
     /// The acts where the entries begin: those before the unit, and what the steps up to `c`'s end decided, of no frame.
-    pub open spec fn first(&self) -> Seq<Act> {
+    pub open spec fn head_acts(&self) -> Seq<Act> {
         self.b + run_acts(self.r, self.m, self.o, self.c.steps.len() as int)
     }
 
     /// The history, the table and the log.
     #[verifier::opaque]
-    pub open spec fn runs(&self) -> bool {
+    pub open spec fn turn_runs(&self) -> bool {
         &&& ld_ok(self.r)
         &&& 0 <= self.o <= self.c.steps.len()
         &&& self.r.grew(self.c)
@@ -157,7 +157,7 @@ impl Dg {
     /// What holds where the entries begin.
     #[verifier::opaque]
     pub open spec fn begun(&self) -> bool {
-        let a = self.first();
+        let a = self.head_acts();
         &&& self.b.len() > 0
         &&& a.len() > 0
         &&& view_all(self.h, self.cfg, self.l, a, self.c.now_state(), self.m)
@@ -301,7 +301,7 @@ proof fn lemma_roads_at(g: Dg, i: int)
 #[verifier::spinoff_prover]
 proof fn lemma_read_at(g: Dg, k: int)
     requires
-        g.runs(),
+        g.turn_runs(),
         roads_kept(g),
         no_drop(g.b),
         0 <= k < g.log.len() - g.n0,
@@ -324,7 +324,7 @@ proof fn lemma_read_at(g: Dg, k: int)
 /// What `qs_of`, `os_of` and `runs` say at entry `k`.
 proof fn lemma_read_parts(g: Dg, k: int)
     requires
-        g.runs(),
+        g.turn_runs(),
         0 <= k < g.log.len() - g.n0,
     ensures
         qs_of(g)[k] == g.laid(g.n0 + k),
@@ -333,7 +333,7 @@ proof fn lemma_read_parts(g: Dg, k: int)
         g.ts[k] == g.state(g.n0 + k),
         g.log[g.n0 + k] is Got ==> g.m[g.path] == ev_peer(g.h[g.at]),
 {
-    reveal(Dg::runs);
+    reveal(Dg::turn_runs);
     let e = g.log[g.n0 + k];
 }
 
@@ -341,7 +341,7 @@ proof fn lemma_read_parts(g: Dg, k: int)
 #[verifier::spinoff_prover]
 proof fn lemma_read_make(g: Dg)
     requires
-        g.runs(),
+        g.turn_runs(),
         roads_kept(g),
         no_drop(g.b),
         g.m.contains_key(g.path),
@@ -358,7 +358,7 @@ proof fn lemma_read_make(g: Dg)
     let (qs, os, i0) = (qs_of(g), os_of(g), g.n0 as int);
     let len = g.log.len() - i0;
     assert(g.n0 <= g.log.len() && g.ts.len() == len + 1 && addrs_apart(g.m)) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     lemma_laid_strip(g, i0);
     assert(g.xs(i0) =~= Seq::<Act>::empty());
@@ -389,12 +389,12 @@ proof fn lemma_read_make(g: Dg)
 
 proof fn lemma_moved_at_entry(g: Dg, i: int)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.n0 <= i < g.log.len(),
     ensures
         entry_moved(g.state(i).0, g.state(i + 1).0, g.state(i).1, g.state(i + 1).1, g.log.take(i), g.log[i], g.now, g.hs, g.path),
 {
-    reveal(Dg::runs);
+    reveal(Dg::turn_runs);
     let e = g.log[i];
 }
 
@@ -403,7 +403,7 @@ proof fn lemma_moved_at_entry(g: Dg, i: int)
 #[verifier::spinoff_prover]
 pub proof fn lemma_all_held(g: Dg)
     requires
-        g.runs(),
+        g.turn_runs(),
         roads_kept(g),
         no_drop(g.b),
         near_agree(g.h, g.b, g.state(g.n0 as int).1, g.hs, g.m),
@@ -416,7 +416,7 @@ pub proof fn lemma_all_held(g: Dg)
     assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got implies pkt_held(g.h, g.cfg, g.l, g.laid(k),
         moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.w, g.state(k).0, g.state(k + 1).0, g.now, ack_tp_in(g.log.take(k).take(g.log[k]->Got_seen as int))) by {
         assert(g.m.contains_key(g.path)) by {
-            reveal(Dg::runs);
+            reveal(Dg::turn_runs);
         }
         lemma_read_make(g);
         let (qs, os) = (qs_of(g), os_of(g));
@@ -762,10 +762,10 @@ spec fn level(g: Dg, k: int, a: Seq<Act>, i: int) -> bool {
     &&& view_all(g.h, g.cfg, g.l, a, g.r.at(i), g.m)
     &&& ledger(g.h, a, g.r, i, g.m)
     &&& nameds(g.r.steps.take(i)) == nameds(g.r.steps.take(g.o)) + marks_in(g.all(), false, g.xs(k).len() as int)
-    &&& pkts(g.h, a) == pkts(g.h, g.first())
+    &&& pkts(g.h, a) == pkts(g.h, g.head_acts())
     &&& time_of(g.h, a) == g.time()
     &&& tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k))
-    &&& queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m)
+    &&& queued(g.h, g.head_acts(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m)
 }
 
 /// `level` from its parts.
@@ -776,10 +776,10 @@ proof fn lemma_level_make(g: Dg, k: int, a: Seq<Act>, i: int)
         view_all(g.h, g.cfg, g.l, a, g.r.at(i), g.m),
         ledger(g.h, a, g.r, i, g.m),
         nameds(g.r.steps.take(i)) == nameds(g.r.steps.take(g.o)) + marks_in(g.all(), false, g.xs(k).len() as int),
-        pkts(g.h, a) == pkts(g.h, g.first()),
+        pkts(g.h, a) == pkts(g.h, g.head_acts()),
         time_of(g.h, a) == g.time(),
         tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)),
-        queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
+        queued(g.h, g.head_acts(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
     ensures
         level(g, k, a, i),
 {
@@ -796,10 +796,10 @@ proof fn lemma_level_parts(g: Dg, k: int, a: Seq<Act>, i: int)
         view_all(g.h, g.cfg, g.l, a, g.r.at(i), g.m),
         ledger(g.h, a, g.r, i, g.m),
         nameds(g.r.steps.take(i)) == nameds(g.r.steps.take(g.o)) + marks_in(g.all(), false, g.xs(k).len() as int),
-        pkts(g.h, a) == pkts(g.h, g.first()),
+        pkts(g.h, a) == pkts(g.h, g.head_acts()),
         time_of(g.h, a) == g.time(),
         tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)),
-        queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
+        queued(g.h, g.head_acts(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
 {
     reveal(level);
 }
@@ -841,7 +841,7 @@ proof fn lemma_xs_at(g: Dg, k: int)
 #[verifier::spinoff_prover]
 proof fn lemma_got_tp(g: Dg, k: int, a: Seq<Act>)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.n0 <= k < g.log.len(),
         g.log[k] is Got,
         tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)),
@@ -852,7 +852,7 @@ proof fn lemma_got_tp(g: Dg, k: int, a: Seq<Act>)
     let c = g.log.take(k);
     let s = g.log[k]->Got_seen as int;
     assert(may_follow(g.cfg.chains, g.l.tp, c, g.log[k])) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
         reveal(acts_ok);
     }
     let d = g.log[k]->Got_d;
@@ -862,7 +862,7 @@ proof fn lemma_got_tp(g: Dg, k: int, a: Seq<Act>)
     }
     lemma_answers_got(c, s, d);
     assert(tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)).1 == answers(g.log.take(k))) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     lemma_tp_same(c);
     assert(ack_tp_in(c.take(s)) == ack_tp_in(c)) by {
@@ -874,7 +874,7 @@ proof fn lemma_got_tp(g: Dg, k: int, a: Seq<Act>)
 #[verifier::spinoff_prover]
 proof fn lemma_cut_prev(g: Dg, k: int, e: LdRun) -> (d: LdRun)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.all_held(),
         g.n0 <= k,
         cut(g, k + 1, e),
@@ -903,12 +903,12 @@ proof fn lemma_cut_prev(g: Dg, k: int, e: LdRun) -> (d: LdRun)
 /// What `runs` says of one entry.
 proof fn lemma_entry_at(g: Dg, k: int)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.n0 <= k < g.log.len(),
     ensures
         entry_ran(g.state(k).0, g.state(k + 1).0, g.log.take(k), g.log[k], g.now),
 {
-    reveal(Dg::runs);
+    reveal(Dg::turn_runs);
     let e = g.log[k];
 }
 
@@ -1020,7 +1020,7 @@ proof fn lemma_laid_next(g: Dg, k: int, d: LdRun, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_idle_level(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, z: Seq<Act>)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.r.grew(e),
         ld_idle(d, e),
         g.c.steps.len() <= d.steps.len(),
@@ -1035,7 +1035,7 @@ proof fn lemma_idle_level(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, z: Seq
     let (i, j) = (d.steps.len() as int, e.steps.len() as int);
     lemma_idle_grew(d, e);
     assert(ld_ok(g.r) && g.r.grew(g.c) && no_path(g.c, g.r)) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     lemma_grew_trans(d, e, g.r);
     lemma_before(d, e, g.r);
@@ -1090,7 +1090,7 @@ pub proof fn lemma_judge_idle(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int,
 /// Steps of no frame keep the queue.
 proof fn lemma_idle_queued(g: Dg, d: LdRun, e: LdRun, z: Seq<Act>)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.r.grew(e),
         ld_idle(d, e),
         g.c.steps.len() <= d.steps.len(),
@@ -1100,7 +1100,7 @@ proof fn lemma_idle_queued(g: Dg, d: LdRun, e: LdRun, z: Seq<Act>)
     let (i, j) = (d.steps.len() as int, e.steps.len() as int);
     lemma_idle_grew(d, e);
     assert(ld_ok(g.r) && g.r.grew(g.c) && no_path(g.c, g.r)) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     lemma_grew_trans(d, e, g.r);
     lemma_before(d, e, g.r);
@@ -1127,7 +1127,7 @@ proof fn lemma_idle_queued(g: Dg, d: LdRun, e: LdRun, z: Seq<Act>)
 #[verifier::spinoff_prover]
 proof fn lemma_level_idle(g: Dg, k: int, d: LdRun, e: LdRun)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
         cut(g, k, d),
         cut(g, k + 1, e),
@@ -1149,7 +1149,7 @@ proof fn lemma_level_idle(g: Dg, k: int, d: LdRun, e: LdRun)
         reveal(cut);
     }
     assert(0 <= g.o) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     reveal(level);
     lemma_xs_at(g, k);
@@ -1172,7 +1172,7 @@ proof fn lemma_level_idle(g: Dg, k: int, d: LdRun, e: LdRun)
             assert(b + Seq::<Act>::empty() =~= b);
         }
         assert(g.log[k] is Fed ==> g.log[k]->Fed_rand == tls_rand(g.h, g.rd)) by {
-            reveal(Dg::runs);
+            reveal(Dg::turn_runs);
         }
     } else {
         assert(g.laid(k + 1) == a);
@@ -1183,7 +1183,7 @@ proof fn lemma_level_idle(g: Dg, k: int, d: LdRun, e: LdRun)
 /// What `runs` says of the history and the table.
 proof fn lemma_runs_hist(g: Dg)
     requires
-        g.runs(),
+        g.turn_runs(),
     ensures
         ld_ok(g.r),
         0 <= g.o <= g.c.steps.len(),
@@ -1194,7 +1194,7 @@ proof fn lemma_runs_hist(g: Dg)
         ld_on(g.c, g.r, g.w),
         g.r.now_state().v.space_gen[sp(PacketKind::OneRtt)] == 0,
 {
-    reveal(Dg::runs);
+    reveal(Dg::turn_runs);
 }
 
 /// A stretch of a history whose loss passes are by `w`'s threshold is one too.
@@ -1361,8 +1361,8 @@ proof fn lemma_begun_facts(g: Dg)
         g.begun(),
     ensures
         sents(g.r.steps.take(g.c.steps.len() as int)) == sents(g.r.steps),
-        apart_all(pkts(g.h, g.first())),
-        forall|v: int| 0 <= v < pkts(g.h, g.first()).len() && (#[trigger] pkts(g.h, g.first())[v]).counts ==> pkts(g.h, g.first())[v].eliciting,
+        apart_all(pkts(g.h, g.head_acts())),
+        forall|v: int| 0 <= v < pkts(g.h, g.head_acts()).len() && (#[trigger] pkts(g.h, g.head_acts())[v]).counts ==> pkts(g.h, g.head_acts())[v].eliciting,
 {
     reveal(Dg::begun);
 }
@@ -1432,7 +1432,7 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
             &&& time_of(g.h, b) == time_of(g.h, a)
             &&& tls(g.h, g.cfg, g.l, b) == tls(g.h, g.cfg, g.l, a)
         }),
-        queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int),
+        queued(g.h, g.head_acts(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int),
             g.r.at(e.steps.len() as int), g.m),
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
@@ -1459,7 +1459,7 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
 #[verifier::spinoff_prover]
 proof fn lemma_got_step(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckTp)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
         pkt_held(g.h, g.cfg, g.l, a, o, g.m, g.w, d, e, g.now, tp),
         tp_is(g.h, g.cfg, g.l, a, tp),
@@ -1469,7 +1469,7 @@ proof fn lemma_got_step(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckT
         o is Opened,
         a.len() > 0,
         time_of(g.h, a) == g.time(),
-        pkts(g.h, a) == pkts(g.h, g.first()),
+        pkts(g.h, a) == pkts(g.h, g.head_acts()),
         view_all(g.h, g.cfg, g.l, a, g.r.at(d.steps.len() as int), g.m),
         ledger(g.h, a, g.r, d.steps.len() as int, g.m),
     ensures
@@ -1506,7 +1506,7 @@ proof fn lemma_got_step(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckT
 #[verifier::spinoff_prover]
 proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
         g.all_held(),
         cut(g, k, d),
@@ -1551,7 +1551,7 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_got_queued(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckTp)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.r.grew(e),
         e.grew(d),
         g.c.steps.len() <= d.steps.len(),
@@ -1565,7 +1565,7 @@ proof fn lemma_got_queued(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: Ac
 {
     let (i, j, n) = (d.steps.len() as int, e.steps.len() as int, o->Opened_p.frames.len() as int);
     assert(ld_ok(g.r) && g.r.grew(g.c) && no_path(g.c, g.r) && addrs_apart(g.m)) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     lemma_grew_trans(d, e, g.r);
     lemma_before(d, e, g.r);
@@ -1660,7 +1660,7 @@ proof fn lemma_rec_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: S
 #[verifier::spinoff_prover]
 proof fn lemma_level_first(g: Dg, e: LdRun)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
         cut(g, g.n0 as int, e),
     ensures
@@ -1672,18 +1672,18 @@ proof fn lemma_level_first(g: Dg, e: LdRun)
     let s = g.r.steps;
     assert(e == g.c) by {
         reveal(cut);
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     assert(g.r.grew(e)) by {
         reveal(cut);
     }
     lemma_idle_refl(g.c);
     assert(ld_ok(g.r) && g.r.grew(g.c) && 0 <= o <= i) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     lemma_idle_grew(g.c, e);
     lemma_steps_kept(g.c, e, g.r);
-    let a0 = g.first();
+    let a0 = g.head_acts();
     assert(view_all(g.h, g.cfg, g.l, a0, g.r.at(i), g.m) && ledger(g.h, a0, g.r, i, g.m) && a0.len() > 0) by {
         reveal(Dg::begun);
         lemma_grew_refl(g.c);
@@ -1714,7 +1714,7 @@ proof fn lemma_level_first(g: Dg, e: LdRun)
 #[verifier::spinoff_prover]
 proof fn lemma_level(g: Dg, k: int, e: LdRun)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
         g.all_held(),
         cut(g, k, e),
@@ -1748,7 +1748,7 @@ proof fn lemma_level(g: Dg, k: int, e: LdRun)
 /// history, table and log are a connection's (`runs`); what holds where the entries begin (`begun`); and of each packet `pkt_held`.
 pub proof fn lemma_dg_views(g: Dg)
     requires
-        g.runs(),
+        g.turn_runs(),
         g.begun(),
         g.all_held(),
     ensures
@@ -1756,10 +1756,10 @@ pub proof fn lemma_dg_views(g: Dg)
             let a = woven(g.r, g.m, false, g.o, g.b, g.all());
             &&& view_all(g.h, g.cfg, g.l, a, g.r.now_state(), g.m)
             &&& ledger(g.h, a, g.r, g.r.steps.len() as int, g.m)
-            &&& pkts(g.h, a) == pkts(g.h, g.first())
+            &&& pkts(g.h, a) == pkts(g.h, g.head_acts())
             &&& a.len() > 0 && time_of(g.h, a) == g.time()
             &&& tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log)
-            &&& queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
+            &&& queued(g.h, g.head_acts(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
         }),
         stop(g.r, false, g.o, g.all(), g.all().len() as int) == g.r.steps.len(),
 {
@@ -1768,7 +1768,7 @@ pub proof fn lemma_dg_views(g: Dg)
     assert(g.log.take(n) =~= g.log);
     let e = g.ts.last().0;
     assert(e == g.state(n).0 && ld_idle(e, g.r) && g.n0 <= n) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
     }
     lemma_grew_refl(g.r);
     lemma_idle_grew(e, g.r);
@@ -1781,13 +1781,13 @@ pub proof fn lemma_dg_views(g: Dg)
     let c = g.all().len() as int;
     let i = e.steps.len() as int;
     assert(0 <= g.o <= i <= len && view_all(g.h, g.cfg, g.l, a, g.r.at(i), g.m) && ledger(g.h, a, g.r, i, g.m) && a.len() > 0) by {
-        reveal(Dg::runs);
+        reveal(Dg::turn_runs);
         reveal(level);
     }
     lemma_idle_level(g, n, e, g.r, a, a);
     assert(g.c.steps.len() <= e.steps.len());
     lemma_idle_queued(g, e, g.r, a);
-    assert(queued(g.h, g.first(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(len), g.m)) by {
+    assert(queued(g.h, g.head_acts(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(len), g.m)) by {
         reveal(level);
     }
     lemma_idle_count(e, g.r);
@@ -1796,7 +1796,7 @@ pub proof fn lemma_dg_views(g: Dg)
         reveal(LdRun::grew);
     }
     assert(g.r.at(len) == g.r.now_state());
-    assert(view_all(g.h, g.cfg, g.l, a, g.r.at(len), g.m) && ledger(g.h, a, g.r, len, g.m) && pkts(g.h, a) == pkts(g.h, g.first()) && a.len() > 0
+    assert(view_all(g.h, g.cfg, g.l, a, g.r.at(len), g.m) && ledger(g.h, a, g.r, len, g.m) && pkts(g.h, a) == pkts(g.h, g.head_acts()) && a.len() > 0
         && time_of(g.h, a) == g.time() && tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(n)) && nameds(g.r.steps.take(len)) == nameds(
         g.r.steps.take(g.o),
     ) + marks_in(g.all(), false, c)) by {

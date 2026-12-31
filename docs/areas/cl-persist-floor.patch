@@ -1,0 +1,97 @@
+diff --git a/crates/quic/src/api_spec/ld_persist.rs b/crates/quic/src/api_spec/ld_persist.rs
+index 1be76f452..dba766b86 100644
+--- a/crates/quic/src/api_spec/ld_persist.rs
++++ b/crates/quic/src/api_spec/ld_persist.rs
+@@ -148,6 +148,92 @@ proof fn lemma_sent_stamped(r: LdRun, n: int, k: PacketKind, w: int, x: int)
+     }
+ }
+ 
++/// A lost batch of a space in use has a floor at or past the send time of every packet acknowledged in another space: `pc_due`'s test
++/// passes it until a later ACK.
++pub proof fn theorem_sent_floored(r: LdRun, n: int, c: int, k: PacketKind)
++    requires
++        ld_ok(r),
++        0 <= n <= r.steps.len(),
++        floored(r, n),
++        0 <= c < r.at(n).v.backlog.len(),
++        big(r.at(n).v.backlog[c]),
++        r.at(n).v.backlog[c].space == sp(k),
++        !given_up(r.at(n), k),
++        ordered(r.at(n)),
++    ensures
++        sent_floor(r.at(n).v, k) <= r.at(n).v.backlog[c].floor,
++{
++    let s = r.at(n);
++    let b = s.v.backlog[c];
++    assert(floor_ok(r, n, b)) by {
++        reveal(floored);
++    }
++    assert(!later(s, b.space)) by {
++        if later(s, b.space) {
++            let j = choose|j: PacketKind| sp(j) > b.space && (#[trigger] s.la[sp(j)]) is Some;
++            assert(given_up(s, k));
++        }
++    }
++    assert forall|j: PacketKind| sp(j) != b.space implies #[trigger] s.v.acked_sent[sp(j)] <= b.floor by {
++        lemma_sent_from(r, n, j);
++        if s.v.acked_sent[sp(j)] > 0 {
++            let (g, x) = choose|g: int, x: int| 0 <= g < n && #[trigger] acks_at(r, g, j, x) && r.at(g).fl[sp(j)][x].time == s.v.acked_sent[sp(j)];
++            reveal(floor_ok);
++        }
++    }
++    assert(s.v.acked_sent[0] <= b.floor || sp(k) == 0) by {
++        assert(sp(PacketKind::Initial) == 0);
++    }
++    assert(s.v.acked_sent[1] <= b.floor || sp(k) == 1) by {
++        assert(sp(PacketKind::Handshake) == 1);
++    }
++    assert(s.v.acked_sent[2] <= b.floor || sp(k) == 2) by {
++        assert(sp(PacketKind::OneRtt) == 2);
++    }
++    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
++}
++
++/// `acked_sent` is the send time of a packet acknowledged, or nothing.
++pub proof fn lemma_sent_from(r: LdRun, n: int, k: PacketKind)
++    requires
++        ld_ok(r),
++        0 <= n <= r.steps.len(),
++    ensures
++        r.at(n).v.acked_sent.len() == 3,
++        r.at(n).v.acked_sent[sp(k)] > 0 ==> exists|w: int, x: int| 0 <= w < n && #[trigger] acks_at(r, w, k, x) && r.at(w).fl[sp(k)][x].time
++            == r.at(n).v.acked_sent[sp(k)],
++    decreases n,
++{
++    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
++    if n == 0 {
++        assert(r.at(0).v.acked_sent =~= seq![0u64, 0, 0]) by {
++            reveal(ld_ok);
++        }
++    } else {
++        let i = n - 1;
++        let (a, act, b) = (r.at(i), r.steps[i].act, r.at(n));
++        lemma_at(r, i);
++        lemma_sized(r, i);
++        lemma_sent_from(r, i, k);
++        if act is Pump {
++            super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
++        }
++        if b.v.acked_sent[sp(k)] == a.v.acked_sent[sp(k)] {
++            if a.v.acked_sent[sp(k)] > 0 {
++                let (w, x) = choose|w: int, x: int| 0 <= w < i && #[trigger] acks_at(r, w, k, x) && r.at(w).fl[sp(k)][x].time == a.v.acked_sent[sp(k)];
++                assert(acks_at(r, w, k, x));
++            }
++        } else {
++            assert(act is Acked && sp(act->Acked_k) == sp(k));
++            assert(act->Acked_k == k);
++            let (from, to) = (act->Acked_i, act->Acked_j);
++            let recs = a.fl[sp(k)].subrange(from, to);
++            assert(recs.len() > 0 && recs.last() == a.fl[sp(k)][to - 1]);
++            assert(acks_at(r, i, k, to - 1));
++        }
++    }
++}
++
+ /// Which spaces an ACK frame came in tells which are given up: those before.
+ pub open spec fn ordered(s: LdState) -> bool {
+     forall|k: PacketKind, j: PacketKind| sp(k) < sp(j) && (#[trigger] s.la[sp(j)]) is Some ==> #[trigger] given_up(s, k)

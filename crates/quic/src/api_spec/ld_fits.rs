@@ -58,7 +58,7 @@ pub proof fn lemma_polls_then(a: LdRun, b: LdRun, c: LdRun, mad: u64, none: bool
         assert(c.steps.subrange(0, m)[v] == b.steps[v]);
     }
     assert forall|v: int| a.steps.len() <= v < c.steps.len() implies poll_act((#[trigger] c.steps[v]).act) by {}
-    assert forall|v: int| a.steps.len() <= v < c.steps.len() && makes_room((#[trigger] c.steps[v]).act) implies crowded(c.at(v)) by {
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() && makes_room((#[trigger] c.steps[v]).act) implies scarce(c.steps[v].act, c.at(v)) by {
         if v < m {
             assert(c.steps[v] == b.steps[v]);
             assert(c.at(v) == b.at(v));
@@ -68,7 +68,7 @@ pub proof fn lemma_polls_then(a: LdRun, b: LdRun, c: LdRun, mad: u64, none: bool
 
 /// The records leave no room for data.
 pub open spec fn full(v: SpecRecovery) -> bool {
-    v.records_total + 3 >= MAX_RECORDS
+    v.records_total >= crate::api::recovery::N_DATA
 }
 
 /// One step of a poll, on path 0.
@@ -78,7 +78,7 @@ proof fn lemma_poll_step(a: LdState, act: LdAct, b: LdState)
         ld_step(a, act, b),
         rec_inv(a.v),
         poll_act(act),
-        makes_room(act) ==> crowded(a),
+        makes_room(act) ==> scarce(act, a),
         homely(act, 0),
         a.v.cc.dom() == set![0],
     ensures
@@ -106,7 +106,7 @@ proof fn lemma_poll_at(r: LdRun, i: int, v: int)
         ld_step(r.at(v), r.steps[v].act, r.at(v + 1)),
         rec_inv(r.at(v).v),
         poll_act(r.steps[v].act),
-        makes_room(r.steps[v].act) ==> crowded(r.at(v)),
+        makes_room(r.steps[v].act) ==> scarce(r.steps[v].act, r.at(v)),
         homely(r.steps[v].act, 0),
         r.at(v).v.cc.dom() == set![0],
 {
