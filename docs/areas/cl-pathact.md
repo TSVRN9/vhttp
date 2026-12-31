@@ -213,3 +213,17 @@ address of each path, and `sent_with` against the DCIDs a path's datagrams went 
 
 `lemma_sat_open_counted` passed at 11.7M or not at all (seed 1 failed before this change too); its reflexivity is now
 `lemma_sat_counted_of`, over any connection with no recovery state.
+
+## Item (1) of row mm-path-act, step B: a path left with no ID
+
+**Was false of the server.** `fix_current` marks the new current ID used with no path to take it (RCA
+`2026-12-31-the-current-id-that-no-path-took.md`); `assign_bare` now gives it to a new path (`current_dcid`).
+
+**Proved.** `parts::used_held`, a part of `wf_hist`: while the connection may send, every ID of the peer's table marked used
+and not current was given to a path at some time (`cid::marks_moved` carries it over NEW_CONNECTION_ID). From it,
+`assign_dcid`: a path left with no DCID, while the connection is not closed, means every ID in the table is used
+(`p10a::all_used`) and was given to some path (`p10a::all_given`). That a recorded, unretired ID is in the table is
+`PeerCids::lemma_recorded_held` (step A).
+
+**Left.** (C) the same over a life's acts, with each path's address (`sent_with` against the DCIDs its datagrams went under);
+(D) `same_id` against `conn`'s `cid_same`; then the `set_aside` map and the no-ID arm of `act_ok::path_left`.

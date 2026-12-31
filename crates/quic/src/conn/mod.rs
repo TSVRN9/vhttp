@@ -1467,7 +1467,22 @@ impl Connection {
             self.lc.phase_spec() is Closed,
             self.hs_path,
             self.ids@.client_scid,
-        )
+        ) && self.wf_used(None)
+    }
+
+    closed spec fn wf_used(&self, spare: Option<Seq<u8>>) -> bool {
+        parts::used_held(self.paths, self.peer_cids.entries(), self.peer_cids.current_spec(), self.lc.phase_spec() is Closed, spare)
+    }
+
+    closed spec fn wf_hist_but(&self, spare: Option<Seq<u8>>) -> bool {
+        parts::wf_hist(
+            self.paths,
+            self.peer_cids.entries(),
+            self.peer_cids.received_cids(),
+            self.lc.phase_spec() is Closed,
+            self.hs_path,
+            self.ids@.client_scid,
+        ) && self.wf_used(spare)
     }
 
     closed spec fn wf_went(&self) -> bool {

@@ -239,3 +239,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-30-batch-moved-the-near-cap.md`: batch 13 took nine quic proofs over the cap or out of rlimit: exec fns unfolding their contract at the return, cost products left to the solver, a grown module process; no contract changed (C11).
 - `2026-12-30-a-path-act-to-where-the-acts-are.md`: on the join, the run's writer could put a path act naming the address the acts were already at; it leaves it out now (C11).
 - `2026-12-31-the-current-id-that-no-path-took.md`: an ID made current when the last current one was retired was marked used with no path to hold it, so a new address got no ID though one had never been sent; given to it now (C6).
+- `2026-12-31-a-witness-left-unchecked.md`: a conjunct added to `sat_base` broke its witness in `api::conn`, which was not checked (C11).
