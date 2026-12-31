@@ -102,7 +102,7 @@ proof fn lemma_live_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_born_lawful(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_born_lawful(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -125,7 +125,7 @@ proof fn lemma_born_lawful(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::paths_valid::lemma_unit_lawful(old, u, new, c);
 }
 
-proof fn lemma_unit_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_unit_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -138,7 +138,7 @@ proof fn lemma_unit_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+pub(crate) proof fn lemma_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
     ensures
@@ -149,7 +149,7 @@ proof fn lemma_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
 
 /// The table's invariant goes on over the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_lawful_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_lawful_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -257,7 +257,7 @@ proof fn lemma_lawful_timer(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
 
 /// A unit that took no packets and sent nothing leaves the table as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_paths_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_paths_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         !(u is Transmit) && !(u is Pump) && !(u is Timer),
@@ -383,7 +383,7 @@ proof fn lemma_opened_served(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// A datagram delivered to another slot leaves this one.
-proof fn lemma_delivered_else(old: SpecServer, u: Unit, new: SpecServer, e: ConnId, c: ConnId)
+pub(crate) proof fn lemma_delivered_else(old: SpecServer, u: Unit, new: SpecServer, e: ConnId, c: ConnId)
     requires
         unit_ok(old, u, new),
         u is Datagram,
@@ -490,7 +490,7 @@ proof fn lemma_fed_pre(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     lemma_lawful_wf(run[k + 1].slots[c].q.h3s.conn);
 }
 
-proof fn lemma_lawful_wf(c: SpecConn)
+pub(crate) proof fn lemma_lawful_wf(c: SpecConn)
     requires
         trs_lawful(c),
     ensures
@@ -606,7 +606,7 @@ proof fn lemma_lives_else(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_else_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, e: ConnId, now: u64)
+pub(crate) proof fn lemma_else_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, e: ConnId, now: u64)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -933,7 +933,7 @@ pub proof fn lemma_lives_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// A life led before the unit, of a connection open after it, was open before.
-proof fn lemma_was(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+pub(crate) proof fn lemma_was(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

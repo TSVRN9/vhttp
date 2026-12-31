@@ -42,6 +42,7 @@ pub open spec fn sends_home(h: Seq<Ev>, a: Seq<Act>, m: Map<PathId, Addr>) -> bo
 }
 
 /// The table `p`, its paths at the addresses `m`, against the acts `a`.
+#[verifier::opaque]
 pub open spec fn table_told(h: Seq<Ev>, a: Seq<Act>, p: Paths, m: Map<PathId, Addr>) -> bool {
     &&& p.wf()
     &&& no_drop(a)
@@ -137,6 +138,7 @@ proof fn lemma_table_acts(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, p: Paths, m: Ma
     ensures
         table_told(h, a + ys, p, m),
 {
+    reveal(table_told);
     assert forall|q: PathId| #[trigger] m.contains_key(q) implies met_told(h, a + ys, p.path(q), m[q]) by {
         crate::met_chain::lemma_met_steps(h, a, ys, p.path(q), m[q], now);
     }
@@ -175,6 +177,7 @@ pub proof fn lemma_table_timer(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, p: Paths, 
     ensures
         table_told(h, a + ys, p2, m),
 {
+    reveal(table_told);
     assert forall|q: PathId| #[trigger] m.contains_key(q) implies met_told(h, a, p2.path(q), m[q]) by {
         assert(p.has(q));
         assert(p2.has(q) == p.has(q));
@@ -203,6 +206,7 @@ pub proof fn lemma_table_transmit(h: Seq<Ev>, a: Seq<Act>, s0: SpecSlot, now: u6
     ensures
         table_told(h, weave(r, s0.addrs, true, o, a, xs, xs.len() as int), chain[xs.len() as int].h3s.conn.paths.paths, s0.addrs),
 {
+    reveal(table_told);
     let (m, i) = (s0.addrs, xs.len() as int);
     let c = weave(r, m, true, o, a, xs, i);
     let p = chain[i].h3s.conn.paths.paths;
@@ -341,13 +345,178 @@ pub proof fn lemma_never_asked(t: Seq<AmpEv>, n: int)
     }
 }
 
-/// A unit that is no transmit: the paths the table held by `met_units::lemma_met_unit`, one it added by
+/// What `lemma_table_fed` asks of the two views, besides the table before: the clocks and the tables...
+#[verifier::opaque]
+pub open spec fn fed_clocks(run: Seq<SpecServer>, k: int, c: ConnId) -> bool {
+    &&& run[k].last_now < u64::MAX
+    &&& run[k + 1].slots[c].q.h3s.conn.now <= run[k].last_now
+    &&& tables_wf(run[k].slots[c].q.h3s.conn.paths.paths, run[k + 1].slots[c].q.h3s.conn.paths.paths)
+    &&& run[k + 1].slots[c].q.h3s.conn.paths.paths.wf()
+}
+
+/// ... the addresses the paths after it are at...
+#[verifier::opaque]
+pub open spec fn fed_new(run: Seq<SpecServer>, k: int, c: ConnId) -> bool {
+    &&& crate::slot_paths::addrs_apart(run[k + 1].slots[c].addrs)
+    &&& forall|q: PathId| #[trigger] run[k + 1].slots[c].q.h3s.conn.paths.paths.has(q) <==> run[k + 1].slots[c].addrs.contains_key(q)
+}
+
+/// ... and what was there before.
+#[verifier::opaque]
+pub open spec fn fed_old(run: Seq<SpecServer>, k: int, c: ConnId) -> bool {
+    &&& crate::recs::addrs_grew(run[k].slots[c].addrs, run[k + 1].slots[c].addrs)
+    &&& forall|q: PathId| #[trigger] run[k].slots[c].q.h3s.conn.paths.paths.ever(q) ==> run[k].slots[c].q.h3s.conn.paths.paths.has(q)
+}
+
+/// A table told: what it says of the sends and of one path, without the rest.
+proof fn lemma_table_part(h: Seq<Ev>, a: Seq<Act>, p: Paths, m: Map<PathId, Addr>, q: PathId)
+    requires
+        table_told(h, a, p, m),
+    ensures
+        sends_home(h, a, m),
+        p.has(q) <==> m.contains_key(q),
+        m.contains_key(q) ==> met_told(h, a, p.path(q), m[q]),
+{
+    reveal(table_told);
+}
+
+/// ... and it from its parts.
+proof fn lemma_table_make(h: Seq<Ev>, a: Seq<Act>, p: Paths, m: Map<PathId, Addr>)
+    requires
+        p.wf(),
+        no_drop(a),
+        addrs_apart(m),
+        forall|q: PathId| #[trigger] p.has(q) <==> m.contains_key(q),
+        forall|q: PathId| #[trigger] m.contains_key(q) ==> met_told(h, a, p.path(q), m[q]),
+        sends_home(h, a, m),
+    ensures
+        table_told(h, a, p, m),
+{
+    reveal(table_told);
+}
+
+/// The sends of a unit's acts went to the addresses the slot held: it wrote none.
+proof fn lemma_fed_home(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
+    requires
+        sends_home(h, a, m),
+        a.is_prefix_of(b),
+        forall|k: int| a.len() <= k < b.len() ==> !((#[trigger] b[k]) is Sent),
+        crate::recs::addrs_grew(m, m2),
+    ensures
+        sends_home(h, b, m),
+        sends_home(h, b, m2),
+{
+    assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Sent implies m.contains_value(ev_peer(h[b[n]->Sent_at])) && m2.contains_value(ev_peer(
+        h[b[n]->Sent_at])) by {
+        assert(n < a.len());
+        assert(b.take(a.len() as int) == a);
+        assert(a[n] == b[n]);
+        let x = ev_peer(h[a[n]->Sent_at]);
+        assert(m.contains_value(x));
+        let q = choose|q: PathId| #[trigger] m.contains_key(q) && m[q] == x;
+        assert(m2.contains_key(q) && m2[q] == x);
+    }
+}
+
+/// The run, kept from the solver: unfolded beside the facts of a unit it is beyond the limit.
+#[verifier::opaque]
+pub open spec fn ran(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)
+}
+
+/// `met_units::lemma_unit_sends`.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_sends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        ran(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i + 1], c),
+    ensures
+        acts_of(run, units, i, c, i).is_prefix_of(acts_of(run, units, i, c, i + 1)),
+        no_drop(acts_of(run, units, i, c, i + 1)),
+        forall|k: int| acts_of(run, units, i, c, i).len() <= k < acts_of(run, units, i, c, i + 1).len() ==> !((#[trigger] acts_of(run, units, i, c, i
+            + 1)[k]) is Sent),
+{
+    reveal(ran);
+    crate::met_units::lemma_unit_sends(h, cfg, run, units, i, c);
+}
+
+/// `met_units::lemma_met_unit`.
+#[verifier::spinoff_prover]
+proof fn lemma_ran_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, q: PathId)
+    requires
+        ran(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i], c),
+        open_slot(run[i + 1], c),
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+        fed_clocks(run, i, c),
+        run[i].slots[c].q.h3s.conn.paths.paths.has(q),
+        run[i].slots[c].addrs.contains_key(q),
+        crate::met_units::met_unit(h, run, units, i, c, q, i),
+    ensures
+        crate::met_units::met_unit(h, run, units, i, c, q, i + 1),
+{
+    reveal(ran);
+    reveal(fed_clocks);
+    crate::met_units::lemma_met_unit(h, cfg, run, units, i, c, q);
+}
+
 /// `met_units::lemma_unit_new`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_table_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_ran_added(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, q: PathId)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
+        ran(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i], c),
+        open_slot(run[i + 1], c),
+        fed_clocks(run, i, c),
+        !run[i].slots[c].q.h3s.conn.paths.paths.ever(q),
+        run[i + 1].slots[c].q.h3s.conn.paths.paths.has(q),
+    ensures
+        ({
+            let t2 = run[i + 1].slots[c].q.h3s.conn.paths.paths.path(q).amp_trace;
+            &&& run_may(t2)
+            &&& forall|e: int| 0 <= e < t2.len() ==> !of_send(#[trigger] t2[e])
+            &&& val_run(t2).mtu_ok ==> carried_full(h, acts_of(run, units, i, c, i + 1), run[i + 1].slots[c].addrs[q])
+        }),
+{
+    reveal(ran);
+    reveal(fed_clocks);
+    crate::met_units::lemma_unit_new(h, cfg, run, units, i, c, q);
+}
+
+/// The life that `c` leads is the same after the unit (`chal_live_run::lemma_both`).
+#[verifier::spinoff_prover]
+proof fn lemma_ran_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        ran(h, cfg, run, units),
+        0 <= i < units.len(),
+        crate::gone_paths::open_one(run, units, i, c),
+        crate::gone_paths::open_one(run, units, i + 1, c),
+    ensures
+        acts_of(run, units, i + 1, c, i + 1) == acts_of(run, units, i, c, i + 1),
+{
+    reveal(ran);
+    crate::chal_live_run::lemma_both(h, cfg, run, units, i, c);
+    reveal(acts_of);
+}
+
+/// One path of the table after a unit that is no transmit: one the table held by `met_units::lemma_met_unit`, one it added
+/// by `met_units::lemma_unit_new`.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, q: PathId)
+    requires
+        ran(h, cfg, run, units),
         0 <= i < units.len(),
         !(units[i] is Transmit),
         crate::gone_paths::open_one(run, units, i, c),
@@ -357,69 +526,89 @@ pub proof fn lemma_table_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         open_slot(run[i], c),
         open_slot(run[i + 1], c),
         crate::wake::timers_run(run[i], c, run[i].last_now),
-        run[i].last_now < u64::MAX,
-        run[i + 1].slots[c].q.h3s.conn.now <= run[i].last_now,
-        tables_wf(run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths),
-        run[i + 1].slots[c].q.h3s.conn.paths.paths.wf(),
+        fed_clocks(run, i, c),
+        fed_new(run, i, c),
+        fed_old(run, i, c),
         table_told(h, acts_of(run, units, i, c, i), run[i].slots[c].q.h3s.conn.paths.paths, run[i].slots[c].addrs),
-        // the table after it: its paths' addresses, the old ones among them
-        addrs_apart(run[i + 1].slots[c].addrs),
-        crate::recs::addrs_grew(run[i].slots[c].addrs, run[i + 1].slots[c].addrs),
-        forall|q: PathId| #[trigger] run[i + 1].slots[c].q.h3s.conn.paths.paths.has(q) <==> run[i + 1].slots[c].addrs.contains_key(q),
-        // and none left it
-        forall|q: PathId| #[trigger] run[i].slots[c].q.h3s.conn.paths.paths.ever(q) ==> run[i].slots[c].q.h3s.conn.paths.paths.has(q),
+        run[i + 1].slots[c].addrs.contains_key(q),
+        sends_home(h, acts_of(run, units, i, c, i + 1), run[i].slots[c].addrs),
+    ensures
+        met_told(h, acts_of(run, units, i, c, i + 1), run[i + 1].slots[c].q.h3s.conn.paths.paths.path(q), run[i + 1].slots[c].addrs[q]),
+{
+    hide(crate::exact::led_of);
+    hide(crate::wake::timers_run);
+    reveal(fed_clocks);
+    reveal(fed_new);
+    reveal(fed_old);
+    lemma_table_part(h, acts_of(run, units, i, c, i), run[i].slots[c].q.h3s.conn.paths.paths, run[i].slots[c].addrs, q);
+    let b = acts_of(run, units, i, c, i + 1);
+    let (pa, pb) = (run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths);
+    let (m, m2) = (run[i].slots[c].addrs, run[i + 1].slots[c].addrs);
+    assert(pb.has(q));
+    if m.contains_key(q) {
+        assert(pa.has(q));
+        lemma_ran_held(h, cfg, run, units, i, c, q);
+    } else {
+        assert(!pa.has(q));
+        assert(!pa.ever(q));
+        lemma_ran_added(h, cfg, run, units, i, c, q);
+        let x = m2[q];
+        assert(!m.contains_value(x)) by {
+            if m.contains_value(x) {
+                let q2 = choose|q2: PathId| #[trigger] m.contains_key(q2) && m[q2] == x;
+                assert(m2.contains_key(q2) && m2[q2] == x);
+            }
+        }
+        let t2 = pb.path(q).amp_trace;
+        assert forall|j: int| 0 <= j < t2.len() implies !((#[trigger] t2[j]) is Asked) by {
+            assert(!of_send(t2[j]));
+        }
+        lemma_met_fresh(h, b, m, pb.path(q), x);
+    }
+}
+
+/// A unit that is no transmit keeps the table told.
+#[verifier::spinoff_prover]
+pub proof fn lemma_table_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        ran(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        crate::gone_paths::open_one(run, units, i, c),
+        crate::gone_paths::open_one(run, units, i + 1, c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i], c),
+        open_slot(run[i + 1], c),
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+        fed_clocks(run, i, c),
+        fed_new(run, i, c),
+        fed_old(run, i, c),
+        table_told(h, acts_of(run, units, i, c, i), run[i].slots[c].q.h3s.conn.paths.paths, run[i].slots[c].addrs),
     ensures
         table_told(h, acts_of(run, units, i + 1, c, i + 1), run[i + 1].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].addrs),
 {
-    let (a, b) = (acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1));
-    let (pa, pb) = (run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths);
+    hide(crate::exact::led_of);
+    hide(crate::wake::timers_run);
+    let (x, y) = (acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1));
+    let pb = run[i + 1].slots[c].q.h3s.conn.paths.paths;
     let (m, m2) = (run[i].slots[c].addrs, run[i + 1].slots[c].addrs);
-    crate::met_units::lemma_unit_sends(h, cfg, run, units, i, c);
-    assert(sends_home(h, b, m2)) by {
-        assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Sent implies m2.contains_value(ev_peer(h[b[n]->Sent_at])) by {
-            assert(n < a.len());
-            assert(b.take(a.len() as int) == a);
-            assert(a[n] == b[n]);
-            let x = ev_peer(h[a[n]->Sent_at]);
-            assert(m.contains_value(x));
-            let q = choose|q: PathId| #[trigger] m.contains_key(q) && m[q] == x;
-            assert(m2.contains_key(q) && m2[q] == x);
-        }
+    lemma_ran_sends(h, cfg, run, units, i, c);
+    assert(sends_home(h, y, m) && sends_home(h, y, m2)) by {
+        reveal(fed_old);
+        lemma_table_part(h, x, run[i].slots[c].q.h3s.conn.paths.paths, m, 0);
+        lemma_fed_home(h, x, y, m, m2);
     }
-    assert forall|q: PathId| #[trigger] m2.contains_key(q) implies met_told(h, b, pb.path(q), m2[q]) by {
-        assert(pb.has(q));
-        if m.contains_key(q) {
-            assert(pa.has(q));
-            crate::met_units::lemma_met_unit(h, cfg, run, units, i, c, q);
-        } else {
-            assert(!pa.has(q));
-            assert(!pa.ever(q));
-            crate::met_units::lemma_unit_new(h, cfg, run, units, i, c, q);
-            let x = m2[q];
-            assert(!m.contains_value(x)) by {
-                if m.contains_value(x) {
-                    let q2 = choose|q2: PathId| #[trigger] m.contains_key(q2) && m[q2] == x;
-                    assert(m2.contains_key(q2) && m2[q2] == x);
-                }
-            }
-            let t2 = pb.path(q).amp_trace;
-            assert forall|j: int| 0 <= j < t2.len() implies !((#[trigger] t2[j]) is Asked) by {
-                assert(!of_send(t2[j]));
-            }
-            assert(sends_home(h, b, m)) by {
-                assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Sent implies m.contains_value(ev_peer(h[b[n]->Sent_at])) by {
-                    assert(n < a.len());
-                    assert(b.take(a.len() as int) == a);
-                    assert(a[n] == b[n]);
-                }
-            }
-            lemma_met_fresh(h, b, m, pb.path(q), x);
-        }
+    assert forall|q: PathId| #[trigger] m2.contains_key(q) implies met_told(h, y, pb.path(q), m2[q]) by {
+        lemma_fed_path(h, cfg, run, units, i, c, q);
+    }
+    assert(table_told(h, y, pb, m2)) by {
+        reveal(fed_clocks);
+        reveal(fed_new);
+        lemma_table_make(h, y, pb, m2);
     }
     // the life is the same before and after
-    crate::chal_live_run::lemma_both(h, cfg, run, units, i, c);
-    reveal(acts_of);
-    assert(acts_of(run, units, i + 1, c, i + 1) == acts_of(run, units, i, c, i + 1));
+    lemma_ran_same(h, cfg, run, units, i, c);
 }
 
 /// A table with the same histories is told as the other is.
@@ -432,6 +621,7 @@ pub proof fn lemma_table_same(h: Seq<Ev>, a: Seq<Act>, p: Paths, p2: Paths, m: M
     ensures
         table_told(h, a, p2, m),
 {
+    reveal(table_told);
     p.lemma_wf();
     p2.lemma_wf();
     assert forall|q: PathId| #[trigger] m.contains_key(q) implies met_told(h, a, p2.path(q), m[q]) by {
@@ -462,6 +652,7 @@ pub proof fn lemma_table_sent(h: Seq<Ev>, b: Seq<Act>, old: SpecServer, c: ConnI
     ensures
         table_told(h, woven(r, old.slots[c].addrs, true, o, b, xs), new.slots[c].q.h3s.conn.paths.paths, old.slots[c].addrs),
 {
+    reveal(table_told);
     let s0 = old.slots[c];
     let m = s0.addrs;
     let n0 = old.hist.len() as int;

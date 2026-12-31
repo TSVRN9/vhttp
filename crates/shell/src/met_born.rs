@@ -34,7 +34,7 @@ use quic::api_spec::path_heard::tr;
 verus! {
 
 /// Stripped, `a` has each act of its own that is none of recovery's.
-proof fn lemma_in_strip(a: Seq<Act>, i: int) -> (j: int)
+pub(crate) proof fn lemma_in_strip(a: Seq<Act>, i: int) -> (j: int)
     requires
         0 <= i < a.len(),
         !is_rec(a[i]),
@@ -53,7 +53,7 @@ proof fn lemma_in_strip(a: Seq<Act>, i: int) -> (j: int)
 }
 
 /// ... and each act stripped is one of them.
-proof fn lemma_of_strip(a: Seq<Act>, j: int) -> (i: int)
+pub(crate) proof fn lemma_of_strip(a: Seq<Act>, j: int) -> (i: int)
     requires
         0 <= j < strip(a).len(),
     ensures
@@ -132,6 +132,26 @@ pub proof fn lemma_valid_full(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
+/// The connection keeps its invariant after the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_born_lawful_conn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k + 1].slots.contains_key(c),
+        !run[k].slots.contains_key(c),
+    ensures
+        trs_lawful(run[k + 1].slots[c].q.h3s.conn),
+{
+    hide(server_ok_run);
+    crate::credit::lemma_step_of(h, cfg, run, units, k);
+    assert(unit_ok(run[k], units[k], run[k + 1])) by {
+        reveal(crate::credit::step_of);
+    }
+    crate::paths_valid::lemma_unit_lawful(run[k], units[k], run[k + 1], c);
+}
+
 /// Of the slot: its table keeps its invariant, has an address for each path, and no path has sent a challenge.
 #[verifier::spinoff_prover]
 proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -159,29 +179,10 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (conn, m, j) = (run[k + 1].slots[c].q.h3s.conn, run[k + 1].slots[c].addrs, w.who[c]);
     let ps = conn.paths.paths;
     crate::chal_run::lemma_chal_born(h, cfg, run, units, k, c);
-    assert(addrs_apart(m)) by {
-        crate::amps::lemma_amps_upto(h, cfg, run, units, k + 1);
-        assert(slot_amp(h, run[k + 1], w, c)) by {
-            reveal(amps_told);
-        }
-        reveal(amp_told);
-    }
-    assert(trs_lawful(conn)) by {
-        crate::credit::lemma_step_of(h, cfg, run, units, k);
-        assert(unit_ok(run[k], units[k], run[k + 1])) by {
-            reveal(crate::credit::step_of);
-        }
-        crate::paths_valid::lemma_unit_lawful(run[k], units[k], run[k + 1], c);
-    }
+    crate::met_views::lemma_keys(h, cfg, run, units, k + 1, c);
+    lemma_born_lawful_conn(h, cfg, run, units, k, c);
     assert(ps.wf()) by {
         reveal(trs_lawful);
-    }
-    assert forall|q: PathId| #[trigger] ps.has(q) <==> m.contains_key(q) by {
-        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k + 1);
-        reveal(crate::slot_paths::slots_on_paths);
-        assert(crate::slot_paths::slot_on_paths(run[k + 1].slots[c]));
-        quic::api_spec::conn_paths::lemma_conn_paths(conn);
-        assert(m.dom().contains(q) == m.contains_key(q));
     }
 }
 
@@ -301,6 +302,7 @@ pub proof fn lemma_table_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         table_told(h, acts_of(run, units, k + 1, c, k + 1), run[k + 1].slots[c].q.h3s.conn.paths.paths, run[k + 1].slots[c].addrs),
 {
     hide(server_ok_run);
+    reveal(table_told);
     let f = acts_of(run, units, k + 1, c, k + 1);
     let (ps, m) = (run[k + 1].slots[c].q.h3s.conn.paths.paths, run[k + 1].slots[c].addrs);
     lemma_born_slot(h, cfg, run, units, k, c);

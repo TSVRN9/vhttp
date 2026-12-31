@@ -1021,3 +1021,13 @@ packet, `met_units::lemma_unit_new`). Paths are never evicted (`evict_for_new` h
 Still to prove, in order: the connection a datagram creates; the run induction, with its side facts of each view (`timers_run`,
 `conn.now <= last_now`, the table's addresses apart and grown, a path ever held still held); the active unvalidated path; then
 `chal_run::sends_settled`.
+
+The connection a datagram creates is `met_born::lemma_table_born`, and the run induction is `met_views::lemma_table_upto`: at
+every view, the table of every open connection is told (`table_told`) and the connection keeps its invariant.
+
+For whoever proves beside these: a `quick.sh` run of a module does not apply the 8,000,000 cap (verus stops at 12,000,000), so
+read the per-function counts in `target/quick/*.json`. `server_ok_run` and `run_ok` unfolded beside a unit's facts are beyond
+the limit; `met_table::ran` keeps them opaque. A predicate that binds the table and the address map by a tuple `let` cannot use
+its own quantifier: the trigger does not match.
+
+Still to prove: the active unvalidated path; then `chal_run::sends_settled`.

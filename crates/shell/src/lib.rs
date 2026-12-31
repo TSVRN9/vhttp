@@ -396,6 +396,8 @@ pub mod met_table;
 #[cfg(verus_keep_ghost)]
 pub mod met_born;
 #[cfg(verus_keep_ghost)]
+pub mod met_views;
+#[cfg(verus_keep_ghost)]
 pub mod chal_dgram;
 #[cfg(verus_keep_ghost)]
 pub mod chal_kept;
