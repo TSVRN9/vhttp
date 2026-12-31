@@ -2446,6 +2446,7 @@ pub proof fn lemma_new_tied(v: SpecConn)
     ensures
         conn_tied(v),
 {
+    crate::rfc_given::lemma_floor_zero(v.cids.peer_cids);
     lemma_tokens_new(v);
     lemma_got_new(v);
     lemma_acks_new(v);
@@ -2482,6 +2483,7 @@ pub proof fn lemma_fresh_tied(v: SpecConn)
     ensures
         conn_tied(v),
 {
+    crate::rfc_given::lemma_floor_zero(v.cids.peer_cids);
     lemma_tokens_new(v);
     lemma_got_new(v);
     lemma_acks_new(v);

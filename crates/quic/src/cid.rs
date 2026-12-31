@@ -2135,6 +2135,26 @@ impl PeerCids {
         &&& peer_used(self.active@, self.current)
     }
 
+    /// The record has each active entry, and at or past Retire Prior To no number but theirs and those retired with a
+    /// path.
+    pub proof fn lemma_recorded_held(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|i: int| 0 <= i < self.entries().len() ==> self.received_cids().dom().contains((#[trigger] self.entries()[i]).0)
+                && self.received_cids()[self.entries()[i].0].0 == self.entries()[i].1@,
+            forall|s: u64| #[trigger] self.received_cids().dom().contains(s) && s >= self.largest_rpt_spec() ==> peer_has_seq(self.entries(), s)
+                || self.evicted(s),
+    {
+        reveal(rings_of);
+        assert forall|s: u64| #[trigger] self.received_cids().dom().contains(s) && s >= self.largest_rpt_spec() implies peer_has_seq(
+            self.entries(), s) || self.evicted(s) by {
+            assert(!self.retire_pending_spec().contains(s));
+            assert(!self.retire_unacked@.contains(s));
+            assert(!self.acked@.contains(s));
+        }
+    }
+
     /// Active entries, ascending sequence number.
     pub closed spec fn entries(&self) -> Seq<PeerEntry> {
         self.active@
