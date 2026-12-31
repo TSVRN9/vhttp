@@ -1054,4 +1054,4 @@ The step left is the clock moving on. It needs a fact of every path of the table
 send to it is either the challenge out, with the deadline the send's wait ends at (`chal_wait::chal_told` gives that of a
 history entry), or one whose wait was over when the challenge was given up. With served timers that leaves the road no send
 whose wait has just ended. It is one more joint induction with `lives_upto`, a step for each kind of unit; after it the timer's
-fall back takes `met_paths::lemma_usable_unfailed`, and `chal_live_run::lemma_live_upto` gives `sends_settled`.
+fall back takes `met_paths::lemma_usable_unfailed`, and `chal_live_run::lemma_lives_upto`, taken in the same induction, gives `sends_settled`.
