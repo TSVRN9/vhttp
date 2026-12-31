@@ -5649,15 +5649,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_wf_sized(u);
         lemma_x_mono(vm.size, n_max());
-        if !ahead && now < u64::MAX {
-            if let Some(c) = touched {
-                if !again {
-                    u.lemma_wf();
-                    lemma_armed_run(vm, c, now);
-                }
-                crate::served_paths::lemma_run_may_send(vm, c, now);
-            }
-        }
+        lemma_rest_may(u, v3, touched, now, ahead, again);
     }
     let (Ghost(run4), Ghost(units4), Ghost(out), Ghost(vd)) = transmit_touched(u, touched, now, io, Ghost(runm), Ghost(unitsm), Tracked(b));
     let ghost v4 = u.view();
@@ -5666,6 +5658,30 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4, (v3.size, vm.size), out, (b3, b.n()), (a3, b.asked()), U::capped(), ahead);
     }
     (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
+}
+
+/// What `work_rest`'s transmit is of may be sent from: it was before (`ahead`), or its timers were served again, or none was due.
+#[verifier::spinoff_prover]
+proof fn lemma_rest_may<'a, U: Units<'a>>(u: &U, v3: SpecServer, touched: Option<ConnId>, now: u64, ahead: bool, again: bool)
+    requires
+        u.wf(),
+        touched matches Some(c) ==> u.view().slots.contains_key(c),
+        ahead ==> u.view() == v3,
+        ahead && now < u64::MAX ==> (touched matches Some(c) ==> may_send(v3.slots[c].q, now)),
+        !ahead && again && now < u64::MAX ==> (touched matches Some(c) && ready(u.view().slots[c].q, now)),
+        !ahead && !again ==> u.view() == v3 && (touched matches Some(c) ==> !slot_due(v3, c, now)),
+    ensures
+        now < u64::MAX ==> (touched matches Some(c) ==> may_send(u.view().slots[c].q, now)),
+{
+    u.lemma_wf();
+    if !ahead && now < u64::MAX {
+        if let Some(c) = touched {
+            if !again {
+                lemma_armed_run(u.view(), c, now);
+            }
+            crate::served_paths::lemma_run_may_send(u.view(), c, now);
+        }
+    }
 }
 
 /// What `second_half` needs of a `Units`' invariant, and no more.
