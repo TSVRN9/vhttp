@@ -1094,6 +1094,101 @@ proof fn lemma_timer_clock(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::gone::lemma_unit_of(h, cfg, run, units, m);
 }
 
+/// A datagram's unit, delivered or from the backlog, that is the connection's and changes its slot has its timers served: no
+/// validation on its paths is over.
+#[verifier::spinoff_prover]
+proof fn lemma_heard_served(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Datagram || units[m] is Pump,
+        hears(run[m], units[m], run[m + 1], c),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m + 1].slots[c] != run[m].slots[c],
+        trs_lawful(run[m].slots[c].q.h3s.conn),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        !expired(on_path(run, m, c), run[m].last_now),
+{
+    let now = run[m].last_now;
+    if units[m] is Datagram {
+        let (d, from, t, rnd) = (units[m]->Datagram_d, units[m]->Datagram_from, units[m]->Datagram_now, units[m]->Datagram_rnd);
+        assert(quic::api_spec::conn_api::route_spec(run[m].route, d) == quic::route::SpecRoute::Existing(c)) by {
+            reveal(crate::home_unit::hears);
+        }
+        crate::chal_still::lemma_served_datagram(h, cfg, run, units, m, c, d, from, t, rnd);
+    } else {
+        crate::chal_still::lemma_served_pump(h, cfg, run, units, m, c);
+    }
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, m);
+    let q = run[m].slots[c].q;
+    crate::settled_run::lemma_later_unexpired(q, now);
+    assert(q.h3s.conn.paths.paths.wf()) by {
+        reveal(trs_lawful);
+    }
+    q.h3s.conn.paths.paths.lemma_wf();
+}
+
+/// A datagram's unit, delivered or from the backlog, that leaves the connection on its path, or on one that can be used.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_dgram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Datagram || units[m] is Pump,
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        waits_at(h, cfg, ls, run, units, m, c),
+        waits_at(h, cfg, ls, run, units, m + 1, c),
+        lives_at(h, cfg, ls, run, units, m, c),
+        lives_at(h, cfg, ls, run, units, m + 1, c),
+        due_at(h, cfg, ls, run, units, m, c),
+        run[m + 1].slots[c].q.h3s.conn.paths.paths.active_spec() == run[m].slots[c].q.h3s.conn.paths.paths.active_spec()
+            || quic::path::usable(on_path(run, m + 1, c)),
+    ensures
+        due_at(h, cfg, ls, run, units, m + 1, c),
+{
+    crate::chal_live_run::lemma_both(h, cfg, run, units, m, c);
+    if quic::path::usable(on_path(run, m + 1, c)) {
+        lemma_due_usable(h, cfg, ls, run, units, m + 1, c);
+        return;
+    }
+    lemma_view_holds(h, cfg, run, units, m, c);
+    lemma_view_open(h, cfg, run, units, m, c);
+    lemma_view_open(h, cfg, run, units, m + 1, c);
+    lemma_dgram_clock(h, cfg, run, units, m);
+    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    if !hears(old, u, new, c) {
+        crate::chal_live_run::lemma_unit_is(h, cfg, run, units, m);
+        crate::road_joined::lemma_unheard_paths(old, u, new, c);
+        assert(on_path(run, m + 1, c) == on_path(run, m, c));
+    } else if new.slots[c] == old.slots[c] {
+        assert(on_path(run, m + 1, c) == on_path(run, m, c));
+    } else {
+        assert(trs_lawful(old.slots[c].q.h3s.conn)) by {
+            reveal(lives_at);
+        }
+        assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open) by {
+            reveal(open_slot);
+        }
+        lemma_heard_served(h, cfg, run, units, m, c);
+    }
+    lemma_due_active(h, cfg, ls, run, units, m, c);
+}
+
+proof fn lemma_dgram_clock(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Datagram || units[m] is Pump,
+    ensures
+        run[m + 1].last_now == run[m].last_now,
+{
+    crate::gone::lemma_unit_of(h, cfg, run, units, m);
+}
+
 /// A transmit of the connection's own puts its sends and recovery's steps after acts that were settled on its path.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_due_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, now: u64)
