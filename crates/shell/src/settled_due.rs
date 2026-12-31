@@ -961,6 +961,139 @@ pub(crate) proof fn lemma_due_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
     lemma_due_active(h, cfg, ls, run, units, m, c);
 }
 
+/// What a timeout does to the active path of a connection it leaves open (`v_timed_out`): one whose time was over gives way
+/// to one that can be used, and it gives way only then.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_conn(q: quictls::api_spec::qs_view::SpecQuicServer, now: u64, rand: Seq<u8>, q2: quictls::api_spec::qs_view::SpecQuicServer,
+    ev: Seq<quic::h3s_event::AppEvent>)
+    requires
+        quictls::api_spec::qs_step::timeout_step(q, now, rand, q2, ev),
+        q2.h3s.conn.v_phase_spec() is Open,
+        q.h3s.conn.v_now_spec() <= now,
+    ensures
+        ({
+            let (a, b) = (q.h3s.conn.paths.paths, q2.h3s.conn.paths.paths);
+            &&& expired(a.path(a.active_spec()), now) ==> quic::path::usable(b.path(b.active_spec()))
+            &&& b.active_spec() != a.active_spec() ==> expired(a.path(a.active_spec()), now)
+        }),
+{
+    reveal(quictls::api_spec::qs_step::timeout_step);
+    reveal(quic::api_spec::h3s_compose::h3s_step_on_timeout);
+    let m = choose|m: quic::api_spec::h3s_view::SpecH3Server| #[trigger] quic::api_spec::conn_step::conn_step_on_timeout(q.h3s.conn, m.conn, now, rand)
+        && quic::api_spec::h3s_compose::h3s_conn_only(q.h3s, m) && quic::api_spec::h3s_compose::h3s_step_pump(m, q2.h3s, Seq::empty(), ev);
+    let (a, b, c) = (q.h3s.conn, m.conn, q2.h3s.conn);
+    assert(c.paths.paths == b.paths.paths && c.v_phase_spec() == b.v_phase_spec()) by {
+        reveal(quic::api_spec::h3s_compose::h3s_step_pump);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(b, a, now);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(a);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(b);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(b);
+}
+
+/// The connection's clock is not ahead of the view's.
+#[verifier::spinoff_prover]
+proof fn lemma_view_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        open_one(run, units, m, c),
+    ensures
+        run[m].slots[c].q.h3s.conn.v_now_spec() <= run[m].last_now,
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, m).0;
+    let q = run[m].slots[c].q.h3s.conn;
+    crate::home_pto::lemma_view_in(h, cfg, run, units, m);
+    assert(w.who.contains_key(c) && q.v_phase_spec() is Open) by {
+        reveal(open_one);
+    }
+    assert(q.now <= run[m].last_now) by {
+        assert(crate::recs::conn_rec(run[m].hist, w.ls[w.who[c]].acts, q, run[m].slots[c].addrs, run[m].last_now));
+        reveal(crate::recs::conn_rec);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(q);
+}
+
+/// A timer's unit of the connection, on the two views.
+#[verifier::spinoff_prover]
+proof fn lemma_timed_views(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_step(old, u, new),
+        u is Timer,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c] != old.slots[c],
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        old.slots[c].q.h3s.conn.v_now_spec() <= u->Timer_now,
+    ensures
+        ({
+            let (a, b) = (old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths);
+            &&& expired(a.path(a.active_spec()), u->Timer_now) ==> quic::path::usable(b.path(b.active_spec()))
+            &&& b.active_spec() != a.active_spec() ==> expired(a.path(a.active_spec()), u->Timer_now)
+        }),
+{
+    let (now, rnd) = (u->Timer_now, u->Timer_rnd);
+    let (d, ev) = choose|d: ConnId, ev: Seq<quic::h3s_event::AppEvent>| old.timers.contains_key(d) && old.timers[d] <= now && old.slots.contains_key(d)
+        && new.slots.contains_key(d) && #[trigger] quictls::api_spec::qs_step::timeout_step(old.slots[d].q, now, rnd.conn, new.slots[d].q, ev)
+        && units_frame(old, new, Some(d)) && new.hist == old.hist && new.route == old.route
+        && new.slots[d].started == old.slots[d].started && new.slots[d].addrs == old.slots[d].addrs;
+    assert(d == c);
+    lemma_timer_conn(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev);
+}
+
+/// A timer's unit: a path whose time was over gives way to one that can be used.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_timer(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Timer,
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        waits_at(h, cfg, ls, run, units, m, c),
+        waits_at(h, cfg, ls, run, units, m + 1, c),
+        lives_at(h, cfg, ls, run, units, m + 1, c),
+        due_at(h, cfg, ls, run, units, m, c),
+    ensures
+        due_at(h, cfg, ls, run, units, m + 1, c),
+{
+    crate::chal_live_run::lemma_both(h, cfg, run, units, m, c);
+    lemma_view_holds(h, cfg, run, units, m, c);
+    lemma_view_now(h, cfg, run, units, m, c);
+    lemma_view_open(h, cfg, run, units, m + 1, c);
+    lemma_timer_clock(h, cfg, run, units, m);
+    let (old, new) = (run[m], run[m + 1]);
+    if new.slots[c] == old.slots[c] {
+        assert(on_path(run, m + 1, c) == on_path(run, m, c));
+        lemma_due_active(h, cfg, ls, run, units, m, c);
+    } else {
+        assert(new.slots[c].q.h3s.conn.v_phase_spec() is Open) by {
+            reveal(open_slot);
+        }
+        lemma_timed_views(old, units[m], new, c);
+        if quic::path::usable(on_path(run, m + 1, c)) {
+            lemma_due_usable(h, cfg, ls, run, units, m + 1, c);
+        } else {
+            assert(!expired(on_path(run, m, c), new.last_now));
+            lemma_due_active(h, cfg, ls, run, units, m, c);
+        }
+    }
+}
+
+proof fn lemma_timer_clock(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Timer,
+    ensures
+        units[m]->Timer_now == run[m].last_now,
+        run[m + 1].last_now == run[m].last_now,
+{
+    crate::gone::lemma_unit_of(h, cfg, run, units, m);
+}
+
 /// A transmit of the connection's own puts its sends and recovery's steps after acts that were settled on its path.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_due_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, now: u64)
