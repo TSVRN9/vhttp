@@ -149,7 +149,7 @@ pub(crate) proof fn lemma_sent_blind(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     }
 }
 
-proof fn lemma_sent_mono(h: Seq<Ev>, f: Seq<Act>, z: Seq<Act>, x: Addr)
+pub(crate) proof fn lemma_sent_mono(h: Seq<Ev>, f: Seq<Act>, z: Seq<Act>, x: Addr)
     requires
         f.is_prefix_of(z),
     ensures
@@ -368,7 +368,7 @@ pub(crate) proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
 
 /// The acts at the view hold the packet of act `s` of the later `a`.
 #[verifier::spinoff_prover]
-proof fn lemma_in_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId, j: int, a: Seq<Act>, s: int)
+pub(crate) proof fn lemma_in_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId, j: int, a: Seq<Act>, s: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= p < i <= units.len(),
@@ -410,7 +410,7 @@ proof fn lemma_quiet_holds(h: Seq<Ev>, hp: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a:
 }
 
 /// Three times what came is less than what went and a CONNECTION_CLOSE more.
-proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
+pub(crate) proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
     requires
         lacks_room(t, CLOSE_DATAGRAM_MAX as nat),
         sent_sum(t) <= to,
@@ -558,7 +558,7 @@ proof fn lemma_acts_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
 
 /// The slot that was dropped at view `i` was either found held back before, or its timer ran out by itself from an open connection.
 #[verifier::spinoff_prover]
-proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, c: ConnId, j: int, a: Seq<Act>)
+pub(crate) proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, c: ConnId, j: int, a: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),
         one_clock(h),
