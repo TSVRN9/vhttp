@@ -166,36 +166,17 @@ proof fn lemma_cut_more(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
     let (c, d) = (since_drop(a, to), since_drop(b, to));
     assert(c == since_drop(q, to).push(cut_to(o, n)) && d == since_drop(q, to).push(cut_to(o, n + 1)));
     let e = since_drop(q, to);
-    assert(c.drop_last() =~= e && d.drop_last() =~= e);
-    assert(frames_out(h, c) =~= frames_out(h, e) && frames_out(h, d) =~= frames_out(h, e));
     let p = o->Opened_p;
-    let (f, g) = (frs(p.kind, p.pn, time_of(h, c), ev_peer(h[o->Opened_at]), p.frames.take(n)), frs(p.kind, p.pn, time_of(h, d), ev_peer(h[o->Opened_at]), p.frames.take(n + 1)));
-    assert(time_of(h, c) == time_of(h, d));
-    assert(frames_in(h, c) == frames_in(h, e) + f);
-    assert(frames_in(h, d) == frames_in(h, e) + g);
-    assert(g.take(n) =~= f);
-    let (u, v) = (frames_in(h, c), frames_in(h, d));
-    assert(u =~= v.take(u.len() as int));
-    assert forall|j: int| 0 <= j < v.len() && (#[trigger] v[j]).f is PathResponse implies j < u.len() && u[j] == v[j] by {
-        if j >= u.len() {
-            assert(v[j] == g[n]);
-        }
+    crate::road_upto::lemma_answered_push(h, e, cut_to(o, n), to, false);
+    crate::road_upto::lemma_answered_push(h, e, cut_to(o, n + 1), to, false);
+    assert forall|y: Seq<u8>| #[trigger] answered_by(cut_to(o, n + 1), y) <==> answered_by(cut_to(o, n), y) by {
+        crate::paths_resp::lemma_cut_resp(o, n, y);
     }
-    assert(answered_in(h, c, to, false) == answered_in(h, d, to, false)) by {
-        if answered_in(h, c, to, false) {
-            let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, c)[i], frames_in(h, c)[j]]
-                0 <= i < frames_out(h, c).len() && 0 <= j < frames_in(h, c).len() && frames_out(h, c)[i].peer == to && (frames_out(h, c)[i].f matches
-                    SpecFrame::PathChallenge(x) && frames_in(h, c)[j].f == SpecFrame::PathResponse(x));
-            assert(frames_out(h, d)[i] == frames_out(h, c)[i] && frames_in(h, d)[j] == frames_in(h, c)[j]);
-        }
-        if answered_in(h, d, to, false) {
-            let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, d)[i], frames_in(h, d)[j]]
-                0 <= i < frames_out(h, d).len() && 0 <= j < frames_in(h, d).len() && frames_out(h, d)[i].peer == to && (frames_out(h, d)[i].f matches
-                    SpecFrame::PathChallenge(x) && frames_in(h, d)[j].f == SpecFrame::PathResponse(x));
-            assert(v[j].f is PathResponse);
-            assert(frames_out(h, c)[i] == frames_out(h, d)[i] && frames_in(h, c)[j] == frames_in(h, d)[j]);
-        }
+    assert forall|y: Seq<u8>| #[trigger] answered_by(cut_to(o, n), y) implies answered_by(cut_to(o, n + 1), y) by {
+        crate::paths_resp::lemma_cut_resp(o, n, y);
     }
+    assert(answered_in(h, c, to, false) == answered_in(h, d, to, false));
+
 }
 
 /// A frame that is no PATH_RESPONSE confirms nothing (RFC 9000 §8.2.3).

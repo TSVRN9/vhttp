@@ -68,13 +68,8 @@ pub proof fn lemma_confirms_start(h: Seq<Ev>, a: Seq<Act>, o: Act, to: Addr)
         } else {
             let (d, e) = (since_drop(c, to), since_drop(a, to));
             assert(d == e.push(cut_to(o, 0)));
-            assert(d.drop_last() =~= e);
-            assert(frames_out(h, d) =~= frames_out(h, e));
-            assert(frames_in(h, d) =~= frames_in(h, e));
-            let (i, j) = choose|i: int, j: int| #![trigger frames_out(h, d)[i], frames_in(h, d)[j]]
-                0 <= i < frames_out(h, d).len() && 0 <= j < frames_in(h, d).len() && frames_out(h, d)[i].peer == to && (frames_out(h, d)[i].f matches
-                    quic::frame::SpecFrame::PathChallenge(x) && frames_in(h, d)[j].f == quic::frame::SpecFrame::PathResponse(x));
-            assert(frames_out(h, e)[i] == frames_out(h, d)[i] && frames_in(h, e)[j] == frames_in(h, d)[j]);
+            crate::road_upto::lemma_answered_push(h, e, cut_to(o, 0), to, false);
+            assert(p.frames.take(0) =~= Seq::<quic::frame::SpecFrame>::empty());
             assert(answered_in(h, e, to, false));
         }
         assert(validated(h, a, to));

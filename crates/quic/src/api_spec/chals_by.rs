@@ -25,6 +25,10 @@ use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::path::Paths;
+#[cfg(verus_keep_ghost)]
+use super::path_run::path_ran;
+#[cfg(verus_keep_ghost)]
+use crate::path::{takes, SpecPath};
 
 verus! {
 
@@ -932,6 +936,35 @@ pub proof fn lemma_first_answer(t: Seq<AmpEv>, i: int) -> (k: int)
     } else {
         assert(past_has(v.past, x));
         let e = if v.past.contains((x, true)) { (x, true) } else { (x, false) };
+        let j = choose|j: int| 0 <= j < v.past.len() && v.past[j] == e;
+        let r = s.len() - if !v.owed && v.challenge is Some { 1int } else { 0int };
+        assert(v.past[j].0@ == s[r - v.past.len() + j]);
+        r - v.past.len() + j
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// A path never validated takes only the data of the newest challenge sent on it, or of one of the `MAX_PAST` before it.
+pub proof fn lemma_taken_recent(p: SpecPath, d: [u8; 8]) -> (k: int)
+    requires
+        path_ran(p),
+        !validated_in(p.amp_trace),
+        takes(p, d),
+    ensures
+        0 <= k < asked_data(p.amp_trace).len(),
+        asked_data(p.amp_trace).len() - 1 - MAX_PAST <= k,
+        asked_data(p.amp_trace)[k] == d@,
+{
+    reveal(path_ran);
+    let t = p.amp_trace;
+    lemma_past_tail(t);
+    let (v, s) = (val_run(t), asked_data(t));
+    if !v.owed && (v.challenge matches Some(c) && c.0 == d) {
+        s.len() - 1
+    } else {
+        assert(past_has(v.past, d));
+        let e = if v.past.contains((d, true)) { (d, true) } else { (d, false) };
         let j = choose|j: int| 0 <= j < v.past.len() && v.past[j] == e;
         let r = s.len() - if !v.owed && v.challenge is Some { 1int } else { 0int };
         assert(v.past[j].0@ == s[r - v.past.len() + j]);
