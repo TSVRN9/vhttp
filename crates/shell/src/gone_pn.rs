@@ -2007,7 +2007,7 @@ proof fn lemma_told_after(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: in
 }
 
 /// Of those, a close of ours and a reset stay as acts are added that open nothing.
-proof fn lemma_kept_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_kept_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         !works_on(b, a.len() as int),

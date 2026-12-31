@@ -26,22 +26,30 @@ connection that sent a close sent it in a 1-RTT packet. The handshake completes 
 (`on_handshake_complete_b` now says so), and no close has gone then. With `uses_initial::lemma_onertt_closed` beside the
 Initial and Handshake cases of cl-asleep4 and cl-asleep9, `lives_asleep_rest` asks no `Close` of any space once one went.
 
+## `token_came` is out of `shut_silent::unshown`
+
+A connection `Closed` after it drained on a token is taken at the view where it drained (`shut_silent::lemma_by_why`, by
+`shut_why::lemma_gone_why`): with no CONNECTION_CLOSE of the client's it has a `Reset` from then on (`drain_told`), so it is
+`closed_by_them`. No flag in `gone::Else` was needed. What the acts say of an end by themselves is `told_logs`; only that and
+`asked_path` are carried to the clock read (`told_why`). Tightening only: the premise asks more.
+
+Main (73abe3cd5) is merged. A connection told of a token while it is closing is reset as one that took the datagram itself
+(`client_reset::lemma_unit_reset`, `drain_told::lemma_reset_said`).
+
 ## Open: what is left of `lives_asleep_rest`
 
 With its owner: asleep11 has `owes_wide` of a moved client; asleep13 has `went_still`, `asked_path`, `told_retire_again` and
 the moved client's packet count (arms of `shut_silent::unshown`; asleep10 is done, Ready 71b7ff542).
 
-This branch's, not done:
+This branch's, not done, and not tried in proof:
 
-- `token_came`, the last arm of `unshown` that the reset work touches. Its producers are draining connections
-  (`over_why::lemma_drain_told`, `gone_told::lemma_logs_gone` by `token_end`), and a draining one with no CONNECTION_CLOSE of
-  the client's has a `Reset` now (`drain_told`), so those are `closed_by_them` and `ending`. What still needs the arm: a
-  connection `Closed` after it drained by a token, whose logs show only the token (`gone::over_told`'s `token_end`). No view
-  there is Draining, and `gone::state_told` does not say that there was one. Route: a flag of `gone::Else` for "drained at
-  an earlier view" that `over_told` asks beside `token_end`, with `drain_told` giving `was_reset` at that view.
 - `Close` of a connection that is no longer open and does not drain, with **no close sent**: closing, with a client that
-  moved (`uses_held::close_held` wants one that stayed) or no packet number left, or closed.
-- `Wake` of a connection that is not open, but for the Closed queued one (`cl-closedwake`).
+  moved (`uses_held::close_held` wants one that stayed) or no packet number left (row close-dry-held), or closed. What it
+  needs: `owes(Close)` wants `may_answer`, so of a close held back by the amplification limit the current path's count has to
+  be tied for a client that moved, and then carried from the last closing view to the closed ones, which are excluded by
+  nothing today.
+- `Wake` of a connection that is not open, but for the Closed queued one (`cl-closedwake`). `due_at` of an ending connection is
+  `end_at`: closing and draining need the slot's timer to be no later than it, and a Closed slot needs to be queued.
 
 ## The width of `reset_shut_ok`
 
@@ -59,3 +67,11 @@ In a later datagram the width needs a server that did nothing live at all in bet
 Its one ground was `shut_ticks::went_silent`: the datagram that has the server close, retires the client's ID and is its
 stateless reset. It is recorded as `Act::Reset` now, so `drain_told` refutes the view (`shut_ticks::lemma_view_unsaid`).
 `went_silent` is gone and `order_left` asks only of a client that does not stay (mm-rec-paths). Tightening only.
+
+
+## Checked (at 6e6128d94)
+
+After the merge of main: seed 0 on the changed modules and their direct users in `quic`, `quictls` and `shell`; seeds 1-4 on
+the modules changed since (`shut_silent`, `gone_told`, `over_why`, `gone_lift`, `shut_why`, `client_reset`, `drain_told`,
+`uses_rest`, `lifted`); `cargo test`; the cheap gates but `carryovers`, which fails on e8b4df42b's subject, as on the base
+(cl-asleep9). No crate was run whole, and `verify.sh` was not run.
