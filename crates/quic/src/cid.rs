@@ -1865,6 +1865,35 @@ pub open spec fn rpt_applied(
         )
 }
 
+/// Each ID of `n` marked used and not current was so in `o`.
+pub open spec fn marks_moved(o: PeerCids, n: PeerCids) -> bool {
+    forall|j: int| 0 <= j < n.entries().len() && (#[trigger] n.entries()[j]).3 && n.entries()[j].0 != n.current_spec() ==> exists|i: int|
+        0 <= i < o.entries().len() && (#[trigger] o.entries()[i]).1@ == n.entries()[j].1@ && o.entries()[i].3 && o.entries()[i].0 != o.current_spec()
+}
+
+/// A step that marks no ID used but the current one, and moves the current one only off an entry that goes.
+pub proof fn lemma_marks_moved(o: PeerCids, n: PeerCids)
+    requires
+        entries_survive(o.entries(), n.entries()),
+        forall|s: u64| #[trigger] peer_used(n.entries(), s) ==> peer_used(o.entries(), s) || s == n.current_spec(),
+        peer_has_seq(n.entries(), o.current_spec()) ==> n.current_spec() == o.current_spec(),
+    ensures
+        marks_moved(o, n),
+{
+    let (e0, e1) = (o.entries(), n.entries());
+    assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 && e1[j].0 != n.current_spec() implies exists|i: int|
+        0 <= i < e0.len() && (#[trigger] e0[i]).1@ == e1[j].1@ && e0[i].3 && e0[i].0 != o.current_spec() by {
+        let s = e1[j].0;
+        assert(peer_used(e1, s));
+        assert(peer_used(e0, s));
+        let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == s && e0[i].3;
+        assert(e0[i].1@ == e1[j].1@);
+        if s == o.current_spec() {
+            assert(peer_has_seq(e1, o.current_spec()));
+        }
+    }
+}
+
 /// An entry `on_new_cid` leaves: its sequence number keeps its CID and its used mark, and its CID
 /// its sequence number.
 pub open spec fn entries_survive(o: Seq<PeerEntry>, n: Seq<PeerEntry>) -> bool {
@@ -2756,6 +2785,7 @@ impl PeerCids {
             r matches Err(e) ==> allowed_new_cid_err(*old(self), seq, rpt, cid@, token@, local_limit, e),
             r is Err <==> old(self).cid_limit_hit(seq, rpt, local_limit),
             r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
+            r is Ok ==> marks_moved(*old(self), *final(self)),
             final(self).zero_len_spec() == old(self).zero_len_spec(),
             r is Ok ==> final(self).received_cids() == if peer_has_seq(old(self).entries(), seq) || seq < old(self).largest_rpt_spec() || old(self).evicted(seq) {
                 old(self).received_cids()
@@ -2810,21 +2840,25 @@ impl PeerCids {
         }
         if seq < self.largest_rpt {
             assert(self.retired(seq));
+            proof { lemma_marks_moved(*old(self), *self); }
             return Ok(());
         }
         proof { reveal(ev_ok); }
         if self.ev.is_gone(seq, Tracked(bud)) {
             assert(self.evicted(seq));
             if rpt <= self.largest_rpt {
+                proof { lemma_marks_moved(*old(self), *self); }
                 return Ok(());
             }
             self.gone_raise(k, rpt, Ghost(seq), Tracked(bud));
+            proof { lemma_marks_moved(*old(self), *self); }
             return Ok(());
         }
         if self.active.len() as u64 + 1 - k as u64 > local_limit {
             return Err(CONNECTION_ID_LIMIT_ERROR);
         }
         self.add_fresh(k, seq, rpt, cid, token, Ghost(local_limit), Tracked(bud));
+        proof { lemma_marks_moved(*old(self), *self); }
         Ok(())
     }
 
@@ -2919,6 +2953,7 @@ impl PeerCids {
             forall|e: u64| #[trigger] allowed_new_cid_err(*old(self), seq, rpt, cid@, token@, local_limit, e)
                 ==> r == Err::<(), u64>(e),
             r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
+            r is Ok ==> marks_moved(*old(self), *final(self)),
             final(self).zero_len_spec() == old(self).zero_len_spec(),
             r is Ok ==> final(self).received_cids() == if peer_has_seq(old(self).entries(), seq) || seq < old(self).largest_rpt_spec() || old(self).evicted(seq) {
                 old(self).received_cids()
@@ -2997,11 +3032,13 @@ impl PeerCids {
         }
         if same {
             if rpt <= self.largest_rpt {
+                proof { lemma_marks_moved(*old(self), *self); }
                 return Ok(());
             }
             self.repeat_raise(k, rpt, Ghost(seq), Ghost(cid@), Ghost(token@), Tracked(bud));
             proof {
                 lemma_entries_survive(*old(self), *self, seq, cid@, token@);
+                lemma_marks_moved(*old(self), *self);
             }
             return Ok(());
         }
@@ -3225,6 +3262,9 @@ impl PeerCids {
             cids_raised(*old(self), *final(self), rpt),
             entries_survive(old(self).entries(), final(self).entries()),
             cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
+            peer_has_seq(final(self).entries(), old(self).current_spec()) ==> final(self).current_spec() == old(self).current_spec(),
+            forall|s: u64| #[trigger]
+                peer_used(final(self).entries(), s) ==> peer_used(old(self).entries(), s) || s == final(self).current_spec(),
             ev_kept(*old(self), *final(self)),
     {
         hide(PeerCids::wf_parts);

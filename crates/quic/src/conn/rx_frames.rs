@@ -511,6 +511,7 @@ impl Connection {
             self.peer_cids.wf(),
             entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
             crate::cid::cids_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(), self.peer_cids.received_cids()),
+            crate::cid::marks_moved(o.peer_cids, self.peer_cids),
             self.closed_spec() == o.closed_spec(),
             self.hs_path == o.hs_path,
             self.complete == o.complete,
@@ -535,6 +536,8 @@ impl Connection {
         self.peer_cids.lemma_wf();
         super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
+        super::hist::lemma_used_step(o.paths, o.peer_cids.entries(), o.peer_cids.current_spec(), self.peer_cids.entries(),
+            self.peer_cids.current_spec(), o.closed_spec(), None);
         super::hist::lemma_went_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.out_log@, o.spin);
         Connection::lemma_epoch_kept(o, *self);
