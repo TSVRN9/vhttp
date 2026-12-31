@@ -673,6 +673,48 @@ pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p
     }
 }
 
+/// So has one told of another's datagram (`Unit::Told`), at the place of the datagram the history ends in.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_told_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId, j: int)
+    requires
+        world_ok(old, r.0),
+        world_ok(new, led_next(old, u, new, p, r).0),
+        grows(r.0.ls, led_next(old, u, new, p, r).0.ls),
+        sends_new(old, new, r.0, led_next(old, u, new, p, r).0),
+        u is Told,
+        r.0.who.contains_key(c) && r.0.who[c] == j,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.hist.len() > 0 && old.hist.last() is Recv,
+        reset_now(Some(old.slots[c].q), new.slots[c].q, ev_data(old.hist.last())),
+    ensures
+        reset_then(led_next(old, u, new, p, r).0.ls[j], r.0.ls[j].acts.len() as int, old.hist.len() - 1),
+{
+    let (w, w2, m) = (r.0, led_next(old, u, new, p, r).0, moved_next(old, u, new, r.0));
+    let z = acts_next(old, u, new, w);
+    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.ls[j].acts == w2.ls[j].acts) by {
+        reveal(led_next);
+    }
+    assert(z == said_next(old, u, new, m) && z.who == m.who) by {
+        reveal(acts_next);
+    }
+    assert(m.who.contains_key(c) && m.who[c] == j && m.ls[j].acts.len() >= w.ls[j].acts.len()) by {
+        reveal(moved_next);
+    }
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    assert(led(m, j));
+    let d = leader(m, j);
+    assert(w2.who.contains_key(d) && w2.who[d] == j);
+    assert(d == c);
+    let at = old.hist.len() - 1;
+    assert(taken_up(old, u, new) == Some((at, ev_data(old.hist.last()))));
+    let x = said_acts(conn_in(old, c), new.slots[c].q, m.ls[j].acts, Some((at, ev_data(old.hist.last()))));
+    assert(x == seq![Act::Reset { at }]);
+    let (a, b) = (m.ls[j].acts, w2.ls[j].acts);
+    assert(b == a + x);
+    let e = b.len() - 1;
+    assert(b[e] == x[0]);
+}
+
 /// An act by `h[at]` is none of those before it.
 proof fn lemma_no_reset_yet(old: SpecServer, w: World, l: Life, j: int, e: int, at: int)
     requires
@@ -905,6 +947,47 @@ proof fn lemma_taker_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::tokens_here::lemma_had(s, w, h, ls, i);
     assert(ls[i].acts.take(w.ls[i].acts.len() as int) == w.ls[i].acts);
     lemma_slot_given(h, cfg, w.ls[i], ls[i], s.slots[c], ev_data(h[at]), ev_peer(h[at]), at);
+}
+
+/// The connection takes it: it is the first that does, or the client gave the token to another connection too.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_owner_or_twice(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        all_ticked(h, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].hist.is_prefix_of(h),
+        run[k].cfg == cfg,
+        at == run[k].hist.len(),
+        at < h.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        takes_token(run[k].slots[c], ev_data(h[at]), ev_peer(h[at])),
+        ev_data(h[at]).len() >= 21,
+    ensures
+        token_owner(run[k], ev_data(h[at]), ev_peer(h[at])) == Some(c) || given_to_another(h, ls, at, j),
+{
+    hide(server_ok_run);
+    let (s, d, from) = (run[k], ev_data(h[at]), ev_peer(h[at]));
+    let i = lemma_first_exists(s, d, from, c);
+    assert(token_owner(s, d, from) == Some(i)) by {
+        reveal(crate::theorem::token_owner);
+        let t = choose|t: ConnId| first_taker(s, d, from, t);
+        assert(!taker(s, d, from, t) || !(i < t));
+        assert(!taker(s, d, from, i) || !(t < i));
+    }
+    if i != c {
+        lemma_taker_given(h, cfg, run, units, ls, k, i, at);
+        let w = led_of(run, units, k).0;
+        crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+        assert(w.who.contains_key(c));
+        assert(w.who[i] != j);
+        let (n, f) = choose|n: int, f: int| #[trigger] token_given_at(h, ls[w.who[i]], at, n, f);
+        assert(token_given_at(h, ls[w.who[i]], at, n, f));
+    }
 }
 
 /// The connection takes it: the datagram goes to it, or to another whose client gave the token too, for the same address.
