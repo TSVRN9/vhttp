@@ -227,3 +227,23 @@ and not current was given to a path at some time (`cid::marks_moved` carries it 
 
 **Left.** (C) the same over a life's acts, with each path's address (`sent_with` against the DCIDs its datagrams went under);
 (D) `same_id` against `conn`'s `cid_same`; then the `set_aside` map and the no-ID arm of `act_ok::path_left`.
+
+## Item (D): the statement's `same_id` is wider than what the server takes. Stopped here
+
+**The run** (`crates/quic/tests/shared_id_two_hops.rs`; the client has given IDs 0 and 1). A (the handshake's, holds 0) and B
+(validated, holds 1). C sends under our IDs s2 and s3, which no one used: nothing is left for it. A and B each send under s2.
+Then D sends under s3. The server sends nothing to D: D shares an ID of ours with C alone, and C has none of the client's.
+
+**The statement.** `same_id(D, A)` and `same_id(D, B)` hold, by the chains D, C, A and D, C, B (`one_id` of s3, then of s2). So
+`cid_for` holds of both of the client's IDs for D. `set_aside` needs two addresses, other than D, with no ID: only C is one. So
+`no_id_for(D)` is false, `path_left` does not hold of the `Act::Path` that leaves D, and `path_ok` refuses it. By reading: no
+proof says that the run's acts are refused. The server's behaviour is what the test checks.
+
+**The RFC** (9000 §9.5) lets an ID be kept where packets from the new address carry the same Destination Connection ID ("MAY
+continue to use the current connection ID with the new remote address"). No packet of D's carried one that came from A or B. So
+the RFC does not ask for what the statement asks, and arguably forbids it ("MUST NOT reuse a connection ID when sending to more
+than one destination address"). The server is left as it is.
+
+**For a ruling.** Either the statement's chain asks for an ID at each step (that widens what `no_id_for` excuses, so it is not
+mine to do), or the server takes an ID over such a chain (`cid_hist::cid_same` allows it; the reading of §9.5 above does not).
+(C) and the no-ID arm of `act_ok::path_left` wait on this: as the server stands the arm is false of this run.
