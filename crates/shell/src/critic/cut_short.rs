@@ -342,6 +342,35 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     crate::critic::lawful::lemma_reverts_to_failed_rejects(h, cfg, l, a, x);
 }
 
+/// Answers that are each to a challenge of another address too took nothing for `x`.
+#[verifier::spinoff_prover]
+proof fn lemma_shared_not_taken(h: Seq<Ev>, a: Seq<Act>, x: Addr, n: int, d: Seq<u8>)
+    requires
+        forall|m: int| 0 <= m < a.len() && answered_by(#[trigger] a[m], d) ==> counted_elsewhere(h, since_drop(h, a.take(m), x), x, d),
+    ensures
+        !taken_for(h, a, n, x, d),
+{
+    reveal(taken_for);
+    assert forall|m: int| !#[trigger] counted_here(h, a, m, x, d) by {
+        if 0 <= m < a.len() && answered_by(a[m], d) {
+            assert(counted_elsewhere(h, since_drop(h, a.take(m), x), x, d));
+        }
+    }
+}
+
+/// ... so the challenge that act `n` sent there is out of time.
+#[verifier::spinoff_prover]
+proof fn lemma_shared_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: int, d: Seq<u8>)
+    requires
+        0 <= n < a.len() && sends_ask(h, a, n, x, d),
+        !taken_for(h, a, n, x, d),
+        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
+        forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)),
+    ensures
+        out_of_time(h, cfg, l, a, n, x),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
 //# so that it can associate the peer's response with the corresponding
@@ -365,15 +394,8 @@ pub proof fn lemma_shared_answer_fails_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
         !act_ok(h, cfg, l, a, Act::Path { to: x }),
 {
-    assert(!taken_for(h, a, n, x, d)) by {
-        reveal(taken_for);
-        assert forall|m: int| !#[trigger] counted_here(h, a, m, x, d) by {
-            if 0 <= m < a.len() && answered_by(a[m], d) {
-                assert(counted_elsewhere(h, since_drop(h, a.take(m), x), x, d));
-            }
-        }
-    }
-    assert(out_of_time(h, cfg, l, a, n, x));
+    lemma_shared_not_taken(h, a, x, n, d);
+    lemma_shared_out_of_time(h, cfg, l, a, x, n, d);
     lemma_stays_on_failed_rejects(h, cfg, l, a, x, y, n, at, ps, gens, k);
 }
 

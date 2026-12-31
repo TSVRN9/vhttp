@@ -7056,20 +7056,24 @@ fn after_half<'a, U: Units<'a>, I: Io>(
     )
 }
 
-/// No update of any connection's IDs waits: each was polled after its last transmit (split from `second_half` for the rlimit).
-proof fn lemma_second_seen(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>)
+/// What `second_half` starts from (split from it for the rlimit).
+proof fn lemma_half_opens<'a, U: Units<'a>>(u: &U, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>)
     requires
-        explained(v, run, units),
-        at_draw(v.hist, run, units, 1, p, m),
+        u.wf(),
+        explained(u.view(), run, units),
+        at_draw(u.view().hist, run, units, 1, p, m),
     ensures
+        u.view().size <= n_max(),
+        slots_sound(u.view()),
+        x_timer(u.view().size) <= x_half_max(),
+        x_datagram(MAX_RECV as nat, n_max()) + x_timer(u.view().size) <= x_half_max(),
         run.len() == units.len() + 1,
-        run.last() == v,
-        clock_read(v.hist),
-        pool_drawn(v.hist, m) && work_pool(v.hist, m) && m.len() == crate::io::RAND_POOL,
-        p.len() == crate::io::RAND_POOL,
+        p.len() == RAND_POOL,
 {
-    lemma_explained_len(v, run, units);
-    lemma_draw_seen(v.hist, run, units, 1, p, m);
+    lemma_wf_sized(u);
+    lemma_ahead_room(u.view().size);
+    lemma_explained_len(u.view(), run, units);
+    lemma_draw_seen(u.view().hist, run, units, 1, p, m);
 }
 
 /// The turn's work, on the draw's second pool (`more`): one unit (`one_unit`), its connection's timer once more if the first
@@ -7147,13 +7151,7 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     let ghost q0 = more@;
     let ghost (b0, a0) = (b.n(), b.asked());
     proof {
-        lemma_wf_sized(u);
-        lemma_ahead_room(vt.size);
-    }
-    proof {
-        if !clash {
-            lemma_second_seen(vt, run@, units@, pool@, more@);
-        }
+        lemma_half_opens(u, run@, units@, pool@, more@);
     }
     let (off, ran_ahead, Ghost(aimed), Ghost(ahead_vs)) = if clash {
         (true, None, Ghost(None), Ghost(Seq::empty()))

@@ -486,6 +486,33 @@ proof fn lemma_none_forgot(c: SpecConn, c2: SpecConn, path: Option<PathId>, len:
     }
 }
 
+/// The packets logged through a step that sends nothing (`lemma_fed_on`) came from their paths' addresses.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_fed(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer,
+    m: Map<PathId, Addr>, m2: Map<PathId, Addr>, path: Option<PathId>, len: nat)
+    requires
+        amp_told(h, o, j, n, a, q, m),
+        conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
+        acts_fed(h, a, a2, q, q2, m2),
+        addrs_grew(m, m2),
+    ensures
+        forall|k: int| 0 <= k < q2.h3s.conn.rx_log.len() ==> rx_at(h, a2, #[trigger] q2.h3s.conn.rx_log[k], m2),
+{
+    let (c, c2) = (q.h3s.conn, q2.h3s.conn);
+    assert(c2.rx_log.len() >= c.rx_log.len() && c2.rx_log.take(c.rx_log.len() as int) == c.rx_log) by {
+        reveal(conn_fed);
+    }
+    assert forall|k: int| 0 <= k < c2.rx_log.len() implies rx_at(h, a2, #[trigger] c2.rx_log[k], m2) by {
+        if k < c.rx_log.len() {
+            assert(c2.rx_log.take(c.rx_log.len() as int)[k] == c.rx_log[k]);
+            assert(rx_at(h, a, c.rx_log[k], m)) by {
+                reveal(amp_told);
+            }
+            lemma_more_acts(h, a, a2, m[c.rx_log[k].path]);
+        }
+    }
+}
+
 /// A step that sends nothing: `path`, if any, received `len` bytes, which came from its address.
 #[verifier::spinoff_prover]
 proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n: int, n2: int, a: Seq<Act>, a2: Seq<Act>, q: SpecQuicServer,
@@ -521,6 +548,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         }
         lemma_expired_fed(q.h3s.conn, q2.h3s.conn, path, len);
     }
+    lemma_rx_fed(h, o, j, n, a, a2, q, q2, m, m2, path, len);
     reveal(amp_told);
     reveal(conn_fed);
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
@@ -555,13 +583,6 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
                 }
             }
             assert(bytes_to(h, a, m2[p]) == 0);
-        }
-    }
-    assert forall|k: int| 0 <= k < c2.rx_log.len() implies rx_at(h, a2, #[trigger] c2.rx_log[k], m2) by {
-        if k < c.rx_log.len() {
-            assert(c2.rx_log.take(c.rx_log.len() as int)[k] == c.rx_log[k]);
-            assert(rx_at(h, a, c.rx_log[k], m));
-            lemma_more_acts(h, a, a2, m[c.rx_log[k].path]);
         }
     }
     assert forall|p: PathId, i: int| 0 <= i < tr(y, p).len() implies ev_at(h, a2, c2.rx_log, p, #[trigger] tr(y, p)[i], m2) by {
