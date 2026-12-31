@@ -2017,6 +2017,24 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 },
                 _ => {},
             }
+            // the table's IDs name slots there are (`routes_ok`), so no ID sends a datagram here
+            if let quic::route::SpecRoute::Existing(c) = route_spec(v0.route, d) {
+                let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+                assert(quic::route::header_owner(h, v0.route) == Some(c));
+                let k = match h {
+                    Some(quic::header::SpecHeader::Long { dcid, .. }) => dcid,
+                    Some(quic::header::SpecHeader::Short { dcid, .. }) => dcid,
+                    _ => arbitrary(),
+                };
+                assert(find_key(v0.route.cids, k) == Some(c));
+                assert(v0.slots.contains_key(c)) by {
+                    assert(super::routes::routes_ok::<S>(v0.slots, v0.route));
+                    reveal(super::routes::routes_ok);
+                    let v = SpecServer { slots: v0.slots, route: v0.route, ..arbitrary() };
+                    assert(find_key(v.route.cids, k) == Some(c));
+                }
+                assert(false);
+            }
         }
         self.no_slot(Ghost(recv))
     }

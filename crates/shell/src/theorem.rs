@@ -703,12 +703,10 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     // (a): the main step leaves the table; only the shell's CID polls and removals move it (`slot_step`)
     &&& new.route == old.route
     &&& match shell_route(old, d, from) {
-        SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
-            delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
-                && new.slots == old.slots)
-        } else {
-            units_frame(old, new, None) && new.slots == old.slots
-        },
+        // the table names only slots there are, and the datagram's own unit frees none
+        SpecRoute::Existing(c) => new.hist == recv && old.slots.contains_key(c) && new.slots.contains_key(c)
+            && (delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
+            && new.slots == old.slots)),
         SpecRoute::NewInitial => initial_ok(old, d, from, now, rnd, new),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
