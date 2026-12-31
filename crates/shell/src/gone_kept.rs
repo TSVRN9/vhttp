@@ -1988,7 +1988,7 @@ pub proof fn lemma_counts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 
 /// Three times the PTO that the unit `m`, which ended it, left.
 #[verifier::spinoff_prover]
-proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, f: Seq<Act>, m: int, c: ConnId, timed: bool, x: Addr)
+pub(crate) proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, f: Seq<Act>, m: int, c: ConnId, timed: bool, x: Addr)
     requires
         run_ok(h, cfg, run, units),
         0 <= m < units.len(),
@@ -2000,8 +2000,10 @@ proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[m].slots[c].addrs.contains_key(0),
     ensures
         ({
-            let p = run[m + 1].slots[c].q.h3s.conn.v_pto_spec();
-            p == u64::MAX || 3 * p >= kept_for(h, cfg, l, f, false)
+            let (p, n) = (run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[m + 1].slots[c]);
+            &&& p == u64::MAX || 3 * p >= kept_for(h, cfg, l, f, false)
+            // with the one path the two are one
+            &&& (forall|q: PathId| #[trigger] n.addrs.contains_key(q) <==> q == 0) ==> 3 * p == kept_for(h, cfg, l, f, false)
         }),
 {
     let (s, n) = (run[m].slots[c], run[m + 1].slots[c]);
