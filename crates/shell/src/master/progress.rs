@@ -1085,10 +1085,11 @@ pub open spec fn one_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10
 //# An endpoint MAY discard connection state if it does not have a
 //# validated path on which it can send packets; see Section 8.2.
-/// Every validated address was given up, or the client left us no connection ID to send to it with.
+/// Every validated address was given up, or the client left us no connection ID to send to it with: of those that may go there none
+/// counts for it (`counts_for`, as in `set_aside`).
 pub open spec fn no_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     hs_complete(h, cfg, l, a) && forall|x: Addr| #[trigger] validated(h, a, x) ==> given_up(h, cfg, l, a, x) || forall|c: Seq<u8>|
-        !#[trigger] cid_for(h, a, c, x)
+        #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x)
 }
 
 /// The state is dropped only once the connection's end is over, it has been idle too long, or it can send nothing.
