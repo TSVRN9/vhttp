@@ -1324,6 +1324,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         crate::api_spec::refusals::lemma_plain(recv_h);
         crate::api_spec::refusals::lemma_plain(recv_1);
         crate::api_spec::refusals::lemma_recs_plain(z);
+        crate::rfc_given::lemma_floor_zero(peer_cids);
         lemma_sat_conn(z, zc, tp, tp_peer);
     }
     (Ghost(z), Ghost(zc), tp, tp_peer)
