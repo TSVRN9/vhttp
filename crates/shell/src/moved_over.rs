@@ -11,7 +11,8 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::lives_told;
 use crate::over_why::read_ground;
-use crate::shut_silent::{full_moves, lemma_known_moved, lemma_over_still, over_moves, over_still};
+use crate::shut_silent::{full_moves, lemma_known_moved, lemma_over_still, over_moves, over_still, told_why};
+use crate::gone_told::lemma_life_later;
 use crate::still::{still, still_act};
 use crate::strip::*;
 use crate::theorem::*;
@@ -167,11 +168,73 @@ pub proof fn lemma_end_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let (l, m, a) = (ls[j], whole(run, units, ls)[j], w.ls[j].acts);
     lemma_over_still(h, cfg, run, units, ls, k, c);
     reveal(end_moves);
+    let at = run[k].hist.len() as int;
+    assert(told_why(h, a) || was_reset(a) ==> end_told(h, a, at)) by {
+        reveal(end_told);
+        if was_reset(a) {
+            assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls) && lives_told(h, cfg, ls)) by {
+                reveal(crate::gone_told::run_told);
+            }
+            crate::shut_silent::lemma_acts_in(h, cfg, run, units, k, c);
+            assert(crate::client_reset::acts_reset(h, cfg, l)) by {
+                reveal(crate::gone_told::run_told);
+            }
+            lemma_life_later(h, cfg, run, units, k, units.len() as int, j);
+            lemma_reset_told(h, cfg, l, a, at);
+        }
+    }
     if !end_told(h, a, run[k].hist.len() as int) {
         let n = choose|n: int| #[trigger] over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, m, a, n);
         lemma_still_idle(a, n);
         assert(end_shown(h, cfg, l, a, n));
         assert(shown_moves(h, cfg, l, m, a, n));
+    }
+}
+
+/// A Reset that the acts hold came of a token of a NEW_CONNECTION_ID that they hold, in a datagram that had come.
+proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        crate::client_reset::acts_reset(h, cfg, l),
+        a.is_prefix_of(l.acts),
+        was_reset(a),
+        crate::still::all_within(a, at),
+    ensures
+        token_came(h, a, at),
+{
+    let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Reset;
+    let t = a[i]->Reset_at;
+    assert(l.acts[i] == a[i]);
+    let b = a.take(i);
+    assert(l.acts.take(i) =~= b);
+    assert(crate::still::within(a[i], at));
+    let d = ev_data(h[t]);
+    lemma_frames_first(h, a, i);
+    let q = if reset_ok(h, b, t) {
+        let to = choose|to: Addr| #[trigger] is_reset_to(h, b, ev_data(h[t]), to);
+        choose|q: int| 0 <= q < frames_in(h, b).len() && ((#[trigger] frames_in(h, b)[q]).f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. }
+            && reset_token == d.skip(d.len() - 16) && !we_retired(h, b, seq) && exists|n: int| 0 <= n < b.len() && #[trigger] sent_with(h, b[n], cid, to))
+    } else {
+        let to = choose|to: Addr| #[trigger] is_held_to(h, b, ev_data(h[t]), to);
+        choose|q: int| 0 <= q < frames_in(h, b).len() && ((#[trigger] frames_in(h, b)[q]).f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. }
+            && reset_token == d.skip(d.len() - 16) && !retired_by_end(h, b, seq) && exists|n: int| 0 <= n < b.len() && #[trigger] sent_with(h, b[n], cid, to))
+    };
+    assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
+    assert(frames_in(h, a)[q] == frames_in(h, b)[q]);
+}
+
+/// The frames of a prefix of the acts are the first of theirs.
+proof fn lemma_frames_first(h: Seq<Ev>, a: Seq<Act>, n: int)
+    requires
+        0 <= n <= a.len(),
+    ensures
+        frames_in(h, a.take(n)).is_prefix_of(frames_in(h, a)),
+    decreases a.len() - n,
+{
+    if n < a.len() {
+        lemma_frames_first(h, a, n + 1);
+        assert(a.take(n + 1).drop_last() =~= a.take(n));
+    } else {
+        assert(a.take(n) =~= a);
     }
 }
 

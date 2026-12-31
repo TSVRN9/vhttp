@@ -225,6 +225,19 @@ pub open spec fn transmit_step(
     &&& both_kept(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
     &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
+    // What may carry the ServerHello leaves a connection that wrote its flight.
+    &&& super::qs_ate::flight_shown(old, new)
+}
+
+/// What a transmit says of the datagrams that may carry the ServerHello (stated here for the rlimit of those who need
+/// only this).
+pub proof fn lemma_step_flight(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, r, out),
+    ensures
+        super::qs_ate::flight_shown(old, new),
+{
+    reveal(transmit_step);
 }
 
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).

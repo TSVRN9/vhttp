@@ -237,7 +237,121 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         reveal(crate::api_spec::qs_step::both_kept);
     }
     crate::api_spec::qs_nums::lemma_live_ahead(v0);
+    assert(crate::api_spec::qs_ate::all_queued(v0));
+    lemma_run_flight(v0, m0, now, new, r, out);
     lemma_transmit_composes(v0, now, m, new, r, out);
+}
+
+/// `flight_shown` of what `transmit_run` did: a datagram with more than a close went from an open connection, which holds
+/// in its CRYPTO streams all that TLS answered with (`all_queued`).
+#[verifier::spinoff_prover]
+proof fn lemma_run_flight(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        crate::api_spec::qs_ate::all_queued(v0),
+        quic::api::conn::conn_inv(v0.h3s.conn),
+        qs_aead_close(v0, m0, now),
+        qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
+    ensures
+        crate::api_spec::qs_ate::flight_shown(v0, new),
+{
+    hide(quic::api::conn::conn_inv);
+    reveal(crate::api_spec::qs_ate::flight_shown);
+    let (a, b) = (v0.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log());
+    let answered = crate::api_spec::qs_tls::tls_sent(crate::api_spec::qs_tls::answers(v0.log), PacketKind::Handshake);
+    if a.len() < b.len() && crate::api_spec::qs_ate::carries_hello(b.last()) && answered.len() > 0 {
+        lemma_hello_from_open(v0, m0, now, new, r, out);
+        lemma_open_shown(v0);
+    }
+}
+
+/// A datagram that may carry the ServerHello went from an open connection with the Initial space in use.
+#[verifier::spinoff_prover]
+proof fn lemma_hello_from_open(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_aead_close(v0, m0, now),
+        qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
+        v0.v_conn_spec().v_out_log().len() < new.v_conn_spec().v_out_log().len(),
+        crate::api_spec::qs_ate::carries_hello(new.v_conn_spec().v_out_log().last()),
+    ensures
+        v0.h3s.conn.v_phase_spec() is Open,
+        v0.h3s.conn.v_live(PacketKind::Initial),
+{
+    let m = with_kp(m0, qs_updated(v0, now, r is Some));
+    assert(m0 != v0 ==> m0.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log() && !(m0.h3s.conn.v_phase_spec() is Open)) by {
+        if m0 != v0 {
+            reveal(conn_step_close);
+        }
+    }
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some
+        <==> dg is Some) && (dg matches Some(x) ==> r == Some(x.path));
+    lemma_transmit_facts(m.h3s, new.h3s, now, dg);
+    assert(dg is Some);
+    let d = dg->0;
+    assert(new.h3s.conn.v_out_log().last() == d);
+    lemma_sent_keyed(m.h3s.conn, new.h3s.conn, now, d);
+    lemma_hello_sent(m.h3s.conn, d);
+}
+
+/// Only a connection open and with the Initial space in use sends what may carry the ServerHello.
+#[verifier::spinoff_prover]
+proof fn lemma_hello_sent(o: SpecConn, d: quic::datagram::SpecOutDatagram)
+    requires
+        !(o.v_phase_spec() is Draining) && !(o.v_phase_spec() is Closed),
+        o.v_phase_spec() is Closing ==> quic::conn::only_close(d),
+        forall|i: int|
+            0 <= i < d.packets.len() ==> o.v_tx_keyed((#[trigger] d.packets[i]).kind) || d.packets[i].kind is OneRtt,
+        crate::api_spec::qs_ate::carries_hello(d),
+    ensures
+        o.v_phase_spec() is Open,
+        o.v_live(PacketKind::Initial),
+{
+    let (j, k) = choose|j: int, k: int|
+        0 <= j < d.packets.len() && d.packets[j].kind is Initial && 0 <= k < d.packets[j].frames.len()
+            && #[trigger] d.packets[j].frames[k] is Crypto;
+    assert(!quic::conn::only_close(d)) by {
+        assert(!(d.packets[j].frames[k] is ConnectionClose));
+    }
+    assert(o.v_tx_keyed(d.packets[j].kind) || d.packets[j].kind is OneRtt);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_keyed(o, PacketKind::Initial);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(o, PacketKind::Initial);
+}
+
+/// What a datagram sent says of the connection it left: its phase, and the keys of each packet.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_keyed(o: SpecConn, n: SpecConn, now: u64, d: quic::datagram::SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, n, now, Some(d)),
+    ensures
+        !(o.v_phase_spec() is Draining) && !(o.v_phase_spec() is Closed),
+        o.v_phase_spec() is Closing ==> quic::conn::only_close(d),
+        forall|i: int|
+            0 <= i < d.packets.len() ==> o.v_tx_keyed((#[trigger] d.packets[i]).kind) || d.packets[i].kind is OneRtt,
+{
+    assert(v_transmit_ok(o, n, d));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(o, n, d);
+}
+
+/// An open connection with the Initial space in use has written all TLS answered with at the Handshake level.
+#[verifier::spinoff_prover]
+proof fn lemma_open_shown(v: SpecQuicServer)
+    requires
+        crate::api_spec::qs_ate::all_queued(v),
+        quic::api::conn::conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open,
+        v.h3s.conn.v_live(PacketKind::Initial),
+        crate::api_spec::qs_tls::tls_sent(crate::api_spec::qs_tls::answers(v.log), PacketKind::Handshake).len() > 0,
+    ensures
+        quic::conn::keys_shown(v.h3s.conn),
+{
+    let c = v.h3s.conn;
+    assert(c.v_live(PacketKind::Handshake));
+    assert(c.v_crypto_written_spec(PacketKind::Handshake) == crate::api_spec::qs_tls::tls_sent(
+        crate::api_spec::qs_tls::answers(v.log), PacketKind::Handshake)) by {
+        reveal(crate::api_spec::qs_ate::all_queued);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_written_spec(c, PacketKind::Handshake);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tls_out(c);
 }
 
 /// `qs_tx_kp` from its parts: the poll of `m` (`v1` after it, its key phase as the protection left it) and the key sync.

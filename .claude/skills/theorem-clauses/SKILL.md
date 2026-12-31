@@ -367,3 +367,8 @@ and the critic lemmas that build an address from nothing then need it to share `
   server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
 - **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
   response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.
+
+## From cl-asleep19
+- **To learn whether a step relation can say more, say it and run its modules**: `shut_went` took "no later than three PTOs, and the PTO stays" with no new proof.
+- **A building lemma lands with its caller.** proof-callers refuses one without, and the uncalled list only shrinks.
+- `quick.sh` stops at its first target that fails; a `dev.sh` run beside it on a crate below can leave that target with no verdict. Run them one at a time.

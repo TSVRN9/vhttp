@@ -238,7 +238,7 @@ Against the statement itself (the same file, MM rows):
 | MM-3 acts that do nothing | `read_ok`: a read takes new bytes or the end; `Persist` counts once per loss |
 | MM-4 no probe owed | `owes_probe` |
 | MM-5 no SETTINGS | `asleep_ok`: once the handshake is complete stream 3 is in the witness, so its preamble is owed |
-| MM-6 a violation met by silence | `errors_seen`; `asleep_ok`: a CONNECTION_CLOSE is owed when the amplification limit lets it go |
+| MM-6 a violation met by silence | `errors_seen`; `asleep_ok`: a CONNECTION_CLOSE is owed when the amplification limit lets it go, until the closing or draining period is over (`close_wanted`; then the state may be discarded, RFC 9000 §10.2: critic/close_over.rs has a witness on each side) |
 | MM-7 secrets on the wire, draws used twice | `was_drawn` takes the use (`Use`, `spot`): no spot is TLS's; `rand_apart` and `ids_apart` keep them apart |
 | MM-8 free fields | a close carries no reason and frame type 0; the ACK delay is `ack_delay_field`; the window grows only if it was used |
 | MM-9 frames never owed | `owes_reset`, `owes_retire`, `owes_challenge`, `owes_data`, `owes_stream_data`, `owes_streams` |

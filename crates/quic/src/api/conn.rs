@@ -165,6 +165,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // ... and what TLS wrote at the Handshake level is what that level's CRYPTO stream holds.
+    &&& v.tls_out.h == v.crypto.ctx_h.all_written()
     &&& crate::api_spec::crypto_log::crypto_below(v.out_log, v.crypto.ctx_h.sent_end_spec() as nat)
     // RFC 9001 §4.1.2: no HANDSHAKE_DONE before the handshake is complete.
     &&& crate::api_spec::crypto_log::log_done(v.out_log, v.live.complete)

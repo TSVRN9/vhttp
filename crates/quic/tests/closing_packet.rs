@@ -175,6 +175,27 @@ fn a_close_for_a_handshake_packet_goes_whatever_was_sent() {
     assert_eq!(closes(&sent(&mut c, 1_000)), vec![0]);
 }
 
+/// RFC 9000 §10.3.1: a Stateless Reset drains a connection that was closing too, and a draining endpoint sends nothing more (§10.2.2). So a
+/// close still held back by the amplification limit (§8.1, on a path the client moved to) never goes, although the client's later datagrams,
+/// its reset among them, would have raised the limit (docs/areas/cl-asleep4.md).
+#[test]
+fn a_reset_drops_a_close_held_back_on_a_new_path() {
+    let (mut c, ids) = open();
+    take(&mut c, 0, &L0, 0, vec![new_cid(1, D1)], 1_000);
+    sent(&mut c, 1_000);
+    // the client moves with a small datagram: what the server answers there takes all the limit allows
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: ids[0].clone(), scid: vec![], token: vec![], pn: 1, frames: vec![Frame::Ping] };
+    c.on_datagram_b(1, 40, vec![p], None, 2_000, &rnd(11), true, Tracked::assume_new());
+    assert_eq!(c.active_path(), 1);
+    assert!(sent(&mut c, 2_000).iter().any(|(q, _)| *q == 1), "D1 is used: its reset token is one to take");
+    c.close(0x100, true, &[0; 60], 3_000, Tracked::assume_new());
+    assert_eq!(c.phase(), Phase::Closing);
+    assert_eq!(closes(&sent(&mut c, 3_000)), Vec::<PathId>::new(), "no room for the close");
+    c.on_reset_candidate(&[1; 16], 1, 4_000);
+    assert_eq!(c.phase(), Phase::Draining);
+    assert_eq!(closes(&sent(&mut c, 4_000)), Vec::<PathId>::new());
+}
+
 /// A close held back by the limit of RFC 9000 §8.1 goes once a datagram of the client's makes room, 100 ms before the closing period would
 /// have ended. Returns the end set when it began, the time the close went, and the end after that.
 fn late_held_close(end_it: impl FnOnce(&mut Connection)) -> (u64, u64, u64) {

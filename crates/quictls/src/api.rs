@@ -1088,6 +1088,8 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
     reveal(crate::api_spec::qs_link::taken_same);
     crate::api_spec::qs_sealed::lemma_tx_none(q, now, q2, Seq::empty());
     crate::api_spec::qs_gone::lemma_timer_told(q);
+    assert(q2.v_conn_spec().v_out_log() == q.v_conn_spec().v_out_log());
+    crate::api_spec::qs_ate::lemma_unsent_shown(q, q2);
     reveal(transmit_step);
     reveal(both_kept);
     (q, q2)
@@ -1412,6 +1414,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         !h3s_can_start(s1.h3s.conn),
         c0.v_live(PacketKind::OneRtt) || !s1.h3s.conn.v_live(PacketKind::OneRtt),
         !(c0.v_phase_spec() is Open && s1.h3s.conn.v_phase_spec() is Closing),
+        c0.v_phase_spec() is Open && s1.h3s.conn.v_phase_spec() is Draining ==> s1.h3s.conn.v_close_spec() is None,
         s1.h3s.conn.v_phase_spec() is Open ==> c0.v_phase_spec() is Open,
         !(c0.v_phase_spec() is Open),
         s1.h3s.conn.v_client_scid_spec() == c0.v_client_scid_spec(),

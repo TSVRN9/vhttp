@@ -935,11 +935,11 @@ proof fn lemma_led_unbroken(s: SpecServer, w: World, c: ConnId)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
+pub(crate) proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        i < units.len(),
+        i <= units.len(),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
@@ -989,7 +989,7 @@ pub(crate) proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        i < units.len(),
+        i <= units.len(),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,

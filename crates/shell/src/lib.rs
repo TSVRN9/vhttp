@@ -455,7 +455,7 @@ pub mod gone_late;
 #[cfg(verus_keep_ghost)]
 pub mod gone_latest;
 #[cfg(verus_keep_ghost)]
-pub mod gone_reset;
+pub mod flown;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
@@ -568,6 +568,24 @@ pub mod uses_rest;
 pub mod uses_close;
 #[cfg(verus_keep_ghost)]
 pub mod uses_held;
+#[cfg(verus_keep_ghost)]
+mod uses_initial;
+#[cfg(verus_keep_ghost)]
+mod uses_ended;
+#[cfg(verus_keep_ghost)]
+mod uses_took;
+#[cfg(verus_keep_ghost)]
+mod took_path;
+#[cfg(verus_keep_ghost)]
+mod took_run;
+#[cfg(verus_keep_ghost)]
+mod took_over;
+#[cfg(verus_keep_ghost)]
+mod uses_silent;
+#[cfg(verus_keep_ghost)]
+mod took_case;
+#[cfg(verus_keep_ghost)]
+pub mod pto_one;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;
 #[cfg(verus_keep_ghost)]

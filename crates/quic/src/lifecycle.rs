@@ -179,8 +179,8 @@ pub open spec fn restarted(d: Option<u64>, d2: Option<u64>, t: u64, t2: u64, q: 
 //# In this case, the draining state
 //# ends when the closing state would have ended.
 /// The connection's clock and phase never go back, and the closing or draining period has its end fixed when it begins, after that moment
-/// (an end past the clock's range stands at `u64::MAX`) and at least three times the PTO (`q`, then `q2`) later, which does not grow once the
-/// connection is not open. One thing moves a fixed end: the first send (`n`, the closes sent, goes from 0) of a close that the server need not
+/// (an end past the clock's range stands at `u64::MAX`), at least three times the PTO (`q`, then `q2`) later and no more than that past the
+/// clock as the call leaves it (`t2`); once the connection is not open the PTO stays as it is (no packet is heard, so no estimate moves). One thing moves a fixed end: the first send (`n`, the closes sent, goes from 0) of a close that the server need not
 /// make (`ch`, `by_choice`), which restarts the period from that send (`restarted`; RFC 9000 §10.2, "at least"). Transitive.
 /// A closing connection that drains keeps the end it has (§10.2.2): the end moves on the way only by that restart, which a later drain keeps.
 pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, n: nat, ch: bool, p2: Phase, d2: Option<u64>, t2: u64, q2: u64, n2: nat,
@@ -188,11 +188,11 @@ pub open spec fn shut_went(p: Phase, d: Option<u64>, t: u64, q: u64, n: nat, ch:
     &&& t <= t2
     &&& phase_le(p, p2)
     &&& p2 is Closing || p2 is Draining ==> if p is Open {
-        d2 matches Some(x) && (t < x || x == u64::MAX) && x >= spec_sat_add(t, spec_sat3(q2))
+        d2 matches Some(x) && (t < x || x == u64::MAX) && x >= spec_sat_add(t, spec_sat3(q2)) && x <= spec_sat_add(t2, spec_sat3(q2))
     } else {
         (p2 != p ==> d2 is Some) && (d2 == d || p is Closing && ch2 && n == 0 && n2 > 0 && restarted(d, d2, t, t2, q, q2))
     }
-    &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 <= q
+    &&& (p2 is Closing || p2 is Draining) && !(p is Open) ==> q2 == q
     // Closing and draining keep their count of closes and their kind.
     &&& (p is Closing || p is Draining) && (p2 is Closing || p2 is Draining) ==> n <= n2 && ch == ch2
 }

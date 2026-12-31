@@ -2041,6 +2041,14 @@ pub(crate) proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
 }
 
+/// Before any act TLS has no parameters of the client's, so its max_ack_delay is the default (split for the rlimit).
+proof fn lemma_mad_of_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    ensures
+        their_mad(tls(h, cfg, l, Seq::<Act>::empty()).1) == 25_000,
+{
+    reveal_with_fuel(crate::master::handshake::peer_params, 1);
+}
+
 /// The call's packets leave the client's max_ack_delay as it was, or make it the default at most.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_there_params(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, e: int)

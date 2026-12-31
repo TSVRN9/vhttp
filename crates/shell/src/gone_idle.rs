@@ -95,7 +95,7 @@ pub open spec fn clocked(h: Seq<Ev>, l: Life) -> bool {
 }
 
 /// ... which a life has whole, if it has them without loss recovery's acts.
-proof fn lemma_whole_clocked(h: Seq<Ev>, l: Life, m: Life)
+pub(crate) proof fn lemma_whole_clocked(h: Seq<Ev>, l: Life, m: Life)
     requires
         ticks_ok(h, l),
         strip(l.acts) == strip(m.acts),

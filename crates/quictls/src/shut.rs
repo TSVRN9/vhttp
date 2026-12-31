@@ -86,7 +86,7 @@ pub proof fn lemma_shut_same(a: SpecConn, b: SpecConn, now: u64)
         b.lc.lc == a.lc.lc,
         b.now == a.now,
         b.v_out_log() == a.v_out_log(),
-        a.v_phase_spec() is Closing || a.v_phase_spec() is Draining ==> b.v_pto_spec() <= a.v_pto_spec(),
+        a.v_phase_spec() is Closing || a.v_phase_spec() is Draining ==> b.v_pto_spec() == a.v_pto_spec(),
     ensures
         conn_shut(a, b, now),
 {

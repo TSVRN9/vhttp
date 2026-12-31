@@ -811,6 +811,19 @@ pub open spec fn reset_ok(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     0 <= at < h.len() && h[at] is Recv && exists|to: Addr| #[trigger] is_reset_to(h, a, ev_data(h[at]), to)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// `reset_ok` for a connection that had ended: it gave a reason to close, did nothing that an open connection does from then on (`shut_from`),
+/// and the ID was not retired before that end (`is_held_to`). The packet that ended it may have asked for the ID to be retired behind the
+/// error, where the server read no further.
+pub open spec fn reset_shut_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    &&& 0 <= at < h.len() && h[at] is Recv
+    &&& exists|m: int| #[trigger] shut_from(h, cfg, l, a, m)
+    &&& exists|to: Addr| #[trigger] is_held_to(h, a, ev_data(h[at]), to)
+}
+
 /// Packets sent under the key of kind `k` and generation `g`.
 pub open spec fn sealed(a: Seq<Act>, k: PacketKind, g: nat) -> nat
     decreases a.len(),

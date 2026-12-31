@@ -875,7 +875,7 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
         h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(
-        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) by {
+        h, ms[j]) && crate::client_reset::acts_reset(h, cfg, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) && gone_known(h, cfg, ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
         assert(closes_beside(h, cfg, l, m) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && theirs_last(h, cfg, l) && resets_last(l));
         lemma_rest_theirs(h, cfg, l, m);
@@ -892,9 +892,9 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         lemma_rest_goaways(h, l, m);
         lemma_rest_rested(h, cfg, l, m);
     }
-    assert forall|j: int| 0 <= j < ms.len() implies crate::client_reset::acts_reset(h, #[trigger] ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && dgrams_spun(ms[j]) by {
+    assert forall|j: int| 0 <= j < ms.len() implies crate::client_reset::acts_reset(h, cfg, #[trigger] ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && dgrams_spun(ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_spun(l));
+        assert(crate::client_reset::acts_reset(h, cfg, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_spun(l));
         crate::blind_early::lemma_rest_reset(h, cfg, l, m);
         crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
         crate::blind_early::lemma_rest_spun(l, m);
