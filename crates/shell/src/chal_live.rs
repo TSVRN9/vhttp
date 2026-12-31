@@ -89,17 +89,30 @@ pub proof fn lemma_live_grown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         assert(a =~= b);
     } else {
         let c = b.drop_last();
-        let i = c.len() as int;
         assert(a.is_prefix_of(c));
         assert forall|k: int| a.len() <= k < c.len() implies !#[trigger] meets(h, c, k, x, d, t) by {
             lemma_meets_front(h, b, k, x, d, t);
         }
         lemma_live_grown(h, cfg, l, a, c, n, x, d, t);
-        assert(c.push(b.last()) =~= b);
-        assert(c =~= b.take(i));
-        assert(!meets(h, b, i, x, d, t));
-        lemma_live_push(h, cfg, l, c, b.last(), n, x, d, t);
+        assert(!meets(h, b, b.len() - 1, x, d, t));
+        lemma_grown_step(h, cfg, l, b, n, x, d, t);
     }
+}
+
+/// One act more.
+#[verifier::spinoff_prover]
+proof fn lemma_grown_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: int, x: Addr, d: Seq<u8>, t: int)
+    requires
+        b.len() > 0,
+        live_at(h, cfg, l, b.drop_last(), n, x, d, t),
+        !meets(h, b, b.len() - 1, x, d, t),
+    ensures
+        live_at(h, cfg, l, b, n, x, d, t),
+{
+    let c = b.drop_last();
+    assert(c.push(b.last()) =~= b);
+    assert(c =~= b.take(c.len() as int));
+    lemma_live_push(h, cfg, l, c, b.last(), n, x, d, t);
 }
 
 /// Act `i` of `a` asks `x` again, brings from there a packet at `t` or later, or takes an answer to `d` that counts.

@@ -704,3 +704,22 @@ asks `recent` of the taking path, and `path_run::answers_new` (in `path_ran`) sa
 
 The merge of recpaths10 and recpaths5 into pathact: `chal_expired::unmet` did not verify (pathact's `taken_for` takes the act's
 index); it asks it of each send now.
+
+## A sent challenge that can still fail, act by act (cl-recpaths11, the failing timer's road step, part)
+
+`chal_live::live_at` says that the send at act `n` has had no counted answer, no later challenge to that address, and no packet
+from it since its wait was over. It begins at the send (`lemma_live_start`), stays over acts that do none of the three
+(`lemma_live_grown`), and once the wait is over on a path not validated it is `path_failed` (`lemma_live_failed`). It takes the
+place of `chal_expired::unmet`, which had no user. Over a unit:
+
+- a datagram that leaves the path holding the challenge: no counted answer (`chal_dgram::lemma_live_unit`, by the new conjunct of
+  quic's `conn_fed::takes_fed`: an answer that stays held was sent to another path);
+- no packet at or after the deadline: the connection had its due timers served, and every act of the unit says its clock read
+  (`chal_time::lemma_heard_early`).
+
+Not yet: that every path with a sent, timed challenge has such a send at every view (units that send, `lemma_live_start` from
+`chals_upto` and `sends_settled`; units that open nothing), and the timer's unit itself (the path's `validated`, `carried_full`
+and `mtu_ok` against the acts). No caller of these lemmas yet, so nothing has left the premise.
+
+Checked: `quick.sh quic` whole, seed 0, for the conjunct's first form; `quick.sh` seeds 0-4 on `quic/api_spec::conn_fed`,
+`quictls/qsg::rans`, `shell/{chal_live,chal_dgram,paths_valid,amps}`; `dev.sh shell/chal_time` seeds 0-4. Whole `shell` not run.

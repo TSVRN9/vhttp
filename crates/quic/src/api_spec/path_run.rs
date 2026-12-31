@@ -146,6 +146,35 @@ pub open spec fn val_run(t: Seq<AmpEv>) -> PathVal
     }
 }
 
+/// Only a send times a challenge (RFC 9000 §8.2.1): one that waits after events none of which sent one waited before them.
+pub proof fn lemma_timed_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        super::path_heard::tr_grew(a, b),
+        forall|m: int| a.len() <= m < b.len() ==> !(#[trigger] b[m] is Asked),
+        !val_run(b).owed,
+        val_run(b).challenge is Some,
+    ensures
+        !val_run(a).owed,
+        val_run(a).challenge == val_run(b).challenge,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        assert(super::path_heard::tr_grew(a, c)) by {
+            assert(a =~= c.take(a.len() as int)) by {
+                assert(a =~= b.take(a.len() as int));
+            }
+        }
+        assert forall|m: int| a.len() <= m < c.len() implies !(#[trigger] c[m] is Asked) by {
+            assert(c[m] == b[m]);
+        }
+        assert(!(b[b.len() - 1] is Asked));
+        lemma_timed_before(a, c);
+    }
+}
+
 /// Each event was allowed when it happened.
 pub open spec fn run_may(t: Seq<AmpEv>) -> bool
     decreases t.len(),

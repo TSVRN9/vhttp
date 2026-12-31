@@ -85,6 +85,7 @@ proof fn lemma_between(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: Seq<Act>, b: Seq
         a.len() <= k < b.len(),
     ensures
         time_of(h, b.take(k + 1)) == time_of(h, x),
+        !(b[k] is Sent),
 {
     lemma_blind(h, x);
     lemma_blind(h, a);
@@ -121,6 +122,13 @@ proof fn lemma_between(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: Seq<Act>, b: Seq
     }
     lemma_blind(h, t);
     lemma_active_more(h, strip(a), strip(z));
+    assert(!(b[k] is Sent)) by {
+        if b[k] is Sent {
+            assert(z.last() == b[k]);
+            assert(strip(z) == strip(z.drop_last()).push(blank(b[k])));
+            assert(strip(z)[strip(z).len() - 1] is Sent);
+        }
+    }
 }
 
 /// The unit's acts `a` to `b`, and `x` to `y` without recovery's, with `x` saying `now`: what `lemma_between` asks.
@@ -133,7 +141,8 @@ pub closed spec fn stamped(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: Seq<Act>, b:
     &&& time_of(h, x) == now
 }
 
-/// Each act that a datagram's unit adds to the life of the open slot it was for says the unit's clock read.
+/// Each act that a datagram's unit adds to the life of the open slot it was for says the unit's clock read, and is no
+/// datagram sent.
 pub proof fn lemma_new_times(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -146,6 +155,7 @@ pub proof fn lemma_new_times(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         acts_of(run, units, i, c, i).len() <= k < acts_of(run, units, i, c, i + 1).len(),
     ensures
         time_of(h, acts_of(run, units, i, c, i + 1).take(k + 1)) == run[i].last_now,
+        !(acts_of(run, units, i, c, i + 1)[k] is Sent),
 {
     let (x, y) = lemma_stamped(h, cfg, run, units, i, c);
     let (a, b) = (acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1));
