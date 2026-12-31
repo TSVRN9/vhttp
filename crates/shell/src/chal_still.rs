@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use crate::chal_dgram::{acts_of, heard_before, lemma_live_unit};
 use crate::chal_kept::lemma_unit_fed;
 use crate::chal_live::{lemma_live_grown, live_at, meets};
-use crate::chal_time::{lemma_heard_early, lemma_new_times};
+use crate::chal_time::{lemma_heard_early, lemma_new_times, lemma_observed_mute};
 use crate::lives::*;
 use crate::master::*;
 use crate::roads::{lemma_new_from, open_slot};
@@ -119,15 +119,15 @@ pub open spec fn told_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServ
     live_told(h, cfg, l, acts_of(run, units, i, c, k), run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs)
 }
 
-/// A unit that is no transmit and no observation keeps it, of an open connection that had its due timers served where the
-/// unit opened a packet of it.
+/// A unit that is no transmit keeps it, of an open connection that had its due timers served where the unit opened a
+/// packet of it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_told_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        !(units[i] is Transmit) && !(units[i] is Observe),
+        !(units[i] is Transmit),
         heard_some(acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1)) ==> crate::wake::timers_run(run[i], c, run[i].last_now),
         run[i].last_now < u64::MAX,
         run[i].slots.contains_key(c),
@@ -148,6 +148,12 @@ pub proof fn lemma_told_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spec
     let (path, len) = lemma_fed_so(h, cfg, run, units, i, c);
     reveal(told_at);
     let (s, s2) = (run[i].slots[c], run[i + 1].slots[c]);
+    if units[i] is Observe {
+        assert(!heard_some(a, b)) by {
+            lemma_observed_mute(h, cfg, run, units, i, c);
+            reveal(heard_some);
+        }
+    }
     if heard_some(a, b) {
         lemma_told_heard(h, cfg, l, run, units, i, c, path, len);
     } else {
@@ -163,7 +169,7 @@ proof fn lemma_unit_silent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        !(units[i] is Transmit) && !(units[i] is Observe),
+        !(units[i] is Transmit),
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
@@ -174,8 +180,12 @@ proof fn lemma_unit_silent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 {
     let (a, b) = (acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1));
     reveal(heard_some);
-    assert forall|k: int| a.len() <= k < b.len() implies !((#[trigger] b[k]) is Sent) && !(b[k] is Opened) by {
-        lemma_new_times(h, cfg, run, units, i, c, k);
+    if units[i] is Observe {
+        lemma_observed_mute(h, cfg, run, units, i, c);
+    } else {
+        assert forall|k: int| a.len() <= k < b.len() implies !((#[trigger] b[k]) is Sent) && !(b[k] is Opened) by {
+            lemma_new_times(h, cfg, run, units, i, c, k);
+        }
     }
 }
 
