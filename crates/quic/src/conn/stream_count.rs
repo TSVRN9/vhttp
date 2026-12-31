@@ -268,6 +268,7 @@ pub open spec fn conn_stranded(c: SpecConn) -> bool {
     &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> !(crate::path::usable(ps.path(q)) && (ps.path(q).dcid
         matches Some(d) && crate::cid::peer_has_cid(e, d)))
     &&& conn_two_paths(c)
+    &&& c.lc.lc.phase_spec() is Closed ==> crate::api_spec::p10a::all_held(ps, e, c.cids.peer_cids.received_cids())
 }
 
 /// The connection has two paths at least.
@@ -1315,7 +1316,8 @@ impl Connection {
     /// An op that closes nothing silently, and keeps the paths and the peer's IDs.
     pub(super) proof fn lemma_rx_ended_kept(o: Connection, c: Connection)
         requires
-            c.phase_spec() is Closed ==> o.phase_spec() is Closed && c.paths == o.paths && c.peer_cids.entries() == o.peer_cids.entries(),
+            c.phase_spec() is Closed ==> o.phase_spec() is Closed && c.paths == o.paths && c.peer_cids.entries() == o.peer_cids.entries()
+                && c.peer_cids.received_cids() == o.peer_cids.received_cids(),
             c.phase_spec() is Open || c.phase_spec() is Closing ==> c.closes() == o.closes(),
             Connection::ended_less(o, c),
         ensures

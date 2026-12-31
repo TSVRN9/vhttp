@@ -724,6 +724,7 @@ impl Lifecycle {
             final(self).owed_spec() == old(self).owed_spec(),
             final(self).close_spec() == old(self).close_spec(),
             final(self).closes_spec() == old(self).closes_spec(),
+            old(self).phase_spec() is Closed ==> *final(self) == *old(self),
     {
         self.phase = Phase::Closed;
     }
