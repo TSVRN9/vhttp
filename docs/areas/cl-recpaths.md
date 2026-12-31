@@ -720,7 +720,8 @@ place of `chal_expired::unmet`, which had no user. Over a unit:
 That every path timing a challenge has such a send is `chal_still::live_told`; a unit that is no transmit keeps it (`lemma_told_unit`, the served timers by `lemma_served_datagram`, `lemma_served_pump`).
 
 Not yet: the transmit (the send that times a challenge is `lemma_live_start`'s; which send it is needs `chals_upto`'s wait, so
-`sends_settled`, and that no later send of the poll asked the address again), the run's induction, and the timer's unit itself (the path's `validated`, `carried_full` and `mtu_ok` against the acts). None
+`sends_settled`, and that no later send of the poll asked the address again), the run's induction. At a view, a challenge past its deadline on an address the server has not validated is `path_failed`
+(`chal_still::lemma_told_failed`); owed there is the validated path (`carried_full` and `mtu_ok` against the acts). None
 of these lemmas has a caller yet, so nothing has left the premise.
 
 In `chal_still` a `hide` cost more than it saved (6% of the cap without, over it with), and the open form of `roads::open_slot`
