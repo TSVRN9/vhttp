@@ -2659,6 +2659,27 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
     r
 }
 
+/// Where unit `u` and the views on its two sides are in a run that went on from it.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_stands(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, w: SpecServer, r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        explained(v, run, units),
+        ran(run.push(w), units.push(u), r.0, r.1, None),
+    ensures
+        r.1.len() > units.len(),
+        r.0[units.len() as int] == v,
+        r.0[units.len() as int + 1] == w,
+        r.1[units.len() as int] == u,
+{
+    lemma_explained_len(v, run, units);
+    reveal(ran);
+    reveal(crate::compose::ran_part);
+    assert(r.0.take(run.len() as int + 1) == run.push(w) && r.1.take(units.len() as int + 1) == units.push(u));
+    assert(r.0[units.len() as int] == r.0.take(run.len() as int + 1)[units.len() as int]);
+    assert(r.0[units.len() as int + 1] == r.0.take(run.len() as int + 1)[units.len() as int + 1]);
+    assert(r.1[units.len() as int] == r.1.take(units.len() as int + 1)[units.len() as int]);
+}
+
 /// The same for a datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, d: Seq<u8>, from: Addr, now: u64, p: Seq<u8>, p0: Seq<u8>, m2: Seq<u8>, c: ConnId, vs: Seq<SpecServer>, t: Turn) -> (r: (Seq<SpecServer>, Seq<Unit>))
@@ -2714,10 +2735,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_told_trans(v, vs[0], vs.last());
     lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, Some(t));
     crate::marks::lemma_ran_prefix(run.push(vs[0]), units.push(u), r.0, r.1, None);
-    assert(r.0.take(run.len() as int + 1) == run.push(vs[0]) && r.1.take(units.len() as int + 1) == units.push(u));
-    assert(r.0[units.len() as int] == r.0.take(run.len() as int + 1)[units.len() as int]);
-    assert(r.0[units.len() as int + 1] == r.0.take(run.len() as int + 1)[units.len() as int + 1]);
-    assert(r.1[units.len() as int] == r.1.take(units.len() as int + 1)[units.len() as int]);
+    lemma_unit_stands(v, run, units, u, vs[0], r);
     if v.slots.contains_key(c) {
         reveal(crate::units::unit_served);
         reveal(crate::compose::explained);

@@ -511,6 +511,26 @@ proof fn lemma_queue_moved(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: i
     assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
 }
 
+/// What waits after a step that detects is what waited, then what it detected.
+proof fn lemma_waiting_detects(r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.steps[i].act is Acked || r.steps[i].act is Lost || r.steps[i].act is Evicted,
+        batches_in(r.at(i), m),
+        forall|n: int| 0 <= n < detects(r.at(i), r.steps[i].act).len() ==> m.contains_key(#[trigger] detects(r.at(i), r.steps[i].act)[n].r.path),
+    ensures
+        waiting(r.at(i + 1).v.backlog) =~= waiting(r.at(i).v.backlog) + detects(r.at(i), r.steps[i].act),
+        batches_in(r.at(i + 1), m),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    assert(takes(s, act).len() == 0);
+    lemma_fate_step(r, i);
+    lemma_fit(r, i);
+    lemma_batches_still(r, i, m);
+    assert(takes(s, act) + waiting(t.v.backlog) =~= waiting(t.v.backlog));
+}
+
 /// ... and through any step that detects, an acknowledgement's too: what it detects waits as the acts' record of it. Its acts
 /// confirm no path, so no record changes its age, and it renews no epoch.
 pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
@@ -547,10 +567,7 @@ pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun,
     assert forall|n: int| 0 <= n < d.len() implies m.contains_key(#[trigger] d[n].r.path) by {
         assert(of_queue(h, a, s, m, d[n]));
     }
-    lemma_batches_still(r, i, m);
-    assert(w2 =~= w + d) by {
-        assert(takes(s, act) + w2 =~= w2);
-    }
+    lemma_waiting_detects(r, i, m);
     lemma_told_detect(a, r, i, ys);
     assert forall|n: int| 0 <= n < w2.len() && (live(t.v, w2[n]) || w2[n].lost) implies of_queue(h, a + ys, t, m, #[trigger] w2[n]) by {
         let g = w2[n];
