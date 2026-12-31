@@ -13,7 +13,7 @@ use crate::master::*;
 use crate::outs::lives_told;
 use crate::over_why::read_ground;
 use crate::shut_silent::{full_moves, lemma_known_moved, lemma_over_still, over_moves, over_still, told_why};
-use crate::gone_told::lemma_life_later;
+use crate::gone_told::told_logs;
 use crate::still::{still, still_act};
 use crate::strip::*;
 use crate::theorem::*;
@@ -147,6 +147,224 @@ proof fn lemma_still_idle(a: Seq<Act>, n: int)
 // The run
 // =====================================================================================================================
 
+/// A close of ours said is an end.
+proof fn lemma_closed_end(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        closed_by_us(h, a) is Some,
+    ensures
+        end_told(h, a, at),
+{
+    hide(closed_by_us);
+    hide(last_close);
+    hide(frames_in);
+    hide(count_of);
+    hide(pkts);
+    hide(quic::api_spec::numbered::spent_count);
+    hide(told_retire);
+    hide(asked_path);
+    hide(token_came);
+    reveal(end_told);
+}
+
+/// So is one of the client's.
+proof fn lemma_heard_end(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        last_close(frames_in(h, a)) is Some,
+    ensures
+        end_told(h, a, at),
+{
+    hide(closed_by_us);
+    hide(last_close);
+    hide(frames_in);
+    hide(count_of);
+    hide(pkts);
+    hide(quic::api_spec::numbered::spent_count);
+    hide(told_retire);
+    hide(asked_path);
+    hide(token_came);
+    reveal(end_told);
+}
+
+/// So is a retiring.
+proof fn lemma_retired_end(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        told_retire(a),
+    ensures
+        end_told(h, a, at),
+{
+    hide(closed_by_us);
+    hide(last_close);
+    hide(frames_in);
+    hide(count_of);
+    hide(pkts);
+    hide(quic::api_spec::numbered::spent_count);
+    hide(told_retire);
+    hide(asked_path);
+    hide(token_came);
+    reveal(end_told);
+}
+
+/// So are numbers used up.
+proof fn lemma_spent_end(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= quic::api_spec::numbered::spent_count(k),
+    ensures
+        end_told(h, a, at),
+{
+    hide(closed_by_us);
+    hide(last_close);
+    hide(frames_in);
+    hide(count_of);
+    hide(pkts);
+    hide(quic::api_spec::numbered::spent_count);
+    hide(told_retire);
+    hide(asked_path);
+    hide(token_came);
+    reveal(end_told);
+}
+
+/// So is a challenge unanswered.
+proof fn lemma_asked_end(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        asked_path(h, a),
+    ensures
+        end_told(h, a, at),
+{
+    hide(closed_by_us);
+    hide(last_close);
+    hide(frames_in);
+    hide(count_of);
+    hide(pkts);
+    hide(quic::api_spec::numbered::spent_count);
+    hide(told_retire);
+    hide(asked_path);
+    hide(token_came);
+    reveal(end_told);
+}
+
+/// What the acts tell by themselves is told at any time (each disjunct on its own: together they pass the rlimit).
+proof fn lemma_told_why_end(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        told_why(h, a),
+    ensures
+        end_told(h, a, at),
+{
+    hide(closed_by_us);
+    hide(last_close);
+    hide(frames_in);
+    hide(count_of);
+    hide(pkts);
+    hide(quic::api_spec::numbered::spent_count);
+    hide(told_retire);
+    hide(asked_path);
+    hide(told_why);
+    hide(told_logs);
+    assert(asked_path(h, a) || closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || told_retire(a)
+        || exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= quic::api_spec::numbered::spent_count(k)) by {
+        reveal(told_why);
+        reveal(told_logs);
+    }
+    if asked_path(h, a) {
+        lemma_asked_end(h, a, at);
+    } else {
+        if closed_by_us(h, a) is Some {
+            lemma_closed_end(h, a, at);
+        } else if last_close(frames_in(h, a)) is Some {
+            lemma_heard_end(h, a, at);
+        } else if told_retire(a) {
+            lemma_retired_end(h, a, at);
+        } else {
+            lemma_spent_end(h, a, at);
+        }
+    }
+}
+
+/// A token that came ends it.
+proof fn lemma_token_end(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        token_came(h, a, at),
+    ensures
+        end_told(h, a, at),
+{
+    hide(token_came);
+    hide(closed_by_us);
+    hide(last_close);
+    hide(frames_in);
+    hide(count_of);
+    hide(pkts);
+    hide(told_retire);
+    hide(asked_path);
+    reveal(end_told);
+}
+
+/// A reset that the acts hold is an end that they tell.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        crate::gone_told::run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        ({
+            let w = led_of(run, units, k).0;
+            was_reset(w.ls[w.who[c]].acts)
+        }),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            end_told(h, w.ls[w.who[c]].acts, run[k].hist.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    hide(token_came);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    let (l, a) = (ls[j], w.ls[j].acts);
+    let at = run[k].hist.len() as int;
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls) && lives_told(h, cfg, ls)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    crate::shut_silent::lemma_acts_in(h, cfg, run, units, k, c);
+    crate::client_reset::lemma_lift_resets(h, cfg, run, units, ls);
+    crate::tabled::lemma_life_here(h, cfg, run, units, ls, k, c);
+    assert(l.acts[0] == ls[j].acts[0]);
+    lemma_reset_told(h, cfg, l, a, at);
+    lemma_token_end(h, a, at);
+}
+
+/// `lemma_over_still`'s reasons that are not waits are ends that the acts tell (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        crate::gone_told::run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            let a = w.ls[w.who[c]].acts;
+            told_why(h, a) || was_reset(a) ==> end_told(h, a, run[k].hist.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    hide(told_why);
+    hide(token_came);
+    hide(told_logs);
+    hide(asked_path);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    let (l, a) = (ls[j], w.ls[j].acts);
+    let at = run[k].hist.len() as int;
+    if told_why(h, a) {
+        lemma_told_why_end(h, a, at);
+    } else if was_reset(a) {
+        lemma_reset_end(h, cfg, run, units, ls, k, c);
+    }
+}
+
 /// Slot `c`'s connection is not open at view `k`: its life's acts until then, `b`, say why, with a reason that the whole life has.
 #[verifier::spinoff_prover]
 pub proof fn lemma_end_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
@@ -170,20 +388,7 @@ pub proof fn lemma_end_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_over_still(h, cfg, run, units, ls, k, c);
     reveal(end_moves);
     let at = run[k].hist.len() as int;
-    assert(told_why(h, a) || was_reset(a) ==> end_told(h, a, at)) by {
-        reveal(end_told);
-        if was_reset(a) {
-            assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ls) && lives_told(h, cfg, ls)) by {
-                reveal(crate::gone_told::run_told);
-            }
-            crate::shut_silent::lemma_acts_in(h, cfg, run, units, k, c);
-            assert(crate::client_reset::acts_reset(h, cfg, l)) by {
-                reveal(crate::gone_told::run_told);
-            }
-            lemma_life_later(h, cfg, run, units, k, units.len() as int, j);
-            lemma_reset_told(h, cfg, l, a, at);
-        }
-    }
+    lemma_why_told(h, cfg, run, units, ls, k, c);
     if !end_told(h, a, run[k].hist.len() as int) {
         let n = choose|n: int| #[trigger] over_still(h, cfg, l, a, n) && over_moves(h, cfg, l, m, a, n);
         lemma_still_idle(a, n);
@@ -204,20 +409,67 @@ proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
 {
     let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Reset;
     let t = a[i]->Reset_at;
+    assert(crate::still::within(a[i], at));
     assert(l.acts[i] == a[i]);
     let b = a.take(i);
     assert(l.acts.take(i) =~= b);
-    assert(crate::still::within(a[i], at));
-    let d = ev_data(h[t]);
+    lemma_reset_of(h, cfg, l, i);
     lemma_frames_first(h, a, i);
-    let q = if reset_ok(h, b, t) {
+    lemma_token_frame(h, b, a, t, at);
+}
+
+/// The datagram of a `Reset` was one for a token that the acts before it gave.
+proof fn lemma_reset_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        crate::client_reset::acts_reset(h, cfg, l),
+        0 <= i < l.acts.len(),
+        l.acts[i] is Reset,
+    ensures
+        ({
+            let (t, b) = (l.acts[i]->Reset_at, l.acts.take(i));
+            &&& 0 <= t < h.len() && h[t] is Recv
+            &&& (exists|to: Addr| #[trigger] is_reset_to(h, b, ev_data(h[t]), to)) || (exists|to: Addr| #[trigger] is_held_to(h, b, ev_data(h[t]), to))
+        }),
+{
+    hide(is_reset_to);
+    hide(is_held_to);
+    hide(shut_from);
+    hide(this_turns);
+    hide(reset_ok);
+    hide(reset_shut_ok);
+    let (t, b) = (l.acts[i]->Reset_at, l.acts.take(i));
+    assert(reset_ok(h, b, t) || reset_shut_ok(h, cfg, l, b, t)) by {
+        reveal(crate::client_reset::acts_reset);
+        assert(l.acts[i] is Reset);
+    }
+    if reset_ok(h, b, t) {
+        reveal(reset_ok);
+    } else {
+        reveal(reset_shut_ok);
+    }
+}
+
+/// Such a token is in one of the frames of the acts.
+proof fn lemma_token_frame(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, t: int, at: int)
+    requires
+        0 <= t < h.len() && h[t] is Recv,
+        t < at,
+        frames_in(h, b).is_prefix_of(frames_in(h, a)),
+        (exists|to: Addr| #[trigger] is_reset_to(h, b, ev_data(h[t]), to)) || (exists|to: Addr| #[trigger] is_held_to(h, b, ev_data(h[t]), to)),
+    ensures
+        token_came(h, a, at),
+{
+    let d = ev_data(h[t]);
+    let q = if exists|to: Addr| #[trigger] is_reset_to(h, b, ev_data(h[t]), to) {
         let to = choose|to: Addr| #[trigger] is_reset_to(h, b, ev_data(h[t]), to);
+        assert(d.len() >= 21);
         choose|q: int| 0 <= q < frames_in(h, b).len() && ((#[trigger] frames_in(h, b)[q]).f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. }
-            && reset_token == d.skip(d.len() - 16) && !we_retired(h, b, seq) && exists|n: int| 0 <= n < b.len() && #[trigger] sent_with(h, b[n], cid, to))
+            && reset_token == d.skip(d.len() - 16))
     } else {
         let to = choose|to: Addr| #[trigger] is_held_to(h, b, ev_data(h[t]), to);
+        assert(d.len() >= 21);
         choose|q: int| 0 <= q < frames_in(h, b).len() && ((#[trigger] frames_in(h, b)[q]).f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. }
-            && reset_token == d.skip(d.len() - 16) && !retired_by_end(h, b, seq) && exists|n: int| 0 <= n < b.len() && #[trigger] sent_with(h, b[n], cid, to))
+            && reset_token == d.skip(d.len() - 16))
     };
     assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
     assert(frames_in(h, a)[q] == frames_in(h, b)[q]);
