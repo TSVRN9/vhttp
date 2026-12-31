@@ -244,14 +244,12 @@ continue to use the current connection ID with the new remote address"). No pack
 the RFC does not ask for what the statement asks, and arguably forbids it ("MUST NOT reuse a connection ID when sending to more
 than one destination address"). The server is left as it is.
 
-**Ruled (coordinator).** The statement is not changed, and the server does not share over chains: §9.5's MAY covers only
-keeping the current ID for a packet with the same Destination Connection ID from a new address.
-
-**Open for the owner.** In `set_aside` alone (not `cid_for`, `id_goes`, `same_id` or `without_id`, so what may be sent is
-unchanged), an ID `c` with `cid_for(h, a, c, x)` has to be accounted for by `m` only if it went to no address yet, or to `x`, or
-it is empty, or `twice_given`, or it went to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's IDs
-then counts for D, and `no_id_for(D)` holds. It loosens an excuse, so it waits for the owner as a patch,
-`docs/areas/cl-pathact-wip/`; the statement in the tree is unchanged and `path_ok` is false of this run.
+**Ruled (coordinator), and made.** The server does not share over chains: §9.5's MAY covers only keeping the current ID for a packet
+with the same Destination Connection ID from a new address. The statement is loosened in `set_aside` alone (`counts_for`): an ID with
+`cid_for(h, a, c, x)` has to be accounted for only if it went to no address yet, or to `x`, or it is empty, or `twice_given`, or it went
+to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's IDs then counts for D, and `no_id_for(D)` holds.
+`cid_for`, `id_goes`, `same_id` and `without_id` are as they were, so what may be sent is unchanged
+(docs/rca/2026-12-31-an-id-asked-for-over-a-chain.md).
 
 ## Item (1), step C (2026-12-31): the parts that hold with the statement as it is
 
@@ -261,7 +259,7 @@ then counts for D, and `no_id_for(D)` holds. It loosens an excuse, so it waits f
 - `shell/src/cid_table.rs`, `lemma_given_known`: an ID of a NEW_CONNECTION_ID by the acts that is not `we_retired` is recorded
   under that number, or the connection has given it up. Number 0 (`first_scid`) is not covered: no lemma says it stays recorded.
 
-**Left, and the same with or without the patch.**
+**Left.**
 1. The `Opened`/`Path` unit: the path left with none has `p10a::all_used`, `all_given`, `all_held` (they are ensured by
    `assign_dcid` and are not invariants: a path may have none before it is assigned).
 2. Each holding path's address is in `addrs(h, a)`, and `without_id` of it: every ID ever sent there is retired or may not go
@@ -269,5 +267,5 @@ then counts for D, and `no_id_for(D)` holds. It loosens an excuse, so it waits f
 3. An ID given up whose RETIRE_CONNECTION_ID has not gone out is still `cid_for` by the acts, so `m` has to account for it.
 4. Number 0, as above.
 
-**Left, and needs the patch:** building `m` for `set_aside` (without it `no_id_for` is false of the run of item (D)), and so
+**Left then** (the statement change is now made): building `m` for `set_aside` (without it `no_id_for` is false of the run of item (D)), and so
 the no-ID arm of `act_ok::path_left` and `path_ok` there.
