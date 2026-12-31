@@ -116,13 +116,19 @@ pub open spec fn closed_by_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     &&& !was_reset(a) && !asked_ever(h, a)
 }
 
-/// Wherever TLS failed, the server had, before that unit, a path to where the acts have the connection then: the road's to give, as
-/// `gone_paths::road_at` is.
+/// Wherever TLS failed: the server had, before that unit, a path to where the acts have the connection then (`lemma_moved_there` needs no
+/// more), or its probe timeout after the unit is no shorter than that address's round trip gives. Only the second case is left to prove:
+/// a path the failing datagram's own packet added.
 #[verifier::opaque]
-pub open spec fn tls_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+pub open spec fn tls_new_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|m: int, c: ConnId, e: int| 0 <= m < units.len() && #[trigger] open_one(run, units, m, c) && !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
-        && #[trigger] tls_failed_at(h, cfg, ls[led_of(run, units, m).0.who[c]], ls[led_of(run, units, m).0.who[c]].acts.drop_last(), e) ==> run[m].slots[c].addrs.contains_value(
-        current_path(h, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m + 1)[led_of(run, units, m).0.who[c]].take(e)))
+        && #[trigger] tls_failed_at(h, cfg, ls[led_of(run, units, m).0.who[c]], ls[led_of(run, units, m).0.who[c]].acts.drop_last(), e) ==> ({
+        let j = led_of(run, units, m).0.who[c];
+        let f = whole_of(run, units, m + 1)[j];
+        let x = current_path(h, cfg, ls[j], f.take(e));
+        run[m].slots[c].addrs.contains_value(x) || run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], f.take(e), x),
+            their_mad(tls(h, cfg, ls[j], f).1), PacketKind::OneRtt)
+    })
 }
 
 // =====================================================================================================================
@@ -1880,8 +1886,6 @@ proof fn lemma_moved_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         !(units[m] is Observe) && !(units[m] is Timer) && !(units[m] is Transmit),
         run[m + 1].last_now == run[m].last_now,
         rtts_at(h, cfg, ls, run, units, m, c),
-        // the server had a path to where the acts have the connection
-        run[m].slots[c].addrs.contains_value(current_path(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e))),
         no_drop(whole_of(run, units, m + 1)[j]),
         hears(run[m], units[m], run[m + 1], c),
         viewed_tls(h, cfg, run, units, ls, m, c, j),
@@ -1895,7 +1899,8 @@ proof fn lemma_moved_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     ensures
         ({
             let b = whole_of(run, units, m + 1)[j].take(e);
-            run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], b, current_path(h, cfg, ls[j], b)), their_mad(tls(h, cfg, ls[j],
+            // where the server had a path to where the acts have the connection
+            run[m].slots[c].addrs.contains_value(current_path(h, cfg, ls[j], b)) ==> run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], b, current_path(h, cfg, ls[j], b)), their_mad(tls(h, cfg, ls[j],
                 whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt)
         }),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
@@ -1907,8 +1912,15 @@ proof fn lemma_moved_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     let f0 = whole_of(run, units, m)[j];
     let f1 = whole_of(run, units, m + 1)[j];
     let x = current_path(h, cfg, l, f1.take(e));
+    let had = run[m].slots[c].addrs.contains_value(x);
     let pa = choose|pa: PathId| run[m].slots[c].addrs.contains_key(pa) && run[m].slots[c].addrs[pa] == x;
     let z = path_slot(pa);
+    if !had {
+        lemma_quiet_new(h, cfg, run, units, ls, m, c, j, a, e);
+        lemma_cfg_upto(h, cfg, run, units, m + 1);
+        lemma_there_told(h, cfg, run, units, m, c);
+        return;
+    }
     let v = p.h3s.conn.ld.now_state().v;
     assert(v.rtt.contains_key(z) && v.cc.contains_key(z) && v.rtt[z] == rtt(h, cfg, l, f0, x)) by {
         reveal(rtts_at);
@@ -2427,12 +2439,11 @@ proof fn lemma_moved_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
         rtts_at(h, cfg, ls, run, units, m, c),
-        run[m].slots[c].addrs.contains_value(current_path(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e))),
         no_drop(whole_of(run, units, m + 1)[j]),
     ensures
         ({
             let b = whole_of(run, units, m + 1)[j].take(e);
-            run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], b, current_path(h, cfg, ls[j], b)), their_mad(tls(h, cfg, ls[j],
+            run[m].slots[c].addrs.contains_value(current_path(h, cfg, ls[j], b)) ==> run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], b, current_path(h, cfg, ls[j], b)), their_mad(tls(h, cfg, ls[j],
                 whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt)
         }),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
@@ -3403,7 +3414,7 @@ proof fn lemma_moved_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
         rtts_told(h, cfg, ls, run, units),
-        tls_road(h, cfg, ls, run, units),
+        tls_new_road(h, cfg, ls, run, units),
     ensures
         ({
             let q = run[m + 1].slots[c].q.h3s.conn;
@@ -3430,10 +3441,11 @@ proof fn lemma_moved_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         assert(rtts_at(h, cfg, ls, run, units, m, c)) by {
             reveal(rtts_told);
         }
-        assert(run[m].slots[c].addrs.contains_value(current_path(h, cfg, l, f1.take(e)))) by {
-            reveal(tls_road);
-        }
         lemma_moved_there(h, cfg, run, units, ls, m, c, j, e);
+        assert(run[m].slots[c].addrs.contains_value(current_path(h, cfg, l, f1.take(e))) || run[m + 1].slots[c].q.h3s.conn.v_pto_spec()
+            >= rtt_base(rtt(h, cfg, l, f1.take(e), current_path(h, cfg, l, f1.take(e))), their_mad(tls(h, cfg, l, f1).1), PacketKind::OneRtt)) by {
+            reveal(tls_new_road);
+        }
     } else {
         let x = current_path(h, cfg, l, f1.take(e));
         lemma_born_mad(h, cfg, run, units, ls, m, c, j, e);
@@ -3515,7 +3527,7 @@ proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
         mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e),
         rtts_told(h, cfg, ls, run, units),
-        tls_road(h, cfg, ls, run, units),
+        tls_new_road(h, cfg, ls, run, units),
     ensures
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
@@ -3574,7 +3586,7 @@ proof fn lemma_moved_done(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// A handshake that failed ended the connection, whatever addresses the client used: it was kept for three of its probe timeouts
-/// (`master::gone_ok`). Asks the round trips of the views (`rtts_told`), the road (`tls_road`) and that no close was held back where the
+/// (`master::gone_ok`). Asks the round trips of the views (`rtts_told`), the road (`tls_new_road`) and that no close was held back where the
 /// client had moved.
 #[verifier::spinoff_prover]
 pub proof fn lemma_moved_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int)
@@ -3595,7 +3607,7 @@ pub proof fn lemma_moved_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         // TLS failed where the packets of the failing call leave the round trip readable (of the moved, `lone_last` is not proved)
         exists|e: int| #[trigger] tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e) && (mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e)),
         rtts_told(h, cfg, ls, run, units),
-        tls_road(h, cfg, ls, run, units),
+        tls_new_road(h, cfg, ls, run, units),
         moved_about(h, ts[j]) ==> never_held(run, units, j),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),

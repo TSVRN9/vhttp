@@ -54,6 +54,9 @@ Over `phase-cl-gonemoved5`. **`gone_excused` is unchanged.**
   that tie is there. Two places where quic's state says less than the statement asks: `lone` is off for an ID a path left without sending
   under it, and an ID the client gave under two numbers counts for every address (`twice_given`). Whether a run reaches either was not checked.
 
+- **TLS arm:** `gone_tls::lemma_moved_server` takes the path from the slot where the slot had one before the unit; the premise is now
+  `tls_new_road`, which says something only of an address the slot had no path to (row cl-gonemoved-tls-road).
+
 ## cl-gonemoved5
 
 Over `phase-cl-gonemoved4` with `phase-land-countsfor`. **`gone_excused` is unchanged: no arm is taken out of it yet.**
