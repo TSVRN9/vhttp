@@ -998,3 +998,10 @@ Choices and findings:
   (docs/rca/2026-12-31-a-wide-challenge-older-than-the-newest.md).
 - `conn_fed` now says a validation started is so at the connection's clock at the latest, as it said of one given up.
 - `hide` of the run predicates made every lemma of `met_units` run out of rlimit; with none they pass.
+
+The transmit unit is done along its chain of polls (`met_chain::lemma_met_chain`).
+
+The timer unit needs one fact of quic that no spec says yet: a validation the timer starts is over no timed challenge. In the
+code it holds: `expire_paths` gives up every expired one first, and the probe of the path fallen back to leaves a timed path
+as it is (`conn/timers.rs`, its ensures). But `paths_step` of the timer allows `Expired` and `Started` in any order, and
+`val_may` allows a start over an expired challenge. So the clause goes on the timer step's spec (no server change).
