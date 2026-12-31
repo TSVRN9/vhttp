@@ -177,7 +177,7 @@ proof fn lemma_clocks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
 
 /// The addresses only grew.
 #[verifier::spinoff_prover]
-proof fn lemma_addrs_grew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_addrs_grew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

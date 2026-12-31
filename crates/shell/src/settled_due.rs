@@ -23,6 +23,7 @@ use crate::home_rtt::tps_as;
 use crate::home_unit::hears;
 use crate::road_upto::road_view;
 use crate::chal_went::sendish;
+use crate::roads::open_slot;
 use crate::theorem::*;
 use crate::woven::*;
 use crate::ConnId;
@@ -751,6 +752,213 @@ pub(crate) proof fn lemma_due_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
     }
     lemma_kept_acts(h, cfg, ls[j], a, b, x, v, run[m].last_now, run[m + 1].last_now);
     lemma_due_intro(h, cfg, ls, run, units, m + 1, c);
+}
+
+/// No transmit and the active path's id kept: so is its address, and what was settled stays so unless the time of the path as it
+/// was is over while that of the path as it is is not.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_active(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !(units[m] is Transmit),
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        waits_at(h, cfg, ls, run, units, m, c),
+        waits_at(h, cfg, ls, run, units, m + 1, c),
+        due_at(h, cfg, ls, run, units, m, c),
+        run[m + 1].slots[c].q.h3s.conn.paths.paths.active_spec() == run[m].slots[c].q.h3s.conn.paths.paths.active_spec(),
+        expired(on_path(run, m + 1, c), run[m + 1].last_now) || !expired(on_path(run, m, c), run[m + 1].last_now),
+    ensures
+        due_at(h, cfg, ls, run, units, m + 1, c),
+{
+    hide(server_ok_run);
+    if expired(on_path(run, m + 1, c), run[m + 1].last_now) {
+        lemma_due_intro(h, cfg, ls, run, units, m + 1, c);
+    } else {
+        lemma_road_same(h, cfg, run, units, m, c);
+        lemma_due_kept(h, cfg, ls, run, units, m, c);
+    }
+}
+
+/// Of an open connection at a view: its active path has an address.
+#[verifier::spinoff_prover]
+proof fn lemma_view_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m <= units.len(),
+        open_one(run, units, m, c),
+    ensures
+        run[m].slots.contains_key(c),
+        open_slot(run[m], c),
+        run[m].slots[c].addrs.contains_key(run[m].slots[c].q.h3s.conn.paths.paths.active_spec()),
+{
+    hide(server_ok_run);
+    lemma_slot_path(h, cfg, run, units, m, c);
+    assert(open_slot(run[m], c)) by {
+        reveal(open_slot);
+        reveal(open_one);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_road_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !(units[m] is Transmit),
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        run[m + 1].slots[c].q.h3s.conn.paths.paths.active_spec() == run[m].slots[c].q.h3s.conn.paths.paths.active_spec(),
+    ensures
+        road(run[m + 1], c) == road(run[m], c),
+{
+    lemma_view_open(h, cfg, run, units, m, c);
+    lemma_view_open(h, cfg, run, units, m + 1, c);
+    crate::met_views::lemma_addrs_grew(h, cfg, run, units, m, c);
+}
+
+/// Such a unit that is for another slot, or for none, leaves this one.
+#[verifier::spinoff_prover]
+proof fn lemma_other_slot(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_step(old, u, new),
+        old.slots.contains_key(c),
+        u is Observe || u is Deferred || u is Dropped || (u matches Unit::Slot { c: d } && d != c) || (u matches Unit::Part { c: d, .. } && d != c)
+            || (u matches Unit::Told { c: d, .. } && d != c),
+    ensures
+        new.slots[c] == old.slots[c],
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_part_paths(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_step(old, u, new),
+        crate::road_held::holds_active(old.slots[c].q),
+        u matches Unit::Part { c: d, .. } && d == c,
+    ensures
+        new.slots[c].q.h3s.conn.paths.paths == old.slots[c].q.h3s.conn.paths.paths,
+{
+    let (end, now) = (u->Part_end, u->Part_now);
+    crate::road_held::lemma_part_active(old.slots[c].q, end, now, new.slots[c].q);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_told_paths(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_step(old, u, new),
+        crate::road_held::holds_active(old.slots[c].q),
+        u matches Unit::Told { c: d, .. } && d == c,
+    ensures
+        new.slots[c].q.h3s.conn.paths.paths == old.slots[c].q.h3s.conn.paths.paths,
+{
+    let (dg, now) = (u->Told_d, u->Told_now);
+    crate::road_units::lemma_told_active(old.slots[c].q, dg, now, new.slots[c].q);
+}
+
+/// The units that are the shell's own, or an observation, leave the connection's paths.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_paths(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Observe || units[m] is Slot || units[m] is Part || units[m] is Deferred || units[m] is Dropped || units[m] is Told,
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+    ensures
+        run[m + 1].slots[c].q.h3s.conn.paths.paths == run[m].slots[c].q.h3s.conn.paths.paths,
+{
+    crate::chal_live_run::lemma_both(h, cfg, run, units, m, c);
+    lemma_view_holds(h, cfg, run, units, m, c);
+    match units[m] {
+        Unit::Slot { c: d } => {
+            if d == c {
+                lemma_slot_paths(h, cfg, run, units, m, c);
+            } else {
+                lemma_other_slot(run[m], units[m], run[m + 1], c);
+            }
+        },
+        Unit::Part { c: d, end, now } => {
+            if d == c {
+                lemma_part_paths(run[m], units[m], run[m + 1], c);
+            } else {
+                lemma_other_slot(run[m], units[m], run[m + 1], c);
+            }
+        },
+        Unit::Told { c: d, d: dg, from, now } => {
+            if d == c {
+                lemma_told_paths(run[m], units[m], run[m + 1], c);
+            } else {
+                lemma_other_slot(run[m], units[m], run[m + 1], c);
+            }
+        },
+        _ => {
+            lemma_other_slot(run[m], units[m], run[m + 1], c);
+        },
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_view_holds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c),
+    ensures
+        crate::road_held::holds_active(run[m].slots[c].q),
+        unit_step(run[m], units[m], run[m + 1]),
+{
+    crate::road_held::lemma_hold_upto(h, cfg, run, units, m);
+    assert(crate::road_held::holds_active(run[m].slots[c].q)) by {
+        reveal(crate::road_held::all_hold);
+    }
+    crate::gone::lemma_unit_of(h, cfg, run, units, m);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_slot_paths(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] == (Unit::Slot { c }),
+        open_one(run, units, m + 1, c),
+        run[m].slots.contains_key(c),
+        crate::road_held::holds_active(run[m].slots[c].q),
+    ensures
+        run[m + 1].slots[c].q.h3s.conn.paths.paths == run[m].slots[c].q.h3s.conn.paths.paths,
+{
+    hide(server_ok_run);
+    crate::road_units::lemma_slot_stays(h, cfg, run, units, m, c);
+    crate::road_held::lemma_moved_active(run[m].slots[c].q, run[m + 1].slots[c].q);
+}
+
+/// ... so what was settled stays so.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Observe || units[m] is Slot || units[m] is Part || units[m] is Deferred || units[m] is Dropped || units[m] is Told,
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        waits_at(h, cfg, ls, run, units, m, c),
+        waits_at(h, cfg, ls, run, units, m + 1, c),
+        due_at(h, cfg, ls, run, units, m, c),
+    ensures
+        due_at(h, cfg, ls, run, units, m + 1, c),
+{
+    hide(server_ok_run);
+    lemma_quiet_paths(h, cfg, run, units, m, c);
+    let p = run[m].slots[c].q.h3s.conn.paths.paths.active_spec();
+    assert(on_path(run, m + 1, c) == on_path(run, m, c));
+    lemma_due_active(h, cfg, ls, run, units, m, c);
 }
 
 /// A transmit of the connection's own puts its sends and recovery's steps after acts that were settled on its path.
