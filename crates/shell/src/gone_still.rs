@@ -1,8 +1,9 @@
 //! `master::gone_ok`, the clause, of a connection to one address that we closed after a packet that did not end it (RFC 9000 §10.2): HTTP/3 or
-//! a rule that we need not close for found the reason in what that packet brought, or a timer did. Either no cut of the packet's frames gave a
-//! shorter period than the whole packet (`ended_for` is `kept_for`: a packet with no ACK, or whose ACK did not raise the probe timeout), so the
-//! period that `gone_took` names is `lasted_at`'s; or the close is an application's, which HTTP/3 makes only once all the frames are taken
-//! (`gone_first::took_whole`), so it is `lasted_at`'s however the probe timeout moved. Either runs from a time no later than the close.
+//! a rule that we need not close for found the reason in what that packet brought, or a timer did. `gone_first::took_whole` names a period. Where
+//! no cut of the packet's frames gave a shorter one than the whole packet (`ended_for` is `kept_for`: a packet with no ACK, or whose ACK did
+//! not raise the probe timeout), or the close is an application's, which HTTP/3 makes only once all the frames are taken, the period from the
+//! packet is `lasted_at`'s. Where the unit that ended the connection came after the packet's, the period it names is `lasted_at`'s or
+//! `waited_at`'s itself, however the probe timeout moved. Each runs from a time no later than the close.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -19,18 +20,25 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// We closed after a packet: the last thing the connection did while open was to take it (`gone_first::took_far`), nothing had ended the connection before,
-/// a close of ours is in the acts, the client had proved its address or the first close went at the packet's time (`close_timely`), the close is an application's or the AEAD limit's, or that packet's frames gave no shorter
-/// period than the whole of it, and no other ground of a drop is there.
+/// We closed after a packet: the last thing the connection did while open was to take it (`gone_first::took_far`), nothing had ended the
+/// connection before, the period from the packet is the whole packet's (`whole_period`) or a whole one had passed since a later time
+/// (`waited_at`, `lasted_at`), a close of ours is in the acts, the client had proved its address or the first close went at the packet's
+/// time (`close_timely`), and no other ground of a drop is there.
 pub open spec fn closed_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int| #[trigger] after_close_at(h, cfg, l, a, at, s)
+}
+
+/// The period that `gone_took` names for the packet `a[s]` is the whole packet's: no cut of its frames gave a shorter one, or the close was
+/// found only once all were taken.
+pub open spec fn whole_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false) || closed_whole(h, a)
 }
 
 /// ... act `s` of `a` is that packet.
 pub open spec fn after_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& crate::gone_first::took_far(a, s)
-    &&& ended_for(h, cfg, l, a.take(s + 1), false) == kept_for(h, cfg, l, a.take(s + 1), false) || closed_whole(h, a)
-    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& whole_period(h, cfg, l, a, s) || (exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n))
+    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
@@ -87,6 +95,36 @@ pub open spec fn took_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: i
     lasted_for(h, cfg, l, a, s + 1) && (closed_whole(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
 }
 
+/// After the packet's act nothing is heard and TLS is not called; and whatever nothing works on comes after it.
+proof fn lemma_quiet_after(h: Seq<Ev>, m: Life, s: int, x: Addr)
+    requires
+        one_clock(h),
+        clocked(h, m),
+        one_address(h, m, x),
+        m.acts.len() > 0 && m.acts.last() is Gone,
+        crate::gone_first::took_far(m.acts.drop_last(), s),
+    ensures
+        homebody(h, m.acts.drop_last(), x),
+        forall|v: int| s + 1 <= v < m.acts.drop_last().len() ==> !live_act(#[trigger] m.acts.drop_last()[v]) && !(m.acts.drop_last()[v] is Tls),
+        forall|n: int| 0 <= n <= m.acts.drop_last().len() && !#[trigger] works_on(m.acts.drop_last(), n) ==> s < n,
+{
+    let a = m.acts.drop_last();
+    assert(crate::gone_first::took_far(a, s));
+    assert(live_act(a[s]));
+    lemma_before(h, m, x);
+    assert forall|v: int| s + 1 <= v < a.len() implies !live_act(#[trigger] a[v]) && !(a[v] is Tls) by {
+        assert(!heard_act(a[v]));
+        if live_act(a[v]) {
+            assert(works_on(a, s + 1));
+        }
+    }
+    assert forall|n: int| 0 <= n <= a.len() && !#[trigger] works_on(a, n) implies s < n by {
+        if n <= s {
+            assert(works_on(a, n));
+        }
+    }
+}
+
 /// The wait had run out, or the three PTOs: from the packet on, or from a later end.
 #[verifier::spinoff_prover]
 proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr)
@@ -105,26 +143,14 @@ proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
 {
     let a = m.acts.drop_last();
     assert(crate::gone_first::took_far(a, s));
-    assert(live_act(a[s]));
-    lemma_before(h, m, x);
-    assert forall|v: int| s + 1 <= v < a.len() implies !live_act(#[trigger] a[v]) && !(a[v] is Tls) by {
-        assert(!heard_act(a[v]));
-        if live_act(a[v]) {
-            assert(works_on(a, s + 1));
-        }
-    }
-    assert forall|n: int| 0 <= n <= a.len() && !#[trigger] works_on(a, n) implies s < n by {
-        if n <= s {
-            assert(works_on(a, n));
-        }
-    }
+    lemma_quiet_after(h, m, s, x);
     if exists|n: int| #[trigger] waited_at(h, cfg, m, a, n) {
         let n = choose|n: int| #[trigger] waited_at(h, cfg, m, a, n);
         assert(0 <= n <= a.len() && !works_on(a, n));
         lemma_by_waited(h, cfg, m, s, n, x);
-    } else if took_so(h, cfg, m, a, s) {
+    } else if took_so(h, cfg, m, a, s) && whole_period(h, cfg, m, a, s) {
         assert(!works_on(a, s + 1));
-        assert(lasted_at(h, cfg, m, a, s + 1));
+        lemma_took_case(h, cfg, m, s);
         lemma_after_lasted(h, cfg, m, s, s + 1, x);
     } else {
         let n = choose|n: int| #[trigger] lasted_at(h, cfg, m, a, n);
@@ -133,9 +159,21 @@ proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
     }
 }
 
+/// ... the latter: the first is from the packet on.
+proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
+    requires
+        0 <= s < m.acts.drop_last().len(),
+        !works_on(m.acts.drop_last(), s + 1),
+        took_so(h, cfg, m, m.acts.drop_last(), s),
+        whole_period(h, cfg, m, m.acts.drop_last(), s),
+    ensures
+        lasted_at(h, cfg, m, m.acts.drop_last(), s + 1),
+{
+}
+
 /// The connection ended no later than the time `lasted_at` counts from, and its probe timeout did not move in between.
 #[verifier::spinoff_prover]
-proof fn lemma_after_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
+pub(crate) proof fn lemma_after_lasted(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, n: int, x: Addr)
     requires
         one_clock(h),
         clocked(h, m),

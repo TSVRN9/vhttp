@@ -150,10 +150,41 @@ pub(crate) proof fn lemma_unfit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     ensures
         last_tick(ls[j].acts.drop_last()) matches Some(t) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t as nat, x),
 {
+    lemma_unfit_read(h, cfg, run, units, ts, ls, q, i, c, j, x, n);
+}
+
+/// ... at the read `h[..n]` itself.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_unfit_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, q: int, i: int, c: ConnId,
+    j: int, x: Addr, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        0 <= j < ts.len(),
+        ticks_ok(h, ts[j]),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        0 <= q < units.len(),
+        0 <= i <= units.len(),
+        run[q].slots.contains_key(c),
+        led_of(run, units, q).0.who.contains_key(c) && led_of(run, units, q).0.who[c] == j,
+        holds_back(run[q], units[q], c),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+        !validated(h, ls[j].acts.drop_last(), x),
+        0 <= n <= run[q].hist.len(),
+        bytes_from(h, cfg, ls[j], n as nat, x) <= u64::MAX / 4,
+    ensures
+        !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), n as nat, x),
+{
     hide(server_ok_run);
     lemma_run_len(h, cfg, run, units);
     let (z, a) = (ls[j], ls[j].acts.drop_last());
-    let t = last_tick(a)->0;
     assert(j < led_of(run, units, q).0.ls.len()) by {
         lemma_led_heard(h, cfg, run, units, q);
         reveal(world_ok);
@@ -171,7 +202,7 @@ pub(crate) proof fn lemma_unfit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     lemma_view_recv(h, cfg, run, units, ts, q, c, j, x, n);
     lemma_bytes_blind(h, cfg, ts[j], z, n as nat, x);
     lemma_sent_upto(h, cfg, run, units, q, j, z, x);
-    lemma_no_room(tr0, bytes_to(h, a, x), bytes_from(h, cfg, z, t as nat, x));
+    lemma_no_room(tr0, bytes_to(h, a, x), bytes_from(h, cfg, z, n as nat, x));
 }
 
 // =====================================================================================================================

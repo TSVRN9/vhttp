@@ -19,7 +19,6 @@ use crate::gone_kept::heard_at;
 use crate::gone_lift::*;
 use crate::gone_told::*;
 use crate::decided::{agrees, all_judged};
-use crate::gone_spaced::{acks_apart, lemma_apart_back, lemma_apart_shift};
 use crate::gone_took::{lemma_idle_rtt, lemma_kept_by, lemma_left, lemma_left_from, lemma_left_rtt};
 use crate::gone_waited::lemma_three;
 use crate::h3_told::is_said;
@@ -86,14 +85,13 @@ pub open spec fn ackless_act(x: Act) -> bool {
 }
 
 /// Act `s` of `a` is the last packet taken, and act `n` before it the first of its datagram; all between are that datagram's
-/// packets, with ACK frames as `acks_apart` says; and the first is no 1-RTT packet right after bytes for TLS (`fed_kept`).
+/// packets, whatever ACK frames they have; and the first is no 1-RTT packet right after bytes for TLS (`fed_kept`).
 #[verifier::opaque]
 pub open spec fn led_last(a: Seq<Act>, n: int, s: int) -> bool {
     &&& 0 < n < s < a.len() && !works_on(a, s + 1)
     &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
     &&& forall|i: int| 0 <= i < n && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[n])
     &&& forall|i: int| n <= i <= s ==> (#[trigger] a[i]) is Opened && dgram_of(a[i]) == dgram_of(a[n])
-    &&& acks_apart(a, n, s)
     &&& !fed_kept(a, n)
 }
 
@@ -105,7 +103,7 @@ pub open spec fn closed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 /// ... acts `n` to `s` of `a` are those packets.
 pub open spec fn led_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, n: int, s: int) -> bool {
     &&& led_last(a, n, s) && ending(h, cfg, l, a.take(s + 1))
-    &&& !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
@@ -121,7 +119,6 @@ pub open spec fn led_blind(h: Seq<Ev>, a: Seq<Act>, v: int, u: int, x: Addr) -> 
     &&& forall|t: int| 0 <= t < v && dgram_of(#[trigger] a[t]) is Some ==> dgram_of(a[t]) != dgram_of(a[v])
     &&& !fed_kept(a, v)
     &&& forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) ==> a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v])
-    &&& acks_apart(a, v, u)
 }
 
 /// One act of `g` before `n` in `a`'s terms.
@@ -209,7 +206,6 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
         assert(n <= k <= s);
         assert(g[k] is Opened);
     }
-    lemma_apart_back(a, g, v, u, n, s);
     reveal(led_blind);
     assert(a[v] is Opened);
     assert(0 < v) by {
@@ -547,7 +543,6 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         v <= w.ls[j].acts.len() && v < u,
         forall|t: int| w.ls[j].acts.len() <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
         forall|t: int| 0 <= t <= u - w.ls[j].acts.len() ==> (#[trigger] ys[t]) is Opened,
-        v == w.ls[j].acts.len() ==> acks_apart(ys, 0, u - w.ls[j].acts.len()),
         forall|t: int| u - w.ls[j].acts.len() < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
         forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
         ys.take(u - w.ls[j].acts.len()) == w2.ls[j].acts.subrange(w.ls[j].acts.len() as int, u),
@@ -623,7 +618,6 @@ proof fn lemma_led_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss: 
         v <= len && v < u,
         forall|t: int| len <= t < b.len() ==> !((#[trigger] b[t]) is Sent),
         forall|t: int| 0 <= t <= u - len ==> (#[trigger] ys[t]) is Opened,
-        v == len ==> acks_apart(ys, 0, u - len),
         forall|t: int| u - len < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
         forall|t: int| 0 <= t < ys.len() ==> home_act(h, #[trigger] ys[t], x),
 {
@@ -776,7 +770,6 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
         dgram_of(a[v]) == Some(at),
         v <= len,
         forall|t: int| 0 <= t <= u - len ==> (#[trigger] ys[t]) is Opened,
-        v == len ==> acks_apart(ys, 0, u - len),
         forall|t: int| u - len < t < ys.len() ==> !heard_act(#[trigger] ys[t]),
 {
     reveal(led_blind);
@@ -808,12 +801,6 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
     assert forall|t: int| 0 <= t <= u - len implies (#[trigger] ys[t]) is Opened by {
         assert(b[len + t] == ys[t] && a[len + t] == b[len + t]);
         assert(!is_rec(a[len + t]));
-    }
-    if v == len {
-        assert forall|i: int| 0 <= i <= u - len implies #[trigger] ys[i] == a[len + i] by {
-            assert(b[len + i] == ys[i] && a[len + i] == b[len + i]);
-        }
-        lemma_apart_shift(a, ys, len, u);
     }
     assert forall|t: int| u - len < t < ys.len() implies !heard_act(#[trigger] ys[t]) by {
         assert(b[len + t] == ys[t] && a[len + t] == b[len + t]);

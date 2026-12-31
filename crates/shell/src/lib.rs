@@ -78,6 +78,10 @@ pub mod ids_count;
 #[cfg(verus_keep_ghost)]
 pub mod sent_order;
 #[cfg(verus_keep_ghost)]
+pub mod dgram_order;
+#[cfg(verus_keep_ghost)]
+pub mod gone_later;
+#[cfg(verus_keep_ghost)]
 pub mod amps_low;
 #[cfg(verus_keep_ghost)]
 pub mod amps_named;
@@ -161,6 +165,12 @@ pub mod home_wait;
 pub mod home_near;
 #[cfg(verus_keep_ghost)]
 pub mod late;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod late_room;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod closing_period;
 #[cfg(verus_keep_ghost)]
 pub mod late_reply;
 #[cfg(verus_keep_ghost)]
@@ -376,6 +386,18 @@ pub mod gone_first;
 pub mod gone_halt;
 #[cfg(verus_keep_ghost)]
 pub mod gone_probed;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gone_fits;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gone_probed_room;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gone_past;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gone_brought;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
