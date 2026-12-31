@@ -3690,7 +3690,6 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
             &&& !(route_spec(old(u).view().route, rx@.subrange(0, len as int)) is VersionNegotiation)
         },
 {
-    hide(crate::told_token::left_due);
     let ghost v2 = u.view();
     let d = slice_subrange(array_as_slice(rx), 0, len);
     proof {
