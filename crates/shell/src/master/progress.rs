@@ -170,14 +170,19 @@ pub open spec fn set_aside(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: Map<Seq<u8>, Add
 //# in which case it MAY continue to use the current connection ID with
 //# the new remote address while still sending from the same local
 //# address.
-/// An ID that may go to `x` leaves `x` with none unless it went nowhere yet, went to `x`, is empty or was given twice, or went to an
-/// address from which packets came with the same Destination Connection ID as from `x`. One that went only further along a chain of
-/// such addresses (`same_id`) may still be sent to `x`, but need not be.
+/// An ID that may go to `x` leaves `x` with none unless it went nowhere yet, is empty or was given twice, or the address it went to
+/// last is `x`, or one from which packets came with the same Destination Connection ID as from `x`. One that went on from there, or
+/// only further along a chain of such addresses (`same_id`), may still be sent to `x`, but need not be.
 pub open spec fn counts_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
     ||| c.len() == 0
     ||| twice_given(h, a, c)
     ||| forall|n: int, y: Addr| 0 <= n < a.len() ==> !#[trigger] sent_with(h, a[n], c, y)
-    ||| exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && (y == x || one_id(h, a, x, y))
+    ||| exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && last_with(h, a, n, c) && (y == x || one_id(h, a, x, y))
+}
+
+/// No datagram after that of act `n` went under `c`.
+pub open spec fn last_with(h: Seq<Ev>, a: Seq<Act>, n: int, c: Seq<u8>) -> bool {
+    forall|m: int, z: Addr| n < m < a.len() ==> !#[trigger] sent_with(h, a[m], c, z)
 }
 
 /// No ID that was used to send to `y` may be used there any more.

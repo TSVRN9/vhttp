@@ -1,8 +1,6 @@
 //! RFC 9000 §9.5: the client's one ID goes on, from path to path, to one that the new address shares no ID of ours with, and
-//! each path that does is parted from it (`Connection::part_paths`). The server sends nothing to the new address. The
-//! statement's `master::progress::set_aside` has to keep the ID, which counts for that address (`counts_for`: it went to
-//! one joined to it directly), for an address with none, and each address it went to may still be sent to with it (`cid_for`
-//! over `same_id`): so `path_ok` refuses the server's `Act::Path` here (docs/areas/cl-pathact.md).
+//! each path that does is parted from it (`Connection::part_paths`). The server sends nothing to the new address: the ID has
+//! moved on, so it does not count for that address (`master::progress::counts_for`, docs/rca/2026-12-31-an-id-that-moved-on.md).
 mod common;
 
 use common::*;

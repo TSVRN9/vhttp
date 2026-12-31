@@ -284,8 +284,11 @@ sent to A, B and C, and `cid_for` still holds of it for each (`same_id` over the
 `without_id` of a holder's address is false after one.
 
 **The server is lawful** (RFC 9000 §9.5: it MUST NOT reuse the ID, and its MAY covers only a new address with the same Destination
-Connection ID as the current one). The statement would need, in `counts_for` alone: of an ID that was sent, the address it went to *last* is
-`x` or `one_id` with `x`. It loosens an excuse, so it is the owner's. Not made: `master.rs` is as `countsfor` left it.
+Connection ID as the current one).
+
+**Ruled (coordinator), and made**: in `counts_for` alone, of an ID that was sent, the address it went to *last* is `x` or `one_id` with `x`
+(docs/rca/2026-12-31-an-id-that-moved-on.md). `no_path` reads the same predicate on gonemoved5, which is meant. The run above is accepted
+(by reading: D has no packet of C's ID of ours, so the ID does not count).
 
 **Proved: the rest, as a lemma** (`shell::no_id::lemma_no_id`). For a client that sends no ID of ours from two addresses (`never_rebound`;
 RFC 9000 §9.5 forbids it from two local addresses) and gives none of its own twice (`one_number`), a path left with no ID has
