@@ -31,3 +31,9 @@ ended without hearing anything is three times the PTO of the unit's whole acts a
 The TLS failure's `max_ack_delay` (`mad_of` from `quictls::qsg::keychg` to what `gone_tls::ended_call` reads); ends that a later act of
 the unit shows; ends before the last datagram; `Close` with no packet number left (`phase-cl-joinlives` at 6c2fea81a
 does not hold 6277de602 yet).
+
+## Checked
+`scripts/quick.sh`, seeds 0-4: `quic/` lifecycle, conn::{moved, timers, rx, tls, close}; `quictls/` shut, ends, resets; `shell/` gone_tls,
+gone_kept. Seed 0 also: the other users (`quic/conn`'s other modules that compose `shut_went`, `quic/rfc_resets`, `quictls/` cids and qsg's,
+`shell/` took_run, born_shut, gone, gone_first, gone_lead, gone_late, gone_latest). cargo test of quic, quictls, shell and the cheap gates
+pass. No crate run whole.
