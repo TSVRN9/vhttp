@@ -173,3 +173,14 @@ Done:
 Left (`own_reset::left_at`, row reset-told-left): `b` refuses with KEY_UPDATE_ERROR. It needs a change of the server, which does not tell `c` then: `receive`'s
 `shut` false for that close where no packet was processed, `took_none` to allow that `Bad` entry, and that the refusal leaves the packet numbers received as
 they were (a clause of `quic::conn::frame_stop::packets_from`'s close by error).
+
+## `told_left` is empty (cl-toldrun, 2026-12-31)
+
+The last case is closed (docs/rca/2026-12-31-key-update-refusal-hid-the-reset.md). `told_token::took_none` is "the log gained no entry that the life keeps, and the
+connection did not begin to drain"; the gate passes a KEY_UPDATE_ERROR of this datagram that counted no packet number (`TakenMark::update`). `own_reset::lemma_none_left`
+says that no unit leaves a connection that took nothing without telling the token's one, so `own_reset::all_behind_heard` has no exception and
+`assembly::resets_answered` is deleted: `received_ok`'s `reset_seen` is proved of every datagram.
+
+Choice: RFC 9000 §10.3.1 lets the check be skipped only where "any packet from a datagram is successfully processed". A packet refused for a key update is not, though it
+authenticated, so the check is made. quinn compares the token only where decryption fails, and so would not reset `c`; our reading is the stricter one, and no lawful
+client can tell (the datagram needs a forged AEAD tag).

@@ -18,7 +18,8 @@ pub struct TakenMark {
     pub draining: bool,
     /// Closed by us for the AEAD limit (RFC 9001 §6.6): the one close of an open connection that no packet causes.
     pub aead: bool,
-    /// Closing, by us, for a key update that came too early (RFC 9001 §6): the packet that shows it is refused unopened.
+    /// Closing, by us, for a key update that came too early (RFC 9001 §6): the packet that shows it is refused once it
+    /// has authenticated, and its number is not counted.
     pub update: bool,
 }
 

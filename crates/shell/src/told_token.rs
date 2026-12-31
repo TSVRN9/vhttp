@@ -47,7 +47,8 @@ pub open spec fn entry_new(a: Seq<quictls::glue::TlsCall>, b: Seq<quictls::glue:
 
 /// `b` took no packet of the datagram (`entry_new`), and the datagram did not make it drain (RFC 9000 §10.3.1 lets the check
 /// be skipped where a packet was processed). A close of `b`'s own that no packet caused hides nothing from the others, and
-/// neither does a key update that came too early: the packet that shows it is refused unopened (RFC 9001 §6).
+/// neither does a key update that came too early: the packet that shows it authenticates and is
+/// refused, its number not counted (RFC 9001 §6), so it was not successfully processed.
 pub open spec fn took_none(before: SpecQuicServer, after: SpecQuicServer) -> bool {
     &&& !entry_new(before.log, after.log)
     &&& after.v_conn_spec().v_phase_spec() is Draining ==> before.v_conn_spec().v_phase_spec() is Draining

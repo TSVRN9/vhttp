@@ -619,7 +619,7 @@ spec fn passed(a: SpecConn, b: SpecConn) -> bool {
     &&& heads(a.rx_log, b.rx_log)
     &&& b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && (b.rx_log == a.rx_log ==> crx_eq(a, b))
     &&& a.v_phase_spec() is Open && b.v_phase_spec() is Closed ==> b.v_close_spec() is None && a.rx_log.len() < b.rx_log.len()
-    // a packet refused unopened takes no number (RFC 9001 §6)
+    // a packet refused for a key update takes no number (RFC 9001 §6)
     &&& a.v_phase_spec() is Open && b.rx_log == a.rx_log ==> pns_eq(a, b)
     &&& a.v_phase_spec() is Open && b.v_phase_spec() is Closing && closed_for_update(b.v_close_spec()) ==> pns_tied(b)
 }
@@ -2300,7 +2300,7 @@ pub proof fn lemma_receive_got(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     }
 }
 
-/// A datagram of which no packet was processed leaves the counts, whatever it did to the connection: one refused unopened
+/// A datagram of which no packet was processed leaves the counts, whatever it did to the connection: one refused for a key update
 /// (KEY_UPDATE_ERROR, RFC 9001 §6) takes no number.
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_uncounted(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
