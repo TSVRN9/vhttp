@@ -215,7 +215,6 @@ pub mod paths_lasting;
 #[cfg(verus_keep_ghost)]
 pub mod paths_valid;
 #[cfg(verus_keep_ghost)]
-pub mod paths_wide;
 #[cfg(verus_keep_ghost)]
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
