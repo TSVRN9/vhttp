@@ -165,4 +165,11 @@ Done:
 - `c` not started with stream events waiting cannot be: a connection that looks for a token is complete and has started.
 - `b` processed or refused a packet: no premise is needed (`own_reset::lemma_behind_took`; the statement's `opened_by_one`).
 
-Left (`own_reset::left_at`, row reset-told-left): `b` drains by the token with no packet; `b` refuses with KEY_UPDATE_ERROR; and that `b` is still there after its unit.
+- `b` is still there after its unit (`theorem::dispatch_ok` of `Existing`: the table names only slots there are).
+- `b` began to drain and processed no packet: then it was given the token too (`given_to_another`), for such a drain follows only a token it looked for on
+  the datagram's path (`quictls::resets::lemma_receive_token`, `own_reset::lemma_drained_takes`). For a closing `b` this needed quic to say that a connection
+  not open keeps its peer's IDs (`conn_frames_judged`).
+
+Left (`own_reset::left_at`, row reset-told-left): `b` refuses with KEY_UPDATE_ERROR. It needs a change of the server, which does not tell `c` then: `receive`'s
+`shut` false for that close where no packet was processed, `took_none` to allow that `Bad` entry, and that the refusal leaves the packet numbers received as
+they were (a clause of `quic::conn::frame_stop::packets_from`'s close by error).
