@@ -94,6 +94,16 @@ pub open spec fn flushed_but(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: 
     &&& polls_end(run, units, 0, n)
 }
 
+/// Swept but for none is swept but for any.
+pub proof fn lemma_but_any(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>)
+    requires
+        flushed_but(run, units, n, None),
+    ensures
+        flushed_but(run, units, n, t),
+{
+    reveal(flushed_but);
+}
+
 pub proof fn lemma_flushed_but(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>)
     requires
         flushed(run, units, n),

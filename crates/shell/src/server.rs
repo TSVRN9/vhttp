@@ -1113,7 +1113,6 @@ fn part_work<'a, U: Units<'a>, I: Io>(
         r.8@ <= X_TURN(),
         U::capped() ==> turn_asked(old(u).view().hist, final(u).view().hist, r.9@),
 {
-    hide(turn_events_ok);
     let ghost v0 = u.view();
     proof {
         u.lemma_wf();
@@ -3591,7 +3590,8 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         explained(final(u).view(), r.1@, r.2@),
         ran(run@, units@, r.1@, r.2@, Some(r.3@)),
         // RFC 9000 §10.3.1: a connection the datagram left due is told of it, if it came with every slot swept
-        crate::told_token::all_told(run@, units@) && flushed(run@, units@, run@.len() - 1) ==> crate::told_token::all_told(r.1@, r.2@),
+        crate::told_token::all_told(run@, units@) && flushed_but(run@, units@, run@.len() - 1, routed_to(old(u).view().route, rx@.subrange(0, len as int)))
+            ==> crate::told_token::all_told(r.1@, r.2@),
         at_draw(final(u).view().hist, r.1@, r.2@, 3, p, old(pool)@),
         told_kept(old(u).view(), final(u).view()),
         kept(*old(io), *final(io)),
@@ -3633,10 +3633,11 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     }
     let ghost p0 = old(pool)@;
     let ghost d0 = rx@.take(len as int);
+    assert(d0 == rx@.subrange(0, len as int));
     let (t, Ghost(rt), Ghost(ut), Ghost(tn), note, Ghost(x)) = datagram_unit(u, now, pool, Ghost(p), rx, len, from, io, dgrams_next, ask, run, units, Tracked(b));
     let Some((j, path)) = note else {
         proof {
-            if crate::told_token::all_told(run@, units@) && flushed(run@, units@, run@.len() - 1) {
+            if crate::told_token::all_told(run@, units@) && flushed_but(run@, units@, run@.len() - 1, routed_to(v2.route, d0)) {
                 lemma_told_silent(v2, run@, units@, (d0, from, now), x, (rt, ut), tn);
             }
             lemma_grew_same(u.view().backlog);
@@ -3691,12 +3692,20 @@ proof fn lemma_told_boot(s: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     crate::told_token::lemma_told_more(one, Seq::empty(), run, units);
 }
 
+/// The connection a datagram's first bytes name.
+pub open spec fn routed_to(route: quic::route::SpecTable, d: Seq<u8>) -> Option<ConnId> {
+    match route_spec(route, d) {
+        quic::route::SpecRoute::Existing(c) => Some(c),
+        _ => None,
+    }
+}
+
 /// Between turns no slot holds a record of loss recovery, so a datagram that left no note left nobody due.
 #[verifier::spinoff_prover]
 proof fn lemma_told_silent(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, x: (Seq<u8>, Addr, u64), y: (ConnId, SpecRand), r: (Seq<SpecServer>, Seq<Unit>), tn: Turn)
     requires
         explained(v, run, units),
-        flushed(run, units, run.len() - 1),
+        flushed_but(run, units, run.len() - 1, routed_to(v.route, x.0)),
         crate::told_token::all_told(run, units),
         ran(run, units, r.0, r.1, Some(tn)),
         unit_none((v, x.1, x.2), x.0, y, r, units.len() as int),
@@ -3716,7 +3725,10 @@ proof fn lemma_told_silent(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>
         assert(v.slots.contains_key(j)) by {
             reveal(crate::told_token::left_due);
         }
-        crate::settled::lemma_flushed_empty(v.hist, v.cfg, run, units, run.len() - 1, j);
+        assert(routed_to(v.route, d) != Some(j)) by {
+            reveal(crate::told_token::left_due);
+        }
+        crate::settled::lemma_flushed_but_empty(v.hist, v.cfg, run, units, run.len() - 1, routed_to(v.route, x.0), j);
         assert(false);
     }
     if r.1[n] is Datagram {
@@ -3823,7 +3835,6 @@ fn told_half<'a, U: Units<'a>, I: Io>(
             &&& crate::told_token::told_follows_at(r.0@, r.1@, ut@.len() as int, units@.len() as int)
             &&& r.1@.len() > ut@.len()
             &&& ran(rt@, ut@, r.0@, r.1@, None)
-            &&& (flushed(run@, units@, run@.len() - 1) ==> flushed_but(r.0@, r.1@, r.0@.len() - 1, t))
             &&& told_kept(v2, v5)
             &&& timer_kept(v2, now, t, v5)
             &&& quiet_kept(v2, now, t, v5)
@@ -4082,8 +4093,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         ring_kept(r.6@.mid, final(u).view().backlog),
         r.6@.ask == ask,
         flush_over(run@, units@, r.2@, r.3@, r.0),
-        flushed(run@, units@, run@.len() - 1) ==> flushed_but(r.2@, r.3@, r.2@.len() - 1, r.0),
-        crate::told_token::all_told(run@, units@) && flushed(run@, units@, run@.len() - 1) ==> crate::told_token::all_told(r.2@, r.3@),
+        crate::told_token::all_told(run@, units@) && (!(old(u).view().backlog.len() > 0 && !(dgrams_next && held is Some)) ==> (held matches Some((len, _))
+            ==> flushed_but(run@, units@, run@.len() - 1, routed_to(old(u).view().route, rx@.subrange(0, len as int)))))
+            ==> crate::told_token::all_told(r.2@, r.3@),
         unit_tied(old(u).view(), now, old(pool)@, r.6@, r.0, final(u).view()),
         // the connection the work is for (`Units::aim`): the backlog's head, or the one the datagram's route names
         old(u).view().backlog.len() > 0 && !(dgrams_next && held is Some) ==> (r.0 matches Some(c) ==> c == old(u).view().backlog[0]),
@@ -6309,6 +6321,7 @@ fn work_one<'a, U: Units<'a>, I: Io>(
         explained(final(u).view(), r.2@, r.3@),
         ran(runp, unitsp, r.2@, r.3@, Some(r.6@)),
         flushed_but(r.2@, r.3@, r.2@.len() - 1, if ran_ahead is Some { ran_ahead } else { r.0 }),
+        crate::told_token::all_told(runp, unitsp) ==> crate::told_token::all_told(r.2@, r.3@),
         at_draw(final(u).view().hist, r.2@, r.3@, 3, pool@, old(more)@),
         final(u).view().cfg == old(u).view().cfg,
         final(u).view().last_now == now,
@@ -6350,6 +6363,19 @@ fn work_one<'a, U: Units<'a>, I: Io>(
                     } else if vp.slots.contains_key(x) {
                         assert(vt.slots.contains_key(x));
                     }
+                }
+            }
+        }
+    }
+    proof {
+        // the slot left unswept, if any, is the one the datagram names
+        if let Some((len, _)) = held {
+            if !backlogged {
+                let dg = rx@.subrange(0, len as int);
+                if let Some(d) = ran_ahead {
+                    lemma_route_ahead(vt, vp, d, dg);
+                } else {
+                    crate::flushed::lemma_but_any(runp, unitsp, runp.len() - 1, routed_to(vp.route, dg));
                 }
             }
         }
@@ -6498,6 +6524,7 @@ fn work_half<'a, U: Units<'a>, I: Io>(
         work_fair(dgrams_next, out.6@, out.5),
         work_tied(vt, final(u).view(), now, p0, old(more)@, out.6@, timer_due(v2, now)),
         flushed(out.1@, out.2@, out.1@.len() - 1),
+        crate::told_token::all_told(r.0, r.1) ==> crate::told_token::all_told(out.1@, out.2@),
         half_two(vt, final(u).view(), now, served, timer_due(v2, now), (out.3@, out.4@, out.7@), (c.0, final(b).n()), (c.1, final(b).asked()), U::capped()),
 {
     let ghost vp = u.view();
@@ -6510,6 +6537,11 @@ fn work_half<'a, U: Units<'a>, I: Io>(
         None => 0,
     };
     let ahead_ran_it = ran_ahead.is_some();
+    proof {
+        if crate::told_token::all_told(r.0, r.1) {
+            crate::told_token::lemma_told_ran(r.0, r.1, runp, unitsp, None);
+        }
+    }
     let (touched, held2, Ghost(run3), Ghost(units3), Ghost(din), next2, Ghost(tn)) = work_one(
         u,
         now,
@@ -6554,6 +6586,9 @@ fn work_half<'a, U: Units<'a>, I: Io>(
     );
     let ghost v4 = u.view();
     proof {
+        if crate::told_token::all_told(run3, units3) {
+            crate::told_token::lemma_told_ran(run3, units3, run4, units4, None);
+        }
         lemma_wf_sized(u);
         lemma_ahead_left(vt, vp, v3, v4, now, served, ran_ahead, touched);
         lemma_kept_trans(tn.mid, v3.backlog, v4.backlog);
@@ -6814,6 +6849,7 @@ fn after_half<'a, U: Units<'a>, I: Io>(
             &&& work_tied(vt, final(u).view(), now, p0, old(more)@, r.6@, timer_due(v2, now))
         },
         flushed(r.1@, r.2@, r.1@.len() - 1),
+        crate::told_token::all_told(run@, units@) ==> crate::told_token::all_told(r.1@, r.2@),
         half_two(vt, final(u).view(), now, served, timer_due(v2, now), (r.3@, r.4@, r.7@), (c.0, final(b).n()), (c.1, final(b).asked()), U::capped()),
 {
     let ghost slot: ConnId = match ran_ahead {

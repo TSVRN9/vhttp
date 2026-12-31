@@ -11,7 +11,7 @@ use crate::dropped::{slot_sound, slots_sound};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::fair::{run_fair, sleep_ok, step_fair, view_sound, woven, woven_at, Run};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::flushed::{flushed, spent_at, swept_at};
+use crate::flushed::{flushed, flushed_but, spent_at, swept_at};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::requests::at_rest;
 use crate::theorem::*;
@@ -336,6 +336,26 @@ pub(crate) proof fn lemma_flushed_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
         none_waiting(run[n].slots[c].q),
 {
     reveal(flushed);
+    let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
+    assert(unit_ok(run[k], units[k], run[k + 1]));
+    let (a, b) = (run[k + 1].slots[c].q, run[k + 2].slots[c].q);
+    assert(none_waiting(a));
+    reveal(qs_poll_cids_step);
+}
+
+/// ... and so for each slot but the one yet to be swept.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_flushed_but_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        flushed_but(run, units, n, t),
+        t != Some(c),
+        n < run.len(),
+        run[n].slots.contains_key(c),
+    ensures
+        none_waiting(run[n].slots[c].q),
+{
+    reveal(flushed_but);
     let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
     assert(unit_ok(run[k], units[k], run[k + 1]));
     let (a, b) = (run[k + 1].slots[c].q, run[k + 2].slots[c].q);
