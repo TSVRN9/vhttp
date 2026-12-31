@@ -487,3 +487,32 @@ fn a_late_answer_older_than_a_lost_probe_leaves_the_path_marked() {
     assert!(!q.mtu_failed(1));
     assert_eq!(q.last_validated(), Some(1));
 }
+
+/// What says a path carries 1200 bytes is an answer to data that went in that size among the newest `MAX_PAST` + 1 sends, as
+/// `master::counted_at` has it: not a kept challenge older than that, whose data were drawn again for a short one
+/// (docs/rca/2026-12-31-a-wide-challenge-older-than-the-newest.md).
+#[test]
+fn an_old_kept_challenge_of_1200_bytes_says_nothing_of_a_short_one_with_its_data() {
+    let mut p = challenged(0, false);
+    let mut t = 10_000_000;
+    let mut ask = |p: &mut Paths, d: u8, padded: bool| {
+        p.on_timeout(t, 999_000);
+        p.start_challenge(1, D(d), t, vstd::prelude::Ghost::assume_new());
+        assert_eq!(p.take_challenge(1, padded, t, 1), Some(D(d)));
+        t += 10_000_000;
+    };
+    // `D(1)` in 1200 bytes, given up; `D(1)` again and six others, short, given up; a short one that is answered and validates
+    // the path, so is not kept; and a probe.
+    ask(&mut p, 1, true);
+    ask(&mut p, 1, false);
+    for d in 2..8 {
+        ask(&mut p, d, false);
+    }
+    ask(&mut p, 8, false);
+    assert_eq!(p.on_response(D(8)), Some(1));
+    assert!(!p.mtu_ok(1));
+    ask(&mut p, 10, true);
+    // The answer to `D(1)`: of the newest nine sends only the short one had it.
+    assert_eq!(p.on_response(D(1)), Some(1));
+    assert!(!p.mtu_ok(1), "the one of 1200 bytes is the tenth newest");
+}
