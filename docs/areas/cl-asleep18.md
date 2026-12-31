@@ -21,6 +21,12 @@ ensures across many callers (docs/areas/cl-asleep17.md), and item 2 waits for `p
 `uses_ended`: `lemma_ended_case` is under 20% of the cap (its tail is `uses_silent`'s) and `lemma_ended_facts` 66% (`lemma_facts_lives`
 split off), `lemma_cut_ready` 70%, by `scripts/dev.sh`, seed 0. `comment_gate.py` passes (`uses_held.rs` said "not proved" of an address).
 
+## Checked
+
+`scripts/quick.sh` of `shell/{uses_took, took_case, took_over, uses_silent, took_run, took_path, uses_ended, gone_first, uses_rest,
+assembly, uses_held}`, seeds 0-4, all pass. `cargo test -p shell`; `textgate`, `proof-callers`, `conflict-markers`, `stub-gate`,
+`check-quotes`, `duvet`, `comment_gate.py`, `clean-tree`. No crate was run whole.
+
 ## Left
 
 - Item 3, ends by a packet: the packet ends the connection only through a later act (`Read`, HTTP/3, TLS), so `ending` does not hold at
