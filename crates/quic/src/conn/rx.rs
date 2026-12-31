@@ -3961,6 +3961,8 @@ impl Connection {
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             // A client with a zero-length CID has one for the path it is heard on (`path_followed`).
             k is OneRtt && final(self).peer_cids.zero_len_spec() ==> crate::api_spec::conn_paths::has_dcid(final(self).paths, path),
+            k is OneRtt && path != final(self).paths.active_spec() && !crate::api_spec::conn_paths::has_dcid(final(self).paths, path)
+                ==> crate::api_spec::p10a::all_held(final(self).paths, final(self).peer_cids.entries(), final(self).peer_cids.received_cids()),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),

@@ -3859,6 +3859,9 @@ impl Connection {
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
             non_probing && old(self).recv_1.largest_spec() == Some(pn) ==> crate::api_spec::conn_paths::went_there(final(self).paths, path)
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            // A path left without a DCID is left so for want of one (`path_followed`).
+            !(old(self).lc.phase_spec() is Closed) && path != final(self).paths.active_spec() && final(self).paths.path(path).dcid is None
+                ==> crate::api_spec::p10a::all_held(final(self).paths, final(self).peer_cids.entries(), final(self).peer_cids.received_cids()),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
