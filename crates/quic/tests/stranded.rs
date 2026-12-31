@@ -190,3 +190,26 @@ fn takes_back_an_id_that_nothing_went_under() {
     assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
     assert_eq!(t.c.path_dcid(1), None);
 }
+
+/// RFC 9000 §9.5: the client used one of our IDs on both addresses, so it linked the two itself, and one of its IDs sent to both
+/// links nothing more. The active path loses its ID, and the only one left is held by such a path, which is not validated: the
+/// connection goes on with that ID. It used to close silently.
+#[test]
+fn takes_the_id_of_a_path_the_client_linked() {
+    let mut t = open();
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    t.send(1, L0.to_vec(), vec![Frame::Ping], 3_000);
+    let other = t.ids[0].clone();
+    t.send(1, other.clone(), vec![Frame::Ping], 3_500);
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()), "a new ID of ours gets a new ID of theirs");
+    t.send(1, other, vec![Frame::Ping], 3_600);
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 4_000);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.path_dcid(0), Some(D1.to_vec()));
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 5_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+}

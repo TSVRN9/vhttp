@@ -38,9 +38,9 @@ pub open spec fn c_home() -> nat {
 }
 
 /// `rewrite_active`: `current()`, the walk for another holder, an unused CID, another path to move to, the pairs repaired,
-/// the walk for a holder that sent nothing under it.
+/// the walk for a holder that sent nothing under it, the walk for one the peer's reuse joins to the path and whether its CID stands.
 pub open spec fn c_rw_active() -> nat {
-    2 * crate::cid::c_pc_walk() + 3 * c_path_walk() + c_home()
+    3 * crate::cid::c_pc_walk() + 4 * c_path_walk() + c_home()
 }
 
 /// `rewrite_path`: whether its CID is retired, and an unused CID.
@@ -612,7 +612,7 @@ impl Connection {
 
     /// The active path `a`, its ID retired, takes `cur` back from `q`, the one path that holds it, which sent nothing under it.
     #[verifier::spinoff_prover]
-    fn take_held_back(&mut self, a: PathId, q: PathId, cur: &[u8])
+    fn take_held_back(&mut self, a: PathId, q: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
             !old(self).closed_spec(),
             cur@.len() > 0,
@@ -632,6 +632,8 @@ impl Connection {
                 0 <= i < old(self).peer_cids.entries().len() && !(#[trigger] old(self).peer_cids.entries()[i]).3
                     ==> old(self).peer_cids.entries()[i].1@ != cur@,
         ensures
+            final(bud).n() == old(bud).n(),
+            final(bud).asked() <= old(bud).asked() + m_cid(),
             final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             Connection::n9_kept(*old(self), *final(self)),
@@ -656,6 +658,7 @@ impl Connection {
             self.lemma_forgot(s0, a, q, cur@, unsent);
         }
         let ghost s1 = *self;
+        proof { Budget::ask(bud, m_cid()); }
         self.hold_dcid(a, Some(cur));
         proof {
             crate::api_spec::path_heard::lemma_tr_edit(s0.paths, s1.paths, q);
@@ -1510,7 +1513,8 @@ impl Connection {
         }
     }
 
-    /// `assign_bare`'s last way: `q` takes the DCID of `r`, a path the peer used one CID of ours on with it (apart for the rlimit).
+    /// `q` takes the DCID of `r`, a path the peer used one CID of ours on with it: the peer linked the two itself, which the same CID from
+    /// us does not do again (RFC 9000 §9.5). `assign_bare`'s last way, and `leave_active`'s (apart for the rlimit).
     #[verifier::spinoff_prover]
     fn take_rebound(&mut self, q: PathId, r: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -1518,7 +1522,7 @@ impl Connection {
             old(self).dcids_weak(),
             old(self).paths.has(q),
             old(self).paths.has(r),
-            old(self).paths.path(q).dcid is None,
+            old(self).may_drop(q),
             old(self).paths.path(r).dcid is Some,
             crate::api_spec::cid_hist::cid_rebound(old(self).paths, r, q),
         ensures
@@ -1542,6 +1546,10 @@ impl Connection {
             final(self).paths.path(q).dcid == old(self).paths.path(r).dcid,
             final(self).paths.path(q).dcid is Some,
             forall|p: PathId| p != q ==> #[trigger] final(self).paths.path(p).dcid == old(self).paths.path(p).dcid,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            kept_lone(old(self).paths, final(self).paths, q),
     {
         proof { reveal(parts::wf_parts); }
         proof { Budget::ask(bud, m_cid()); }
@@ -1560,7 +1568,7 @@ impl Connection {
         self.hold_dcid(q, Some(d.as_slice()));
         proof {
             Connection::lemma_rx_quiet_trans(s1, s2, *self);
-            assert forall|p: PathId| p != q implies #[trigger] self.paths.path(p).dcid == s1.paths.path(p).dcid by {
+            assert forall|p: PathId| p != q implies lone_off(s1.paths.path(p), #[trigger] self.paths.path(p)) by {
                 assert(lone_off(s1.paths.path(p), s2.paths.path(p)));
             }
         }
@@ -3307,7 +3315,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     fn leave_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
         requires
-            old(bud).n() >= c_home() + 2 * c_path_walk(),
+            old(bud).n() >= c_home() + 3 * c_path_walk() + crate::cid::c_pc_walk(),
             old(self).wf_rest(),
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
@@ -3317,8 +3325,8 @@ impl Connection {
             forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
             old(self).two_paths(),
         ensures
-            final(bud).asked() <= old(bud).asked() + m_cid(),
-            old(bud).n() - final(bud).n() <= c_home() + 2 * c_path_walk(),
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+            old(bud).n() - final(bud).n() <= c_home() + 3 * c_path_walk() + crate::cid::c_pc_walk(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
@@ -3361,6 +3369,15 @@ impl Connection {
             assert(self.stranded()) by {
                 reveal(Connection::stranded);
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
+            }
+        }
+        // RFC 9000 §9.5: the ID of a path that the peer's reuse of ours joins to `a` is `a`'s to send with too.
+        if !self.is_closed() {
+            if let Some(q) = self.rebound_holder(a, Tracked(bud)) {
+                if !self.is_stale(q, Tracked(bud)) {
+                    self.take_rebound(a, q, Tracked(bud));
+                    return a;
+                }
             }
         }
         self.give_up(a, cur, Tracked(bud));
@@ -3409,7 +3426,7 @@ impl Connection {
         if let Some(q) = self.lone_holder(a, cur, Tracked(bud)) {
             // The handshake's path keeps the client's first ID in its history.
             if !self.is_closed() && cur.len() > 0 && !(q == self.hs_path && crate::cid::eq_bytes(cur, self.ids.client_scid())) {
-                self.take_held_back(a, q, cur);
+                self.take_held_back(a, q, cur, Tracked(bud));
                 return;
             }
         }
