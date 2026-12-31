@@ -5,6 +5,7 @@ mod common;
 
 use common::*;
 use quic::conn::*;
+use quic::tp::TransportParams;
 use quic::datagram::*;
 use quic::ack::AckFrame;
 use quic::frame::Frame;
@@ -15,6 +16,7 @@ use vstd::prelude::Tracked;
 
 const D1: [u8; 8] = [0xd1; 8];
 const D2: [u8; 8] = [0xd2; 8];
+const D3: [u8; 8] = [0xd3; 8];
 
 fn new_cid(seq: u64, retire_prior_to: u64, cid: [u8; 8]) -> Frame {
     Frame::NewConnectionId { seq, retire_prior_to, cid: cid.to_vec(), reset_token: [seq as u8; 16] }
@@ -26,7 +28,7 @@ struct Client {
     /// The server's connection IDs, as its NEW_CONNECTION_ID frames give them.
     ids: Vec<Vec<u8>>,
     /// The latest challenge sent to each path.
-    challenge: [Option<[u8; 8]>; 2],
+    challenge: [Option<[u8; 8]>; 3],
 }
 
 impl Client {
@@ -53,17 +55,21 @@ impl Client {
 }
 
 fn open() -> Client {
+    open_with(&ltp(), &ptp())
+}
+
+fn open_with(tp: &TransportParams, pp: &TransportParams) -> Client {
     let first = || PlainPacket {
         kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
-    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), tp, Tracked::assume_new()).unwrap();
     c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(pp, 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
-    let mut t = Client { c, pn: 0, ids: vec![], challenge: [None; 2] };
+    let mut t = Client { c, pn: 0, ids: vec![], challenge: [None; 3] };
     t.drain(20);
     t
 }
@@ -212,4 +218,37 @@ fn takes_the_id_of_a_path_the_client_linked() {
     assert_eq!(t.c.phase(), Phase::Open);
     assert_eq!(t.c.active_path(), 0);
     assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+}
+
+/// The active path loses its ID, joined to no holder of one; the client's other validated address lost its own too, but the client used
+/// one of our IDs there and on an address that still holds one (§9.5 MAY). The connection moves to the validated address under that
+/// ID. It used to close silently.
+#[test]
+fn gives_the_linked_id_to_another_validated_path() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 8;
+    let mut pp = ptp();
+    pp.active_connection_id_limit = 8;
+    let mut t = open_with(&tp, &pp);
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    t.send(0, L0.to_vec(), vec![new_cid(3, 1, D3)], 2_500);
+    let (y1, y2) = (t.ids[0].clone(), t.ids[1].clone());
+    // path 1 takes D2 and is validated, path 2 takes D3 and is not
+    t.send(1, y1.clone(), vec![Frame::Ping], 3_000);
+    let x = t.challenge[1].expect("the new path is challenged");
+    t.send(1, y1.clone(), vec![Frame::PathResponse(x)], 3_100);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(2, y2.clone(), vec![Frame::Ping], 3_200);
+    // the client uses path 2's ID of ours from path 1 once, then its own again
+    t.send(1, y2, vec![Frame::Ping], 3_300);
+    t.send(1, y1, vec![Frame::Ping], 3_400);
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 4_000);
+    assert_eq!(t.c.active_path(), 0);
+    let held: Vec<_> = (0..3).map(|p| t.c.path_dcid(p)).collect();
+    assert_eq!(held, vec![Some(D1.to_vec()), Some(D2.to_vec()), Some(D3.to_vec())], "one ID each");
+    t.send(0, L0.to_vec(), vec![new_cid(3, 3, D3)], 5_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.active_path(), 1);
+    assert_eq!(t.c.path_dcid(1), Some(D3.to_vec()));
 }

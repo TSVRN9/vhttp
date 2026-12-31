@@ -40,7 +40,7 @@ pub open spec fn c_home() -> nat {
 /// `rewrite_active`: `current()`, the walk for another holder, an unused CID, another path to move to, the pairs repaired,
 /// the walk for a holder that sent nothing under it, the walk for one the peer's reuse joins to the path and whether its CID stands.
 pub open spec fn c_rw_active() -> nat {
-    3 * crate::cid::c_pc_walk() + 4 * c_path_walk() + c_home()
+    5 * crate::cid::c_pc_walk() + 6 * c_path_walk() + 4 * c_home()
 }
 
 /// `rewrite_path`: whether its CID is retired, and an unused CID.
@@ -1602,6 +1602,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_quiet_any(*old(self), *final(self)),
             kept_lone(old(self).paths, final(self).paths, q),
+            usable(final(self).paths.path(q)) == usable(old(self).paths.path(q)),
     {
         proof { reveal(parts::wf_parts); }
         proof { Budget::ask(bud, m_cid()); }
@@ -3549,7 +3550,7 @@ impl Connection {
             final(self).not_stale(r),
             final(self).paths.ids() == old(self).paths.ids(),
             // It moves only to a path it may send on, and closes only when there is none.
-            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
+            r != a ==> final(self).lc == old(self).lc && usable(old(self).paths.path(r)) && final(self).is_home(r),
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             (exists|i: int|
                 0 <= i < old(self).peer_cids.entries().len() && !(
@@ -3605,7 +3606,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     fn leave_active(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
         requires
-            old(bud).n() >= c_home() + 3 * c_path_walk() + crate::cid::c_pc_walk(),
+            old(bud).n() >= 4 * c_home() + 4 * c_path_walk() + 3 * crate::cid::c_pc_walk(),
             old(self).wf_rest(),
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
@@ -3616,7 +3617,7 @@ impl Connection {
             old(self).two_paths(),
         ensures
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
-            old(bud).n() - final(bud).n() <= c_home() + 3 * c_path_walk() + crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= 4 * c_home() + 4 * c_path_walk() + 3 * crate::cid::c_pc_walk(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
@@ -3629,7 +3630,7 @@ impl Connection {
             final(self).not_stale(r),
             final(self).paths.ids() == old(self).paths.ids(),
             // It moves only to a path it may send on, and closes only when there is none.
-            r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
+            r != a ==> final(self).lc == old(self).lc && usable(old(self).paths.path(r)) && final(self).is_home(r),
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             (exists|i: int|
                 0 <= i < old(self).peer_cids.entries().len() && !(
@@ -3670,16 +3671,298 @@ impl Connection {
                 }
             }
         }
-        self.give_up(a, cur, Tracked(bud));
-        a
+        self.give_up(a, cur, Tracked(bud))
+    }
+
+    /// The IDs of ours that some path was heard with that holds a DCID it may still send with, a bit each (`SpecPath::heard`).
+    #[verifier::spinoff_prover]
+    fn live_heard(&self, Tracked(bud): Tracked<&mut Budget>) -> (m: u32)
+        requires
+            old(bud).n() >= c_home(),
+            self.paths.wf(),
+            self.peer_cids.wf(),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= c_home(),
+            forall|q: PathId| #[trigger] self.paths.has(q) && self.paths.path(q).dcid is Some && self.not_stale(q) ==> self.paths.path(q).heard & m
+                == self.paths.path(q).heard,
+            // .. and no bit but of those.
+            forall|x: u32| #[trigger] (x & m) != 0 ==> exists|q: PathId|
+                #[trigger] self.paths.has(q) && self.paths.path(q).dcid is Some && self.not_stale(q) && x & self.paths.path(q).heard != 0,
+    {
+        proof { self.paths.lemma_wf(); }
+        let n = self.paths.len();
+        let mut i: usize = 0;
+        let mut m: u32 = 0;
+        proof {
+            assert forall|x: u32| #[trigger] (x & m) == 0 by {
+                assert(x & 0u32 == 0) by (bit_vector);
+            }
+        }
+        while i < n
+            invariant
+                bud.asked() <= old(bud).asked(),
+                self.paths.wf(),
+                self.peer_cids.wf(),
+                n == self.paths.ids().len(),
+                i <= n,
+                forall|k: int|
+                    #![trigger self.paths.ids()[k]]
+                    0 <= k < i && self.paths.path(self.paths.ids()[k]).dcid is Some && self.not_stale(self.paths.ids()[k])
+                        ==> self.paths.path(self.paths.ids()[k]).heard & m == self.paths.path(self.paths.ids()[k]).heard,
+                forall|x: u32| #[trigger] (x & m) != 0 ==> exists|q: PathId|
+                    #[trigger] self.paths.has(q) && self.paths.path(q).dcid is Some && self.not_stale(q) && x & self.paths.path(q).heard != 0,
+                n <= c_path_walk(),
+                old(bud).n() >= c_home(),
+                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_pc_walk()),
+            decreases n - i,
+        {
+            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
+            tick(Tracked(bud), 1);
+            let q = self.path_at(i);
+            if self.paths.dcid(q).is_some() && !self.is_stale(q, Tracked(bud)) {
+                let h = self.paths.heard_of(q);
+                proof {
+                    assert forall|x: u32| #[trigger] (x & m) == x implies x & (m | h) == x by {
+                        assert(x & (m | h) == x) by (bit_vector)
+                            requires
+                                x & m == x,
+                        ;
+                    }
+                    assert(h & (m | h) == h) by (bit_vector);
+                    assert forall|x: u32| #[trigger] (x & (m | h)) != 0 implies exists|r: PathId|
+                        #[trigger] self.paths.has(r) && self.paths.path(r).dcid is Some && self.not_stale(r) && x & self.paths.path(r).heard != 0 by {
+                        assert(x & m != 0 || x & h != 0) by (bit_vector)
+                            requires
+                                x & (m | h) != 0,
+                        ;
+                        if x & m == 0 {
+                            assert(self.paths.has(q));
+                        }
+                    }
+                }
+                m = m | h;
+            }
+            i += 1;
+        }
+        proof {
+            lemma_walk_end(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk());
+            assert forall|q: PathId| #[trigger] self.paths.has(q) && self.paths.path(q).dcid is Some && self.not_stale(q) implies self.paths.path(q).heard & m
+                == self.paths.path(q).heard by {
+                let k = choose|k: int| 0 <= k < self.paths.ids().len() && self.paths.ids()[k] == q;
+                assert(self.paths.ids()[k] == q);
+            }
+        }
+        m
+    }
+
+    /// The path the connection could move to if it were given a DCID: the active `a`, else another validated one, that heard an ID of ours in `m`.
+    #[verifier::spinoff_prover]
+    fn linked_one(&self, a: PathId, m: u32, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
+        requires
+            old(bud).n() >= c_path_walk(),
+            self.paths.wf(),
+            self.paths.has(a),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= c_path_walk(),
+            r matches Some(v) ==> self.paths.has(v) && (v == a || usable(self.paths.path(v))) && self.paths.path(v).heard & m != 0,
+            r is None ==> self.paths.path(a).heard & m == 0 && forall|v: PathId| #[trigger] self.paths.has(v) && usable(self.paths.path(v))
+                ==> self.paths.path(v).heard & m == 0,
+    {
+        proof { self.paths.lemma_wf(); }
+        if self.paths.heard_of(a) & m != 0 {
+            return Some(a);
+        }
+        let n = self.paths.len();
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                bud.asked() <= old(bud).asked(),
+                self.paths.wf(),
+                n == self.paths.ids().len(),
+                i <= n,
+                forall|k: int|
+                    #![trigger self.paths.ids()[k]]
+                    0 <= k < i && usable(self.paths.path(self.paths.ids()[k])) ==> self.paths.path(self.paths.ids()[k]).heard & m == 0,
+                n <= c_path_walk(),
+                old(bud).n() >= c_path_walk(),
+                old(bud).n() - bud.n() == i,
+            decreases n - i,
+        {
+            tick(Tracked(bud), 1);
+            let v = self.path_at(i);
+            if matches!(self.paths.state(v), PathState::Validated) && !self.paths.mtu_failed(v) && self.paths.heard_of(v) & m != 0 {
+                return Some(v);
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|v: PathId| #[trigger] self.paths.has(v) && usable(self.paths.path(v)) implies self.paths.path(v).heard & m == 0 by {
+                let k = choose|k: int| 0 <= k < self.paths.ids().len() && self.paths.ids()[k] == v;
+                assert(self.paths.ids()[k] == v);
+            }
+        }
+        None
+    }
+
+    /// A path other than `v` that holds a DCID it may still send with and was heard with an ID of ours that `v` was heard with.
+    #[verifier::spinoff_prover]
+    fn linked_holder(&self, v: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
+        requires
+            old(bud).n() >= c_home(),
+            self.paths.wf(),
+            self.peer_cids.wf(),
+            self.paths.has(v),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= c_home(),
+            r matches Some(q) ==> q != v && self.paths.has(q) && self.paths.path(q).dcid is Some && self.not_stale(q)
+                && crate::api_spec::cid_hist::cid_rebound(self.paths, q, v),
+            r is None ==> forall|q: PathId|
+                #[trigger] self.paths.has(q) && q != v && self.paths.path(q).dcid is Some && self.not_stale(q) ==> self.paths.path(v).heard
+                    & self.paths.path(q).heard == 0,
+    {
+        proof { self.paths.lemma_wf(); }
+        let n = self.paths.len();
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                bud.asked() <= old(bud).asked(),
+                self.paths.wf(),
+                self.peer_cids.wf(),
+                self.paths.has(v),
+                n == self.paths.ids().len(),
+                i <= n,
+                forall|k: int|
+                    #![trigger self.paths.ids()[k]]
+                    0 <= k < i && self.paths.ids()[k] != v && self.paths.path(self.paths.ids()[k]).dcid is Some && self.not_stale(self.paths.ids()[k])
+                        ==> self.paths.path(v).heard & self.paths.path(self.paths.ids()[k]).heard == 0,
+                n <= c_path_walk(),
+                old(bud).n() >= c_home(),
+                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_pc_walk()),
+            decreases n - i,
+        {
+            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
+            tick(Tracked(bud), 1);
+            let q = self.path_at(i);
+            if q != v && self.paths.dcid(q).is_some() && self.paths.heard_both(v, q) && !self.is_stale(q, Tracked(bud)) {
+                proof {
+                    let (x, y) = (self.paths.path(q).heard, self.paths.path(v).heard);
+                    assert(x & y == y & x) by (bit_vector);
+                    self.paths.lemma_heard_rebound(q, v);
+                }
+                return Some(q);
+            }
+            i += 1;
+        }
+        proof {
+            lemma_walk_end(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk());
+            assert forall|q: PathId| #[trigger] self.paths.has(q) && q != v && self.paths.path(q).dcid is Some && self.not_stale(q) implies self.paths.path(v).heard
+                & self.paths.path(q).heard == 0 by {
+                let k = choose|k: int| 0 <= k < self.paths.ids().len() && self.paths.ids()[k] == q;
+                assert(self.paths.ids()[k] == q);
+            }
+        }
+        None
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10
+    //# An endpoint MAY discard connection state if it does not have a
+    //# validated path on which it can send packets; see Section 8.2.
+    /// Before the connection closes with no DCID left: the active path `a`, else another validated one, takes the DCID of a path that the
+    /// peer's reuse of ours joins to it (RFC 9000 §9.5), and the connection goes on there. None only if no such pair is.
+    #[verifier::spinoff_prover]
+    fn join_home(&mut self, a: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
+        requires
+            old(bud).n() >= 3 * c_home() + c_path_walk() + 2 * crate::cid::c_pc_walk(),
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            !old(self).closed_spec(),
+            a == old(self).paths.active_spec(),
+            !old(self).not_stale(a),
+            old(self).stranded(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+            old(bud).n() - final(bud).n() <= 3 * c_home() + c_path_walk() + 2 * crate::cid::c_pc_walk(),
+            r is None ==> *final(self) == *old(self) && final(bud).asked() <= old(bud).asked(),
+            // With no pair left: no validated path, nor the active one, heard an ID of ours that a DCID still good was heard with.
+            r is None ==> forall|v: PathId, q: PathId|
+                #[trigger] old(self).paths.has(v) && #[trigger] old(self).paths.has(q) && q != v && (v == a || usable(old(self).paths.path(v)))
+                    && old(self).paths.path(q).dcid is Some && old(self).not_stale(q) ==> old(self).paths.path(v).heard & old(self).paths.path(q).heard == 0,
+            final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
+            r matches Some(v) ==> final(self).paths.active_spec() == v && final(self).not_stale(v) && final(self).paths.path(v).dcid is Some && (v != a
+                ==> usable(old(self).paths.path(v)) && usable(final(self).paths.path(v))),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+            self.peer_cids.lemma_wf();
+        }
+        let ghost s0 = *self;
+        let m = self.live_heard(Tracked(bud));
+        let v = match self.linked_one(a, m, Tracked(bud)) {
+            Some(v) => v,
+            None => {
+                proof {
+                    assert forall|v: PathId, q: PathId|
+                        #[trigger] s0.paths.has(v) && #[trigger] s0.paths.has(q) && q != v && (v == a || usable(s0.paths.path(v))) && s0.paths.path(q).dcid is Some
+                            && s0.not_stale(q) implies s0.paths.path(v).heard & s0.paths.path(q).heard == 0 by {
+                        let (h, g) = (s0.paths.path(v).heard, s0.paths.path(q).heard);
+                        assert(g & m == g);
+                        assert(h & g == 0) by (bit_vector)
+                            requires
+                                h & m == 0,
+                                g & m == g,
+                        ;
+                    }
+                }
+                return None;
+            },
+        };
+        let q = match self.linked_holder(v, Tracked(bud)) {
+            Some(q) => q,
+            // `m` is the union over the holders, so one of them was heard with what `v` was: not reached.
+            None => {
+                proof {
+                    let h = s0.paths.path(v).heard;
+                    assert(h & m != 0);
+                    let q = choose|q: PathId| #[trigger] s0.paths.has(q) && s0.paths.path(q).dcid is Some && s0.not_stale(q) && h & s0.paths.path(q).heard != 0;
+                    assert(q != v);
+                }
+                assert(false);
+                return None;
+            },
+        };
+        self.take_rebound(v, q, Tracked(bud));
+        proof {
+            assert(s0.not_stale(q));
+        }
+        if v != a {
+            let ghost s1 = *self;
+            self.go_home(v);
+            proof { Connection::lemma_rx_quiet_any_trans(s0, s1, *self); }
+        }
+        Some(v)
     }
 
     /// `rewrite_active` with no DCID of its own and no home left: the active path `a` takes `cur` back from a path that nothing was sent to under
     /// it, else the connection closes silently (split for the rlimit).
     #[verifier::spinoff_prover]
-    fn give_up(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>)
+    fn give_up(&mut self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
         requires
-            old(bud).n() >= 2 * c_path_walk(),
+            old(bud).n() >= 3 * c_home() + 3 * c_path_walk() + 2 * crate::cid::c_pc_walk(),
             old(self).wf_rest(),
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
@@ -3691,8 +3974,8 @@ impl Connection {
                 0 <= i < old(self).peer_cids.entries().len() && !(#[trigger] old(self).peer_cids.entries()[i]).3
                     ==> old(self).peer_cids.entries()[i].1@ != cur@,
         ensures
-            final(bud).asked() <= old(bud).asked() + m_cid(),
-            old(bud).n() - final(bud).n() <= 2 * c_path_walk(),
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+            old(bud).n() - final(bud).n() <= 3 * c_home() + 3 * c_path_walk() + 2 * crate::cid::c_pc_walk(),
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             Connection::n9_kept(*old(self), *final(self)),
@@ -3700,8 +3983,10 @@ impl Connection {
             final(self).wf_rest(),
             final(self).dcids_weak(),
             final(self).frames_kept(*old(self)),
-            final(self).paths.active_spec() == a,
-            final(self).not_stale(a),
+            final(self).paths.active_spec() == r,
+            final(self).not_stale(r),
+            // It moves only to a path it may send on (given the DCID it shares with a linked one).
+            r != a ==> final(self).lc == old(self).lc && usable(old(self).paths.path(r)) && final(self).is_home(r),
             final(self).paths.ids() == old(self).paths.ids(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
@@ -3717,10 +4002,18 @@ impl Connection {
             // The handshake's path keeps the client's first ID in its history.
             if !self.is_closed() && cur.len() > 0 && !(q == self.hs_path && crate::cid::eq_bytes(cur, self.ids.client_scid())) {
                 self.take_held_back(a, q, cur, Tracked(bud));
-                return;
+                return a;
+            }
+        }
+        // RFC 9000 §9.5: a path the peer's reuse joins to a DCID may send with it.
+        if !self.is_closed() {
+            proof { assert(self.stranded()); }
+            if let Some(v) = self.join_home(a, Tracked(bud)) {
+                return v;
             }
         }
         self.strand_active(a, cur, Tracked(bud));
+        a
     }
 
     /// A path other than the active `a`: if it holds a retired CID it takes `a`'s when the peer

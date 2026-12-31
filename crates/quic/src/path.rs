@@ -3903,6 +3903,18 @@ impl Paths {
         self.paths.index(i).heard & self.paths.index(j).heard != 0
     }
 
+    /// `SpecPath::heard` of path `id`.
+    pub fn heard_of(&self, id: PathId) -> (r: u32)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            r == self.path(id).heard,
+    {
+        let i = self.find(id);
+        self.paths.index(i).heard
+    }
+
     /// The peer used our CID `d` on path `id`.
     pub fn set_peer_used(&mut self, id: PathId, d: &[u8])
         requires
