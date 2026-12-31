@@ -370,6 +370,8 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
         n.addrs.contains_key(0),
     ensures
         n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l, f, false),
+        // With one path the two are one: the period is neither shorter nor longer than the acts say.
+        (forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0) ==> 3 * n.q.h3s.conn.v_pto_spec() == kept_for(h, cfg, l, f, false),
 {
     let (a, b) = (s.q.h3s.conn, n.q.h3s.conn);
     let (v, w) = (a.ld.now_state().v, b.ld.now_state().v);
@@ -398,6 +400,9 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
     lemma_pto_tail(n);
     assert(rtt_base(w.rtt[0], mad, PacketKind::OneRtt) == rtt_base(rtt(h, cfg, l, f, x), mad, PacketKind::OneRtt));
     lemma_three(h, cfg, l, f, x);
+    if forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0 {
+        crate::pto_one::lemma_pto_one(n);
+    }
 }
 
 // =====================================================================================================================

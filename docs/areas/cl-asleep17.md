@@ -29,8 +29,22 @@ gone_unasked, uses_close}` (all pass; the last five changed only in visibility).
 `proof-callers`, `conflict-markers`, `stub-gate`, `comment-gate`, `check-quotes`, `duvet`, `clean-tree`. `carryovers` fails on the
 roadmap's cl-rulings row, not touched here. No crate was run whole.
 
+## 2. `Wake` of a `Closing` or `Draining` slot: the first piece
+
+`gone_kept::lemma_pto_left` now says both directions where the slot has path 0 alone (`pto_one::lemma_pto_one`: `quic`'s `pto_max` over
+slots that are all 0 is path 0's): three of the probe timeout are `kept_for`. No case has left the premise by it. Checked: `shell/pto_one`
+and `shell/gone_kept` on seeds 0-4 with `quick.sh`.
+
+What the upper bound against `end_at(.., true)` still needs, by reading:
+
+- the closing deadline as an equality above `quic`. `Lifecycle::enter_closing` sets `now + 3 * pto`; `quictls::ends::ended_in` and
+  `close_body`'s `shut_after` keep `>=` only;
+- that the unit that took the slot out of `Open` is no later than the first prefix of the acts that is `ending`. That is "the server
+  closes in the unit that gives it the ground", which the master's close clauses have only for some grounds (`errors_end` at `Sent`);
+- `ended_for(.., true)` at that prefix: for an `Opened` act it is `kept_upto` over its frames, so the path and round trip must be tied
+  inside the packet, the upper side of what `gone_took` did for the lower one.
+
 ## Next
 
-2. `Wake` of a `Closing` or `Draining` slot: the upper bound against `end_at(.., true)`; start as docs/areas/cl-asleep16.md says
-   (`gone_kept::lemma_pto_left` as an equality for one path).
-3. `Close` with no packet number left, after `phase-cl-joinlives` holds 6277de602.
+2. as above.
+3. `Close` with no packet number left, after `phase-cl-joinlives` holds 6277de602 (it did not when this was written).
