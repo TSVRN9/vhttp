@@ -64,7 +64,7 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
 /// Unit `k` took up a datagram whose first bytes name connection `b`, its token is that of another, `c`, and `b` did not get away with
 /// nothing of it: it was made to drain by it, or closed for a packet of it that no act shows, and processed none (RFC 9000 §10.3.1 lets
 /// the check be skipped where one was processed; docs/design/told-token.md). A datagram that no connection is to take for a reset is not one.
-pub open spec fn left_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
+spec fn left_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
     let (d, from, s, t) = (units[k]->Datagram_d, units[k]->Datagram_from, run[k], run[k + 1]);
     route_spec(s.route, d) matches SpecRoute::Existing(b) && token_owner(s, d, from) matches Some(c) && c != b && !(took_none(s.slots[b].q, t.slots[b].q)
         || entry_new(s.slots[b].q.log, t.slots[b].q.log) || drained_unfed(s.slots[b].q, t.slots[b].q))
@@ -284,11 +284,6 @@ proof fn lemma_behind_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 
-/// So did the unit that took up `h[at]`.
-pub open spec fn told_left(run: Seq<SpecServer>, units: Seq<Unit>, at: int) -> bool {
-    exists|k: int| 0 <= k < units.len() && units[k] is Datagram && run[k].hist.len() == at && #[trigger] left_at(run, units, k)
-}
-
 /// Life `l`, there when the turn of `h[at]` began and when it came, and not over: if the datagram is a Stateless Reset for it, that ended it, or it
 /// takes no datagram from where this one came.
 #[verifier::opaque]
@@ -308,10 +303,10 @@ pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)
 }
 
-/// And every datagram that names another: its life was told of it, or it is one of those left (`told_left`).
+/// And every datagram that names another: its life was told of it.
 #[verifier::opaque]
 pub open spec fn all_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>) -> bool {
-    forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && !told_left(run, units, at)
+    forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len()
         ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)
 }
 
@@ -1280,7 +1275,6 @@ proof fn lemma_none_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 proof fn lemma_behind_kept_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
-        !told_left(run, units, run[k].hist.len() as int),
         0 <= k < units.len(),
         units[k] is Datagram,
         told_pair(run[k], units[k]->Datagram_d, units[k]->Datagram_from) is Some,
@@ -1293,7 +1287,7 @@ proof fn lemma_behind_kept_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
 {
     let (s, t, d, from) = (run[k], run[k + 1], units[k]->Datagram_d, units[k]->Datagram_from);
     let b = route_spec(s.route, d)->Existing_0;
-    assert(!left_at(run, units, k));
+    lemma_none_left(h, cfg, run, units, k);
     assert(unit_ok(s, units[k], t)) by {
         crate::amps_named::lemma_run_step(h, cfg, run, units, k);
     }
@@ -1313,7 +1307,6 @@ proof fn lemma_behind_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     requires
         server_ok_run(h, cfg, run, units),
         crate::told_token::all_told(run, units),
-        !told_left(run, units, at),
         0 <= k < units.len(),
         units[k] is Datagram,
         units[k]->Datagram_d == ev_data(h[at]),
@@ -1331,7 +1324,7 @@ proof fn lemma_behind_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(behind_token);
     let (d, from, s) = (ev_data(h[at]), ev_peer(h[at]), run[k]);
     let b = route_spec(s.route, d)->Existing_0;
-    assert(!left_at(run, units, k));
+    lemma_none_left(h, cfg, run, units, k);
     assert(token_owner(s, d, from) == Some(c));
     lemma_behind_held(h, cfg, run, units, k);
     assert(took_none(s.slots[b].q, run[k + 1].slots[b].q));
@@ -1495,7 +1488,6 @@ spec fn behind_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Se
     &&& (run_ok(h, cfg, run, units))
     &&& (lives_are(run, units, ls))
     &&& (crate::told_token::all_told(run, units))
-    &&& (!told_left(run, units, at))
     &&& (behind_quiet(run, units, k))
     &&& (0 <= k < units.len())
     &&& (units[k] is Datagram)
@@ -1522,7 +1514,6 @@ proof fn lemma_behind_cased(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 {
     hide(server_ok_run);
     hide(run_ok);
-    hide(told_left);
     hide(led_of);
     hide(reset_now);
     hide(told_follows_at);
@@ -1539,7 +1530,6 @@ proof fn lemma_behind_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
         crate::told_token::all_told(run, units),
-        !told_left(run, units, at),
         0 <= k < units.len(),
         units[k] is Datagram,
         units[k]->Datagram_d == ev_data(h[at]),
@@ -1700,7 +1690,7 @@ pub proof fn lemma_all_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
 {
     hide(server_ok_run);
     reveal(all_behind_heard);
-    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && !told_left(run, units, at)
+    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len()
         implies unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], whole(run, units, ls)[j], at) || opened_by_one(ls, at) by {
         assert(to_hear(h, run, units, ls, at, j)) by {
             reveal(to_hear);
@@ -1817,7 +1807,7 @@ proof fn lemma_token_behind_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         route_spec(run[k].route, ev_data(h[at])) != SpecRoute::Existing(c),
         shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) != SpecRoute::Reset(c),
     ensures
-        crate::told_token::all_told(run, units) && !told_left(run, units, at),
+        crate::told_token::all_told(run, units),
         behind_token(run[k], c, h[at]),
 {
     hide(server_ok_run);
@@ -1827,7 +1817,7 @@ proof fn lemma_token_behind_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     reveal(token_case);
     reveal(took_at);
     lemma_table_to(h, cfg, run, units, ls, k, c, j, at);
-    assert(crate::told_token::all_told(run, units) && !told_left(run, units, at)) by {
+    assert(crate::told_token::all_told(run, units)) by {
         reveal(to_hear);
     }
     assert(behind_token(run[k], c, h[at])) by {
@@ -2162,6 +2152,10 @@ proof fn lemma_token_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     hide(route_spec);
     lemma_token_behind_at(h, cfg, run, units, ls, at, k, c, j);
     lemma_case_unit(h, cfg, run, units, ls, at, k, c, j);
+    assert(server_ok_run(h, cfg, run, units) && 0 <= k < units.len() && units[k] is Datagram) by {
+        reveal(token_case);
+    }
+    lemma_none_left(h, cfg, run, units, k);
 }
 
 /// Behind the token where `b` took something of the datagram: that alone meets the clause.
@@ -2327,7 +2321,7 @@ proof fn lemma_one_token(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 /// What makes the server's part of datagram `at` for life `j` known: it names no other, or its `Told` was seen to.
 #[verifier::opaque]
 spec fn to_hear(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, j: int) -> bool {
-    names_no_other(h, ls, at, j) || crate::told_token::all_told(run, units) && !told_left(run, units, at)
+    names_no_other(h, ls, at, j) || crate::told_token::all_told(run, units)
 }
 
 /// Unit `k` took up the datagram `h[at]`.

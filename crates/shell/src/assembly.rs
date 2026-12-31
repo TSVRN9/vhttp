@@ -24,7 +24,6 @@ use crate::soon::{lemma_clock_unit, lemma_hist_kept};
 #[allow(unused_imports)]
 use crate::story::*;
 #[cfg(verus_keep_ghost)]
-use crate::own_reset::told_left;
 #[cfg(verus_keep_ghost)]
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -76,8 +75,6 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`. What an open connection does with what it received is proved
     // (`uses_rest::lemma_lives_asleep`)
     &&& lives_asleep_rest(t, h, cfg, ls)
-    // E4: `received_ok`; of the client's reset
-    &&& resets_answered(h, cfg, y.run, y.units, y.ls, ls)
 }
 
 /// The datagram `h[at]` came, in a turn whose draw was of use.
@@ -93,17 +90,6 @@ pub open spec fn there_for(h: Seq<Ev>, l: Life, at: int) -> bool {
 /// The acts of life `l` when `h[at]` is taken up.
 pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
     until_tick(l, tick_of(h, at))->0.push(Act::Tick { at: tick_of(h, at) })
-}
-
-/// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram: in the corners alone
-/// (`reset_corner`, by the lives `ys` without loss recovery's acts), and of those only where the named connection kept the datagram or the
-/// token's own could not take the unit (`own_reset::told_left`); for of every other datagram it is proved
-/// (`resets_left::lemma_reset_heard`, `lemma_behind_heard`).
-#[verifier::opaque]
-pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ls: Seq<Life>) -> bool {
-    forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && reset_corner(h, cfg, ys, at, j)
-        && told_left(run, units, at)
-        ==> reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)
 }
 
 /// What `received_ok` asks of the datagram `h[at]` where no connection takes it: a Version Negotiation packet, a Stateless Reset, or a new
@@ -223,16 +209,13 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         crate::reset_out::all_resets_heard(h, cfg, ys, ms),
         crate::own_reset::all_own_resets_heard(h, cfg, ys, ms),
         crate::own_reset::all_behind_heard(h, cfg, run, units, ys, ms),
-        resets_answered(h, cfg, run, units, ys, ms),
     ensures
         resets_all(h, cfg, ms),
 {
     reveal(resets_all);
     assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies reset_seen(
         h, cfg, ms[j], in_turn(h, ms[j], at), at) || opened_by_one(ms, at) || given_to_another(h, ms, at, j) by {
-        if reset_corner(h, cfg, ys, at, j) && told_left(run, units, at) {
-            reveal(resets_answered);
-        } else if reset_corner(h, cfg, ys, at, j) {
+        if reset_corner(h, cfg, ys, at, j) {
             lemma_not_first(h, ys, ms, at, j);
             reveal(both_lives);
             lemma_behind_heard(h, cfg, run, units, ys, ms, at, j);
@@ -777,7 +760,6 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     assert(ls.len() == 0);
     reveal(acts_left);
     reveal(lives_asleep_rest);
-    reveal(resets_answered);
 }
 
 /// What `mastered` is for: when nothing is left unproved, the statement.

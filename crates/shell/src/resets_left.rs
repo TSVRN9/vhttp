@@ -532,11 +532,9 @@ pub proof fn lemma_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         until_tick(ms[j], tick_of(h, at)) is Some && !gone_by(ms[j], at),
         takes_from(h, until_tick(ms[j], tick_of(h, at))->0, ev_peer(h[at])),
         ticks_ok(h, ls[j]),
-        !told_left(run, units, at),
     ensures
         opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j),
 {
-    hide(told_left);
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);
     }
