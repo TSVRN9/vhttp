@@ -136,8 +136,11 @@ proof fn lemma_step_flight(a: LdState, act: LdAct, b: LdState, k: PacketKind, x:
             assert(same_sent(s[x + n], t[x]));
         },
         LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
-            assert(t[x] == s[x + 1]);
-            assert(same_sent(s[x + 1], t[x]));
+            // main gives up the second oldest record, so the head and its loss time stay
+            let y = if x < 1 { x } else { x + 1 };
+            quic::api_spec::ld_run::lemma_evict_recs(s);
+            assert(t[x] == quic::api_spec::ld_run::evict_recs(s)[x]);
+            assert(same_sent(s[y], t[x]));
         },
         LdAct::Discard { k: k2 } => {
             assert(sp(k2) != sp(k));
@@ -1002,10 +1005,11 @@ pub proof fn lemma_quiet_loss_queue(h: Seq<Ev>, b: Seq<Act>, t: Seq<Act>, r: LdR
             LdAct::Lost { k, .. } => k,
             _ => act->Evicted_k,
         };
-        assert(0 <= n < s.fl[sp(k)].len() && d[n].space == sp(k) && d[n].r == s.fl[sp(k)][n]);
+        let y = if act is Evicted { 1 + n } else { n };
+        assert(0 <= y < s.fl[sp(k)].len() && d[n].space == sp(k) && d[n].r == s.fl[sp(k)][y]);
         lemma_quiet_tab_at(h, b, t, r, o, j, m, k);
-        assert(of_tab(h, b + t, k, s, m, n));
-        lemma_queue_of_tab(h, b + t, r, j, m, k, n, d[n]);
+        assert(of_tab(h, b + t, k, s, m, y));
+        lemma_queue_of_tab(h, b + t, r, j, m, k, y, d[n]);
     }
 }
 

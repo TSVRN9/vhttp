@@ -550,7 +550,7 @@ proof fn lemma_held_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs:
 
 /// `n` went on from `o` with no packet taken.
 spec fn untaken(o: LdRun, n: LdRun) -> bool {
-    n.grew(o) && forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Pump)
+    n.grew(o) && forall|v: int| o.steps.len() <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Pump) && !(n.steps[v].act is Limited)
 }
 
 #[verifier::spinoff_prover]
@@ -563,7 +563,7 @@ proof fn lemma_untaken_trans(a: LdRun, b: LdRun, c: LdRun)
 {
     quic::api_spec::ld_run::lemma_grew_trans(a, b, c);
     reveal(LdRun::grew);
-    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies !((#[trigger] c.steps[v]).act is Pump) by {
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies !((#[trigger] c.steps[v]).act is Pump) && !(c.steps[v].act is Limited) by {
         if v < b.steps.len() {
             assert(c.steps.take(b.steps.len() as int)[v] == c.steps[v] || c.steps.subrange(0, b.steps.len() as int)[v] == c.steps[v]);
             assert(b.steps[v] == c.steps[v]);
@@ -580,7 +580,7 @@ proof fn lemma_idle_untaken(o: LdRun, n: LdRun)
 {
     reveal(ld_idle);
     reveal(LdRun::grew);
-    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Pump) by {
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Pump) && !(n.steps[v].act is Limited) by {
         assert(no_frames(n.steps[v].act));
     }
 }
@@ -687,6 +687,36 @@ proof fn lemma_heard_first(e: LdRun, m: LdRun, r: LdRun, log: Seq<TlsCall>, i: n
         assert(v < m.steps.len());
         assert(r.steps.subrange(0, m.steps.len() as int)[u] == r.steps[u]);
         assert(m.steps[u] == r.steps[u]);
+    }
+}
+
+/// Recovery's history of a datagram that ended its connection, up to the packet that did: it goes on from the slot's, and marks no
+/// window (a received packet marks none, RFC 9002 §7.8).
+#[verifier::spinoff_prover]
+pub proof fn lemma_cut_unmarked(old: SpecServer, now: u64, new: SpecServer, c: ConnId)
+    requires
+        cut_there(old, now, new, c),
+    ensures
+        ({
+            let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, now, new, c));
+            let o = e.steps.len() as int;
+            &&& z.grew(e) && o <= z.steps.len() && z.steps.take(o) =~= e.steps && z.at(o) == e.now_state()
+            &&& quic::api_spec::ld_marks::marks_last(z, o)
+        }),
+{
+    let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, now, new, c));
+    let o = e.steps.len() as int;
+    assert(cut_history(old, now, new, c, z));
+    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    lemma_log_untaken(e, z, q.log.take(k), p.log.len(), clamped(now, p.h3s.conn.now));
+    reveal(LdRun::grew);
+    assert(z.at(o) == e.now_state()) by {
+        assert(o > 0 ==> z.steps.subrange(0, o)[o - 1] == z.steps[o - 1]);
+    }
+    assert(quic::api_spec::ld_marks::marks_last(z, o)) by {
+        reveal(quic::api_spec::ld_marks::marks_last);
+        assert forall|v: int| o <= v < z.steps.len() - 1 implies !((#[trigger] z.steps[v]).act is Limited) by {}
     }
 }
 
