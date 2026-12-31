@@ -1081,3 +1081,37 @@ The last makes it one more member of the joint induction with `lives_upto`, and 
 `chals_upto` does. Steps 2 and 3 are not begun.
 
 `met_waits_chain` and `met_waits` were made stable over seeds by hiding `waits_until`.
+
+## cl-recpaths16: the joined induction
+
+`settled_run::joined_upto(m)` conjoins `road_upto`, `rtts_upto`, `chals_upto`, `lives_upto` and `path_upto` (`due_at`: the active
+path's address has not failed, or the path's time is over; `waits_at`: `waits_table`) over every open connection at every view up to
+`m`. `settled_joined::lemma_joined_next` takes it from `m` to `m + 1`, and `lemma_joined_run` gives `sends_settled` and
+`dg_left` from it (`settled_run::lemma_joined_gives`). Its premises are `road_left` and, at each unit, `dg_moved_fine`.
+
+So the premises of the theorem have **not** gone down yet: `dg_moved_fine` is a `requires` of internal lemmas, nothing public
+uses `lemma_joined_run`, and `dg_left` is still a premise. No entry point changed.
+
+The waits: `settled_waits` (born, another's transmit, own transmit, every other unit). `due_at`: `settled_due`, a usable path at
+any view (`lemma_due_usable`), a connection born (`lemma_due_born`), its own transmit (`lemma_due_own`: sends at the view's clock
+do not make a settled path fail), the shell's units and observations (`lemma_due_quiet`), a timer (`lemma_due_timer`: a path whose
+time is over gives way to a usable one), a datagram or pump that keeps the path or goes to a usable one (`lemma_due_dgram`).
+
+### The one case left (row mm-moved-unasked)
+A datagram's or pump's unit changes the active path to one that cannot be used. Then the new acts must hold a 1-RTT packet, no
+probe, from that path's address: `came_from` then answers every wait that is over, so the address has not failed. It is true of
+the server as read: in a receive the active path changes by following the newest non-probing packet (`migrate`), or because the
+peer's connection IDs forced it (`cids.rs`: `go_home`, to a usable path, `Connection::none_robbed`). No `ensures` of `quic` says
+so: `followed::rx_followed` speaks only of the newest 1-RTT packet, `conn_moved_asked` only of the state of the two paths.
+What is to do:
+1. `quic`: from before to after a datagram on `path`, the connection open, `active' != active` implies `usable(active')` or
+   (`active' == path` and a packet the unit added to `rx_log` is 1-RTT and not `frames_probe`). Where `moved_asked` is threaded
+   in `conn/rx.rs` is the chain it goes along; the steps that move are in `conn/cids.rs`.
+2. `quictls`: the same of `receive_step` and `pump_step`.
+3. `shell`: that packet's `Opened` act among the unit's (as `road_dgram::lemma_road_opens` matches them), then
+   `met_road::lemma_followed_unfailed` on the prefix that ends with it and `lemma_unfailed_kept` for the acts after, none a send.
+Then `dg_moved_fine` is a lemma, `sends_settled` and `dg_left` follow from `road_left` alone, and `dg_left` can go from
+`assembly`.
+
+Found on the way: a `hide` in a body over this run cost more than it saved in most of these lemmas (`lemma_due_usable`,
+`lemma_own_unit`, `lemma_road_same`, `lemma_path_next` ran out with hides and pass without, moves 14 and 24).
