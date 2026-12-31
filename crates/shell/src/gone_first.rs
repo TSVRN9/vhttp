@@ -1049,7 +1049,7 @@ proof fn lemma_first_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// Of the unit that ended the connection for the first packet past the view.
 #[verifier::spinoff_prover]
-proof fn lemma_ender_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int, v: int)
+pub(crate) proof fn lemma_ender_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),

@@ -501,6 +501,7 @@ proof fn lemma_road_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 #[verifier::spinoff_prover]
 proof fn lemma_road_held_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, i: int, c: ConnId, s: int)
     requires
+        one_clock(h),
         run_told(h, cfg, run, units, ts),
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
@@ -511,7 +512,8 @@ proof fn lemma_road_held_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         ts[j].acts.len() > 0 && ts[j].acts.last() is Gone && ts[j].acts.drop_last() == led_of(run, units, i).0.ls[j].acts,
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
-        ls[j].acts.len() > 0,
+        same_life(ts[j], ls[j]),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         strip(ls[j].acts) == strip(ts[j].acts) && strip(ls[j].acts.drop_last()) == strip(ts[j].acts.drop_last()),
         starts(ts[j].acts.drop_last()) && starts(ls[j].acts.drop_last()),
         took_last(ls[j].acts.drop_last(), s),
