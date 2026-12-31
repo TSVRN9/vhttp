@@ -1,0 +1,9 @@
+# The closing period counted from an ACK that the server never took (cl-shutwords, 2026-12-31)
+
+- **Defect**: in the statement, not in the server. Where the server may close for a frame (RFC 9000 §19.15, for one) and need not, the connection is first `ending` at the datagram with the CONNECTION_CLOSE, and `ended_for` gave that act `kept_for`: three times the PTO by every ACK of every packet opened.
+- **History**: one 1-RTT packet holds the frame the server refuses and, behind it, an ACK whose sample raises the probe timeout. The server processes nothing behind the refused frame, so its "current PTO" is the one before that ACK, and it drops the state three of those later. The statement refused the drop.
+- **Escape**: `ended_for` took the least over the packet's cuts only where the last act opened the packet, which is so where the close is a MUST.
+- **Class**: C6, as MM-182, of which this is the other half.
+- **Fix** (ruled on by the coordinator): where the reason of our first CONNECTION_CLOSE came in the last packet opened, the close is one the server may make (`brought_close`: a transport error of `may_close_read` but the AEAD's, and nothing that must end it), the least time also is the least over that packet's cuts (`ended_closed`). The most is as before. RFC 9000 §10.2: "These states SHOULD persist for at least three times the current PTO interval".
+- **Catch**: `critic::ended::lemma_close_before_ack_rejects` accepts it; `lemma_reason_before_last_packet_ends_whole` and `lemma_other_close_ends_whole` keep the whole period where the server read on, must close, or closes for the application or the AEAD's limits.
+- **Sweep**: `lasted_for` (`gone_took`) took the cuts already; `shut_unsaid` asks `kept_for` of a close never sent, which no such packet can have (row in docs/areas/cl-goneshut.md).

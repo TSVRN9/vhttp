@@ -779,12 +779,40 @@ pub open spec fn kept_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     if long && r < p || !long && p < r { p } else { r }
 }
 
-/// How long a connection that ended with the last act of `a` is kept. A packet that ends it does so at one of its frames, and what a server
-/// makes of the frames behind that one, or before it, is its own: the PTO is current as any number of them left it.
+/// Act `s` of `a` opened the last packet of those, and that packet brought the reason of our first CONNECTION_CLOSE, one that the server may
+/// close for and need not: a transport error found in what it read (`may_close_read`). The AEAD's limits are none: those close once the packets
+/// are through.
+#[verifier::opaque]
+pub open spec fn brought_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    &&& 0 <= s < a.len() && a[s] is Opened
+    &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Opened)
+    &&& !must_close(h, cfg, l, a)
+    &&& closed_by_us(h, a) matches Some((app, c)) && !app && c != AEAD_LIMIT_REACHED && may_close_read(h, cfg, l, a.take(s + 1), false, c)
+        && !may_close_read(h, cfg, l, a.take(s), false, c)
+}
+
+/// How long a connection that ended with the last act of `a` is kept. A packet that ends it, or brings the reason it is closed for
+/// (`brought_close`), does so at one of its frames, and what a server makes of the frames behind that one, or before it, is its own: the PTO is
+/// current as any number of them left it. A server that refuses a frame processes nothing behind it, so an ACK frame there gives its round trip
+/// no sample (`critic::ended`).
 pub open spec fn ended_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
     match a.last() {
         Act::Opened { p, .. } => kept_upto(h, cfg, l, a, p.frames.len(), long),
-        _ => kept_for(h, cfg, l, a, long),
+        _ => ended_closed(h, cfg, l, a, long),
+    }
+}
+
+/// `ended_for` where the last act of `a` opened no packet: `kept_for`; but where a packet brought the reason of our close (`brought_close`), the
+/// least time (without `long`) is the least over that packet's cuts too.
+#[verifier::opaque]
+pub open spec fn ended_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
+    let k = kept_for(h, cfg, l, a, long);
+    if !long && exists|s: int| #[trigger] brought_close(h, cfg, l, a, s) {
+        let s = choose|s: int| #[trigger] brought_close(h, cfg, l, a, s);
+        let p = kept_upto(h, cfg, l, a.take(s + 1), a[s]->Opened_p.frames.len(), false);
+        if k < p { k } else { p }
+    } else {
+        k
     }
 }
 

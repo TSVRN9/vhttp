@@ -192,6 +192,12 @@ proof fn lemma_refused_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lo
         ending(h, cfg, l, a),
         end_at(h, cfg, l, a, long) == Some(time_of(h, a) + kept_for(h, cfg, l, a, long)),
 {
+    assert forall|s: int| !#[trigger] brought_close(h, cfg, l, a, s) by {
+        if brought_close(h, cfg, l, a, s) {
+            crate::closing_period::lemma_brought(h, cfg, l, a, s);
+        }
+    }
+    crate::closing_period::lemma_closed_whole(h, cfg, l, a, long);
     assert(broken(h, cfg, l, a, false, a[0]->Refused_code));
     assert(must_close(h, cfg, l, a));
     assert(end_at(h, cfg, l, a.drop_last(), long) is None);
@@ -381,6 +387,7 @@ pub proof fn lemma_end_with_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     ensures
         end_at(h, cfg, l, a, true) matches Some(d) && d < until,
 {
+    crate::closing_period::lemma_closed_bound(h, cfg, l, a, true);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1

@@ -249,7 +249,7 @@ proof fn lemma_probed_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     reveal(ends_at);
     lemma_first_end(h, cfg, l, a, n);
     assert(a.take(n).last() == a[n - 1]);
-    assert(ended_for(h, cfg, l, a.take(n), false) == kept_for(h, cfg, l, a.take(n), false));
+    crate::closing_period::lemma_closed_bound(h, cfg, l, a.take(n), false);
 }
 
 /// ... or it could not be said (`shut_unsaid`).

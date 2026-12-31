@@ -507,6 +507,7 @@ pub(crate) proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<
 {
     hide(ending);
     let b = a.take(e);
+    crate::closing_period::lemma_closed_bound(h, cfg, m, b, false);
     assert(ended_for(h, cfg, m, b, false) <= kept_for(h, cfg, m, b, false)) by {
         if b.last() is Opened {
             lemma_upto_low(h, cfg, m, b, b.last()->Opened_p.frames.len());
