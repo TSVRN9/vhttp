@@ -26,7 +26,7 @@ use quic::amp::AmpEv;
 verus! {
 
 /// A challenge of a packet's frames is among the data its datagram asked.
-proof fn lemma_asks_of(now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, d: Seq<u8>, full: bool)
+pub(crate) proof fn lemma_asks_of(now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, d: Seq<u8>, full: bool)
     requires
         0 <= j < ps.len(),
         ps[j].frames.contains(SpecFrame::PathChallenge(d)),
