@@ -314,6 +314,7 @@ impl ConnApi for Connection {
         self.pass(path, datagram_len, packets, error, now, rand, false, Tracked(b));
     }
 
+    #[verifier::spinoff_prover]
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
         proof { lemma_conn_cost_values(); lemma_tx_fits(); }
         let ghost o = *self;

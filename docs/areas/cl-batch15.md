@@ -43,4 +43,4 @@ left those unchecked. A `dev.sh` run over all of them found what follows; none c
   `flown::lemma_flown_one` over the line, split or without their hides.
 
 Checked (seed 0): `quick.sh` on the modules named here; `dev.sh` on all modules of the join and of pathact2; `cargo test --workspace`; the gates.
-Left: `quic::Connection::poll_transmit` 8.55M in `quick.sh` (over 8M, verifies; not touched by the merges).
+`quic::Connection::poll_transmit` (8.55M, over the line) has a solver of its own: 7.54M.
