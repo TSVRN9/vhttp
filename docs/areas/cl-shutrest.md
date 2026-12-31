@@ -69,3 +69,18 @@ period from a later time. `closed_after` now holds also where one of the two is 
 
 **Checked**: `quick.sh` on `shell/{gone_still,gone_idle}`, seeds 0 to 4; `cargo test --workspace`, `cargo check --all-targets`, the text
 gates. Not run: a whole crate, ct-check, `mutants`.
+
+## Where this stops
+
+`gone_excused` is not yet false at one address, so that arm of `acts_allowed` stays. The rows of `cl-goneshut.md`'s table after this branch:
+
+- **Covered in part without being aimed at**: `closed_fits` asks nothing of why the close stands, so it also holds of a shutdown's close never
+  sent with a reason in an earlier prefix (the row under `closed_halted`'s), where that close had room.
+- **Left, from this branch's rows**: the first Handshake packet ending the connection, `initial_room`'s order condition and the `u64` bounds
+  (above); `quiet_end` for a failed handshake.
+- **Left, not started**: the pump's kept 1-RTT packet right after bytes for TLS (`fed_kept`); a shutdown's close that had no room, its reason
+  already standing; closed in the first datagram but for `closed_at_birth`; a failed handshake outside `closed_by_tls` and
+  `closed_tls_born`; the client's reset token.
+
+Next in line is the contract of `quic` for the first of these (`held::lemma_held_back` for the last packet too): `hs_logged` is kept by every
+public fn of a connection, and the datagram's step would have to export what `validate_closed_b` does.
