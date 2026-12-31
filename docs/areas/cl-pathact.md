@@ -198,3 +198,18 @@ Not done: the direction "the server gives a path up only where `given_up` holds"
 
 `qsg::paths::lemma_begun_first` (7.72M) is split: `lemma_begun_rx` takes the states `pipe_receive_rx` has between. Module
 `quictls/qsg::paths` passes on seeds 0-4 at cec029bd6 (29 verified; the two at 71k and 240k).
+
+## Item (1) of row mm-path-act, step A: the client's IDs are in quic's record (2026-12-31)
+
+`no_id_for` needs that an ID `cid_for` allows is one quic holds. `quic` had one half, that each ID recorded came in a frame
+(`rfc_tokens::recorded_told`). The other is `rfc_given::ids_given`, now a part of `tokens_given` and so of `conn_tied`, for an open
+connection: each NEW_CONNECTION_ID frame of a packet processed has its ID recorded under its number, unless the number is below
+Retire Prior To or was retired with an evicted path; and Retire Prior To is one that a frame asked for. No exec code changed.
+
+**This narrows no premise yet.** Left of item (1), in order: (B) an ID recorded and not retired is an entry of the peer table, and
+a used one is held by a path (`conn::hist::hist_open`, `lemma_recorded_held`); (C) the same over the acts of a life, with the
+address of each path, and `sent_with` against the DCIDs a path's datagrams went under; (D) `same_id` against `cid_same`; then
+`set_aside` from `p10a::all_used` of the path left without an ID, and `act_ok::path_left`'s arm.
+
+`lemma_sat_open_counted` passed at 11.7M or not at all (seed 1 failed before this change too); its reflexivity is now
+`lemma_sat_counted_of`, over any connection with no recovery state.
