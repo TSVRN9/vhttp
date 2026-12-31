@@ -69,6 +69,8 @@ pub(crate) proof fn lemma_chal_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             let ps = run[k + 1].slots[c].q.h3s.conn.paths.paths;
             forall|q: PathId, s: int| ps.ever(q) && 0 <= s < tr(ps, q).len() ==> !((#[trigger] tr(ps, q)[s]) is Asked)
         }),
+        // and it has sent nothing
+        crate::amps::unsent_from(led_of(run, units, k + 1).0.ls[led_of(run, units, k + 1).0.who[c]].acts, 0),
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (w, g) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);

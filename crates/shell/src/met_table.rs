@@ -13,15 +13,10 @@ use quic::route::ConnId;
 use crate::chal_went::sendish;
 use crate::master::*;
 use crate::met_paths::{asked_pairs, met_told};
-use crate::met_steps::answers_new_told;
 #[cfg(verus_keep_ghost)]
 use quic::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_on::of_send;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::path_heard::tr_grew;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::path_met::started_free;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_run::{run_may, val_may, val_run, val_step};
 use crate::slot_paths::addrs_apart;
@@ -78,12 +73,14 @@ pub proof fn lemma_sends_none(h: Seq<Ev>, a: Seq<Act>, m: Map<PathId, Addr>, x: 
     }
 }
 
-/// So a path with no history yet is told there.
+/// So a path whose history sent no challenge is told there, if the acts have it carry the 1200 bytes its history says.
 pub proof fn lemma_met_fresh(h: Seq<Ev>, a: Seq<Act>, m: Map<PathId, Addr>, y: SpecPath, x: Addr)
     requires
         sends_home(h, a, m),
         !m.contains_value(x),
-        y.amp_trace.len() == 0,
+        run_may(y.amp_trace),
+        forall|i: int| 0 <= i < y.amp_trace.len() ==> !((#[trigger] y.amp_trace[i]) is Asked),
+        val_run(y.amp_trace).mtu_ok ==> carried_full(h, a, x),
     ensures
         met_told(h, a, y, x),
 {
@@ -98,11 +95,38 @@ pub proof fn lemma_met_fresh(h: Seq<Ev>, a: Seq<Act>, m: Map<PathId, Addr>, y: S
         lemma_sends_none(h, d, m, x);
     }
     let t = y.amp_trace;
-    assert(t =~= Seq::<quic::amp::AmpEv>::empty());
-    assert(asked_pairs(t) =~= Seq::empty());
-    assert(quic::api_spec::path_run::run_may(t));
-    assert(quic::api_spec::path_met::none_replaced(t));
+    lemma_no_pairs(t, t.len() as int);
+    assert(t.take(t.len() as int) =~= t);
+    assert(quic::api_spec::path_met::none_replaced(t)) by {
+        assert forall|e: int| 0 <= e < t.len() && (#[trigger] t[e]) is Started implies val_run(t.take(e)).owed || val_run(t.take(e)).challenge is None by {
+            lemma_never_asked(t, e);
+        }
+    }
+    assert(crate::met_paths::answers_told(h, a, t, x)) by {
+        assert forall|e: int| 0 <= e < t.len() implies !((#[trigger] t[e]) is Answered) by {
+            lemma_never_asked(t, e);
+        }
+    }
     reveal(met_told);
+}
+
+proof fn lemma_no_pairs(t: Seq<AmpEv>, n: int)
+    requires
+        0 <= n <= t.len(),
+        forall|i: int| 0 <= i < t.len() ==> !((#[trigger] t[i]) is Asked),
+    ensures
+        asked_pairs(t.take(n)) =~= Seq::empty(),
+    decreases n,
+{
+    if n > 0 {
+        lemma_no_pairs(t, n - 1);
+        let u = t.take(n);
+        assert(u.drop_last() =~= t.take(n - 1));
+        assert(u.last() == t[n - 1]);
+        reveal_with_fuel(asked_pairs, 2);
+    } else {
+        assert(t.take(0) =~= Seq::<AmpEv>::empty());
+    }
 }
 
 /// Acts that send nothing and forget nothing keep the table told, whatever they add.
@@ -320,40 +344,6 @@ pub proof fn lemma_never_asked(t: Seq<AmpEv>, n: int)
     }
 }
 
-/// A path new to the table, after a datagram that sent it nothing: told, if the acts have it carry the 1200 bytes its history says.
-pub proof fn lemma_met_new(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, m: Map<PathId, Addr>, y: SpecPath, y2: SpecPath, x: Addr)
-    requires
-        sends_home(h, a, m),
-        !m.contains_value(x),
-        a.is_prefix_of(b),
-        forall|k: int| a.len() <= k < b.len() ==> !((#[trigger] b[k]) is Sent),
-        y.amp_trace.len() == 0,
-        run_may(y2.amp_trace),
-        forall|e: int| 0 <= e < y2.amp_trace.len() ==> !of_send(#[trigger] y2.amp_trace[e]),
-        val_run(y2.amp_trace).mtu_ok ==> carried_full(h, b, x),
-    ensures
-        met_told(h, b, y2, x),
-{
-    lemma_met_fresh(h, a, m, y, x);
-    let (t, t2) = (y.amp_trace, y2.amp_trace);
-    assert(t =~= Seq::<AmpEv>::empty());
-    assert forall|i: int| 0 <= i < t2.len() implies !((#[trigger] t2[i]) is Asked) by {
-        assert(!of_send(t2[i]));
-    }
-    assert(started_free(t, t2)) by {
-        assert forall|e: int| t.len() <= e < t2.len() && (#[trigger] t2[e]) is Started implies val_run(t2.take(e)).owed || val_run(t2.take(e)).challenge is None by {
-            lemma_never_asked(t2, e);
-        }
-    }
-    assert(answers_new_told(h, b, t, t2, x)) by {
-        assert forall|e: int| t.len() <= e < t2.len() implies !((#[trigger] t2[e]) is Answered) by {
-            lemma_never_asked(t2, e);
-        }
-    }
-    assert(tr_grew(t, t2));
-    crate::met_units::lemma_met_quiet(h, a, b, y, y2, x);
-}
-
 /// A unit that is no transmit: the paths the table held by `met_units::lemma_met_unit`, one it added by
 /// `met_units::lemma_unit_new`.
 #[verifier::spinoff_prover]
@@ -415,8 +405,18 @@ pub proof fn lemma_table_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
                     assert(m2.contains_key(q2) && m2[q2] == x);
                 }
             }
-            let y = SpecPath { amp_trace: Seq::empty(), ..pb.path(q) };
-            lemma_met_new(h, a, b, m, y, pb.path(q), x);
+            let t2 = pb.path(q).amp_trace;
+            assert forall|j: int| 0 <= j < t2.len() implies !((#[trigger] t2[j]) is Asked) by {
+                assert(!of_send(t2[j]));
+            }
+            assert(sends_home(h, b, m)) by {
+                assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Sent implies m.contains_value(ev_peer(h[b[n]->Sent_at])) by {
+                    assert(n < a.len());
+                    assert(b.take(a.len() as int) == a);
+                    assert(a[n] == b[n]);
+                }
+            }
+            lemma_met_fresh(h, b, m, pb.path(q), x);
         }
     }
     // the life is the same before and after
