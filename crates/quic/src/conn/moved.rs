@@ -249,6 +249,25 @@ impl Connection {
         shut_now(o.phase_spec(), o.lc.deadline_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now, c.pto_spec())
     }
 
+    /// RFC 9000 §8.1: what the datagram that reached `o` leaves of the handshake's path in `c`. A connection it closed that has no
+    /// Initial space left has that path validated or a Handshake packet recorded: the one that closed it, which is not recorded,
+    /// validates it too. And no datagram takes a validation back (`api_spec::held`).
+    pub(super) open(super) spec fn shut_proved(o: Connection, c: Connection) -> bool {
+        &&& o.phase_spec() is Open && c.phase_spec() is Closing && !c.live(PacketKind::Initial) && !c.complete
+            ==> c.paths.state_spec(c.hs_path) is Validated || c.recv_h.received_pns() != Set::<u64>::empty()
+        &&& !(o.phase_spec() is Open) && o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(c.hs_path) is Validated
+    }
+
+    pub(super) proof fn lemma_shut_proved_view(o: Connection, c: Connection)
+        requires
+            Connection::shut_proved(o, c),
+        ensures
+            crate::api_spec::held::shut_proved(o.view_spec(), c.view_spec()),
+    {
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_live();
+    }
+
     pub(super) proof fn lemma_shut_view(o: Connection, c: Connection)
         ensures
             Connection::shut_after(o, c) <==> conn_shut_now(o.view_spec(), c.view_spec()),

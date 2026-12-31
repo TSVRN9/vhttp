@@ -258,6 +258,8 @@ impl Connection {
         Ghost(p): Ghost<PlainPacket>, Ghost(path): Ghost<PathId>, Ghost(len): Ghost<usize>, Ghost(first): Ghost<Seq<u8>>, Ghost(e0): Ghost<Seq<RxRecEv>>, Ghost(e1): Ghost<Seq<RxRecEv>>,
         Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>)
         requires
+            // RFC 9001 §4.9.1: `o`'s Initial space went only with a Handshake packet recorded.
+            !o.live(PacketKind::Initial) && !o.complete ==> o.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty(),
             o.phase_spec() is Open,
             old(self).wf(),
             old(self).settled(),
@@ -294,6 +296,7 @@ impl Connection {
             old(self).amp_grew(o),
             old(self).crypto_kept_g(o, frames_crypto(p@.frames)),
         ensures
+            Connection::shut_proved(o, *final(self)),
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             final(self).streams == old(self).streams || final(self).streams is None,
             final(self).took_one(o, path, len, first, p@),
@@ -324,6 +327,7 @@ impl Connection {
         }
         let had = self.live_i;
         let ghost solo = *self;
+        assert(solo.recv(PacketKind::Handshake).received_pns() == m.recv(PacketKind::Handshake).received_pns());
         proof {
             if had {
                 reveal(parts::wf_parts);
@@ -381,6 +385,22 @@ impl Connection {
                 Connection::lemma_gated_valid(o, d, *self, path, len, first, cx, i, p);
             }
         }
+        // RFC 9001 §4.9.1: an Initial space gone before the packet went with a Handshake packet recorded.
+        proof {
+            if self.phase_spec() is Closing && !self.live(PacketKind::Initial) && !self.complete && !(self.paths.state_spec(self.hs_path) is Validated) {
+                assert(!(hs && had));
+                assert(!o.live(PacketKind::Initial));
+                assert(!o.complete) by { reveal(Connection::dgram_frame); }
+                let x = choose|x: u64| o.recv(PacketKind::Handshake).received_pns().contains(x);
+                assert(o.recv(PacketKind::Handshake).received_pns().contains(x)) by {
+                    if forall|y: u64| !o.recv(PacketKind::Handshake).received_pns().contains(y) {
+                        assert(o.recv(PacketKind::Handshake).received_pns() =~= Set::<u64>::empty());
+                    }
+                }
+                assert(m.recv(PacketKind::Handshake).received_pns().contains(x)) by { reveal(Connection::records_only); }
+                assert(self.recv(PacketKind::Handshake).received_pns().contains(x));
+            }
+        }
     }
 
     /// `on_gated_one_b`'s end when the packet ended the connection: its frames gave `r` and left `m`, from `b`, now closed for `r`'s error;
@@ -432,6 +452,7 @@ impl Connection {
         ensures
             final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !hs),
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).streams == old(self).streams,
             final(self).took_one(o, path, len, first, p@),
             final(self).wf(),
@@ -468,6 +489,9 @@ impl Connection {
             }
         }
         proof {
+            assert forall|j: PacketKind| #[trigger] self.recv(j).received_pns() == x.recv(j).received_pns() by {
+                reveal(Connection::initial_gone);
+            }
             assert(self.streams == x.streams) by {
                 reveal(Connection::initial_gone);
                 reveal(Connection::moved_discard);
