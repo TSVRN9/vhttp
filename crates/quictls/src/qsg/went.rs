@@ -680,6 +680,7 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
     ensures
         still(old, new),
         new.h3s.conn.v_phase_spec() is Open ==> new.h3s.conn.now == clamped(now, old.h3s.conn.now),
+        new.h3s.conn.v_phase_spec() is Open ==> exists|e: LdEnv| #[trigger] timed_by(old, new, e),
         went(old, new, now),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
 {
@@ -724,6 +725,11 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         // RFC 9002 §6.2.4: a packet is given up only before the poll sends any.
         new.h3s.conn.v_phase_spec() is Open ==> forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted
             ==> quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps),
+        // ... and no step of a poll reports a packet or fires a probe timeout.
+        new.h3s.conn.v_phase_spec() is Open ==> forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() ==> !((#[trigger] new.h3s.conn.ld.steps[v]).act is Acked)
+            && !(new.h3s.conn.ld.steps[v].act is Lost) && !(new.h3s.conn.ld.steps[v].act is Pto),
+        // ... and by none that sends nothing.
+        new.h3s.conn.v_phase_spec() is Open && p is None ==> forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() ==> !((#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted),
         // RFC 9002 §7.7: a poll gives no new burst.
         new.h3s.conn.v_phase_spec() is Open ==> !renewed(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         // RFC 9002 §7.8: only a poll that sent nothing marks the window.
@@ -740,6 +746,16 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted implies
             quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps) by {
             reveal(quic::api_spec::ld_run::ld_polled);
+        }
+        assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() implies !((#[trigger] new.h3s.conn.ld.steps[v]).act is Acked)
+            && !(new.h3s.conn.ld.steps[v].act is Lost) && !(new.h3s.conn.ld.steps[v].act is Pto) by {
+            reveal(quic::api_spec::ld_run::ld_polled);
+        }
+        if p is None {
+            assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() implies !((#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted) by {
+                reveal(quic::api_spec::ld_run::ld_polled);
+                reveal(quic::api_spec::ld_run::unevicted);
+            }
         }
         lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
         lemma_unrenewed_polled(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
@@ -897,6 +913,8 @@ pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         went(old, new, t),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
         new.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_late::lost_right(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t),
+        // RFC 9002 §7: counting a packet runs the controller at most, which gives none up
+        new.h3s.conn.v_phase_spec() is Open ==> lossless(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
 {
     let (o, n) = (old.h3s.conn.ld, new.h3s.conn.ld);
     let mad = old.h3s.conn.v_peer_mad_spec();
@@ -907,6 +925,7 @@ pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     } else if n == o {
         lemma_went_same(old, new, t);
         quic::api_spec::ld_late::lemma_late_none(n, o.steps.len() as int, t);
+        quic::api_spec::ld_late::lemma_lossless_none(n, o.steps.len() as int);
     } else {
         assert(old.h3s.conn.v_phase_spec() is Open);
         assert(mad == ack_tp_in(old.log).mad) by {

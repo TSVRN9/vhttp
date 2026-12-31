@@ -26,6 +26,9 @@ after the controller's steps that it follows (`home_judged::heard_to`, from `hom
 **Proved** (`home_excepted::lemma_counted_upto`): at a view of a `server_ok_run`, of the open slot of a life whose client stayed, with no
 lost record waiting, every pair seen is persisted or of a space given up.
 
+Since (2026-12-30): `persists_counted` left `window_left` of a client that stays (docs/areas/cl-lotarm.md, "The join"); what follows is
+history.
+
 Left before `persists_counted` can leave `act_ok::window_left`:
 1. Given-up space. The judged invariant now covers every lot `pc_due` judges, a discarded space's too (`home_lots::takes_judged`,
    `ld_judged::theorem_judged` asks `pc_due`). Left: a discarded space's lot that `pc_due` refuses, which `home_judged::excepted` still
@@ -36,8 +39,8 @@ Left before `persists_counted` can leave `act_ok::window_left`:
    `Acked` raises `acked_sent`); (c) at the refused take that act denies `persistent_judged`'s last conjunct, and `excepted` drops
    `given_up`. Open in (b): `floored` at the step that pushes the lot. `ld_floor` gives it at unit boundaries, not between an ACK's loss
    pass and a discard in the same coalesced datagram.
-2. The second arm of `lost_together` (`home_look`: one look for losses, the controller's acts between) and eviction; only the first is
-   proved.
+2. The second arm of `lost_together` and eviction: proved (docs/areas/cl-lotarm.md, `home_tidy::lemma_tidy_upto` and
+   `lemma_seen_sent`).
 3. `lemma_counted_upto` is at views. `window_left` asks at each datagram sent, a prefix within a unit's woven acts: `judged_at` is carried
    there (`home_judged_life::lemma_judged_range`) but no lemma gives it at the `Sent` act, with `lemma_no_wait`. A
    probe may go while a batch waits, which `window_left` allows.

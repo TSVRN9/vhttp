@@ -229,7 +229,7 @@ proof fn lemma_pump_one(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId
     assert(slot_addr(m, q) == m[q] && slot_addr(m, b.records[b.next as int].path) == m[b.records[b.next as int].path]);
     lemma_pump_window_on(h, a, s.v, t.v, mad, m, q, y, s.clock);
     lemma_cwnd_step_on(r, i, q);
-    let declared = b.lost && pc_takes(b) && pc_due(s.v, b) && batch_of(b, b.next + 1int, q) && persists_on(t.v, b, q);
+    let declared = b.lost && pc_due(s.v, b) && batch_of(b, b.next + 1int, q) && persists_on(t.v, b, q);
     assert(declares(s, act, t.v, q) == declared) by {
         lemma_declared_batch(b, q, t.v.cc[q], pc_rtt(t.v.rtt[q], b.floor), est_dur(b.est, q, b.mad));
     }

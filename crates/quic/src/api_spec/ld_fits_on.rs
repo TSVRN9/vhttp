@@ -267,12 +267,12 @@ proof fn lemma_cwnd_pump_on(s: LdState, mad: u64, t: LdState, q: PathId)
     if v.teardown == 0 && v.backlog.len() > 0 {
         let x = v.backlog[0];
         let r = x.records[x.next as int];
-        if x.lost && pc_takes(x) && pc_due(v, x) {
+        if x.lost && pc_due(v, x) {
             let done = SpecRecovery { backlog: t.v.backlog, ..pump_mid(v, x, r, s.clock) };
-            assert(t.v == pc_apply(done, pc_before(x), pc_upto(x), x.floor, x.est, x.mad));
+            assert(t.v == pc_apply(done, x));
             assert(done.cc.contains_key(q) && done.rtt == v.rtt);
             super::ld_rtt::lemma_declared_same(pc_upto(x), q, done.cc[q], t.v.cc[q], pc_rtt(done.rtt[q], x.floor), pc_rtt(t.v.rtt[q], x.floor), est_dur(x.est, q, x.mad));
-            super::ld_rtt::lemma_declared_same(pc_before(x), q, done.cc[q], t.v.cc[q], pc_rtt(done.rtt[q], x.floor), pc_rtt(t.v.rtt[q], x.floor), est_dur(x.est, q, x.mad));
+            super::ld_rtt::lemma_declared_same(pc_before(x, q), q, done.cc[q], t.v.cc[q], pc_rtt(done.rtt[q], x.floor), pc_rtt(t.v.rtt[q], x.floor), est_dur(x.est, q, x.mad));
         }
     }
 }

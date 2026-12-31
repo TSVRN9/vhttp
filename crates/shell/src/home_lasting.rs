@@ -390,10 +390,38 @@ pub proof fn lemma_known_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     }
 }
 
+/// Step `v` takes a packet of a batch of which one taken is of another path than the first: persistent congestion of that path is judged
+/// there, before the batch's last (`quic::api::recovery::pc_before`).
+pub open spec fn takes_moved(r: LdRun, v: int) -> bool {
+    let q = r.at(v).v;
+    &&& 0 <= v < r.steps.len()
+    &&& r.steps[v].act is Pump && q.teardown == 0 && q.backlog.len() > 0
+    &&& exists|w: int| 0 <= w <= q.backlog[0].next && (#[trigger] q.backlog[0].records[w]).path != 0
+}
+
+/// Mid-batch, the first path's records of the 1-RTT space show nothing.
+proof fn lemma_mid_silent(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, m: Map<PathId, Addr>, n: int)
+    requires
+        b.space >= 2,
+        b.next + 1 < b.records.len(),
+        0 <= n <= b.next + 1,
+        forall|w: int| 0 <= w <= b.next ==> (#[trigger] b.records[w]).path == 0,
+    ensures
+        persist_acts(v, b, m, n).len() == 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_mid_silent(v, b, m, n - 1);
+        assert(b.records[n - 1].path == 0);
+        assert(quic::api::recovery::pc_before(b, 0) == quic::api::recovery::pc_upto(b));
+        assert(!persists_on(v, b, 0));
+    }
+}
+
 /// Step `v` took a packet at which persistent congestion may be judged, a batch's last or one of a discardable space, and what the acts
 /// counted before their `n`th was taken by then.
 pub open spec fn shown_by(a: Seq<Act>, r: LdRun, n: int, v: int) -> bool {
-    &&& ends_batch(r, v) || takes_other(r, v, PacketKind::OneRtt)
+    &&& ends_batch(r, v) || takes_other(r, v, PacketKind::OneRtt) || takes_moved(r, v)
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_counted(a.take(n), k, pn) ==> drawn(r, v + 1, k, pn)
 }
 
@@ -604,7 +632,11 @@ proof fn lemma_tallied_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
                 lemma_shown_cat(a, ys, r, i, n);
             } else {
                 assert(b[n] == ys[n - a.len()]);
-                assert(ends_batch(r, i) || takes_other(r, i, PacketKind::OneRtt));
+                if !(ends_batch(r, i) || takes_other(r, i, PacketKind::OneRtt) || takes_moved(r, i)) {
+                    assert forall|w: int| 0 <= w <= c.next implies (#[trigger] c.records[w]).path == 0 by {}
+                    lemma_mid_silent(r.at(i + 1).v, c, m, c.next + 1int);
+                    assert(false);
+                }
                 assert forall|k2: PacketKind, pn: u64| #[trigger] is_counted(b.take(n), k2, pn) implies drawn(r, i + 1, k2, pn) by {
                     lemma_counted_cat(b.take(n), b.skip(n));
                     assert(b.take(n) + b.skip(n) =~= b);
@@ -671,7 +703,7 @@ pub proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, 
             let (ys, c) = (step_acts(s, act, t, m), s.v.backlog[0]);
             &&& ys.len() > 0
             &&& ys[0] matches Act::Counted { k, pn, .. } && k == space_kind(c.space) && pn == c.records[c.next as int].pn
-            &&& ys.len() > 1 ==> pc_takes(c)
+            &&& ys.len() > 1 ==> c.lost && pc_due(s.v, c) && persist_acts(t.v, c, m, c.next + 1int).len() > 0
             &&& forall|n: int| 1 <= n < ys.len() ==> (#[trigger] ys[n]) is Persist
         }),
 {
@@ -937,10 +969,11 @@ pub open spec fn counted_anew(b: Seq<Act>, c: SpecRecBatch) -> bool {
 proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
     requires
         ld_ok(r),
+        homed(r, 0),
         0 <= i < r.steps.len(),
         tallied(a, r, i),
         r.steps[i].act is Pump && r.at(i).v.teardown == 0 && r.at(i).v.backlog.len() > 0,
-        pc_takes(r.at(i).v.backlog[0]),
+        r.at(i).v.backlog[0].space >= 2 ==> r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
         r.at(i).v.backlog[0].lost || r.at(i).v.backlog[0].gen == r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
         c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
     ensures
@@ -975,6 +1008,17 @@ proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
                 theorem_next_undrawn(r, i, k, y);
             } else {
                 let v = choose|v: int| v < i && #[trigger] shown_by(a, r, n, v);
+                assert(!takes_moved(r, v)) by {
+                    if takes_moved(r, v) {
+                        lemma_homed(r, 0, v);
+                        lemma_fit(r, v);
+                        reveal(rec_inv);
+                        let c = r.at(v).v.backlog[0];
+                        let w = choose|w: int| 0 <= w <= c.next && (#[trigger] c.records[w]).path != 0;
+                        assert(r.at(v).v.cc.contains_key(c.records[w].path));
+                        assert(r.at(v).v.cc.dom().contains(c.records[w].path));
+                    }
+                }
                 theorem_batch_unbroken(r, v, i, k, y);
             }
         }
@@ -1429,6 +1473,8 @@ proof fn lemma_declared_taken(r: LdRun, i: int)
     ensures
         r.steps[i].act is Pump,
         pumps(r.at(i), r.steps[i].act).len() > 0 && (pumps(r.at(i), r.steps[i].act)[0].lost || live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0])),
+        // the first path's persistent congestion in the 1-RTT space is found at the batch's last record (`pc_before`)
+        r.at(i).v.backlog[0].space >= 2 ==> r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
 {
 }
 

@@ -260,6 +260,9 @@ pub mod home_timed;
 #[cfg(verus_keep_ghost)]
 pub mod home_judged;
 #[cfg(verus_keep_ghost)]
+pub mod home_look;
+pub mod order;
+#[cfg(verus_keep_ghost)]
 pub mod home_excepted;
 #[cfg(verus_keep_ghost)]
 pub mod home_told;
@@ -279,6 +282,8 @@ pub mod home_used;
 pub mod home_ack;
 #[cfg(verus_keep_ghost)]
 pub mod home_log;
+#[cfg(verus_keep_ghost)]
+pub mod home_tidy;
 #[cfg(verus_keep_ghost)]
 pub mod home_run;
 #[cfg(verus_keep_ghost)]

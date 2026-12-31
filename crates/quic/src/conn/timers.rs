@@ -1190,7 +1190,7 @@ impl Connection {
     }
 
     /// A packet of space `k` in `left` bytes has room for a byte of frames.
-    fn probe_room(&self, k: PacketKind, left: usize) -> (r: bool)
+    pub(super) fn probe_room(&self, k: PacketKind, left: usize) -> (r: bool)
         requires
             self.wf(),
             left <= MAX_DATAGRAM,

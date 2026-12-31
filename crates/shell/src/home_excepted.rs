@@ -1,4 +1,4 @@
-//! What `home_judged::judged_all` leaves open where a datagram is sent (row mm-persist-all, docs/areas/cl-persist.md): a packet that is no
+//! What `home_judged::judged_all` leaves open where a datagram is sent (docs/areas/cl-persist.md): a packet that is no
 //! probe goes only with no lost batch waiting (`lemma_no_wait`), and a number that the judging prefix's ACK frames named
 //! stands between no pair it judged. What stays is the space given up.
 #![allow(unused_imports)]

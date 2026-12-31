@@ -383,6 +383,9 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         b.grew(m),
         unspent(b.now_state(), o->Opened_p.kind),
         doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
+        forall|w: int| m.steps.len() <= w < b.steps.len() ==> unfated(h, cfg, l, q, o, n - 1, b.at(w), (#[trigger] b.steps[w]).act)
+            && named(h, q, o, b.at(w), b.steps[w].act),
+        forall|u: int, w: int| m.steps.len() <= u < w < b.steps.len() && (#[trigger] b.steps[u]).act is Lost ==> !((#[trigger] b.steps[w]).act is Lost),
 {
     hide(one_home);
     hide(tp_is);
@@ -412,6 +415,8 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         reveal(ack_told);
     }
     lemma_doomed_ack(h, cfg, l, q, o, n - 1, m, a, b, z, to, x);
+    lemma_unfated_ack(h, cfg, l, q, o, n - 1, m, a, b, z, to, x);
+    lemma_one_pass(m, a, b, k, x, t, tp);
     lemma_idle_grew(m, a);
     lemma_grew_trans(m, a, b);
     lemma_lately_ack(h, cfg, l, q, o, n - 1, m, a, b, x, t, tp, w);
@@ -419,6 +424,54 @@ proof fn lemma_next_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         reveal(mid);
     }
     lemma_fresh_ack(h, cfg, l, q, o, n - 1, c, m, a, b, z, x, t, tp, w);
+}
+
+/// The steps of no frame from `m` to `a`, then those of an ACK frame to `b`: at most one is a loss pass.
+proof fn lemma_one_pass(m: LdRun, a: LdRun, b: LdRun, k: PacketKind, x: SpecAck, t: u64, tp: AckTp)
+    requires
+        ld_idle(m, a),
+        quic::api_spec::ld_heard::ld_ack(a, b, k, x, t, tp.mad),
+        quic::api_spec::ld_heard::ld_ran(a, b, k, x, t, tp),
+    ensures
+        forall|u: int, w: int| m.steps.len() <= u < w < b.steps.len() && (#[trigger] b.steps[u]).act is Lost ==> !((#[trigger] b.steps[w]).act is Lost),
+{
+    reveal(ld_idle);
+    reveal(quic::api_spec::ld_heard::ld_ack);
+    reveal(quic::api_spec::ld_heard::ld_ran);
+    let c = a.steps.len() as int;
+    let e = b.steps.len() - quic::api_spec::ld_heard::tail_len(a.now_state(), k, x);
+    let (mid, q) = choose|mid: LdRun, q: u64| #[trigger] quic::api_spec::ld_run::ld_by(mid, b, quic::api_spec::ld_run::LdCause::Ack { k, a: x, now: t, q, mad: tp.mad })
+        && did_one(a, mid, LdAct::Named { k, largest: x.largest });
+    assert(b.grew(mid)) by {
+        reveal(quic::api_spec::ld_run::ld_by);
+    }
+    assert(mid.grew(a) && mid.steps.len() == c + 1 && mid.steps[c].act is Named) by {
+        reveal(did_one);
+        reveal(LdRun::grew);
+    }
+    lemma_grew_trans(a, mid, b);
+    assert(forall|w: int| 0 <= w < c ==> #[trigger] b.steps[w] == a.steps[w]) by {
+        reveal(LdRun::grew);
+    }
+    assert(b.steps[c] == mid.steps[c]) by {
+        reveal(LdRun::grew);
+    }
+    assert forall|w: int| m.steps.len() <= w < b.steps.len() && (#[trigger] b.steps[w]).act is Lost implies w == b.steps.len() - 2 by {
+        if w < c {
+            assert(b.steps[w] == a.steps[w]);
+            assert(no_frames(a.steps[w].act));
+        } else if w > c && w < e {
+            assert(b.steps[w].act is Acked);
+        } else if w >= e && w != b.steps.len() - 2 {
+            assert(quic::api_spec::ld_heard::acks_new(a.now_state(), k, x));
+            let q2 = choose|q2: u64| #[trigger] quic::api_spec::ld_heard::ended(b.steps, k, t, q2);
+            if quic::api_spec::ld_heard::sample_due(a.now_state(), k, x) && w == b.steps.len() - 4 {
+                let p = choose|p: int| 0 <= p < a.now_state().fl[sp(k)].len() && (#[trigger] a.now_state().fl[sp(k)][p]).pn == x.largest
+                    && a.now_state().fl[sp(k)][p].epoch == a.now_state().v.cc[a.now_state().fl[sp(k)][p].path].epoch;
+                assert(b.steps[w].act is Sample);
+            }
+        }
+    }
 }
 
 /// Space `k` is not given up, if a packet may give it up.
@@ -471,7 +524,10 @@ proof fn lemma_mid_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Ac
         lately(h, cfg, l, q, o, n - 1, m.now_state()),
         set_by(h, cfg, l, q, o, n - 1, c, m.now_state(), z),
     ensures
-        m2 == m || m2 == b && b.grew(m) && unspent(b.now_state(), o->Opened_p.kind) && doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int),
+        m2 == m || m2 == b && b.grew(m) && unspent(b.now_state(), o->Opened_p.kind) && doomed(h, cfg, l, q, o, n, b, m.steps.len() as int, b.steps.len() as int)
+            && (forall|w: int| m.steps.len() <= w < b.steps.len() ==> unfated(h, cfg, l, q, o, n - 1, b.at(w), (#[trigger] b.steps[w]).act)
+                && named(h, q, o, b.at(w), b.steps[w].act))
+            && (forall|u: int, w: int| m.steps.len() <= u < w < b.steps.len() && (#[trigger] b.steps[u]).act is Lost ==> !((#[trigger] b.steps[w]).act is Lost)),
         ld_idle(m2, b),
         m2.now_state().clock == m.now_state().clock,
         mid(h, cfg, l, q, o, n, m2.now_state(), z, to),
@@ -514,6 +570,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
         m.grew(r) && e.grew(m),
         ld_idle(m, e),
         doomed(h, cfg, l, q, o, n, m, r.steps.len() as int, m.steps.len() as int),
+        parted(h, cfg, l, q, o, n, m, r.steps.len() as int, m.steps.len() as int),
         unspent(r.now_state(), o->Opened_p.kind) ==> unspent(m.now_state(), o->Opened_p.kind),
     decreases n,
 {
@@ -525,6 +582,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
         lemma_lately_none(h, cfg, l, q, o, r.now_state());
         lemma_fresh_none(h, cfg, l, q, o, r.now_state(), z);
         reveal(doomed);
+        reveal(parted);
         r
     } else {
         let (a, b) = choose|a: LdRun, b: LdRun| ld_frames(r, a, xs.drop_last(), at, tp) && #[trigger] ld_frame(a, b, xs.last(), at, tp) && ld_idle(b, e);
@@ -540,6 +598,7 @@ pub proof fn lemma_mid_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
         lemma_before(r, m, a);
         let m2 = lemma_mid_next(h, cfg, l, q, o, n, r.now_state(), m, a, b, z, to, at, tp);
         lemma_doomed_on(h, cfg, l, q, o, n - 1, r.steps.len() as int, m, m2);
+        lemma_parted_on(h, cfg, l, q, o, n - 1, r.steps.len() as int, m, m2);
         lemma_idle_cat(m2, b, e);
         lemma_idle_grew(m2, e);
         lemma_grew_trans(r, a, b);

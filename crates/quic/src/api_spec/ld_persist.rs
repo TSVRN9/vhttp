@@ -198,8 +198,8 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         persists(r, v, q, w.rtt[q], est_dur(r.at(o.0).v.rtt, q, r.at(v).v.backlog[0].mad), o.0, o.1, o.2, o.3),
         // ... and it keeps the max_ack_delay of the step that declared it
         pushed(r.at(o.0), r.steps[o.0].act, r.at(v).v.backlog[0]),
-        // the two are of the batch whose packet the step takes, and for a discardable space the later is that packet
-        r.at(v).v.backlog[0].space < 2 ==> o.3 == lot_lo(r.steps[o.0].act) + r.at(v).v.backlog[0].next,
+        // the two are of the batch whose packet the step takes, and for a discardable space, or another path than the first, the later is that packet
+        r.at(v).v.backlog[0].space < 2 || q != 0 ==> o.3 == lot_lo(r.steps[o.0].act) + r.at(v).v.backlog[0].next,
         r.at(v).v.backlog[0].space == sp(o.1),
         lot_lo(r.steps[o.0].act) <= o.2,
         o.3 < lot_lo(r.steps[o.0].act) + r.at(v).v.backlog[0].records.len(),
@@ -223,8 +223,8 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         0 <= y < z < up.len() && pc_eligible(#[trigger] up[y], q, c, rt) && pc_eligible(#[trigger] up[z], q, c, rt)
             && up[z].time - up[y].time > dur && forall|l: int| y < l <= z ==> !(#[trigger] up[l]).acked_before;
     assert(up[y] == b.records[y] && up[z] == b.records[z]);
-    if b.space < 2 && z < b.next {
-        let before = pc_before(b);
+    if (b.space < 2 || q != 0) && z < b.next {
+        let before = pc_before(b, q);
         assert(before[y] == up[y] && before[z] == up[z]);
         assert forall|l: int| y < l <= z implies !(#[trigger] before[l]).acked_before by {
             assert(before[l] == up[l]);

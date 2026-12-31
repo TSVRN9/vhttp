@@ -415,9 +415,9 @@ pub open spec fn shows(b: SpecRecBatch, q: PathId, c: SpecPathCc, first: Option<
     &&& forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before
 }
 
-/// A take that judges (`pc_takes`: any of a space that can be discarded, the last of the 1-RTT space) declares the persistent congestion that
-/// two packets taken show (`pc_due`), where those taken before it showed none. So a lot declares it once on a path, at the take of the
-/// second packet of the first pair that shows it, and of the 1-RTT space at its last.
+/// A take declares the persistent congestion that two packets taken show (`pc_due`), where those judged before it showed none
+/// (`pc_before`). So a lot declares it once on a path, at the take of the second packet of the first pair that shows it, and on the
+/// first path of the 1-RTT space at its last.
 pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: PacketKind, y: int, z: int)
     requires
         ld_ok(r),
@@ -427,9 +427,9 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
         r.at(v).v.backlog.len() > 0,
         ({
             let b = r.at(v).v.backlog[0];
-            &&& b.lost && b.space == sp(k) && pc_due(r.at(v).v, b) && pc_takes(b)
+            &&& b.lost && b.space == sp(k) && pc_due(r.at(v).v, b)
             &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, b.mad), y, z) && z <= b.next
-            &&& !pc_declared(pc_before(b), q, w.cc[q], pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, b.mad))
+            &&& !pc_declared(pc_before(b, q), q, w.cc[q], pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, b.mad))
         }),
     ensures
         declares(r.at(v), r.steps[v].act, w, q),

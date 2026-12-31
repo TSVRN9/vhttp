@@ -10,7 +10,7 @@ use crate::slot_paths::addrs_apart;
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{est_dur, pc_before, pc_declared, pc_due, pc_rtt, pc_takes, pc_upto, rec_inv};
+use quic::api::recovery::{est_dur, pc_before, pc_declared, pc_due, pc_rtt, pc_upto, rec_inv};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::rtt_init;
@@ -212,7 +212,7 @@ proof fn lemma_paths_pump(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         let x = v.backlog[0];
         let c = ys[0];
         lemma_mute_push(h, cfg, l, a, c, m[z]);
-        if x.lost && pc_takes(x) && pc_due(v, x) {
+        if x.lost && pc_due(v, x) {
             let ps = persist_acts(t.v, x, m, x.next + 1int);
             assert(a + ys =~= a.push(c) + ps);
             lemma_persists_rtt(h, cfg, l, a.push(c), t.v, x, mad, m, z, x.next + 1int);
@@ -235,7 +235,7 @@ proof fn lemma_pump_rtt(s: LdState, mad: u64, now: u64, t: LdState, z: PathId)
         t.v.cc.contains_key(z),
         ({
             let v = s.v;
-            let fires = v.teardown == 0 && v.backlog.len() > 0 && v.backlog[0].lost && pc_takes(v.backlog[0]) && pc_due(v, v.backlog[0])
+            let fires = v.teardown == 0 && v.backlog.len() > 0 && v.backlog[0].lost && pc_due(v, v.backlog[0])
                 && persists_on(t.v, v.backlog[0], z);
             t.v.rtt[z] == if fires { SpecPathRtt { min: v.rtt[z].latest, ..v.rtt[z] } } else { v.rtt[z] }
         }),
@@ -245,12 +245,12 @@ proof fn lemma_pump_rtt(s: LdState, mad: u64, now: u64, t: LdState, z: PathId)
     if v.teardown == 0 && v.backlog.len() > 0 {
         let x = v.backlog[0];
         let r = x.records[x.next as int];
-        if x.lost && pc_takes(x) && pc_due(v, x) {
+        if x.lost && pc_due(v, x) {
             let done = SpecRecovery { backlog: t.v.backlog, ..quic::api::recovery::pump_mid(v, x, r, now) };
-            assert(t.v == quic::api::recovery::pc_apply(done, pc_before(x), pc_upto(x), x.floor, x.est, x.mad));
+            assert(t.v == quic::api::recovery::pc_apply(done, x));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
             lemma_declared_same(pc_upto(x), z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
-            lemma_declared_same(pc_before(x), z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
+            lemma_declared_same(pc_before(x, z), z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
         }
     }
 }

@@ -82,7 +82,7 @@ pub open spec fn rtt_run(es: Seq<RecEv>, q: PathId) -> SpecPathRtt
 
 /// The paths on which the take of the next record of the lost batch `b`, in `v`, shows persistent congestion (§7.6.2).
 pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch) -> Set<PathId> {
-    v.cc.dom().filter(|q: PathId| pc_hit(pc_before(b), pc_upto(b), q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad)))
+    v.cc.dom().filter(|q: PathId| pc_hit(pc_before(b, q), pc_upto(b), q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad)))
 }
 
 /// The events of step `act` from `v`.
@@ -99,7 +99,7 @@ pub open spec fn act_evs(v: SpecRecovery, act: LdAct) -> Seq<RecEv> {
             Some((lost, r)) => {
                 let b = v.backlog[0];
                 let e = if lost { RecEv::Lost { r, now } } else { RecEv::Acked { r } };
-                if lost && pc_takes(b) {
+                if lost {
                     seq![e, RecEv::Persist { hit: if pc_due(v, b) { persists(pump_mid(v, b, r, now), b) } else { Set::empty() } }]
                 } else {
                     seq![e]
@@ -193,16 +193,16 @@ proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, 
         m.cc.contains_key(q),
         done == (SpecRecovery { backlog: done.backlog, ..m }),
     ensures
-        pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc.dom() == m.cc.dom(),
-        window(pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b) }),
+        pc_apply(done, b).cc.dom() == m.cc.dom(),
+        window(pc_apply(done, b).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b) }),
 {
     hide(pc_declared);
-    assert(pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc.dom() =~= m.cc.dom());
+    assert(pc_apply(done, b).cc.dom() =~= m.cc.dom());
 }
 
 proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch)
     ensures
-        pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad).cc.dom() =~= done.cc.dom(),
+        pc_apply(done, b).cc.dom() =~= done.cc.dom(),
 {
 }
 

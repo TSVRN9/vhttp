@@ -93,7 +93,8 @@ pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
     exists|x: Addr| #[trigger] one_address(h, l, x)
 }
 
-/// Every persistent congestion that the acts `a` showed was counted: of `losses_counted`, what is not proved (carryover mm-persist-all).
+/// Every persistent congestion that the acts `a` showed was counted: of `losses_counted`, proved of a client that stays
+/// (`sent_persisted::counted_sent`) and not of one that moves (carryover mm-rec-paths).
 pub open spec fn persists_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, i, j)
 }
@@ -107,13 +108,13 @@ spec fn paths_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, p
     }
 }
 
-/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-persist-all, mm-rec-paths).
+/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
     if stays(h, l) {
-        // mm-persist-all
-        &&& weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)
+        // nothing: the window and the path are proved of such a life, and so is that its losses were counted (`sent_persisted`)
+        true
     } else {
         // mm-rec-paths
         &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
@@ -236,6 +237,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& closes_known(h, cfg, l) && errors_end(h, cfg, l) && dgrams_sealed(h, cfg, l) && acts_rested(h, l)
     &&& l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused)
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
+    &&& crate::sent_persisted::counted_sent(h, cfg, l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l) && params_told(h, cfg, l)
     &&& room_kept(h, l) && amp_kept(h, cfg, l) && echoes_kept(h, l) && closes_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
@@ -1023,6 +1025,7 @@ proof fn lemma_window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
         window_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
         paths_here(h, cfg, l, a, at, ps),
+        stays(h, l) && weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps),
     ensures
         window_fine(h, cfg, l, a, at, ps),
 {
@@ -1067,6 +1070,7 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
         window_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
         paths_here(h, cfg, l, a, at, ps),
+        stays(h, l) && weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps),
     ensures
         sent_allowed(h, cfg, l, a, at, ps, gens),
 {
@@ -1832,6 +1836,9 @@ proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         lemma_dgram_had(h, cfg, l, n);
     }
     lemma_window_arm(h, cfg, l, n);
+    assert(stays(h, l) && weighs_any(h, at as int, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)) by {
+        reveal(life_had);
+    }
     lemma_sent_let(h, cfg, l, a, at, ps, gens);
 }
 
@@ -2171,6 +2178,7 @@ proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         lost_counted(h, cfg, y.whole()[j]),
         decided_once(h, y.whole()[j]),
         counts_right(h, cfg, y.whole()[j]),
+        crate::sent_persisted::counted_sent(h, cfg, y.whole()[j]),
 {
     reveal(accounted_by);
     crate::judged_run::lemma_decided_proved(h, cfg, y.run, y.units, y.ls);
@@ -2180,6 +2188,7 @@ proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::paths_burst::lemma_burst_end(h, cfg, y.run, y.units, y.ls, j);
     crate::paths_kept::lemma_kept_end(h, cfg, y.run, y.units, y.ls, j);
     crate::paths_counted::lemma_counted_end(h, cfg, y.run, y.units, y.ls, j);
+    crate::sent_persisted::lemma_counted_sent_end(h, cfg, y.run, y.units, y.ls, j);
 }
 
 /// The whole lives of a story that accounts for the history have all that the arms use.

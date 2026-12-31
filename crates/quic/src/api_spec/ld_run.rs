@@ -921,6 +921,34 @@ pub open spec fn ld_polled(o: LdRun, n: LdRun, mad: u64, none: bool) -> bool {
     // RFC 9002 §6.2.4: so a packet is given up only to make room, before the poll sends any.
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act is Evicted ==> sents(n.steps.take(i)) == sents(o.steps)
     &&& paid(n, o.steps.len() as int)
+    // ... and a poll that gave one up sends a datagram: the probe it made room for goes.
+    &&& none ==> unevicted(n, o.steps.len() as int)
+}
+
+/// No step of `n` from the `i`th on gives a packet up.
+#[verifier::opaque]
+pub open spec fn unevicted(n: LdRun, i: int) -> bool {
+    forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Evicted)
+}
+
+/// Packets built from `o` on give none up, nor does the mark that may follow.
+proof fn lemma_dry_unevicted(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        ld_dry(o, m),
+        m == n || ld_marked(m, n),
+    ensures
+        unevicted(n, o.steps.len() as int),
+{
+    reveal(ld_dry);
+    reveal(ld_marked);
+    reveal(unevicted);
+    reveal(LdRun::grew);
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Evicted) by {
+        if v < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
+            assert(dry_act(m.steps[v].act));
+        }
+    }
 }
 
 /// Where no room is made once a packet was sent, a packet given up is so before any is.
@@ -982,12 +1010,16 @@ pub proof fn lemma_marked_refl(o: LdRun)
 /// A poll that sent a datagram marks nothing.
 pub proof fn lemma_polled_some(o: LdRun, m: LdRun, n: LdRun, mad: u64, none: bool)
     requires
+        none ==> m == o,
         ld_room(o, m, mad),
         ld_dry(m, n),
     ensures
         ld_polled(o, n, mad, none),
 {
     lemma_room_dry(o, m, n, mad);
+    if none {
+        lemma_dry_unevicted(o, n, n);
+    }
     reveal(ld_sent);
     reveal(ld_polled);
     assert(n.grew(o)) by {
@@ -1040,6 +1072,8 @@ proof fn lemma_paid_marked(m: LdRun, n: LdRun, i: int)
 
 pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
     requires
+        // no room made: a poll that sends nothing gives nothing up
+        b == o,
         ld_room(o, b, mad),
         ld_dry(b, m),
         ld_marked(m, n),
@@ -1047,6 +1081,7 @@ pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
         ld_polled(o, n, mad, true),
 {
     lemma_room_dry(o, b, m, mad);
+    lemma_dry_unevicted(o, m, n);
     assert(paid(n, o.steps.len() as int)) by {
         lemma_paid_marked(m, n, o.steps.len() as int);
     }

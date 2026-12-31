@@ -790,24 +790,24 @@ pub open spec fn pc_hit(before: Seq<SpecRecord>, recs: Seq<SpecRecord>, q: PathI
 
 //= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
 //# OnPacketsLost(lost_packets):
-/// The take of the lost batch `b`'s next record judges persistent congestion. A space that can be discarded (Initial, Handshake) is
-/// judged at every take, over the records taken: what two of them show is declared as soon as the controller has both, so no datagram
-/// read between two takes can undo it (docs/rca/2026-12-29-lot-judged-late.md). The 1-RTT space is judged at the batch's last.
-pub open spec fn pc_takes(b: SpecRecBatch) -> bool {
-    b.space < 2 || b.next + 1 >= b.records.len()
-}
-
-/// The records of `b` taken with the next one.
+/// The records of the lost batch `b` taken with the next one.
 pub open spec fn pc_upto(b: SpecRecBatch) -> Seq<SpecRecord> {
     b.records.take(b.next + 1int)
 }
 
-/// Those of them judged already.
-pub open spec fn pc_before(b: SpecRecBatch) -> Seq<SpecRecord> {
-    if b.space < 2 {
+/// Those of them that the takes before this one judged on path `q`. Every take judges over the records taken, so what two of them
+/// show is declared as soon as the controller has both, and nothing a datagram does between two takes can undo it: neither a
+/// discard of the space (docs/rca/2026-12-29-lot-judged-late.md) nor a reset or a drop of the path
+/// (docs/rca/2026-12-31-path-judged-late.md). Only the connection's first path, which is neither reset nor dropped, waits for
+/// the batch's last record in the 1-RTT space: a mid-batch take of it is told that all it shows was shown already, and the last
+/// that nothing was.
+pub open spec fn pc_before(b: SpecRecBatch, q: PathId) -> Seq<SpecRecord> {
+    if b.space < 2 || q != 0 {
         b.records.take(b.next as int)
-    } else {
+    } else if b.next + 1 >= b.records.len() {
         Seq::empty()
+    } else {
+        pc_upto(b)
     }
 }
 
@@ -816,11 +816,11 @@ pub open spec fn pc_before(b: SpecRecBatch) -> Seq<SpecRecord> {
 //# window MUST be reduced to the minimum congestion window
 //# (kMinimumWindow), similar to a TCP sender's response on an RTO
 //# [RFC5681].
-/// D8: a lost batch's persistent congestion, per path once the batch is processed: `cwnd = kMinimumWindow`, no
-/// recovery period, and (§5.2's SHOULD) `min_rtt` reset to the latest sample. The duration is by the estimates `est` held when the
-/// batch was declared lost, as in RFC 9002 B.8: a sample taken while the batch waits does not move it.
-pub open spec fn pc_apply(v: SpecRecovery, before: Seq<SpecRecord>, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64) -> SpecRecovery {
-    let hit = |q: PathId| pc_hit(before, recs, q, v.cc[q], pc_rtt(v.rtt[q], floor), est_dur(est, q, mad));
+/// D8: a lost batch's persistent congestion on each path, at the take that first shows it (`pc_before`): `cwnd =
+/// kMinimumWindow`, no recovery period, and (§5.2's SHOULD) `min_rtt` reset to the latest sample. The duration is by the estimates
+/// `b.est` held when the batch was declared lost, as in RFC 9002 B.8: a sample taken while the batch waits does not move it.
+pub open spec fn pc_apply(v: SpecRecovery, b: SpecRecBatch) -> SpecRecovery {
+    let hit = |q: PathId| pc_hit(pc_before(b, q), pc_upto(b), q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad));
     SpecRecovery {
         cc: Map::new(
             v.cc.dom(),
@@ -1154,8 +1154,8 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
             },
             ..mid
         };
-        new == if b.lost && pc_takes(b) && pc_due(old, b) {
-            pc_apply(done, pc_before(b), pc_upto(b), b.floor, b.est, b.mad)
+        new == if b.lost && pc_due(old, b) {
+            pc_apply(done, b)
         } else {
             done
         }

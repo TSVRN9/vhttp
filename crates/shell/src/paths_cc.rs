@@ -222,7 +222,7 @@ pub proof fn lemma_pump_window_on(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, w: S
             } else {
                 c
             };
-            let declared = b.lost && pc_takes(b) && pc_due(v, b) && batch_of(b, b.next + 1int, q) && persists_on(w, b, q);
+            let declared = b.lost && pc_due(v, b) && batch_of(b, b.next + 1int, q) && persists_on(w, b, q);
             same_cwnd(cc(h, a + pump_acts(v, w, mad, addrs), slot_addr(addrs, q)), if declared { window_reset(e) } else { e })
         }),
 {
@@ -247,13 +247,13 @@ pub proof fn lemma_pump_window_on(h: Seq<Ev>, a: Seq<Act>, v: SpecRecovery, w: S
     let m = a.push(d);
     assert((slot_addr(addrs, b.records[b.next as int].path) == x) == (b.records[b.next as int].path == q));
     lemma_counted_cc(h, a, x, v.cc[q], y, r, r.path == q, b.lost, grow, now);
-    let ps = if b.lost && pc_takes(b) && pc_due(v, b) {
+    let ps = if b.lost && pc_due(v, b) {
         persist_acts(w, b, addrs, b.next + 1int)
     } else {
         Seq::empty()
     };
     assert(a + pump_acts(v, w, mad, addrs) =~= m + ps);
-    if b.lost && pc_takes(b) && pc_due(v, b) {
+    if b.lost && pc_due(v, b) {
         lemma_persists_cc(h, m, w, b, addrs, q, b.next + 1int);
     } else {
         assert(m + ps =~= m);

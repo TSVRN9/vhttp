@@ -265,6 +265,7 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
         stop(n.q.h3s.conn.ld, false, s.q.h3s.conn.ld.steps.len() as int, xs, xs.len() as int) == n.q.h3s.conn.ld.steps.len(),
+        crate::home_look::tidy(h, cfg, l, a) && all_judged(h, a) ==> crate::home_look::tidy(h, cfg, l, woven(n.q.h3s.conn.ld, n.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, xs)),
 {
     hide(tls::server::spec_on_crypto);
     let (p, q) = (s.q, n.q);
@@ -320,6 +321,13 @@ pub proof fn lemma_heard_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         }
     }
     lemma_rx_slot(g, n);
+    if crate::home_look::tidy(h, cfg, l, a) {
+        assert(crate::home_look::looked(h, cfg, l, a) && crate::home_look::swept(h, cfg, l, a)) by {
+            reveal(crate::home_look::tidy);
+        }
+        crate::home_log::lemma_unit_looked(g);
+        reveal(crate::home_look::tidy);
+    }
 }
 
 /// Nothing sent is missing before the unit.
@@ -375,6 +383,7 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), xs), t, x),
         stop(n.q.h3s.conn.ld, false, 0, xs, xs.len() as int) == n.q.h3s.conn.ld.steps.len(),
+        crate::home_look::tidy(h, cfg, l, woven(n.q.h3s.conn.ld, n.addrs, false, 0, Seq::empty(), xs)),
 {
     hide(tls::server::spec_on_crypto);
     let q = n.q;
@@ -441,6 +450,13 @@ pub proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         reveal(Rx::begun);
     }
     lemma_rx_slot(g, n);
+    assert(pkts(h, a).len() == 0);
+    crate::home_look::lemma_tidy_bare(h, cfg, l, a);
+    assert(crate::home_look::looked(h, cfg, l, a) && crate::home_look::swept(h, cfg, l, a)) by {
+        reveal(crate::home_look::tidy);
+    }
+    crate::home_log::lemma_unit_looked(g);
+    reveal(crate::home_look::tidy);
 }
 
 // ---- what HTTP/3 read and answered ----------------------------------------------------------------------------------------
@@ -520,6 +536,8 @@ pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         forall|v: int| 0 <= v < ss.len() ==> is_said(#[trigger] ss[v]),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, o, b, xs + ss), t, x),
+        crate::home_look::tidy(h, cfg, l, woven(n.q.h3s.conn.ld, n.addrs, false, o, b, xs)) && homebody(h, woven(n.q.h3s.conn.ld, n.addrs, false, o, b, xs + ss), x)
+            ==> crate::home_look::tidy(h, cfg, l, woven(n.q.h3s.conn.ld, n.addrs, false, o, b, xs + ss)),
 {
     reveal(home_slot);
     let r = n.q.h3s.conn.ld;
@@ -537,6 +555,16 @@ pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, 
         assert(is_said(ss[v]));
     }
     lemma_mute_add(h, cfg, l, a, ss, x);
+    if crate::home_look::tidy(h, cfg, l, a) && homebody(h, a + ss, x) {
+        assert forall|v: int| 0 <= v < ss.len() implies crate::home_look::inert(#[trigger] ss[v]) by {
+            assert(is_said(ss[v]));
+        }
+        assert(crate::home_look::looked(h, cfg, l, a) && crate::home_look::swept(h, cfg, l, a)) by {
+            reveal(crate::home_look::tidy);
+        }
+        crate::home_look::lemma_looked_inert(h, cfg, l, a, ss, x);
+        reveal(crate::home_look::tidy);
+    }
     assert(sync(h, cfg, l, a + ss, r.now_state(), 0, x)) by {
         reveal(sync);
         lemma_waits_add(h, cfg, l, a, ss, r.now_state());
@@ -817,6 +845,8 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         made_for(h, cfg, l, n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
+        crate::home_look::loses_none(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int) ==> crate::home_look::tidy_on(h, cfg, l, a,
+            woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), x),
 {
     reveal(home_slot);
     let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
@@ -848,6 +878,10 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         reveal(hushed);
     }
     lemma_quiet_steps(h, cfg, l, r, n.addrs, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), x);
+    assert forall|u: int| 0 <= u < xs.len() implies !((#[trigger] xs[u]) is Lost) by {
+        assert(sent_or_said(xs[u]));
+    }
+    crate::home_log::lemma_quiet_tidy(h, cfg, l, a, xs, r, n.addrs, tx, o, x);
 }
 
 // ---- the clock -----------------------------------------------------------------------------------------------------------
@@ -866,6 +900,7 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
             ev_now(h[at]),
             x,
         ),
+        crate::home_look::tidy_on(h, cfg, l, a, woven(s.q.h3s.conn.ld, s.addrs, false, s.q.h3s.conn.ld.steps.len() as int, a, seq![Act::Tick { at }]), x),
 {
     reveal(home_slot);
     let r = s.q.h3s.conn.ld;
@@ -883,6 +918,11 @@ pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
     assert(weave(r, s.addrs, false, k, a, ys, 1) == b);
     assert(woven(r, s.addrs, false, k, a, ys) == b);
     assert(b =~= a + ys);
+    assert(b[0] == a[0]);
+    if crate::home_look::tidy(h, cfg, l, a) && all_judged(h, a) && homebody(h, b, x) && apart_all(pkts(h, b)) {
+        crate::home_look::lemma_tidy_unlost(h, cfg, l, a, ys, x);
+    }
+    reveal(crate::home_look::tidy_on);
     assert forall|v: int| 0 <= v < ys.len() implies mute_act(#[trigger] ys[v]) by {}
     lemma_mute_add(h, cfg, l, a, ys, x);
     assert(b[0] == a[0]);

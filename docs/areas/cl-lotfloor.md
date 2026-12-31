@@ -39,3 +39,7 @@ quic, quictls and shell (596 passed), ct-check and the cheap gates pass; no exec
 `tools/proof-uncalled.txt` gained two lines here over b26382e05, and cl-lotarm2 adds its own: the
 merge sets `MAX_UNCALLED`. `rfc-quantity`'s digest of `allowed_qs_tp_err` is renewed (only `rec_init` moved under it). No crate
 was run whole. rlimit-seeds, mutants and acceptance have not run.
+
+At 2b95fb1cb (item 1's run lemma): quick.sh on seeds 0-4 of `sent_persisted`, `paths_kept`, `home_judged_life`, `home_fits` and the
+direct users `home_excepted` and `act_ok`: all ok, highest 7.30M (`home_judged_life::lemma_cut_hist`). `lemma_cut_body` was over 8M
+on seeds 2 and 3 before its split. The cheap gates pass; `tools/textgate-pins.txt` gained the new module. No exec code changed.

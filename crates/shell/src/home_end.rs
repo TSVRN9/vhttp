@@ -1294,7 +1294,7 @@ pub(crate) proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
 
 /// ... of the slot's own datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (zs: Seq<Act>)
+pub(crate) proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (zs: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1325,6 +1325,7 @@ proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
             &&& a.len() > 0 && (a[0] is Opened || a[0] is Refused)
             &&& rulings(h, cfg, ls[j], x, a)
             &&& all_judged(h, a)
+            &&& crate::home_look::tidy(h, cfg, ls[j], b) ==> crate::home_look::tidy(h, cfg, ls[j], a)
         }),
 {
     hide(server_ok_run);
@@ -1333,6 +1334,7 @@ proof fn lemma_cut_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let (p, q) = (run[i].slots[c].q, run[i + 1].slots[c].q);
     let zs = log_acts(q.log, g.n0 as int, jc, g.at, g.rd, g.cnt);
     lemma_front_all(g, p.h3s.conn.ld, q.h3s.conn.ld, q.log, q.tls, jc);
+    lemma_front_tidy(g, p.h3s.conn.ld, q.h3s.conn.ld, q.log, q.tls, jc);
     lemma_slot_zero();
     assert(rulings(h, cfg, ls[j], x, woven(g.r, g.addrs, false, g.o, g.b, zs))) by {
         reveal(sync);
@@ -1685,6 +1687,51 @@ proof fn lemma_front_all(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls:
     lemma_front_begun(g, e, log, j);
     lemma_front_says(g);
     reveal(Rx::rx_runs);
+}
+
+/// ... and the front keeps a tidy life tidy (RFC 9002 §6, §7.6): it took only the steps of packets received.
+#[verifier::spinoff_prover]
+proof fn lemma_front_tidy(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls::api_spec::SpecTls, j: int)
+    requires
+        cut_at(e, r, log, g.n0, g.now, j, g.r),
+        ld_ok(r),
+        homed(r, 0),
+        unreset(e),
+        g.m == e && g.o == e.steps.len() && g.log == log.take(j) && g.p == 0 && g.n0 <= j <= log.len(),
+        one_addr(g.addrs, 0, g.x),
+        forall|k: int| g.n0 <= k < j && (#[trigger] log[k]) is Got ==> no_reply(log[k]->Got_p.frames),
+        forall|k: int| g.n0 <= k < j && (#[trigger] log[k]) is Fed ==> log[k]->Fed_rand == tls_rand(g.h, g.rd),
+        homebody(g.h, log_acts(log, g.n0 as int, j, g.at, g.rd, g.cnt), g.x),
+        acts_ok(g.cfg.chains, g.l.tp, log),
+        ran_ok(log, srv),
+        srv.cfg == g.cfg.chains && srv.tp == g.l.tp,
+        sync(g.h, g.cfg, g.l, g.b, e.now_state(), 0, g.x),
+        g.b.len() > 0 && (g.b[0] is Opened || g.b[0] is Refused),
+        time_of(g.h, g.b) == g.now,
+        e.now_state().clock <= g.now,
+        given_too(g.h, g.cfg, g.l, g.b, e.now_state()),
+        all_judged(g.h, g.b),
+        agrees(g.b, e, e.steps.len() as int),
+        tied(sents(g.r.steps), flights(g.h, g.b), g.addrs),
+        apart_all(pkts(g.h, g.b)),
+        homebody(g.h, g.b, g.x),
+        tls(g.h, g.cfg, g.l, g.b) == tls_fold(g.cfg.chains, g.l.tp, log.take(g.n0 as int)),
+        sents(g.r.steps) == sents(e.steps),
+        sents(g.r.steps.take(e.steps.len() as int)) == sents(g.r.steps),
+    ensures
+        crate::home_look::tidy(g.h, g.cfg, g.l, g.b) ==> crate::home_look::tidy(g.h, g.cfg, g.l, woven(g.r, g.addrs, false, g.o, g.b,
+            log_acts(log, g.n0 as int, j, g.at, g.rd, g.cnt))),
+{
+    lemma_slot_zero();
+    lemma_front_runs(g, e, r, log, srv, j);
+    lemma_front_begun(g, e, log, j);
+    if crate::home_look::tidy(g.h, g.cfg, g.l, g.b) {
+        assert(crate::home_look::looked(g.h, g.cfg, g.l, g.b) && crate::home_look::swept(g.h, g.cfg, g.l, g.b)) by {
+            reveal(crate::home_look::tidy);
+        }
+        crate::home_log::lemma_unit_looked(g);
+        reveal(crate::home_look::tidy);
+    }
 }
 
 /// The datagram is from the client's address.

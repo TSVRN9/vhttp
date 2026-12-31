@@ -64,6 +64,8 @@ quic::lemma_request_stream_in_room	client lemma (QS-4b, G1) over ConnApi's relat
 quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's relations: nothing calls a witness
 quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
 quic::theorem_conn_life	theorem for review (RFC 9000 s8, s12.3; RFC 9002 s2, s5, s6, s7): every connection's loss recovery and paths kept to the RFCs over its whole life; it applies ld_thm's, ld_fold's, ld_heard's and path_run's theorems to conn_inv, and nothing composes with it
+quic::theorem_one_due_space_rfc9001_4_9	theorem of row mm-persist-all (RFC 9001 §4.9): at most one space of a connection has a packet that could be due; its caller is the shell's `swept` over a life, still to be written
+quic::theorem_one_pass_rfc9002_6_1	theorem of row mm-persist-all (RFC 9002 §6.1): a second loss pass finds nothing; the same caller, still to be written
 quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
 quictls::qsg::born::lemma_born_rtt	a step of row e5-deadlines (docs/areas/cl-gone.md, the first datagram): a connection just accepted has the initial round trip; the born-closed forms of gone_kept, not yet written, call it (batch 9; delete the line then)

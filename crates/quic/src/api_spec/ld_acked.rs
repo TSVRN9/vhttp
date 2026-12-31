@@ -177,7 +177,7 @@ proof fn lemma_la_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 }
 
 /// Between two steps of a run the largest number acknowledged of a space only rises.
-proof fn lemma_la_on(r: LdRun, k: PacketKind, m: int, n: int)
+pub proof fn lemma_la_on(r: LdRun, k: PacketKind, m: int, n: int)
     requires
         ld_ok(r),
         0 <= m <= n <= r.steps.len(),

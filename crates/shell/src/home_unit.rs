@@ -137,8 +137,10 @@ proof fn lemma_call_quiet(a: SpecSlot, b: SpecSlot)
         b.addrs == a.addrs,
     ensures
         quiet_on(a, b),
+        crate::home_look::loses_none(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int),
 {
     let (p, q) = (a.q, b.q);
+    reveal(crate::home_look::loses_none);
     lemma_call_rx(p, q);
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out) {
         let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out);
@@ -147,6 +149,7 @@ proof fn lemma_call_quiet(a: SpecSlot, b: SpecSlot)
         lemma_went_retire(p, q, 0);
     } else if quictls::api::qs_count_step(p, q) {
         quictls::qsg::went::lemma_went_count(p, q, 0);
+        reveal(quic::api_spec::ld_late::lossless);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
             #[trigger] respond_step(p, id, resp, fin, q, ev, r);
@@ -164,8 +167,10 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
         b.q.log == a.q.log && b.q.tls == a.q.tls,
     ensures
         quiet_on(a, b),
+        crate::home_look::loses_none(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int),
 {
     let (p, q) = (a.q, b.q);
+    reveal(crate::home_look::loses_none);
     if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(p, q, ev) {
         let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(p, q, ev);
         lemma_went_goaway(p, q, ev, now);
@@ -290,7 +295,9 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         quiet_on(old.slots[c], new.slots[c]),
+        crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int),
 {
+    reveal(crate::home_look::loses_none);
     lemma_quiet_refl(old.slots[c]);
     match shell_route(old, d, from) {
         SpecRoute::Reset(e) if e == c => {
@@ -310,6 +317,13 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
     }
 }
 
+/// RFC 9002 §6, §7.6: of the units that bring a slot nothing, only the timer and a poll give a packet of it up.
+#[verifier::opaque]
+pub open spec fn gives_none(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    !(u is Transmit && u->Transmit_slot == c) ==> crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int)
+        || (u is Timer && exists|ev: Seq<AppEvent>| #[trigger] timeout_step(old.slots[c].q, u->Timer_now, u->Timer_rnd.conn, new.slots[c].q, ev))
+}
+
 /// Every other unit is quiet.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -320,7 +334,10 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         quiet_on(old.slots[c], new.slots[c]),
+        gives_none(old, u, new, c),
 {
+    reveal(gives_none);
+    reveal(crate::home_look::loses_none);
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     lemma_quiet_refl(old.slots[c]);
     reveal(hears);

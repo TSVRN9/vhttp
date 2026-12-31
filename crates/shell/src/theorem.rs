@@ -971,6 +971,7 @@ pub open spec fn sends_chain(
     &&& k > 0 && chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
     &&& new.slots[slot].addrs == old.slots[slot].addrs
     &&& new.slots[slot].started == old.slots[slot].started
+    &&& crate::order::chain_ready(chain, now)
 }
 
 /// A transmit unit on `slot` ends only once the connection has nothing to send at `now`: its last call, from the state its
@@ -1488,6 +1489,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& resets_known(run, units)  // RFC 9000 §10.3
     &&& closes_ok(run, units)  // T4, what is sent after a close (closes.rs)
     &&& crate::share::share_ok(run, units)  // what clients that have proved nothing hold
+    &&& crate::order::timers_first(run, units)  // no timer unit after a transmit that left a due timer (order.rs)
 }
 
 /// The resets over the run: whatever connection the server has had, at any earlier view, a reset for a connection ID it
@@ -1808,6 +1810,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     lemma_resets_sent(run);
     lemma_closes(seq![Ev::Start { cfg }], cfg, run, units);
     crate::share::lemma_share(seq![Ev::Start { cfg }], cfg, run, units);
+    crate::order::lemma_order_boot(run);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1857,6 +1860,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     assert(slots_at(s0));
     lemma_draws_none(seq![s0]);
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
+    crate::order::lemma_order_boot(seq![s0]);
     lemma_wire_ok(seq![s0], Seq::<Unit>::empty());
     crate::phases::lemma_keys_boot(s0);
     lemma_goaways_ok(seq![s0], Seq::<Unit>::empty());
@@ -2066,6 +2070,7 @@ pub proof fn lemma_run_observe(
     crate::reads::lemma_run_push_reads(run, units, Unit::Observe { e }, new);
     lemma_closes(new.hist, cfg, run2, units2);
     crate::share::lemma_share(new.hist, cfg, run2, units2);
+    crate::order::lemma_order_push(run, units, Unit::Observe { e }, new);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).

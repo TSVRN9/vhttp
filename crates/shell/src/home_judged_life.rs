@@ -267,7 +267,7 @@ proof fn lemma_judged_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, i: in
             assert(c.next == 0) by {
                 reveal(quic::api::recovery::rec_inv);
             }
-            assert(quic::api::recovery::pc_before(c) =~= Seq::empty());
+            assert(quic::api::recovery::pc_before(c, 0) =~= Seq::empty());
         }
     }
     assert(judged_all(h, cfg, l, a, r, i, x)) by {
