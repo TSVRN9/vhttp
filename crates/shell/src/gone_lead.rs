@@ -1352,6 +1352,7 @@ proof fn lemma_led_pair(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             &&& 0 <= v < u < a.len() && live_act(a[u]) && !works_on(a, u + 1)
             &&& forall|t: int| u < t < a.len() ==> !heard_act(#[trigger] a[t])
             &&& a[v] is Opened && a[u] is Opened && dgram_of(a[v]) == dgram_of(a[u])
+            &&& 0 <= s < g.len() && strip(a.take(u)) == strip(g.take(s)) && blank(a[u]) == blank(g[s])
         }),
 {
     hide(server_ok_run);

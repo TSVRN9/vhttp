@@ -907,7 +907,6 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(server_ok_run);
     let l = ls[j];
     let a = l.acts.drop_last();
-    assert(took_last(a, s));
     crate::gone_closed::lemma_before(h, l, x);
     assert(current_path(h, cfg, l, a) == x) by {
         crate::home::lemma_home_path(h, cfg, l, a, x);

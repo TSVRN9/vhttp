@@ -464,6 +464,13 @@ pub(crate) proof fn lemma_halted_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         reveal(world_ok);
     }
     if silent_after(h, cfg, l, a, s, x) {
+        assert(run[p].slots.contains_key(c) && led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j
+            && j < led_of(run, units, p).0.ls.len()) by {
+            crate::gone_told::lemma_who_back(h, cfg, run, units, p, i, c);
+            lemma_led_heard(h, cfg, run, units, p);
+            reveal(world_ok);
+        }
+        crate::gone_held::lemma_one_path(h, cfg, run, units, ls, p, c, j, x);
         crate::gone_held::lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s);
     } else {
         let k = choose|k: int| #[trigger] slept_since(h, cfg, l, a, k, x);
