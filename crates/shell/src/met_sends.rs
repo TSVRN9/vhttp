@@ -211,7 +211,7 @@ proof fn lemma_same_asks(new: Seq<AmpEv>, fr: Seq<Fr>, fs: Seq<SpecFrame>, n: na
 }
 
 /// With no validation started between them, a history gains one challenge at most (RFC 9000 §8.2.1).
-proof fn lemma_one_asked(t: Seq<AmpEv>, t2: Seq<AmpEv>)
+pub(crate) proof fn lemma_one_asked(t: Seq<AmpEv>, t2: Seq<AmpEv>)
     requires
         tr_grew(t, t2),
         run_may(t2),

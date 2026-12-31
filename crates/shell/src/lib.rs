@@ -402,6 +402,8 @@ pub mod met_views;
 #[cfg(verus_keep_ghost)]
 pub mod met_waits;
 #[cfg(verus_keep_ghost)]
+pub mod met_waits_chain;
+#[cfg(verus_keep_ghost)]
 pub mod chal_dgram;
 #[cfg(verus_keep_ghost)]
 pub mod chal_kept;

@@ -41,6 +41,7 @@ pub proof fn lemma_waits_grown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         waits_placed(h, cfg, l, b, u, x),
 {
+    hide(waits_until);
     reveal(waits_placed);
     assert forall|s: int| 0 <= s < u.len() && (#[trigger] u[s]) is Asked implies exists|n: int| #[trigger] placed(h, b, x, n, asked_pairs(u.take(s)).len() as int)
         && waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x) == u[s]->Asked_now + 3 * u[s]->Asked_pto_us by {
@@ -64,6 +65,7 @@ pub proof fn lemma_waits_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         waits_placed(h, cfg, l, a.push(e), t.push(q), x),
 {
+    hide(waits_until);
     reveal(waits_placed);
     let (b, u) = (a.push(e), t.push(q));
     assert forall|s: int| 0 <= s < u.len() && (#[trigger] u[s]) is Asked implies exists|n: int| #[trigger] placed(h, b, x, n, asked_pairs(u.take(s)).len() as int)
@@ -81,6 +83,68 @@ pub proof fn lemma_waits_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             assert(b[n] == e);
             assert(placed(h, b, x, n, asked_pairs(t).len() as int));
         }
+    }
+}
+
+/// ... and one that sends `x` at most one, with what else the history gained.
+pub proof fn lemma_waits_added(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act, t: Seq<AmpEv>, u: Seq<AmpEv>, x: Addr)
+    requires
+        waits_placed(h, cfg, l, a, t, x),
+        asks_sent_to(h, a, x) == asked_pairs(t),
+        asks_sent_to(h, a.push(e), x) == asked_pairs(u),
+        one_an_act(h, a.push(e), x),
+        t.is_prefix_of(u),
+        forall|s: int| t.len() <= s < u.len() && (#[trigger] u[s]) is Asked ==> waits_until(h, cfg, l, a, ev_now(h[e->Sent_at]), x)
+            == u[s]->Asked_now + 3 * u[s]->Asked_pto_us,
+    ensures
+        waits_placed(h, cfg, l, a.push(e), u, x),
+{
+    hide(waits_until);
+    reveal(waits_placed);
+    let b = a.push(e);
+    let len = a.len() as int;
+    assert(b.take(len) =~= a && b.take(len + 1) =~= b);
+    assert(b[len] == e);
+    assert(asks_sent_to(h, b.take(len + 1), x).len() <= asks_sent_to(h, b.take(len), x).len() + 1);
+    assert forall|s: int| 0 <= s < u.len() && (#[trigger] u[s]) is Asked implies exists|n: int| #[trigger] placed(h, b, x, n, asked_pairs(u.take(s)).len() as int)
+        && waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x) == u[s]->Asked_now + 3 * u[s]->Asked_pto_us by {
+        if s < t.len() {
+            assert(u.take(t.len() as int) =~= t);
+            assert(u[s] == t[s] && u.take(s) =~= t.take(s));
+            let k = asked_pairs(t.take(s)).len() as int;
+            let n = choose|n: int| #[trigger] placed(h, a, x, n, k) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) == t[s]->Asked_now + 3 * t[s]->Asked_pto_us;
+            assert(b[n] == a[n] && b.take(n) =~= a.take(n) && b.take(n + 1) =~= a.take(n + 1));
+            assert(placed(h, b, x, n, k));
+        } else {
+            // the one the act added: after all that `t` had sent
+            let n0 = t.len() as int;
+            assert(u.take(n0) =~= t);
+            let k = asked_pairs(u.take(s)).len() as int;
+            assert(k >= asked_pairs(t).len()) by {
+                lemma_pairs_front(u, n0, s);
+            }
+            assert(k < asked_pairs(u).len()) by {
+                assert(u.take(s + 1).drop_last() =~= u.take(s));
+                assert(u.take(s + 1).last() == u[s]);
+                lemma_pairs_front(u, s + 1, u.len() as int);
+                assert(u.take(u.len() as int) =~= u);
+            }
+            assert(placed(h, b, x, len, k));
+        }
+    }
+}
+
+/// The challenges of a front of a history are no more than those of a longer one.
+proof fn lemma_pairs_front(t: Seq<AmpEv>, i: int, j: int)
+    requires
+        0 <= i <= j <= t.len(),
+    ensures
+        asked_pairs(t.take(i)).len() <= asked_pairs(t.take(j)).len(),
+    decreases j - i,
+{
+    if i < j {
+        lemma_pairs_front(t, i, j - 1);
+        assert(t.take(j).drop_last() =~= t.take(j - 1));
     }
 }
 

@@ -154,7 +154,7 @@ proof fn lemma_asked_front(t: Seq<AmpEv>, i: int)
     }
 }
 
-proof fn lemma_asked_more(t: Seq<AmpEv>, i: int, j: int)
+pub(crate) proof fn lemma_asked_more(t: Seq<AmpEv>, i: int, j: int)
     requires
         0 <= i < j <= t.len(),
         t[i] is Asked,

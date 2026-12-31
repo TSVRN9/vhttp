@@ -80,7 +80,7 @@ proof fn lemma_met_run(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, 
 
 /// One datagram of the unit, of one path the table holds.
 #[verifier::spinoff_prover]
-proof fn lemma_met_one(h: Seq<Ev>, a: Seq<Act>, s: Act, c: SpecQuicServer, now: u64, d: SpecQuicServer, v: PathId, bytes: Seq<u8>,
+pub(crate) proof fn lemma_met_one(h: Seq<Ev>, a: Seq<Act>, s: Act, c: SpecQuicServer, now: u64, d: SpecQuicServer, v: PathId, bytes: Seq<u8>,
     m: Map<PathId, Addr>, p: PathId)
     requires
         transmit_step(c, now, d, Some(v), bytes),
@@ -137,8 +137,23 @@ proof fn lemma_met_one(h: Seq<Ev>, a: Seq<Act>, s: Act, c: SpecQuicServer, now: 
     }
 }
 
+/// A poll keeps the tables well formed.
+pub(crate) proof fn lemma_trs(c: SpecQuicServer, now: u64, d: SpecQuicServer, v: PathId, bytes: Seq<u8>)
+    requires
+        transmit_step(c, now, d, Some(v), bytes),
+    ensures
+        c.h3s.conn.paths.paths.wf(),
+        d.h3s.conn.paths.paths.wf(),
+{
+    assert(trs_lawful(c.h3s.conn) && trs_lawful(d.h3s.conn)) by {
+        reveal(transmit_step);
+        reveal(quictls::api_spec::qs_step::both_kept);
+    }
+    reveal(trs_lawful);
+}
+
 /// A path held in a table that is well formed has its history in the table's, and is as its history says.
-proof fn lemma_at(ps: quic::path::Paths, p: PathId)
+pub(crate) proof fn lemma_at(ps: quic::path::Paths, p: PathId)
     requires
         ps.wf(),
         ps.has(p),
@@ -210,7 +225,7 @@ pub proof fn lemma_met_chain(h: Seq<Ev>, b: Seq<Act>, s0: SpecSlot, now: u64, n0
 }
 
 /// A send keeps the table's paths.
-proof fn lemma_keys_step(c: SpecQuicServer, now: u64, d: SpecQuicServer, v: PathId, bytes: Seq<u8>)
+pub(crate) proof fn lemma_keys_step(c: SpecQuicServer, now: u64, d: SpecQuicServer, v: PathId, bytes: Seq<u8>)
     requires
         transmit_step(c, now, d, Some(v), bytes),
     ensures
