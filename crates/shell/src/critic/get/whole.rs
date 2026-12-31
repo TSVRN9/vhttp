@@ -1054,8 +1054,8 @@ proof fn lemma_good_flat(r: Run)
     crate::critic::asked::lemma_never_reset(life(r));
 }
 
-/// The whole run, on the wire and in between.
-pub proof fn lemma_good_get(r: Run)
+/// The run's close is its last act, and its first close.
+proof fn lemma_good_close(r: Run)
     requires
         good_run(r),
         bytes_good(r),
@@ -1063,24 +1063,18 @@ pub proof fn lemma_good_get(r: Run)
         sends_good(r),
         waited(r),
     ensures
-        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+        close_last(life(r)),
+        closes_first(hist(r), r.cfg, life(r)) && crate::critic::first::none_piled(hist(r), r.cfg, life(r)),
+        takes(life(r).acts[2], 4 + z(r)) && takes(life(r).acts[6], 8 + z(r)) && takes(life(r).acts[13], 12 + z(r)),
+        lossy(r) ==> takes(life(r).acts[19], 15 + z(r)),
 {
     let h = hist(r);
     let l = life(r);
-    let ls = Seq::empty().push(l);
     lemma_life(r);
     lemma_one_clock(r);
     lemma_clocks_le(h);
     lemma_event(r);
     lemma_kinds(r);
-    lemma_birth(r, ls);
-    lemma_received(r, ls, 4, 7);
-    lemma_received(r, ls, 8, 15);
-    if r.idle {
-        lemma_stray(r, ls);
-    } else if !r.lost {
-        lemma_received(r, ls, 16, 17);
-    }
     assert(takes(l.acts[2], 4 + z(r)) && takes(l.acts[6], 8 + z(r)) && takes(l.acts[13], 12 + z(r)));
     assert(lossy(r) ==> takes(l.acts[19], 15 + z(r)));
     assert(close_last(l)) by {
@@ -1108,6 +1102,36 @@ pub proof fn lemma_good_get(r: Run)
         assert(l.acts.take(n as int) =~= upto(r, n));
         crate::critic::first::lemma_open_first(h, r.cfg, l, n as int);
     }
+}
+
+/// The whole run, on the wire and in between.
+pub proof fn lemma_good_get(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+        sends_good(r),
+        waited(r),
+    ensures
+        accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
+{
+    let h = hist(r);
+    let l = life(r);
+    let ls = Seq::empty().push(l);
+    lemma_life(r);
+    lemma_one_clock(r);
+    lemma_clocks_le(h);
+    lemma_event(r);
+    lemma_kinds(r);
+    lemma_birth(r, ls);
+    lemma_received(r, ls, 4, 7);
+    lemma_received(r, ls, 8, 15);
+    if r.idle {
+        lemma_stray(r, ls);
+    } else if !r.lost {
+        lemma_received(r, ls, 16, 17);
+    }
+    lemma_good_close(r);
     if r.asked is Some {
         crate::critic::get::asked::lemma_asked(r, ls);
     }

@@ -265,6 +265,23 @@ proof fn lemma_ids_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// After the datagram that opened the slot, the turn has no other work.
+proof fn lemma_born_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, q: int, top: int)
+    requires
+        run_ok(h, cfg, run, units),
+        1 <= m < run.len(),
+        m <= top < run.len(),
+        turn_draw(run[top].hist, q),
+        born_now(run, units, m - 1, c, q),
+    ensures
+        !(units[m - 1] is Datagram || units[m - 1] is Pump),
+        exists|b: int| 0 <= b < m && #[trigger] units[b] is Datagram && run[b].hist.len() > q,
+{
+    reveal(born_now);
+    let b = choose|b: int| 0 <= b < m - 1 && #[trigger] units[b] is Datagram && run[b].hist.len() > q;
+    lemma_no_more_work(h, cfg, run, units, m - 1, b, q, top);
+}
+
 /// A slot the turn's datagram opened takes no other part of the turn's draw but a timer's, and hears nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_born_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, q: int, top: int)
@@ -284,11 +301,9 @@ proof fn lemma_born_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(born_now);
     let (old, u, new) = (run[m - 1], units[m - 1], run[m]);
     assert(unit_ok(old, u, new) && unit_turn(old, u));
-    let b = choose|b: int| 0 <= b < m - 1 && #[trigger] units[b] is Datagram && run[b].hist.len() > q;
-    lemma_no_more_work(h, cfg, run, units, m - 1, b, q, top);
+    lemma_born_quiet(h, cfg, run, units, m, c, q, top);
     crate::drain_told::lemma_unit_as(old, u, new, c);
     crate::marks::lemma_unit_tls(old, u, new, c);
-    assert(0 <= b < m && units[b] is Datagram && run[b].hist.len() > q);
 }
 
 /// After a turn's datagram, no unit takes the work's part of that turn's draw again.
