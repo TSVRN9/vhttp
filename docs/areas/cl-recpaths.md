@@ -924,3 +924,31 @@ For item 2, the `quic` half: let `s` be `past`, followed by the current challeng
 `Expired` only while none is, so no entry of `s` is one that was never sent; `past_push` and `past_trim` drop only an
 entry with more than `MAX_PAST` after it; an answer that takes the current challenge out of `s` makes the path `mtu_ok`
 if that one went in 1200 bytes. So `Answered(x)` of such an ask's data leaves `mtu_ok`.
+
+## cl-recpaths14: item 1 was false of the server; fixed. What the induction has to carry
+
+"A server whose due timers are served is on no path the acts hold failed" did not hold: a late answer to a short challenge, after a
+later probe of 1200 bytes was given up, validated the path unmarked and put it back in the history
+(docs/rca/2026-12-31-a-late-answer-past-a-lost-probe.md; quic `SpecPath::lost`, `path::shadowed`). `sends_settled`, `left_behind`, the
+validated path and the timer's road step are **not proved**; nothing has left the premise.
+
+Read, not proved:
+
+- The answered / expired / followed account is not enough by itself: `master::path_failed` is of any send, and a later unanswered one
+  clears none. The invariant has to be of each path of the table, by what its history gives (`val_run`):
+  - usable (`Validated`, not `mtu_failed`): no send to its address of 1200 bytes is unmet past its wait, or `mtu_ok`;
+  - not validated: every such send is older than what `lost` counts, so no late answer brings the path back unmarked;
+  - the active one, not validated: each challenge of it given up was followed by a packet from there (`came_from`), for else the
+    timer's unit had left the path.
+  A timed challenge past the clock is the exception to all three (`lemma_told_failed`'s case): the timer's unit takes it away.
+- "Answered" kept over views: a unit that is no transmit adds `Answered` entries, each counted by an act of the unit
+  (`chal_answered::lemma_history_counted`); a transmit adds none. State it with the order, or it does not say which sends came first:
+  for each `Answered(d)` at `j` of the history some `counted_here(a, z, x, d)` with `asks_data(a.take(z), x)` at least as long as the
+  data asked in `t.take(j)`.
+- `chal_told` finds a send by its data, so where data went twice it does not say which send a history entry is. `asks_told` gives the
+  sends and the entries as one sequence in order: take the send by its place (the newest of the data), not by
+  `chal_due::lemma_act_asked`'s premise that there is one.
+- For item 3, open: a path marked `mtu_failed` leaves quic's history of validated ones, so `fall_back` goes elsewhere. The acts take it
+  back once a packet came from there after the probe's wait (`path_failed` is then false), and `reverts_past` excuses only a lack of
+  an ID, not `too_small`. So a later revert may differ. Either `last_valid` leaves out `too_small` addresses or quic's history keeps
+  them; settle it with a run before the timer's road step.
