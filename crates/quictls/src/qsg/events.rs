@@ -1323,6 +1323,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn apply_checked(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
         Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            !(old(self).view().tls.hs.phase is Failed),
             // The call brought the clock to `now` already.
             now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
@@ -1399,6 +1400,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn apply(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok:
         bool)
         requires
+            !(old(self).view().tls.hs.phase is Failed),
             // The call brought the clock to `now` already.
             now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),

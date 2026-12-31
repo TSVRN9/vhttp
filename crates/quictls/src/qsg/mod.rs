@@ -42,6 +42,7 @@ pub mod given;
 pub mod given_pump;
 pub mod got;
 pub mod hello;
+pub mod hello_params;
 pub mod inv;
 pub mod keychg;
 pub mod keys;

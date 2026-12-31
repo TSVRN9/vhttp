@@ -1436,6 +1436,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().tls.hs.phase is Failed,
             // A complete handshake keeps its keys: its close goes in a 1-RTT packet (RFC 9000 §10.2.3).
             !was ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            // What TLS read of the client before it failed, the connection was given.
+            crate::api_spec::qs_view::failed_heard(old(self).view().h3s.conn, old(self).view().tls),
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -1524,6 +1526,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v0.h3s.conn.v_phase_spec() is Open,
             !was ==> !v0.h3s.conn.v_live(PacketKind::OneRtt),
             was ==> l is OneRtt,
+            // What TLS had read of the client before this call, the connection was given.
+            v0.tls.wire.peer_tp is Some ==> v0.h3s.conn.v_peer_tp_known_spec(),
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -1539,6 +1543,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v1 = self.view();
         proof {
             lemma_told_end(v1, Seq::empty());
+            lemma_unfold_v_peer_tp_known_spec(v1.h3s.conn);
+            assert(v1.tls.wire.peer_tp == v0.tls.wire.peer_tp);
         }
         self.tls_failed(code, was, now, Tracked(b));
         proof {
@@ -1560,6 +1566,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn feed_tls_ok(&mut self, ev: &CapVec<TlsEvent>, was: bool, now: u64, r: &Rand, Ghost(v0): Ghost<SpecQuicServer>,
         Ghost(l): Ghost<Level>, Ghost(data): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            !(v0.tls.hs.phase is Failed),
             // The call brought the clock to `now` already.
             now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
@@ -1668,6 +1675,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0));
                     // `tls_left_ok`: the alert is on the record, so TLS has failed.
                     self.tls.lemma_wf();
+                }
+                assert(v0.tls.wire.peer_tp is Some ==> v0.h3s.conn.v_peer_tp_known_spec()) by {
+                    reveal(qsg_known_ok);
+                    if !past_hello(v0.tls.hs.phase) {
+                        super::hello_params::lemma_unheard_params(v0.log, v0.tls);
+                    }
                 }
                 self.feed_tls_err(code, was, now, Ghost(v0), Ghost(l), Ghost(data@), Ghost(r.tls@),
                     Ghost(tls_events(ev@)), Tracked(b));
