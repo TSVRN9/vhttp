@@ -59,8 +59,13 @@ Rows of `cl-goneshut.md`'s table not proved here:
 - **A token of the client's that reset nothing, of a close that never went.** `closed_held`, `closed_woken`, `closed_early`, `closed_probed`,
   `closed_halted` and `closed_fits` ask `!end_told`, and `gone_else_unasked` counts such a datagram (`gone_pn::told_end`). `drain_told` already
   says that a connection draining with no close of its own has its `Reset`; one that drains with a close queued has not.
-- **The pump's kept 1-RTT packet after bytes for TLS** (`fed_kept`), **a shutdown's close that had no room** with its reason already standing,
-  **a failed handshake outside `closed_by_tls` and `closed_tls_born`** and `quiet_end`: not started.
+- **The pump's kept 1-RTT packet after bytes for TLS** (`fed_kept`): not done. Needs an invariant that no packet waits in loss recovery at
+  that pump, or the RTT estimate compared across the backlog step's acts (`cl-goneshut.md`).
+- **A shutdown's close that had no room** with its reason already standing: not done. `halted_at`'s "no earlier prefix had a reason" places the
+  clock read before the unit that ended the connection (`n <= f.len()`); taking it out fails `lemma_halted_held` there.
+- **A failed handshake outside `closed_by_tls` and `closed_tls_born`** and `quiet_end`: not done. Tried dropping the 25 ms `max_ack_delay` from
+  a first datagram's case: `peer_told` says only that what the connection applied is TLS's, not that it applied it, so the floor stays 25 ms.
+  Two ACKs in the failing datagram: carryover `goneshut-acks`.
 
 **Checked**: `quick.sh` on `quic/{api_spec::held,conn::rx,conn::rx_gone,conn::moved,conn::api_impl,conn::accept,conn::api_lemmas,api::conn,
 api_spec::conn_vocab::sat}` and `shell/{uses_held,gone_told,gone_fits,gone_idle,act_ok,dgram_order,gone_later,gone_lift,home_end}`, seeds 0 to
