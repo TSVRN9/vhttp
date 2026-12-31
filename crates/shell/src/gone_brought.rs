@@ -135,6 +135,8 @@ proof fn lemma_from_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, e: int,
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    hide(ending);
     let a = m.acts.drop_last();
     let b = a.take(s + 1);
     assert(0 < s < a.len() && a[s] is Opened);
