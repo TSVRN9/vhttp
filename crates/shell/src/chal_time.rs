@@ -1,4 +1,4 @@
-//! What a datagram's unit opens, it opens before the deadline of any challenge that its connection still holds (row
+//! What a unit opens, it opens before the deadline of any challenge that its connection still holds (row
 //! mm-rec-paths, the failing timer's road step): the connection had its due timers served at the unit's clock read
 //! (`wake::worked_run`), and every act of the unit says that time.
 
@@ -16,12 +16,10 @@ use crate::roads::{lemma_new_from, open_slot};
 use crate::strip::{blank, is_rec, lemma_blind, starts, strip};
 use crate::theorem::*;
 use crate::woven::{lemma_wholes_upto, whole_of, wholes};
-use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_later};
 use quic::datagram::PathId;
 use quic::path::{expiry, timed};
 use quic::route::ConnId;
-use quictls::api_spec::qs_view::SpecRand;
 
 verus! {
 
@@ -141,14 +139,14 @@ pub closed spec fn stamped(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: Seq<Act>, b:
     &&& time_of(h, x) == now
 }
 
-/// Each act that a datagram's unit adds to the life of the open slot it was for says the unit's clock read, and is no
+/// Each act that a unit that is no transmit and no observation adds to the life of an open slot says the server's clock, and is no
 /// datagram sent.
 pub proof fn lemma_new_times(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] is Datagram,
+        !(units[i] is Transmit) && !(units[i] is Observe),
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
@@ -169,7 +167,7 @@ proof fn lemma_stamped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] is Datagram,
+        !(units[i] is Transmit) && !(units[i] is Observe),
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
@@ -197,7 +195,7 @@ proof fn lemma_lives_stamped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] is Datagram,
+        !(units[i] is Transmit) && !(units[i] is Observe),
         led_of(run, units, i).0.who.contains_key(c),
         led_of(run, units, i + 1).0.who.contains_key(c),
         led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
@@ -231,7 +229,7 @@ proof fn lemma_world_stamped(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
         idled_at(h, old, w),
-        u is Datagram,
+        !(u is Transmit) && !(u is Observe),
         w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
     ensures
         ({
@@ -276,18 +274,17 @@ proof fn lemma_served(s: SpecServer, c: ConnId, p: PathId, now: u64)
     lemma_unfold_v_timers_later(conn, now);
 }
 
-/// Unit `i`, a datagram that its route gave to the open slot `c`, brought no packet at or after `t`, the deadline of a
-/// challenge that path `p` of the connection held before it (`chal_dgram::heard_before`'s second half).
+/// Unit `i`, where the connection of the open slot `c` had its due timers served, brought no packet at or after `t`, the
+/// deadline of a challenge that path `p` of the connection held before it (`chal_dgram::heard_before`'s second half).
 #[verifier::spinoff_prover]
-pub proof fn lemma_heard_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, p: PathId, x: Addr, t: int,
-    d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+pub proof fn lemma_heard_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, p: PathId, x: Addr, t: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] == (Unit::Datagram { d, from, now, rnd }),
-        route_spec(run[i].route, d) == quic::route::SpecRoute::Existing(c),
-        now < u64::MAX,
+        !(units[i] is Transmit) && !(units[i] is Observe),
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+        run[i].last_now < u64::MAX,
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
@@ -300,15 +297,7 @@ pub proof fn lemma_heard_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             acts_of(run, units, i, c, i + 1), k, x, t),
 {
     hide(server_ok_run);
-    assert(crate::wake::worked_run(run[i], units[i], run[i + 1])) by {
-        reveal(server_ok_run);
-    }
-    assert(crate::wake::timers_run(run[i], c, now)) by {
-        reveal(crate::wake::routed_run);
-    }
-    lemma_served(run[i], c, p, now);
-    crate::gone::lemma_unit_of(h, cfg, run, units, i);
-    assert(now == run[i].last_now);
+    lemma_served(run[i], c, p, run[i].last_now);
     assert forall|k: int| acts_of(run, units, i, c, i).len() <= k < acts_of(run, units, i, c, i + 1).len() implies !#[trigger] came_from(h,
         acts_of(run, units, i, c, i + 1), k, x, t) by {
         lemma_new_times(h, cfg, run, units, i, c, k);

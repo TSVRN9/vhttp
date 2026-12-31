@@ -13,7 +13,6 @@ use crate::master::*;
 use crate::roads::{lemma_new_from, open_slot};
 use crate::recs::addrs_grew;
 use crate::theorem::*;
-use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_fed::conn_fed;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::path_heard::{tr, tr_grew};
@@ -21,7 +20,6 @@ use quic::api_spec::path_run::{lemma_timed_before, path_ran};
 use quic::datagram::PathId;
 use quic::path::{expiry, timed, Paths};
 use quic::route::ConnId;
-use quictls::api_spec::qs_view::SpecRand;
 
 verus! {
 
@@ -119,21 +117,22 @@ pub open spec fn told_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServ
     live_told(h, cfg, l, acts_of(run, units, i, c, k), run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs)
 }
 
-/// A datagram's unit keeps it, of the open connection that its route names.
+/// A unit that is no transmit and no observation keeps it, of an open connection that had its due timers served where the
+/// unit opened a packet of it.
 #[verifier::spinoff_prover]
-pub proof fn lemma_told_datagram(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, d: Seq<u8>,
-    from: Addr, now: u64, rnd: SpecRand)
+pub proof fn lemma_told_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] == (Unit::Datagram { d, from, now, rnd }),
-        route_spec(run[i].route, d) == quic::route::SpecRoute::Existing(c),
-        now < u64::MAX,
+        !(units[i] is Transmit) && !(units[i] is Observe),
+        heard_some(acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1)) ==> crate::wake::timers_run(run[i], c, run[i].last_now),
+        run[i].last_now < u64::MAX,
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
         open_slot(run[i], c),
+        run[i].slots[c].q.h3s.conn.paths.paths.wf(),
         run[i + 1].slots[c].q.h3s.conn.paths.paths.wf(),
         told_at(h, cfg, l, run, units, i, c, i),
     ensures
@@ -143,28 +142,26 @@ pub proof fn lemma_told_datagram(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<
     assert(a.is_prefix_of(b)) by {
         lemma_grown(h, cfg, run, units, i, c);
     }
-    lemma_table_formed(h, cfg, run, units, i, c);
     lemma_table_keys(h, cfg, run, units, i, c);
-    let (path, len) = lemma_datagram_fed(h, cfg, run, units, i, c);
+    let (path, len) = lemma_fed_so(h, cfg, run, units, i, c);
     reveal(told_at);
     let (s, s2) = (run[i].slots[c], run[i + 1].slots[c]);
     if heard_some(a, b) {
-        lemma_told_heard(h, cfg, l, run, units, i, c, d, from, now, rnd, path, len);
+        lemma_told_heard(h, cfg, l, run, units, i, c, path, len);
     } else {
-        lemma_datagram_quiet(h, cfg, run, units, i, c, d, from, now, rnd);
+        lemma_unit_silent(h, cfg, run, units, i, c);
         lemma_told_quiet(h, cfg, l, a, b, s.q.h3s.conn, s2.q.h3s.conn, path, len, s.addrs, s2.addrs);
     }
 }
 
-/// A datagram's unit that opened nothing sent nothing either.
+/// A unit that opened nothing sent nothing either.
 #[verifier::spinoff_prover]
-proof fn lemma_datagram_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, d: Seq<u8>, from: Addr, now: u64,
-    rnd: SpecRand)
+proof fn lemma_unit_silent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] == (Unit::Datagram { d, from, now, rnd }),
+        !(units[i] is Transmit) && !(units[i] is Observe),
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
@@ -182,15 +179,15 @@ proof fn lemma_datagram_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// ... and one that opened a packet keeps each path's.
 #[verifier::spinoff_prover]
-proof fn lemma_told_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, d: Seq<u8>, from: Addr,
-    now: u64, rnd: SpecRand, path: Option<PathId>, len: nat)
+proof fn lemma_told_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, path: Option<PathId>,
+    len: nat)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] == (Unit::Datagram { d, from, now, rnd }),
-        route_spec(run[i].route, d) == quic::route::SpecRoute::Existing(c),
-        now < u64::MAX,
+        !(units[i] is Transmit) && !(units[i] is Observe),
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+        run[i].last_now < u64::MAX,
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
@@ -214,21 +211,20 @@ proof fn lemma_told_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
         lemma_path_before(s.q.h3s.conn, s2.q.h3s.conn, path, len, q);
         assert(s.addrs.contains_key(q) && s2.addrs[q] == s.addrs[q]);
         assert(send_live(h, cfg, l, a, ps, q, s.addrs[q]));
-        lemma_path_heard(h, cfg, l, run, units, i, c, q, d, from, now, rnd);
+        lemma_path_heard(h, cfg, l, run, units, i, c, q);
     }
 }
 
-/// One path of a datagram's unit that opened a packet.
+/// One path of a unit that opened a packet.
 #[verifier::spinoff_prover]
-proof fn lemma_path_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, q: PathId, d: Seq<u8>,
-    from: Addr, now: u64, rnd: SpecRand)
+proof fn lemma_path_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, q: PathId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] == (Unit::Datagram { d, from, now, rnd }),
-        route_spec(run[i].route, d) == quic::route::SpecRoute::Existing(c),
-        now < u64::MAX,
+        !(units[i] is Transmit) && !(units[i] is Observe),
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+        run[i].last_now < u64::MAX,
         run[i].slots.contains_key(c),
         run[i + 1].slots.contains_key(c),
         open_slot(run[i + 1], c),
@@ -254,7 +250,7 @@ proof fn lemma_path_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     assert(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open) by {
         reveal(open_slot);
     }
-    lemma_heard_early(h, cfg, run, units, i, c, q, x, t, d, from, now, rnd);
+    lemma_heard_early(h, cfg, run, units, i, c, q, x, t);
     assert(heard_before(h, a, b, x, t)) by {
         reveal(heard_some);
         reveal(heard_before);
@@ -282,14 +278,14 @@ proof fn lemma_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     reveal(acts_of);
 }
 
-/// A datagram's unit feeds the connection, and keeps its paths' addresses.
+/// A unit that is no transmit feeds the connection, and keeps its paths' addresses.
 #[verifier::spinoff_prover]
-proof fn lemma_datagram_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (r: (Option<PathId>, nat))
+proof fn lemma_fed_so(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (r: (Option<PathId>, nat))
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] is Datagram,
+        !(units[i] is Transmit),
         run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
         open_slot(run[i], c),
     ensures
@@ -300,26 +296,7 @@ proof fn lemma_datagram_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_unit_fed(h, cfg, run, units, i, c)
 }
 
-/// The connection's table before a datagram's unit is well formed.
-#[verifier::spinoff_prover]
-proof fn lemma_table_formed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        units[i] is Datagram,
-        run[i].slots.contains_key(c),
-        open_slot(run[i], c),
-        run_ok(h, cfg, run, units),
-        run[i + 1].slots.contains_key(c),
-        open_slot(run[i + 1], c),
-    ensures
-        run[i].slots[c].q.h3s.conn.paths.paths.wf(),
-{
-    lemma_new_from(h, cfg, run, units, i, c);
-    crate::paths_agree::lemma_view_near(h, cfg, run, units, i, c);
-}
-
-/// ... and of the slot's addresses.
+/// The connection's table is of the slot's addresses.
 #[verifier::spinoff_prover]
 proof fn lemma_table_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
