@@ -310,3 +310,18 @@ their order (`skel`): the unit writes none after the packet, and recovery's reco
 
 **Still in the premise, of this arm:** a client that reuses an ID; a path of a `Pump` unit, or one the unit did not hear; `to == was ||
 validated(to) && ..`, which is not of this item; and `too_small` (above, "Item (3)").
+
+### `conn_stranded` and `master::no_path` (for row cl-gonemoved-stranded): not proved
+
+Read, not proved. `no_path` (with `counts_for`, as on phase-cl-gonemoved6) asks: every validated `x` is given up, or no ID has `cid_for` and
+`counts_for` for it. For a client with the manners of `for_want` no two paths share an ID, so an ID with both for `x` must be shown
+retired, or sent under only to another address (then `cid_for` fails), or `x` given up. What the connection's `conn_stranded` does not give:
+
+1. **The IDs are held.** `conn_stranded` has every ID marked used, not that each is some path's. `conn_inv` has `held_but_current` only
+   while the connection is not Closed, and the state that strands is Closed. quic would have to ensure, of the close for stranding,
+   `p10a::all_held` of the state it closes in (the paths and IDs do not change there), through `conn_tail_ended`.
+2. **The active path's ID is retired.** `conn_stranded` is not by itself that; `shell::gone::last_retires` with the close is.
+3. **A holder that cannot be used sent under its ID.** A non-active holder is unusable (MTU failed, or not validated). If it sent under the
+   ID to `y`, `cid_for` fails for every `x != y`. If it never sent (`lone`), the ID has `cid_for` and `counts_for` of every `x`, and
+   `no_path` is false unless `x` is given up. Whether a run gives an unusable path an ID that it never sends under was not checked.
+4. **An unusable path's address is `given_up`** by the acts: nothing ties quic's `mtu_failed` or path state to `validated`/`given_up` here.
