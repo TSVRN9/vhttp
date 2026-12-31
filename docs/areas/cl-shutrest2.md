@@ -39,6 +39,18 @@ connection. The first datagram's excuses now ask nothing of its frames.
 `closed_after`, `closed_brought` and `closed_led` asked `!(token_came && !was_reset)`; their proofs never needed it, and it is gone. The excuses
 for a close that never went still ask `!end_told`, which any datagram ending in a token breaks.
 
+## A token that reset nothing, of a close that never went: not done
+
+Tried: `end_told` without the token in the never-sent arms, and the token dropped from `gone.rs`'s `over_told`. The second is wrong, and
+`gone::lemma_state_call` refuses it: a connection draining for the token closes also when its drain period runs out (not a timer of
+`timer_alone`), and then the token is the one reason its state records. So `gone_held::lemma_why_closed` cannot say of such a connection that
+it was held back or timed out, and every never-sent arm goes through it. Reverted (commits 2f1a62f53, eb8a53509).
+
+The lawful history left is small: a silent client's datagram whose packet gives the reason to close and whose last 16 bytes are its own token
+(an earlier datagram with the token would have drained the connection before the packet). What it needs: a ghost in `gone::Else` that a drain
+ran out, with the time it began (`kept_till` has the deadline only once a `till` is given), and then an arm that reads the period from the
+packet's datagram, at which the drain began too.
+
 ## Left
 
 The `u64` bounds, listed by arm below. Nothing bounds the length of a history, so they need a ruling.
