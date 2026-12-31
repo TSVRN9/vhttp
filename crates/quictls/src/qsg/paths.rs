@@ -285,7 +285,7 @@ proof fn lemma_paths_receive_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
         conn_paths_within(old.h3s.conn, s3.h3s.conn, path),
         s3.stash == old.stash,
         qs_aead_close(s3, s3c, now),
-        new.stash == stash_after(old, s3c, d, path),
+        new.stash == stash_after(old, s3c, d, path) || new.stash is None,
         qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),
     ensures
         qs_paths(new).subset_of(qs_paths(old).insert(path)),

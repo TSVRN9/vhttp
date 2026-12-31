@@ -170,6 +170,23 @@ pub open spec fn receive_step(
     &&& peer_told(new.h3s.conn, new.tls)
 }
 
+/// The datagram kept after `receive` is `stash_after`'s. `receive_step` also lets the server keep none (RFC 9001 §5.7 leaves
+/// keeping it to us): `receive` does that only where its caller asks it to.
+#[verifier::opaque]
+pub open spec fn stash_kept(
+    old: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    new: SpecQuicServer,
+    ev: Seq<AppEvent>,
+) -> bool {
+    exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
+        #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)
+            && new.stash == stash_after(old, s3c, d, path)
+}
+
 /// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.
 #[verifier::opaque]
 pub open spec fn both_kept(a: SpecConn, b: SpecConn) -> bool {

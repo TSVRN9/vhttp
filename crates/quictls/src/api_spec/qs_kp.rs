@@ -590,8 +590,8 @@ pub open spec fn receive_mid_kp(
     }
     // §6.6: AEAD_LIMIT_REACHED when due
     &&& qs_aead_close(s3, s3c, now)
-    // the stash (D13), then `settle`
-    &&& new.stash == stash_after(old, s3c, d, path)
+    // the stash (D13), which the server may also give up (RFC 9001 §5.7 leaves keeping it to us), then `settle`
+    &&& new.stash == stash_after(old, s3c, d, path) || new.stash is None
     &&& unopened_stood(old, s3c, d, now)
     &&& qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev)
     &&& qs_kp_glue(s3c, new)

@@ -599,6 +599,7 @@ proof fn lemma_delivered(
         path_of(v.slots[c], from, path, sl),
         names_own(v.slots[c].q, d),
         receive_step(v.slots[c].q, d, path, now, rnd, sl.q, ev),
+        crate::told_token::told_pair(v, d, from) is None ==> quictls::api_spec::qs_step::stash_kept(v.slots[c].q, d, path, now, rnd, sl.q, ev),
         m.slots.dom() == v.slots.dom().insert(c),
         m.slots[c].q == sl.q,
         m.slots[c].addrs == sl.addrs,
@@ -613,6 +614,8 @@ proof fn lemma_delivered(
 {
     assert(path_of(v.slots[c], from, path, m.slots[c]));
     assert(receive_step(v.slots[c].q, d, path, now, rnd, m.slots[c].q, ev));
+    reveal(crate::theorem::kept_unless_told);
+    assert(crate::theorem::kept_unless_told(v, c, d, from, path, now, rnd, m.slots[c].q, ev));
     assert(delivered(v, c, d, from, now, rnd, m));
     assert(m.slots.dom() =~= v.slots.dom());
 }
@@ -1889,9 +1892,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         now: u64,
         rnd: &Pool,
         Ghost(a): Ghost<Self>,
+        spare: bool,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (UnitOut, bool))
         requires
+            spare ==> crate::told_token::told_pair(a.v@, d@, from) is Some,
             a.inv(),
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
@@ -1941,7 +1946,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             );
         }
         let m0 = g.q.taken_mark(Tracked(b));
-        let ev = g.q.receive(d, p as u64, now, &rr, Tracked(b));
+        let ev = g.q.receive(d, p as u64, now, &rr, spare, Tracked(b));
         let ghost ks = dgram_ids(rnd@, v0.route);
         proof {
             assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
@@ -2099,7 +2104,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let ghost v0 = self.v@;
         let tell = self.owner_to_tell(c, d, &from, Tracked(b));
-        let (r, passed) = self.existing(c, d, from, now, rnd, Tracked(b));
+        let (r, passed) = self.existing(c, d, from, now, rnd, tell.is_some(), Tracked(b));
         proof {
             reveal(passed_by);
         }
@@ -2128,9 +2133,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         from: Addr,
         now: u64,
         rnd: &mut Pool,
+        spare: bool,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (UnitOut, bool))
         requires
+            spare ==> crate::told_token::told_pair(old(self).v@, d@, from) is Some,
             old(self).inv(),
             c < MAX_CONNS,
             old(self).slots@[c as int] is Some,
@@ -2176,7 +2183,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost s0 = v0.slots[cc];
         match path_for(&g.addrs, &from, Tracked(b)) {
             None => self.existing_full(c, g, d, from, now, rnd, Ghost(a), Tracked(b)),
-            Some(p) => self.existing_on(c, g, p, d, from, now, rnd, Ghost(a), Tracked(b)),
+            Some(p) => self.existing_on(c, g, p, d, from, now, rnd, Ghost(a), spare, Tracked(b)),
         }
     }
 
@@ -2267,9 +2274,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         now: u64,
         rnd: &mut Pool,
         Ghost(a): Ghost<Self>,
+        spare: bool,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (UnitOut, bool))
         requires
+            spare ==> crate::told_token::told_pair(a.v@, d@, from) is Some,
             a.inv(),
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
@@ -2325,7 +2334,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         assert(lent_to(v0, d@, p0, rnd@));
                     }
                 }
-                let r = self.deliver(c, g, p, d, from, now, rnd, Ghost(a), Tracked(b));
+                let r = self.deliver(c, g, p, d, from, now, rnd, Ghost(a), spare, Tracked(b));
                 proof {
                     if fresh {
                         lemma_cids_drawn(v0.route, self.v@.route, rnd@, N_RANGES as int);

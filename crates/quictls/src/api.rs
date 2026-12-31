@@ -437,8 +437,9 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len()),
     ;
 
-    /// A datagram routed to this connection: the pipeline, TLS, the refeed, the stash, h3 (T2's per-datagram step).
-    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
+    /// A datagram routed to this connection: the pipeline, TLS, the refeed, the stash, h3 (T2's per-datagram step). `spare`:
+    /// no datagram is kept for later, this one or one before it (RFC 9001 §5.7 leaves keeping it to us).
+    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (ev:
         CapVec<AppEvent>)
         requires
             old(self).wf(),
@@ -448,6 +449,8 @@ pub trait QuicServerApi<'a>: Sized {
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
+            !spare ==> crate::api_spec::qs_step::stash_kept(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
+            spare ==> final(self).view().stash is None,
             old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()),
     ;

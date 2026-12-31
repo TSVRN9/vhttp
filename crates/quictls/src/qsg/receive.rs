@@ -342,7 +342,8 @@ spec fn rx_kept(v0: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId
     &&& v_fed_kept(v3c.h3s.conn, v3.h3s.conn)
     &&& v3c.h3s.conn.v_crypto_kept(v3.h3s.conn)
     &&& kp_ok(v3c)
-    &&& v4 == (SpecQuicServer { stash: stash_after(v0, v3c, d, path), ..v3c })
+    &&& v4 == (SpecQuicServer { stash: v4.stash, ..v3c })
+    &&& v4.stash == stash_after(v0, v3c, d, path) || v4.stash is None
     &&& unopened_stood(v0, v3c, d, now)
 }
 
@@ -384,7 +385,8 @@ proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicSer
         v3c.h3s.conn.v_out_log() == v3.h3s.conn.v_out_log(),
         kp_step(v3, v3c),
         kp_pre(v3c),
-        v4 == (SpecQuicServer { stash: stash_after(v0, v3c, d, path), ..v3c }),
+        v4 == (SpecQuicServer { stash: v4.stash, ..v3c }),
+        v4.stash == stash_after(v0, v3c, d, path) || v4.stash is None,
     ensures
         qsg_core_ok(v4),
         ended_ok(v4),
@@ -459,10 +461,13 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
+        v.stash == v4.stash,
+        v4.stash == stash_after(v0, v3c, d, path) ==> crate::api_spec::qs_step::stash_kept(v0, d, path, now, r, v, ev),
 {
     reveal(rx_kept);
     reveal(rx_post);
     reveal(receive_step);
+    reveal(crate::api_spec::qs_step::stash_kept);
     let (s1, s2, s2b) = mid;
     lemma_stash_glue(v3c, v4, v);
     assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
@@ -1545,7 +1550,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
     /// `receive` before `settle`: TLS's and the refeed's steps (`v3`), the AEAD limit's close (`v3c`) and the stash.
     #[verifier::spinoff_prover]
-    fn receive_kept(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res:
+    fn receive_kept(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (res:
         Ghost<((SpecQuicServer, SpecQuicServer, SpecQuicServer), SpecQuicServer, SpecQuicServer)>)
         requires
             old(self).wf(),
@@ -1563,6 +1568,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_loads_ok(final(self).view().h3s.conn),
             qs_events(final(self).view()) <= qs_events(old(self).view()) + 2 * d@.len(),
             rx_kept(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2),
+            !spare ==> final(self).view().stash == stash_after(old(self).view(), res@.2, d@, path),
+            spare ==> final(self).view().stash is None,
             old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)) + x_aead() + x_stash(d@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_h3s_receive(d@.len() as nat) + 3 * m_feed() + 2 * m_h3s_close(0) + d@.len(),
     {
@@ -1581,7 +1588,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
         }
-        self.stash_keep(d, path, ends, Ghost(v0), Tracked(b));
+        if spare {
+            self.stash = None;
+        } else {
+            self.stash_keep(d, path, ends, Ghost(v0), Tracked(b));
+        }
         proof {
             lemma_kept_end(v0, v3, v3c, self.view(), d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2);
         }
@@ -1590,7 +1601,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
     /// A datagram routed to this connection (`QuicServerApi::receive`).
     #[verifier::spinoff_prover]
-    pub fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
+    pub fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (ev:
         CapVec<AppEvent>)
         requires
             old(self).wf(),
@@ -1600,6 +1611,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
+            !spare ==> crate::api_spec::qs_step::stash_kept(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
+            spare ==> final(self).view().stash is None,
             old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len() as nat),
     {
@@ -1610,7 +1623,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_receive_asks(d@.len() as nat);
             lemma_ledger_receive(d@.len() as nat, feed_max(d@), qs_events(v0), self.mem_len());
         }
-        let Ghost(g) = self.receive_kept(d, path, now, r, Tracked(b));
+        let Ghost(g) = self.receive_kept(d, path, now, r, spare, Tracked(b));
         let ghost v4 = self.view();
         proof {
             lemma_settle_mono(qs_events(v4), qs_events(v0) + 2 * d@.len());

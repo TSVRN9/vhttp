@@ -62,9 +62,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::accept(cfg, d, path, now, r, tp, Tracked(b))
     }
 
-    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
+    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (ev:
         CapVec<AppEvent>) {
-        QuicServerG::<'a, C, T, H, S>::receive(self, d, path, now, r, Tracked(b))
+        QuicServerG::<'a, C, T, H, S>::receive(self, d, path, now, r, spare, Tracked(b))
     }
 
     fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>)) {
