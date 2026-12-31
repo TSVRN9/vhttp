@@ -302,29 +302,6 @@ pub proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int)
     }
 }
 
-/// A token the connection's log has is in one of the packets its life opened.
-pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
-    requires
-        told_by(h, chains, l, log),
-        token_given(log, t),
-    ensures
-        0 <= x.0 < l.acts.len(),
-        l.acts[x.0] matches Act::Opened { at, p, .. } && 0 <= at < h.len() && 0 <= x.1 < p.frames.len() && has_token(p.frames[x.1], t),
-{
-    crate::credit::lemma_in_log(h, chains, l, log);
-    let g = frames_in(h, l.acts);
-    let i = choose|i: int| 0 <= i < plain_frames(quictls::api_spec::qs_acts::got_pkts(log)).len() && has_token(
-        #[trigger] plain_frames(quictls::api_spec::qs_acts::got_pkts(log))[i],
-        t,
-    );
-    assert(bare(g)[i] == g[i].f);
-    let x = lemma_frame_from(h, l.acts, i);
-    reveal(told_by);
-    reveal(acts_in);
-    assert(l.acts[x.0] is Opened);
-    x
-}
-
 /// A token that a slot's connection registered is one the master's life was given.
 #[verifier::spinoff_prover]
 pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, t: Seq<u8>) -> (r: (int, int))

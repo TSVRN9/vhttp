@@ -150,3 +150,19 @@ reset for one connection, behind another's ID only by copying.
 
 Checked at 51818da17: the modules changed and those that read their statements, on Z3 seeds 0 to 4, each fn under 8,000,000; `cargo test`. No crate
 was run whole on seeds 1 to 4.
+
+Merged with phase-srv-int at 73abe3cd5 and checked at 53bd8a61b: the shell whole on seed 0 (four fns over the cap, then split or cut), the
+modules of those four and of the conflicts on seeds 0 to 4, and `cargo test`.
+
+## Emptying `told_left`: where it stands (2026-12-31)
+
+Done:
+
+- The server tells `c` unless `b` took or refused a packet of the datagram or began to drain by it (`told_token::took_none`, read off `receive`'s `shut` and the marks).
+  A close of `b`'s own that no packet caused hides nothing (docs/rca/2026-12-31-silent-close-hid-the-reset.md).
+- A `b` that keeps a datagram no longer hides it: the glue drops it (`receive`'s `spare`), and what a `b` with no path for the datagram holds is not counted
+  (`theorem::shut_out`).
+- `c` not started with stream events waiting cannot be: a connection that looks for a token is complete and has started.
+- `b` processed or refused a packet: no premise is needed (`own_reset::lemma_behind_took`; the statement's `opened_by_one`).
+
+Left (`own_reset::left_at`, row reset-told-left): `b` drains by the token with no packet; `b` refuses with KEY_UPDATE_ERROR; and that `b` is still there after its unit.

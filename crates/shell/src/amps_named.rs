@@ -228,7 +228,7 @@ proof fn lemma_dropped_route(s: SpecServer, u: Unit, t: SpecServer)
 
 /// A unit of the run is a step.
 #[verifier::spinoff_prover]
-proof fn lemma_run_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_run_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),

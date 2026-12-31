@@ -2693,6 +2693,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         clock_read(vs.last().hist),
         vs.last().hist == vs[0].hist,
 {
+    hide(dispatch_ok);
     let rnd = rand_of(m2);
     let u = if dispatch_ok(v, d, from, now, rnd, vs[0]) {
         Unit::Datagram { d, from, now, rnd }
@@ -3091,6 +3092,7 @@ fn tell_drain<'a, U: Units<'a>>(
         U::capped() ==> final(b).asked() <= old(b).asked() + quictls::api_spec::mem_ask::m_reset_quiet(),
 
 {
+    hide(crate::told_token::tell_due);
     let ghost v3 = u.view();
     let ghost jj = j as u64;
     proof {

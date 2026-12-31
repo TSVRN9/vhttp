@@ -1272,10 +1272,6 @@ pub proof fn lemma_all_resets_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         all_resets_heard(h, cfg, ls, whole(run, units, ls)),
 {
     hide(server_ok_run);
-    // the tokens the run's table refused are the ones another life was given (`token_lives`)
-    assert(true) by {
-        crate::token_lives::lemma_tokens_given(h, cfg, run, units, units.len() as int);
-    }
     reveal(all_resets_heard);
     assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_nobody(h, ls, at) implies unlucky_turn(
         h, ls, at) || given_to_another(h, ls, at, j) || reset_heard(h, cfg, ls[j], whole(run, units, ls)[j], at) by {

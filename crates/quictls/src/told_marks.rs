@@ -11,6 +11,7 @@ use crate::api_spec::qs_acts::{
 use crate::api_spec::qs_ensures::{qs_ensures_feed, qs_ensures_settle, qs_ensures_tls_step};
 use crate::api_spec::qs_held::log_ext;
 use crate::api_spec::qs_kp::{qs_aead_close, qs_kp_glue, qs_nn, receive_mid_kp};
+use crate::api_spec::qs_taken::reason_in;
 use crate::api_spec::qs_link::{none_refused, refused_said, rx_pkts};
 use crate::api_spec::qs_step::{feed_max, receive_step};
 use crate::api_spec::qs_taken::{closed_told, recs_told, rx_ext, rx_logged};
@@ -38,11 +39,25 @@ use quic::rfc_conn::{
     closed_why_of, conn_rx_logged, frame_ended, frame_may, lawful_at, lemma_closed_retires, lemma_drained_closed,
     packet_got, packets_got, rx_logged_by,
 };
-use quic::taken_mark::{closed_for_aead, mark_stood, taken_mark_of};
+use quic::taken_mark::{closed_for_aead, mark_stood, taken_mark_of, TakenMark};
 use tls::config::SpecCertChain;
 use tls::flight::Level;
 
 verus! {
+
+/// The two marks count the same packets in each space.
+pub open spec fn counts_same(a: TakenMark, b: TakenMark) -> bool {
+    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt
+}
+
+/// What `receive` says of its log and of the connection, from `o` to `c`: `shut`, that the pipeline ended a connection that was
+/// open. A packet of the datagram did that, taken or refused, or its reset token, and then the connection is draining. If not,
+/// and no packet number was counted, none was taken or refused.
+#[verifier::opaque]
+pub open spec fn shut_said(a: Seq<TlsCall>, b: Seq<TlsCall>, o: SpecConn, c: SpecConn, shut: bool) -> bool {
+    &&& shut ==> o.v_phase_spec() is Open && (!none_taken(a, b) || c.v_phase_spec() is Draining)
+    &&& !shut && counts_same(taken_mark_of(o), taken_mark_of(c)) ==> none_taken(a, b)
+}
 
 /// No entry of `b` past `a` is a packet, taken or refused.
 pub open spec fn none_taken(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
@@ -367,6 +382,7 @@ proof fn lemma_counts(cfg: Seq<SpecCertChain>, tp: Seq<u8>, old: SpecQuicServer,
         acts_ok(cfg, tp, new.log),
     ensures
         mark_stood(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> no_got(old.log, new.log),
+        counts_same(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> no_got(old.log, new.log),
         no_got(old.log, new.log) ==> pns_eq(old.h3s.conn, new.h3s.conn),
 {
     reveal(no_got);
@@ -430,6 +446,26 @@ proof fn lemma_counts(cfg: Seq<SpecCertChain>, tp: Seq<u8>, old: SpecQuicServer,
         assert forall|k: PacketKind| (#[trigger] n.v_recv(k)).received_pns() == a.v_recv(k).received_pns() by {
             lemma_pns_within(a, c, k);
         }
+    }
+}
+
+/// The same packet numbers processed are the same counts.
+#[verifier::spinoff_prover]
+proof fn lemma_pns_counts(a: SpecConn, b: SpecConn)
+    requires
+        conn_inv(a),
+        conn_inv(b),
+        pns_eq(a, b),
+    ensures
+        counts_same(taken_mark_of(a), taken_mark_of(b)),
+{
+    hide(conn_inv);
+    lemma_unmoved(a, b);
+    reveal(pns_eq);
+    assert forall|k: PacketKind| (#[trigger] a.v_recv(k)).taken_spec() == b.v_recv(k).taken_spec() by {
+        assert(b.v_recv(k).received_pns() == a.v_recv(k).received_pns());
+        lemma_mark_count(a, k);
+        lemma_mark_count(b, k);
     }
 }
 
@@ -1005,6 +1041,8 @@ proof fn lemma_behind(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r
                 &&& behind(s2b, new)
             }
             &&& !(refed && s2.h3s.conn.v_phase_spec() is Open) ==> stood(s1, new)
+            &&& crate::resets::drained_by(s1.h3s.conn, new.h3s.conn, crate::resets::tail_of(d))
+            &&& refed && s2.h3s.conn.v_phase_spec() is Open ==> crate::resets::drained_by(s2b.h3s.conn, new.h3s.conn, None)
             &&& behind(s1, new) || s1.h3s.conn.v_phase_spec() is Open
             &&& !(old.h3s.conn.v_phase_spec() is Open) ==> new.h3s.conn.rx_log == old.h3s.conn.rx_log && pns_eq(old.h3s.conn,
                 s1.h3s.conn)
@@ -1043,10 +1081,7 @@ proof fn lemma_behind(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r
             r, true, max, ok, w, wb);
         crate::resets::lemma_drained_not(s2b.h3s.conn, s3.h3s.conn);
         crate::resets::lemma_drained_trans(s2b.h3s.conn, s3.h3s.conn, new.h3s.conn, None);
-        assert(log_ext(s2.log, s2b.log)) by {
-            reveal(rx_logged);
-            reveal(rx_ext);
-        }
+        lemma_rx_grew(s2, s2b, d);
         if !(s2.h3s.conn.v_phase_spec() is Open) {
             assert(s2b.log == s2.log) by {
                 reveal(rx_logged);
@@ -1261,6 +1296,7 @@ proof fn lemma_open_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
             && s2.h3s.conn.v_phase_spec() is Open ==> s2b.h3s.conn.v_phase_spec() is Open,
     ensures
         mark_stood(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> no_got(old.log, new.log),
+        counts_same(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> no_got(old.log, new.log),
         no_got(old.log, new.log) ==> pns_eq(old.h3s.conn, new.h3s.conn),
 {
     hide(receive_mid_kp);
@@ -1484,6 +1520,8 @@ proof fn lemma_marks_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
         log_ext(old.log, new.log),
         mark_stood(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> none_taken(old.log, new.log),
         none_taken(old.log, new.log) ==> new.h3s.conn.rx_log == old.h3s.conn.rx_log,
+        none_taken(old.log, new.log) && !(new.h3s.conn.v_phase_spec() is Draining) ==> counts_same(taken_mark_of(old.h3s.conn),
+            taken_mark_of(new.h3s.conn)),
         !mark_stood(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) && none_taken(old.log, new.log) && !(
         new.h3s.conn.v_phase_spec() is Draining) ==> silent_close(old, new),
 {
@@ -1516,6 +1554,9 @@ proof fn lemma_marks_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
         lemma_got_no(old.log, new.log);
         lemma_rx_len(a, n);
         lemma_open_log(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    }
+    if none_taken(old.log, new.log) && !(n.v_phase_spec() is Draining) {
+        lemma_pns_counts(a, n);
     }
     // a mark that did not stand, and nothing entered
     if !mark_stood(ma, mn) && none_taken(old.log, new.log) && !(n.v_phase_spec() is Draining) {
@@ -1763,6 +1804,21 @@ proof fn lemma_silent_settle(s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQ
 }
 
 
+/// A connection that had ended takes no packet and refuses none.
+pub proof fn lemma_receive_ended(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        !(old.v_conn_spec().v_phase_spec() is Open),
+    ensures
+        none_taken(old.log, new.log),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_ended_steps(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
@@ -1785,6 +1841,9 @@ pub proof fn lemma_receive_marks(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
         !mark_stood(taken_mark_of(old.v_conn_spec()), taken_mark_of(new.v_conn_spec())) ==> !none_taken(old.log, new.log)
             || (new.v_conn_spec().v_phase_spec() is Draining && !(old.v_conn_spec().v_phase_spec() is Draining))
             || silent_close(old, new),
+        none_taken(old.log, new.log) && !(new.v_conn_spec().v_phase_spec() is Draining
+            && !(old.v_conn_spec().v_phase_spec() is Draining)) ==> counts_same(taken_mark_of(old.v_conn_spec()),
+            taken_mark_of(new.v_conn_spec())),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
@@ -1795,6 +1854,341 @@ pub proof fn lemma_receive_marks(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     } else {
         lemma_marks_ended(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     }
+}
+
+/// A pass over the datagram from `o` to `s` that ended an open connection: a packet of it was entered, or it drains.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_shut(o: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>)
+    requires
+        rx_logged(o, s, d),
+        passed(o.h3s.conn, s.h3s.conn),
+        o.h3s.conn.v_phase_spec() is Open,
+        !(s.h3s.conn.v_phase_spec() is Open),
+    ensures
+        !none_taken(o.log, s.log) || s.h3s.conn.v_phase_spec() is Draining,
+{
+    reveal(rx_logged);
+    reveal(recs_told);
+    assert(log_ext(o.log, s.log)) by {
+        reveal(rx_ext);
+    }
+    let (a, n) = (o.h3s.conn, s.h3s.conn);
+    if none_taken(o.log, s.log) {
+        if n.v_phase_spec() is Closing {
+            let code = (n.v_close_spec()->0).1;
+            assert(reason_in(a.v_out_log(), o.log, s.log, code));
+        } else if n.v_phase_spec() is Closed {
+            lemma_taken_none(o.log, s.log);
+            lemma_got_no(o.log, s.log);
+            lemma_rx_len(a, n);
+        }
+    }
+}
+
+/// Entries of a pass from `a` to `b` are those of a log `c` that goes on from `b`.
+#[verifier::spinoff_prover]
+proof fn lemma_taken_on(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>, from: Seq<TlsCall>)
+    requires
+        !none_taken(a, b),
+        log_ext(b, c),
+        from.len() <= a.len(),
+    ensures
+        !none_taken(from, c),
+{
+    reveal(log_ext);
+    let i = choose|i: int| a.len() <= i < b.len() && ((#[trigger] b[i]) is Got || b[i] is Bad);
+    assert(c[i] == b[i]);
+}
+
+/// A drained connection does not go on to another phase.
+proof fn lemma_stays_drained(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
+    requires
+        crate::resets::drained_by(a, b, t),
+        a.v_phase_spec() is Draining,
+    ensures
+        b.v_phase_spec() is Draining,
+{
+}
+
+/// No packet is refused past the `k`th entry of `a`'s log, nor of `b`'s, which goes on from it by steps that enter none.
+#[verifier::spinoff_prover]
+proof fn lemma_unrefused_on(k: int, a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        0 <= k <= a.log.len(),
+        forall|i: int| k <= i < a.log.len() ==> !(#[trigger] a.log[i] is Bad),
+        stood(a, b),
+    ensures
+        forall|i: int| k <= i < b.log.len() ==> !(#[trigger] b.log[i] is Bad),
+{
+    reveal(stood);
+    reveal(log_ext);
+    assert forall|i: int| k <= i < b.log.len() implies !(#[trigger] b.log[i] is Bad) by {
+        if i < a.log.len() {
+            assert(b.log[i] == a.log[i]);
+        }
+    }
+}
+
+/// What the two lemmas below read of `receive`'s steps (`lemma_behind`, apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pipes_behind(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        rx_logged(old, s1, d),
+        passed(old.h3s.conn, s1.h3s.conn),
+        !(old.h3s.conn.v_phase_spec() is Open) ==> s1.log == old.log,
+        stood(s1, s2),
+        crate::resets::drained_by(s1.h3s.conn, new.h3s.conn, crate::resets::tail_of(d)),
+        (!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+            && s2.h3s.conn.v_phase_spec() is Open) ==> rx_logged(s2, s2b, d) && passed(s2.h3s.conn, s2b.h3s.conn) && stood(s2b, new)
+            && crate::resets::drained_by(s2b.h3s.conn, new.h3s.conn, None),
+        !(!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+            && s2.h3s.conn.v_phase_spec() is Open) ==> stood(s1, new),
+{
+    hide(receive_mid_kp);
+    hide(qs_ensures_tls_step);
+    hide(qs_ensures_feed);
+    hide(qs_ensures_settle);
+    hide(qs_aead_close);
+    hide(qs_kp_glue);
+    hide(passed);
+    lemma_behind(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
+/// The logs of `receive`'s passes go on from one another.
+#[verifier::spinoff_prover]
+proof fn lemma_pipes_logs(old: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, new: SpecQuicServer,
+    d: Seq<u8>, refed: bool)
+    requires
+        rx_logged(old, s1, d),
+        stood(s1, s2),
+        refed ==> rx_logged(s2, s2b, d) && stood(s2b, new),
+        !refed ==> stood(s1, new),
+    ensures
+        log_ext(old.log, s1.log),
+        log_ext(s1.log, new.log),
+        refed ==> log_ext(old.log, s2.log) && log_ext(old.log, s2b.log) && log_ext(s2b.log, new.log),
+{
+    lemma_rx_grew(old, s1, d);
+    lemma_stood_len(s1, s2);
+    if refed {
+        lemma_rx_grew(s2, s2b, d);
+        lemma_stood_len(s2b, new);
+        crate::api_spec::qs_held::lemma_ext_trans(old.log, s1.log, s2.log);
+        crate::api_spec::qs_held::lemma_ext_trans(old.log, s2.log, s2b.log);
+        crate::api_spec::qs_held::lemma_ext_trans(s1.log, s2.log, s2b.log);
+        crate::api_spec::qs_held::lemma_ext_trans(s1.log, s2b.log, new.log);
+    } else {
+        lemma_stood_len(s1, new);
+    }
+}
+
+/// A connection that had ended is not opened by `receive`'s first pass, nor behind it.
+#[verifier::spinoff_prover]
+proof fn lemma_no_reopen(old: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        passed(old.h3s.conn, s1.h3s.conn),
+        stood(s1, s2),
+        !(old.h3s.conn.v_phase_spec() is Open),
+    ensures
+        !(s2.h3s.conn.v_phase_spec() is Open),
+{
+    reveal(stood);
+}
+
+/// `receive`'s `shut_said`, from what its two passes over the datagram did: `shut`, that one of them ended an open
+/// connection; behind an open one nothing was refused.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_shut_said(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer,
+    shut: bool)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        s1.h3s.conn.v_phase_spec() is Open ==> none_refused(s1.log),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) && s2b.h3s.conn.v_phase_spec() is Open
+            ==> none_refused(s2b.log),
+        shut == ((old.h3s.conn.v_phase_spec() is Open && !(s1.h3s.conn.v_phase_spec() is Open)) || (!old.v_conn_spec().v_live(PacketKind::OneRtt)
+            && s2.v_conn_spec().v_live(PacketKind::OneRtt) && s2.h3s.conn.v_phase_spec() is Open && !(s2b.h3s.conn.v_phase_spec() is Open))),
+        conn_inv(old.h3s.conn),
+        conn_inv(new.h3s.conn),
+        acts_ok(new.tls.cfg, new.tls.tp, new.log),
+        rx_pkts(new.h3s.conn) == got_pkts(new.log),
+    ensures
+        shut_said(old.log, new.log, old.h3s.conn, new.h3s.conn, shut),
+{
+    hide(conn_inv);
+    hide(taken_mark_of);
+    hide(receive_mid_kp);
+    hide(passed);
+    hide(crate::resets::drained_by);
+    let refed = !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+        && s2.h3s.conn.v_phase_spec() is Open;
+    lemma_pipes_behind(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_pipes_logs(old, s1, s2, s2b, new, d, refed);
+    reveal(shut_said);
+    if !(old.h3s.conn.v_phase_spec() is Open) {
+        lemma_no_reopen(old, s1, s2);
+    }
+    assert(log_ext(old.log, old.log)) by {
+        reveal(log_ext);
+    }
+    if old.h3s.conn.v_phase_spec() is Open && !(s1.h3s.conn.v_phase_spec() is Open) {
+        lemma_shut_pass(old.log, old, s1, d, new, crate::resets::tail_of(d));
+    } else if refed && !(s2b.h3s.conn.v_phase_spec() is Open) {
+        lemma_shut_pass(old.log, s2, s2b, d, new, None);
+    }
+    if !shut {
+        if old.h3s.conn.v_phase_spec() is Open {
+            lemma_unshut(old, s1, s2, s2b, new, refed);
+            lemma_unshut_counts(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        } else {
+            lemma_ended_counts(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        }
+    }
+}
+
+/// A connection that had ended takes no packet.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        conn_inv(old.h3s.conn),
+        conn_inv(new.h3s.conn),
+        !(old.h3s.conn.v_phase_spec() is Open),
+    ensures
+        none_taken(old.log, new.log),
+{
+    hide(receive_mid_kp);
+    hide(conn_inv);
+    lemma_marks_ended(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
+/// With no packet taken and none refused, the log took none.
+#[verifier::spinoff_prover]
+proof fn lemma_no_got_none(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        no_got(a, b),
+        forall|i: int| a.len() <= i < b.len() ==> !(#[trigger] b[i] is Bad),
+    ensures
+        none_taken(a, b),
+{
+    reveal(no_got);
+}
+
+/// Where both runs left an open connection open and counted no packet, the log took none.
+#[verifier::spinoff_prover]
+proof fn lemma_unshut_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+        conn_inv(old.h3s.conn),
+        acts_ok(new.tls.cfg, new.tls.tp, new.log),
+        conn_inv(new.h3s.conn),
+        rx_pkts(new.h3s.conn) == got_pkts(new.log),
+        old.h3s.conn.v_phase_spec() is Open,
+        s1.h3s.conn.v_phase_spec() is Open,
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+            && s2.h3s.conn.v_phase_spec() is Open ==> s2b.h3s.conn.v_phase_spec() is Open,
+        forall|i: int| old.log.len() <= i < new.log.len() ==> !(#[trigger] new.log[i] is Bad),
+    ensures
+        counts_same(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> none_taken(old.log, new.log),
+{
+    hide(receive_mid_kp);
+    hide(conn_inv);
+    hide(taken_mark_of);
+    hide(mark_stood);
+    lemma_open_counts(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    if counts_same(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) {
+        lemma_no_got_none(old.log, new.log);
+    }
+}
+
+/// A pass from `o` to `s` that ended an open connection says so of the whole log, from `from` to `new`'s.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_pass(from: Seq<TlsCall>, o: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>, new: SpecQuicServer, t: Option<Seq<u8>>)
+    requires
+        rx_logged(o, s, d),
+        passed(o.h3s.conn, s.h3s.conn),
+        o.h3s.conn.v_phase_spec() is Open,
+        !(s.h3s.conn.v_phase_spec() is Open),
+        log_ext(from, o.log),
+        log_ext(s.log, new.log),
+        crate::resets::drained_by(s.h3s.conn, new.h3s.conn, t),
+    ensures
+        !none_taken(from, new.log) || new.h3s.conn.v_phase_spec() is Draining,
+{
+    hide(passed);
+    hide(crate::resets::drained_by);
+    lemma_pass_shut(o, s, d);
+    lemma_ext_len(from, o.log);
+    if !none_taken(o.log, s.log) {
+        lemma_taken_on(o.log, s.log, new.log, from);
+    } else {
+        lemma_stays_drained(s.h3s.conn, new.h3s.conn, t);
+    }
+}
+
+/// Passes that left an open connection open refused nothing, and the steps behind them enter nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_unshut(old: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, new: SpecQuicServer, refed: bool)
+    requires
+        old.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.v_phase_spec() is Open && none_refused(s1.log),
+        !(old.h3s.conn.v_phase_spec() is Open) ==> s1.log == old.log,
+        log_ext(old.log, s1.log),
+        refed ==> stood(s2b, new) && none_refused(s2b.log) && log_ext(old.log, s2b.log),
+        !refed ==> stood(s1, new),
+    ensures
+        forall|i: int| old.log.len() <= i < new.log.len() ==> !(#[trigger] new.log[i] is Bad),
+{
+    let k = old.log.len() as int;
+    lemma_ext_len(old.log, s1.log);
+    if refed {
+        lemma_ext_len(old.log, s2b.log);
+        assert forall|i: int| k <= i < s2b.log.len() implies !(#[trigger] s2b.log[i] is Bad) by {
+            reveal(none_refused);
+        }
+        lemma_unrefused_on(k, s2b, new);
+    } else {
+        assert forall|i: int| k <= i < s1.log.len() implies !(#[trigger] s1.log[i] is Bad) by {
+            reveal(none_refused);
+        }
+        lemma_unrefused_on(k, s1, new);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_rx_grew(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+    requires
+        rx_logged(o, n, d),
+    ensures
+        log_ext(o.log, n.log),
+{
+    reveal(rx_logged);
+    reveal(rx_ext);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ext_len(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+    ensures
+        a.len() <= b.len(),
+{
+    reveal(log_ext);
+}
+
+/// Steps that enter no packet: the log goes on, by entries that are none.
+#[verifier::spinoff_prover]
+proof fn lemma_stood_len(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        stood(a, b),
+    ensures
+        log_ext(a.log, b.log),
+{
+    reveal(stood);
 }
 
 } // verus!

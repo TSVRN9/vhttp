@@ -333,6 +333,19 @@ pub open spec fn names_own(q: SpecQuicServer, d: Seq<u8>) -> bool {
     }
 }
 
+/// `c` keeps the datagram for later as `stash_after` says, but where the datagram bears another connection's token: that one
+/// is checked for, and `c` keeps none (RFC 9000 §10.3.1: the check is due when the datagram cannot be decrypted; RFC 9001
+/// §5.7: keeping it is optional).
+#[verifier::opaque]
+pub open spec fn kept_unless_told(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, rnd: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    if crate::told_token::told_pair(old, d, from) is Some {
+        new.stash is None
+    } else {
+        quictls::api_spec::qs_step::stash_kept(old.slots[c].q, d, path, now, rnd, new, ev)
+    }
+}
+
 /// The datagram unit's slot step when the route names existing connection `c` (RFC 9000 §5.2): `receive` on its
 /// path; the slot's timer may move; every other slot is framed.
 pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
@@ -347,6 +360,7 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
             new.slots[c].q,
             ev,
         )
+            && kept_unless_told(old, c, d, from, path, now, rnd, new.slots[c].q, ev)
     &&& names_own(old.slots[c].q, d)
     &&& new.slots[c].started == old.slots[c].started
     &&& units_frame(old, new, Some(c))

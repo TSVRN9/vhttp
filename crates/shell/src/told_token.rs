@@ -9,8 +9,6 @@ use quic::datagram::PathId;
 use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, SpecRoute};
-#[cfg(verus_keep_ghost)]
-use quic::taken_mark::{mark_stood, taken_mark_of};
 use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
 use quic::api::conn::conn_inv;
 use quictls::api_spec::qs_view::SpecQuicServer;
@@ -39,17 +37,20 @@ pub open spec fn told_pair(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<(Con
     }
 }
 
-/// `b` took no packet of the datagram, and the datagram did not end it (RFC 9000 §10.3.1 lets the check be skipped where a
-/// packet was processed): what `taken_mark` shows, read before and after (`quictls::told_marks` says what it means of the log).
+/// `b` took no packet of the datagram and refused none, and the datagram did not make it drain (RFC 9000 §10.3.1 lets the check
+/// be skipped where a packet was processed). A close of `b`'s own that no packet caused hides nothing from the others.
 pub open spec fn took_none(before: SpecQuicServer, after: SpecQuicServer) -> bool {
-    mark_stood(taken_mark_of(before.v_conn_spec()), taken_mark_of(after.v_conn_spec()))
+    &&& quictls::told_marks::none_taken(before.log, after.log)
+    &&& after.v_conn_spec().v_phase_spec() is Draining ==> before.v_conn_spec().v_phase_spec() is Draining
 }
 
 /// The connection that is told after `b`'s unit, `before` it and `after` it.
 pub open spec fn left_due(before: SpecServer, d: Seq<u8>, from: Addr, after: SpecServer) -> Option<ConnId> {
     match told_pair(before, d, from) {
-        // ... and `b` holds no datagram for later: one it took nothing of may be kept and opened from its backlog (D13's stash)
-        Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q) && after.slots[b].q.stash is None
+        // ... and `b` holds no datagram for later: one it took nothing of may be kept and opened from its backlog (D13's stash). A `b` with no
+        // path for the datagram never read it (`theorem::shut_out`), so what it holds is another.
+        Some((b, j)) if after.slots.contains_key(b) && took_none(before.slots[b].q, after.slots[b].q)
+            && (after.slots[b].q.stash is None || crate::theorem::shut_out(before.slots[b], from))
             // ... and `j` has no stream event that waits to be heard: one told to drain then has nothing for HTTP/3 (§10.2.2)
             && before.slots.contains_key(j) && before.slots[j].q.h3s.conn.v_events_spec().len() == 0 => Some(j),
         _ => None,

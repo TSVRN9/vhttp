@@ -2077,6 +2077,40 @@ fn a_token_retired_by_one_client_still_resets_the_other_behind_its_id() {
     assert!(r.answers(b, ds).is_empty(), "the reset did not end its connection");
 }
 
+/// RFC 9000 §10.3.1 asks for the check where the datagram cannot be decrypted: one that the connection it names could keep until its keys come (RFC 9001
+/// §5.7) is not kept, and the token's connection is told (docs/rca/2026-12-31-kept-datagram-not-checked.md). Both connections at one address.
+#[test]
+fn a_reset_behind_the_id_of_a_connection_still_in_its_handshake() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let from = addr(50001);
+    let (mut c, mut got) = (Client::new(), Vec::new());
+    handshake(&mut r, &mut c, &from, &mut got);
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    let ds = c.datagrams(Some(vec![new_id]));
+    let out = r.answers(from.clone(), ds);
+    absorb_all(&mut c, &out, &mut got);
+    // the second one's ClientHello is too long to be read at once, and its first byte comes last: the server keeps the datagram
+    // that follows that byte while it reads
+    let (mut b, mut got1) = (Client::with_pad_odcid(350, [0x31; 8]), Vec::new());
+    let ch = b.take_ch();
+    let (mut ds, mut a) = (Vec::new(), 1);
+    while a < ch.len() {
+        let end = (a + 1100).min(ch.len());
+        ds.push(b.ch_dgram(&ch, a, end));
+        a = end;
+    }
+    step(&mut r, &mut b, from.clone(), ds, &mut got1);
+    let mut reset = ends_in(token);
+    reset[1..9].copy_from_slice(&b.dcid);
+    let gap = b.ch_dgram(&ch, 0, 1);
+    step(&mut r, &mut b, from.clone(), vec![gap, reset], &mut got1);
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(r.answers(from, ds).is_empty(), "the reset did not end its connection");
+}
+
 /// RFC 9000 §10.3.1: the comparison is with "all stateless reset tokens associated with the remote address", and is skipped only where a packet of the
 /// datagram was processed. A datagram whose first bytes name one connection, which cannot open it, and whose end is another's token at that one's address
 /// is a Stateless Reset for the other.
