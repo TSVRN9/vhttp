@@ -39,6 +39,21 @@ addresses is needed there: the current path of a one-act life is that packet's a
 unit, and a view's TLS and acts are read without "stayed at one address" (`gone_tls::lemma_viewed`, `home_unit::lemma_before_unit_tls`).
 The same two lemmas are what the TLS arm needs first; what it still takes from one address is the round trip (`home`).
 
+## cl-gonemoved6
+
+Over `phase-cl-gonemoved5`. **`gone_excused` is unchanged.**
+
+- **Base:** the task's command named `phase-srv-int`, its text `phase-cl-gonemoved5`; srv-int does not have gonemoved5 and the merge
+  conflicts in 20 files, so the branch starts at gonemoved5 and srv-int was not merged.
+- **Server:** the ID that two non-active paths share and nothing went under is taken back (design of cl-gonemoved5 built as written;
+  docs/rca/2026-12-31-a-shared-unsent-id-counted-as-used.md; test `takes_back_an_id_that_two_paths_share_unused`). `join_dcid` is the one
+  place where a path takes another's ID; `free_dcid` the one where a live ID is left.
+- **The stranded arm is not proved** (row cl-gonemoved-stranded). `gone_first::lemma_unstranded` shows that a client at one address never
+  strands us; the arm wants the other direction for one that moved, `conn_stranded(q) ==> master::no_path` of the acts, which needs
+  quic's record of each ID (given, retired, under which paths it went) tied to `sent_with`, `validated` and `given_up` of the acts. None of
+  that tie is there. Two places where quic's state says less than the statement asks: `lone` is off for an ID a path left without sending
+  under it, and an ID the client gave under two numbers counts for every address (`twice_given`). Whether a run reaches either was not checked.
+
 ## cl-gonemoved5
 
 Over `phase-cl-gonemoved4` with `phase-land-countsfor`. **`gone_excused` is unchanged: no arm is taken out of it yet.**
