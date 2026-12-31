@@ -170,6 +170,7 @@ pub mod ack_due;
 pub mod path_by;
 pub mod chals_by;
 pub mod path_heard;
+pub mod path_sent;
 pub mod path_reset;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;
