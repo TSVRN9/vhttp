@@ -1044,9 +1044,6 @@ proof fn lemma_dg_new(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
     lemma_dg_who(h, cfg, run, units, i, c);
     lemma_open_any(h, cfg, run, units, i, c);
     let j = w.who[c];
-    let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let (e, r, m) = (p.h3s.conn.ld, q.h3s.conn.ld, new.slots[c].addrs);
-    let o = e.steps.len() as int;
     let b = fs[j];
     assert(0 <= j < w.ls.len() && ls[j].tp == w.ls[j].tp) by {
         assert(w.ls.len() <= ls.len()) by {
@@ -1054,14 +1051,13 @@ proof fn lemma_dg_new(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
         }
     }
     lemma_dg_new_heard(h, cfg, ls, run, units, i, c);
-    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     lemma_dg_from(h, cfg, run, units, i, c);
     lemma_dg_new_slot(h, cfg, run, units, i, c);
     lemma_dg_unmet(h, cfg, ls, run, units, i, c);
     let g = lemma_new_half(h, cfg, ls[j], old, u, new, c, b, w.ls[j].acts.len());
     assert(g == dg_of(cfg, ls, run, units, h, i, c));
     let ss = lemma_more_heard(old, u, new, w, w2, c);
-    assert(xs == g.all() + ss);
+    assert(w2.ls[j].acts.skip(w.ls[j].acts.len() as int) == g.all() + ss);
 }
 
 /// A slot's addresses are those of its paths, no two the same, at every view.
@@ -1199,6 +1195,20 @@ proof fn lemma_dg_shook(g: Dg, k: int, q: SpecQuicServer)
     assert(g.log[g.n0 + (v - g.n0)] == g.log[v]);
 }
 
+/// `lemma_dg_shook` of every 1-RTT packet of the turn.
+proof fn lemma_dg_shooks(g: Dg, q: SpecQuicServer)
+    requires
+        g.turn_runs(),
+        g.log.take(g.n0 as int) == q.log,
+        !quictls::api_spec::qs_gone::hs_got(q.log),
+    ensures
+        forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt) ==> shook(g.log, g.n0 as int, k - g.n0),
+{
+    assert forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt) implies shook(g.log, g.n0 as int, k - g.n0) by {
+        lemma_dg_shook(g, k, q);
+    }
+}
+
 /// The packets of a delivered datagram are `all_held` of the road hypothesis and of no answer lost (`paths_unit::roads_kept`,
 /// `answers_kept`).
 #[verifier::spinoff_prover]
@@ -1271,9 +1281,7 @@ pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         lemma_slot_hs(q);
         lemma_view_agree(h, cfg, run, units, i, c);
     } else {
-        assert forall|k: int| g.n0 <= k < g.log.len() && ((#[trigger] g.log[k]) matches TlsCall::Got { p, .. } && p.kind is OneRtt) implies shook(g.log, g.n0 as int, k - g.n0) by {
-            lemma_dg_shook(g, k, q);
-        }
+        lemma_dg_shooks(g, q);
     }
     if new_case(run, units, i, c) {
         lemma_dg_new_agree(h, cfg, ls, run, units, i, c);

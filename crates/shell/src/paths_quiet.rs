@@ -107,6 +107,22 @@ proof fn lemma_pump_epochs(a: LdState, mad: u64, now: u64, b: LdState)
     }
 }
 
+/// The record at `x` after an eviction was in flight before it.
+proof fn lemma_evict_flight(s: Seq<SpecRecord>, lot: int, t: Seq<SpecRecord>, x: int)
+    requires
+        0 <= lot,
+        s.len() >= lot + 2,
+        t == quic::api_spec::ld_run::evict_recs(s, lot),
+        0 <= x < t.len(),
+    ensures
+        exists|y: int| 0 <= y < s.len() && same_sent(#[trigger] s[y], t[x]),
+{
+    let y = if x < 1 { x } else { x + lot };
+    quic::api_spec::ld_run::lemma_evict_recs(s, lot);
+    assert(t[x] == quic::api_spec::ld_run::evict_recs(s, lot)[x]);
+    assert(same_sent(s[y], t[x]));
+}
+
 /// What is in flight after it was before it, or it sent it: in its path's current epoch, at the time the history is at.
 #[verifier::spinoff_prover]
 proof fn lemma_step_flight(a: LdState, act: LdAct, b: LdState, k: PacketKind, x: int)
@@ -137,11 +153,7 @@ proof fn lemma_step_flight(a: LdState, act: LdAct, b: LdState, k: PacketKind, x:
         },
         LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
             // the records after the oldest are given up, so the head and its loss time stay
-            let lot = quic::api_spec::ld_run::evict_n(a, k2);
-            let y = if x < 1 { x } else { x + lot };
-            quic::api_spec::ld_run::lemma_evict_recs(s, lot);
-            assert(t[x] == quic::api_spec::ld_run::evict_recs(s, lot)[x]);
-            assert(same_sent(s[y], t[x]));
+            lemma_evict_flight(s, quic::api_spec::ld_run::evict_n(a, k2), t, x);
         },
         LdAct::Discard { k: k2 } => {
             assert(sp(k2) != sp(k));

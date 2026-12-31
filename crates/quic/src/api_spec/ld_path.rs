@@ -16,6 +16,8 @@ use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
 use vstd::prelude::*;
 
+use crate::api_spec::conn_api::SpecRecord;
+
 verus! {
 
 /// `act` starts no estimator but slot `z`'s, and does not give up the 1-RTT space.
@@ -494,6 +496,21 @@ proof fn lemma_epoch_step(a: LdState, act: LdAct, b: LdState, z: PathId)
     assert(a.v.cc.contains_key(z));
 }
 
+/// An eviction keeps the epochs.
+proof fn lemma_evict_epoch(s: Seq<SpecRecord>, lot: int, t: Seq<SpecRecord>, x: int)
+    requires
+        0 <= lot,
+        s.len() >= lot + 2,
+        t == evict_recs(s, lot),
+        0 <= x < t.len(),
+        forall|v: int| 0 <= v < s.len() ==> (#[trigger] s[v]).epoch == 0,
+    ensures
+        t[x].epoch == 0,
+{
+    lemma_evict_recs(s, lot);
+    assert(t[x].epoch == s[if x < 1 { x } else { x + lot }].epoch);
+}
+
 /// The packets in flight after a step were before it, or it sent one in its path's epoch.
 #[verifier::spinoff_prover]
 proof fn lemma_epoch_flight(a: LdState, act: LdAct, b: LdState, z: PathId, k: PacketKind, x: int)
@@ -522,8 +539,7 @@ proof fn lemma_epoch_flight(a: LdState, act: LdAct, b: LdState, z: PathId, k: Pa
             assert(t[x] == s[x + n]);
         },
         LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
-            lemma_evict_recs(s, evict_n(a, k2));
-            assert(t[x].epoch == s[if x < 1 { x } else { x + evict_n(a, k2) }].epoch);
+            lemma_evict_epoch(s, evict_n(a, k2), t, x);
         },
         LdAct::Discard { k: k2 } => {
             assert(sp(k2) != sp(k));

@@ -1436,8 +1436,6 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
-    hide(tls::server::spec_on_crypto);
-    hide(tls_fold);
     hide(tls);
     hide(view_all);
     hide(ledger);
@@ -1519,8 +1517,6 @@ proof fn lemma_level_got(g: Dg, k: int, d: LdRun, e: LdRun)
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
-    hide(tls::server::spec_on_crypto);
-    hide(tls_fold);
     hide(tls);
     hide(queued);
     hide(entry_ran);

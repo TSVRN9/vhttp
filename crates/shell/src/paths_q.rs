@@ -489,6 +489,28 @@ pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     }
 }
 
+/// A record that waits, of the acts before a step that detects, is of the acts after it.
+#[verifier::spinoff_prover]
+proof fn lemma_queue_moved(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, g: Fate)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.steps[i].act is Acked || r.steps[i].act is Lost || r.steps[i].act is Evicted,
+        of_queue(h, a, r.at(i), m, g),
+        pkts(h, a + ys) == pkts(h, a),
+        forall|j: int| 0 <= j < pkts(h, a).len() ==> too_old(h, a + ys, #[trigger] pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]),
+    ensures
+        of_queue(h, a + ys, r.at(i + 1), m, g),
+{
+    hide(too_old);
+    hide(pkts);
+    let (s, t) = (r.at(i), r.at(i + 1));
+    assert(s.v.cc.contains_key(g.r.path));
+    lemma_cwnd_step_on(r, i, g.r.path);
+    let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
+    assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
+}
+
 /// ... and through any step that detects, an acknowledgement's too: what it detects waits as the acts' record of it. Its acts
 /// confirm no path, so no record changes its age, and it renews no epoch.
 pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
@@ -539,10 +561,7 @@ pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun,
             assert(d[n - w.len()] == g);
             assert(of_queue(h, a, s, m, d[n - w.len()]));
         }
-        assert(s.v.cc.contains_key(g.r.path));
-        lemma_cwnd_step_on(r, i, g.r.path);
-        let j = choose|j: int| 0 <= j < pkts(h, a).len() && (#[trigger] pkts(h, a)[j]).k == space_kind(g.space) && pkts(h, a)[j].counts && rec_at(g.r, pkts(h, a)[j], m) && pkts(h, a)[j].size as u64 == g.r.size && pkts(h, a)[j].probe == g.r.path_datagram && (g.r.epoch == s.v.cc[g.r.path].epoch) == !too_old(h, a, pkts(h, a)[j]);
-        assert(too_old(h, a + ys, pkts(h, a)[j]) == too_old(h, a, pkts(h, a)[j]));
+        lemma_queue_moved(h, a, ys, r, i, m, g);
     }
 }
 
