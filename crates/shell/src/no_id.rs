@@ -24,7 +24,9 @@ use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::path::Paths;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_conn::{frames_of, rx_of};
+use quic::rfc_cids::{given_seqs, none_evicted, peer_tied};
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::{conn_tied, frames_of, rx_of};
 #[cfg(verus_keep_ghost)]
 use quic::rfc_dcids::{given_once, lemma_record_given, was_given};
 #[cfg(verus_keep_ghost)]
@@ -48,9 +50,8 @@ pub open spec fn one_number(h: Seq<Ev>, a: Seq<Act>) -> bool {
 /// Of the connection `v`, after the acts `a`: facts of its record of the client's IDs and of its paths.
 pub open spec fn ids_kept(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, Addr>) -> bool {
     let (ps, e, rc) = (v.paths.paths, v.cids.peer_cids.entries(), v.cids.peer_cids.received_cids());
-    &&& forall|s: u64| !#[trigger] v.cids.peer_cids.evicted(s)
-    // the ID of the client's first packet is on record as its number 0
-    &&& rc.dom().contains(0) && rc[0].0 == first_scid(a)
+    // number 0 on record is the ID of the client's first packet
+    &&& rc.dom().contains(0) ==> rc[0].0 == first_scid(a)
     // no ID of the client's is empty, and each it issued once is some path's now
     &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).1@.len() > 0
     &&& quic::api_spec::p10a::all_held(ps, e, rc)
@@ -63,7 +64,7 @@ proof fn lemma_in_table(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, Add
     requires
         cid_for(h, a, c, x),
         v.v_phase_spec() is Open,
-        tokens_given(v),
+        conn_tied(v),
         v.cids.peer_cids.wf(),
         bare(frames_in(h, a)) == frames_of(rx_of(v.rx_log)),
         ids_kept(h, a, v, m),
@@ -80,14 +81,31 @@ proof fn lemma_in_table(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, Add
         lemma_given_known(h, a, v, k);
         g[k].f->NewConnectionId_seq
     };
-    assert(q.received_cids().dom().contains(s) && q.received_cids()[s].0 == c && !we_retired(h, a, s));
     if s < q.largest_rpt_spec() {
         lemma_floor(h, a, v, s);
     }
+    assert(tokens_given(v));
+    assert(none_evicted(q) && (q.largest_rpt_spec() == 0 ==> q.received_cids().dom().contains(0))) by {
+        reveal(quic::rfc_conn::q_tied);
+        reveal(peer_tied);
+        lemma_first_given(frames_of(rx_of(v.rx_log)));
+    }
+    assert(q.received_cids().dom().contains(s) && q.received_cids()[s].0 == c && !we_retired(h, a, s));
     q.lemma_recorded_held();
     let i = choose|i: int| 0 <= i < q.entries().len() && (#[trigger] q.entries()[i]).0 == s;
     assert(q.entries()[i].1@ == c);
     i
+}
+
+/// The frames give number 0 with the connection, whatever else.
+proof fn lemma_first_given(g: Seq<SpecFrame>)
+    ensures
+        given_seqs(g).contains(0),
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        lemma_first_given(g.drop_last());
+    }
 }
 
 /// A number below Retire Prior To was retired by a frame of the acts.
@@ -214,7 +232,7 @@ pub proof fn lemma_no_id(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         amp_told(h, o, j, n, a, q, m),
         quic::api::conn::conn_inv(q.h3s.conn),
         q.h3s.conn.v_phase_spec() is Open,
-        tokens_given(q.h3s.conn),
+        conn_tied(q.h3s.conn),
         q.h3s.conn.cids.peer_cids.wf(),
         q.h3s.conn.paths.paths.wf(),
         q.h3s.conn.hs.ids@.client_scid == first_scid(a),
@@ -265,7 +283,7 @@ proof fn lemma_kept_for(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act
         amp_told(h, o, j, n, a, q, m),
         quic::api::conn::conn_inv(q.h3s.conn),
         q.h3s.conn.v_phase_spec() is Open,
-        tokens_given(q.h3s.conn),
+        conn_tied(q.h3s.conn),
         q.h3s.conn.cids.peer_cids.wf(),
         q.h3s.conn.paths.paths.wf(),
         q.h3s.conn.hs.ids@.client_scid == first_scid(a),
