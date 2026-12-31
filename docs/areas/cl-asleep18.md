@@ -34,3 +34,13 @@ assembly, uses_held}`, seeds 0-4, all pass. `cargo test -p shell`; `textgate`, `
 - The TLS failure with `max_ack_delay` over 25 ms: `gone_tls::lemma_mad_there` / `tls_failed_at` (docs/areas/cl-asleep17.md).
 - `Wake` of a `Closing` or `Draining` slot, as docs/areas/cl-asleep17.md says.
 - `Close` with no packet number left, after `phase-cl-joinlives` holds 6277de602.
+
+## What the rest of item 3 needs, by reading (nothing proved)
+
+- Something ended before the last datagram: `end_at` counts from the first `ending` prefix, so the period must be shown over from there.
+  `timely::lemma_open_at` gives no end at the unit boundaries of an open connection only; a prefix inside an earlier unit needs
+  `must_close` monotone over prefixes, arm by arm (`still::{packet_must, app_must, hs_must}`).
+- The end comes by a later `Read` or TLS act of the same unit as the packet: as `took_over`, but `ended_for` is then `kept_for` at that
+  act, to be bounded by the unit's probe timeout (`gone_kept::lemma_end_late` bounds it for the whole acts of the unit).
+- The TLS failure's `max_ack_delay`: `quictls::qsg::keychg` already says it of the refused batch (`mad_of`, "where the refused batch
+  brings it"), but only up to the key-change fns. It has to reach the call's step relation that `gone_tls::ended_call` reads.
