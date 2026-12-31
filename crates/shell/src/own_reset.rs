@@ -35,7 +35,7 @@ use crate::master::opened::*;
 use quictls::api_spec::qs_acts::{done_at, gone, was_got};
 use quic::payload::PacketKind;
 use quic::route::{find_key, ConnId, SpecRoute};
-use crate::told_token::{counts_token, left_due, tell_due, told_follows_at, told_pair, took_none};
+use crate::told_token::{counts_token, entry_new, left_due, tell_due, told_follows_at, told_pair, took_none};
 use quictls::api_spec::qs_acts::{key_is, largest_got};
 use quictls::api_spec::qs_step::receive_step;
 use quictls::api_spec::qs_view::SpecRand;
@@ -75,11 +75,6 @@ pub open spec fn drained_unfed(a: quictls::api_spec::qs_view::SpecQuicServer, b:
     &&& !(a.h3s.conn.v_phase_spec() is Draining)
     &&& b.h3s.conn.v_phase_spec() is Draining
     &&& b.h3s.conn.rx_log.len() <= a.h3s.conn.rx_log.len()
-}
-
-/// The log gained a packet that the connection's life has as an act: one opened, or one refused.
-pub open spec fn entry_new(a: Seq<quictls::glue::TlsCall>, b: Seq<quictls::glue::TlsCall>) -> bool {
-    exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i] is Got || b[i] is Bad) && kept(b[i])
 }
 
 /// Entry `i` is one the step added, a packet's, that the life keeps (`entry_new`'s witness, closed where it is only handed on).
@@ -1239,6 +1234,44 @@ proof fn lemma_token_heard(s: SpecServer, c: ConnId, d: Seq<u8>, from: Addr)
     let p = choose|p: PathId| #[trigger] s.slots[c].addrs.contains_key(p) && s.slots[c].addrs[p] == from && q.h3s.conn.v_reset_matches_on(t, p);
     assert(quic::rfc_tokens::tokens_given(q.h3s.conn) && q.h3s.conn.cids.peer_cids.wf() && quic::rfc_resets::used_sent(q.h3s.conn));
     quic::rfc_tokens::lemma_held_complete(q.h3s.conn, t, p);
+}
+
+/// No datagram is left: one that leaves the connection it names newly draining, and processed no packet of it, drained it
+/// (`drained_unfed`); with a packet processed there is an entry the life keeps.
+#[verifier::spinoff_prover]
+proof fn lemma_none_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+    ensures
+        !left_at(run, units, k),
+{
+    let (s, t, d, from) = (run[k], run[k + 1], units[k]->Datagram_d, units[k]->Datagram_from);
+    let (now, rnd) = (units[k]->Datagram_now, units[k]->Datagram_rnd);
+    if route_spec(s.route, d) is Existing {
+        let b = route_spec(s.route, d)->Existing_0;
+        lemma_behind_held(h, cfg, run, units, k);
+        assert(unit_ok(s, units[k], t)) by {
+            crate::amps_named::lemma_run_step(h, cfg, run, units, k);
+        }
+        assert(shell_route(s, d, from) == SpecRoute::Existing(b));
+        assert(dispatch_ok(s, d, from, now, rnd, t));
+        let (p, q) = (s.slots[b].q, t.slots[b].q);
+        if delivered(s, b, d, from, now, rnd, t) {
+            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                path_of(s.slots[b], from, path, t.slots[b]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+            quictls::told_marks::lemma_receive_got(p, d, path, now, rnd, q, ev);
+            assert(q.v_conn_spec() == q.h3s.conn && p.v_conn_spec() == p.h3s.conn);
+            if p.h3s.conn.rx_log.len() < q.h3s.conn.rx_log.len() {
+                let i = choose|i: int| p.log.len() <= i < q.log.len() && #[trigger] q.log[i] is Got;
+                assert(kept(q.log[i]));
+                assert(entry_new(p.log, q.log));
+            }
+        } else {
+            assert(p == q);
+        }
+    }
 }
 
 /// `b` keeps no datagram after it: it took this one and gave up keeping (`theorem::kept_unless_told`), or was shut out from it

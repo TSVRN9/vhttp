@@ -13,9 +13,7 @@ use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
 use quic::api::conn::conn_inv;
 use quictls::api_spec::qs_view::SpecQuicServer;
 #[cfg(verus_keep_ghost)]
-use quic::taken_mark::{closed_for_update, taken_mark_of};
-#[cfg(verus_keep_ghost)]
-use quictls::told_marks::counts_same;
+use crate::heard::kept;
 
 use crate::compose::{ran, ran_part};
 use crate::exact::reset_now;
@@ -41,13 +39,17 @@ pub open spec fn told_pair(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<(Con
     }
 }
 
-/// `b` took no packet of the datagram and refused none, and the datagram did not make it drain (RFC 9000 §10.3.1 lets the check
+/// The log gained a packet that the connection's life has as an act: one opened, or one refused (a refusal for a key update
+/// that came too early is none, `heard::kept`).
+pub open spec fn entry_new(a: Seq<quictls::glue::TlsCall>, b: Seq<quictls::glue::TlsCall>) -> bool {
+    exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i] is Got || b[i] is Bad) && kept(b[i])
+}
+
+/// `b` took no packet of the datagram (`entry_new`), and the datagram did not make it drain (RFC 9000 §10.3.1 lets the check
 /// be skipped where a packet was processed). A close of `b`'s own that no packet caused hides nothing from the others, and
-/// neither does a key update that came too early: the packet that shows it is refused unopened (RFC 9001 §6), so `b` is
-/// closed with KEY_UPDATE_ERROR and no packet number was counted.
+/// neither does a key update that came too early: the packet that shows it is refused unopened (RFC 9001 §6).
 pub open spec fn took_none(before: SpecQuicServer, after: SpecQuicServer) -> bool {
-    &&& quictls::told_marks::none_taken(before.log, after.log) || (closed_for_update(after.v_conn_spec().v_close_spec())
-        && counts_same(taken_mark_of(before.v_conn_spec()), taken_mark_of(after.v_conn_spec())))
+    &&& !entry_new(before.log, after.log)
     &&& after.v_conn_spec().v_phase_spec() is Draining ==> before.v_conn_spec().v_phase_spec() is Draining
 }
 

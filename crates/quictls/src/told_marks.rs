@@ -1995,7 +1995,19 @@ pub proof fn lemma_receive_marks(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
             < new.log.len() ==> !(#[trigger] new.log[i] is Got),
         old.v_conn_spec().v_phase_spec() is Open && new.v_conn_spec().v_phase_spec() is Closed
             ==> old.v_conn_spec().rx_log.len() < new.v_conn_spec().rx_log.len(),
+        // closed for a key update that came too early, it refused a packet for nothing else
+        closed_for_update(new.v_conn_spec().v_close_spec()) ==> forall|i: int| old.log.len() <= i < new.log.len() ==> (
+        #[trigger] new.log[i] matches TlsCall::Bad { code, .. } ==> code == KEY_UPDATE_ERROR),
 {
+    if closed_for_update(new.v_conn_spec().v_close_spec()) {
+        assert(refused_said(new.h3s.conn, new.log)) by {
+            reveal(receive_step);
+        }
+        assert forall|i: int| old.log.len() <= i < new.log.len() implies (#[trigger] new.log[i] matches TlsCall::Bad { code, .. }
+            ==> code == KEY_UPDATE_ERROR) by {
+            reveal(refused_said);
+        }
+    }
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
@@ -2245,6 +2257,46 @@ pub proof fn lemma_receive_no_entry(old: SpecQuicServer, d: Seq<u8>, path: PathI
             reveal(refused_said);
         }
         lemma_receive_uncounted(old, d, path, now, r, new, ev);
+    }
+}
+
+/// A packet processed is one the log took (RFC 9000 §12.3): behind a `receive` with more packets processed there is such an
+/// entry.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_got(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        old.v_conn_spec().rx_log.len() < new.v_conn_spec().rx_log.len() ==> exists|i: int| old.log.len() <= i < new.log.len()
+            && #[trigger] new.log[i] is Got,
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_behind(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    assert(old.v_conn_spec() == old.h3s.conn && new.v_conn_spec() == new.h3s.conn);
+    if old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.rx_log.len() < new.h3s.conn.rx_log.len() {
+        let t = if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+            && s2.h3s.conn.v_phase_spec() is Open { s2b } else { s1 };
+        assert(rx_pkts(old.h3s.conn) == got_pkts(old.log) && rx_pkts(t.h3s.conn) == got_pkts(t.log)) by {
+            reveal(rx_logged);
+            reveal(recs_told);
+        }
+        lemma_stood_rx(t, new);
+        lemma_stood_nothing(t, new);
+        lemma_stood_ext(t, new);
+        reveal(no_got);
+        assert(log_ext(old.log, new.log));
+        lemma_got_ext(old.log, new.log);
+        lemma_got_ext(t.log, new.log);
+        assert(got_pkts(new.log) == got_pkts(t.log));
+        lemma_rx_len(old.h3s.conn, new.h3s.conn);
+        assert(rx_pkts(new.h3s.conn) == got_pkts(new.log));
+        if forall|i: int| old.log.len() <= i < new.log.len() ==> !(#[trigger] new.log[i] is Got) {
+            assert(got_pkts(new.log) == got_pkts(old.log));
+            assert(false);
+        }
     }
 }
 

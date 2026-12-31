@@ -1012,6 +1012,13 @@ proof fn lemma_gate(p: quictls::api_spec::qs_view::SpecQuicServer, x: Seq<u8>, p
     quictls::told_marks::lemma_receive_marks(p, x, path, now, rnd, q, ev);
     reveal(quictls::told_marks::shut_said);
     assert(p.v_conn_spec() == p.h3s.conn && q.v_conn_spec() == q.h3s.conn);
+    let (a, b) = (quic::taken_mark::taken_mark_of(p.v_conn_spec()), quic::taken_mark::taken_mark_of(q.v_conn_spec()));
+    let none = forall|i: int| p.log.len() <= i < q.log.len() ==> !(#[trigger] q.log[i] is Got) && (q.log[i] matches quictls::glue::TlsCall::Bad {
+        code, .. } ==> code == quic::codes::KEY_UPDATE_ERROR);
+    assert(none == !crate::told_token::entry_new(p.log, q.log));
+    if none {
+        quictls::told_marks::lemma_receive_no_entry(p, x, path, now, rnd, q, ev);
+    }
 }
 
 /// What the scan for a path that takes the token costs at most (`taking_path`).
