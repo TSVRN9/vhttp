@@ -1,17 +1,23 @@
 //! For `uses_ended`: what had to end a connection stays so as acts are added, and a datagram sent after it carries closes alone
 //! (`master::errors_end`). So an end by such a reason is not before a datagram of an open connection. Proved of a packet refused or with a
-//! frame that breaks a rule, of a failure of TLS, and of the client's transport parameters, which TLS reports once; `arms_left` names the
-//! rest (row asleep-tls-end).
+//! frame that breaks a rule, of a failure of TLS, of the client's transport parameters, which TLS reports once, and of CRYPTO data left
+//! behind: what would take it away fails TLS. `arms_left` names the rest (row asleep-tls-end).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::gone_tls::lemma_stopped;
+use crate::heard_fold::{lemma_once_step, once};
+use quic::payload::PacketKind;
+use tls::handshake::rfc_next_message;
 use crate::master::*;
 use crate::still::{all_within, app_must, lemma_folds_then, packet_must, within};
 use crate::theorem::*;
 use quic::tp::rfc_transport_params;
 use tls::flight::{Level, SpecTlsEvent};
-use tls::server::{spec_on_crypto, spec_rank, theorem_event_discipline, SpecServerHs};
+use tls::server::{
+    spec_drain, spec_expected, spec_on_crypto, spec_rank, spec_reader, spec_secrets_of, spec_step, spec_with_reader, theorem_event_discipline,
+    SpecServerHs,
+};
 use tls::config::SpecCertChain;
 
 verus! {
@@ -26,7 +32,7 @@ pub open spec fn params_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
 
 /// The reasons to end a connection of which it is not proved here that they last as acts are added.
 pub open spec fn arms_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    app_must(h, cfg, l, a) || left_behind(h, cfg, l, a) || spent(h, cfg, l, a)
+    app_must(h, cfg, l, a) || spent(h, cfg, l, a)
 }
 
 /// None of them held at the acts until `s`, nor before.
@@ -321,6 +327,241 @@ proof fn lemma_no_params_before(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life
     }
 }
 
+/// Framing and stepping the messages of one level leaves what is buffered of another as it was.
+proof fn lemma_drain_other(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, level: Level, rand: Seq<u8>, acc: Seq<SpecTlsEvent>, lv: Level)
+    requires
+        level != lv,
+    ensures
+        spec_reader(spec_drain(cfg, tp, s, level, rand, acc).0, lv) == spec_reader(s, lv),
+    decreases spec_rank(s.phase),
+{
+    if let Some((l, ty)) = spec_expected(s.phase) {
+        if l == level {
+            let buf = spec_reader(s, level);
+            if let Ok(Some(n)) = rfc_next_message(buf, ty) {
+                let s1 = spec_with_reader(s, level, buf.skip(n as int));
+                if let Ok((s2, evs)) = spec_step(cfg, tp, s1, buf.take(n as int), rand) {
+                    assert(spec_reader(s2, lv) == spec_reader(s, lv) && spec_rank(s2.phase) < spec_rank(s.phase));
+                    lemma_drain_other(cfg, tp, s2, level, rand, acc + evs, lv);
+                }
+            }
+        }
+    }
+}
+
+/// A call that TLS takes, once it has left level `lv`: no byte for that level, what is buffered of it stays, and a complete handshake stays
+/// complete.
+#[verifier::spinoff_prover]
+proof fn lemma_left_call(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, level: Level, data: Seq<u8>, rand: Seq<u8>, lv: Level)
+    requires
+        !(spec_expected(s.phase) matches Some((l, _)) && l == lv),
+        spec_on_crypto(cfg, tp, s, level, data, rand).1 is Ok,
+    ensures
+        level == lv ==> data.len() == 0,
+        spec_reader(spec_on_crypto(cfg, tp, s, level, data, rand).0, lv) == spec_reader(s, lv),
+        s.phase is Complete ==> spec_on_crypto(cfg, tp, s, level, data, rand).0.phase is Complete,
+{
+    hide(spec_step);
+    if !(s.phase is Failed) && !(data.len() > 0 && !(spec_expected(s.phase) matches Some((l, _)) && l == level)) {
+        let s0 = spec_with_reader(s, level, spec_reader(s, level) + data);
+        assert(s.phase is Complete ==> spec_expected(s0.phase) is None);
+        if level != lv {
+            lemma_drain_other(cfg, tp, s0, level, rand, seq![], lv);
+        } else {
+            assert(spec_reader(s, level) + data =~= spec_reader(s, level));
+            assert(s0 =~= s);
+        }
+    }
+}
+
+/// TLS holds or was to get bytes of a level that it has left, or it has failed: the first or the second is so with one more act.
+#[verifier::spinoff_prover]
+proof fn lemma_behind_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        left_behind(h, cfg, l, a),
+        once(tls(h, cfg, l, a).0, tls(h, cfg, l, a).1),
+    ensures
+        left_behind(h, cfg, l, a.push(x)) || tls(h, cfg, l, a.push(x)).2 is Some,
+{
+    hide(spec_on_crypto);
+    let b = a.push(x);
+    assert(b.drop_last() =~= a);
+    assert(b.last() == x);
+    let (s, ev, stop) = tls(h, cfg, l, a);
+    if tls(h, cfg, l, b).2 is None {
+        let lv = if level_over(h, cfg, l, a, Level::Initial) && (s.initial.len() > 0 || crypto_past(
+            h,
+            a,
+            PacketKind::Initial,
+            tls_fed(a, Level::Initial),
+        )) {
+            Level::Initial
+        } else {
+            Level::Handshake
+        };
+        assert(level_over(h, cfg, l, a, lv));
+        let k = kind_at(lv);
+        assert(!(spec_expected(s.phase) matches Some((w, _)) && w == lv)) by {
+            if lv is Initial {
+                lemma_secrets_at(ev, Level::Handshake);
+            }
+        }
+        assert(stop is None);
+        let s2 = tls(h, cfg, l, b).0;
+        if let Act::Tls { level, data, rand } = x {
+            lemma_left_call(cfg.chains, l.tp, s, level, data, tls_rand(h, rand), lv);
+            let r = spec_on_crypto(cfg.chains, l.tp, s, level, data, tls_rand(h, rand));
+            let e = r.1->Ok_0;
+            assert(tls(h, cfg, l, b) == (r.0, ev + e, None::<u64>));
+            lemma_secrets_on(ev, e, Level::Handshake);
+        }
+        assert(tls_fed(b, lv) == tls_fed(a, lv));
+        assert(spec_reader(s2, lv) == spec_reader(s, lv));
+        assert(level_over(h, cfg, l, b, lv));
+        if crypto_past(h, a, k, tls_fed(a, lv)) {
+            lemma_past_on(h, a, x, k, tls_fed(a, lv));
+        }
+        assert(spec_reader(s2, lv).len() > 0 || crypto_past(h, b, k, tls_fed(b, lv)));
+    }
+}
+
+proof fn lemma_secrets_at(ev: Seq<SpecTlsEvent>, lv: Level)
+    requires
+        secrets(ev, lv) is Some,
+    ensures
+        exists|i: int| 0 <= i < ev.len() && spec_secrets_of(#[trigger] ev[i]) is Some,
+    decreases ev.len(),
+{
+    if ev.last() matches SpecTlsEvent::Secrets { level, .. } && level == lv {
+        assert(spec_secrets_of(ev[ev.len() - 1]) is Some);
+    } else {
+        lemma_secrets_at(ev.drop_last(), lv);
+        let i = choose|i: int| 0 <= i < ev.drop_last().len() && spec_secrets_of(#[trigger] ev.drop_last()[i]) is Some;
+        assert(ev[i] == ev.drop_last()[i]);
+    }
+}
+
+proof fn lemma_secrets_on(ev: Seq<SpecTlsEvent>, e: Seq<SpecTlsEvent>, lv: Level)
+    ensures
+        secrets(ev, lv) is Some ==> secrets(ev + e, lv) is Some,
+    decreases e.len(),
+{
+    if e.len() == 0 {
+        assert(ev + e =~= ev);
+    } else {
+        lemma_secrets_on(ev, e.drop_last(), lv);
+        assert((ev + e).drop_last() =~= ev + e.drop_last());
+    }
+}
+
+/// CRYPTO data that was received stays received.
+proof fn lemma_past_on(h: Seq<Ev>, a: Seq<Act>, x: Act, k: PacketKind, n: nat)
+    requires
+        crypto_past(h, a, k, n),
+    ensures
+        crypto_past(h, a.push(x), k, n),
+{
+    let b = a.push(x);
+    assert(b.drop_last() =~= a);
+    let fs = frames_in(h, a);
+    let gs = frames_in(h, b);
+    assert(fs.is_prefix_of(gs)) by {
+        assert(gs =~= fs + gs.skip(fs.len() as int));
+    }
+    lemma_chunks_on(fs, gs, k);
+    let xs = crypto_chunks(fs, k);
+    let i = choose|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).1.len() > 0 && xs[i].0 + xs[i].1.len() > n;
+    assert(crypto_chunks(gs, k)[i] == xs[i]);
+}
+
+proof fn lemma_chunks_on(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
+    requires
+        fs.is_prefix_of(gs),
+    ensures
+        crypto_chunks(fs, k).is_prefix_of(crypto_chunks(gs, k)),
+    decreases gs.len(),
+{
+    if gs.len() == fs.len() {
+        assert(gs =~= fs);
+    } else {
+        lemma_chunks_on(fs, gs.drop_last(), k);
+    }
+}
+
+/// The same with all the acts that came after.
+proof fn lemma_behind_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+    requires
+        0 <= i <= a.len(),
+        left_behind(h, cfg, l, a.take(i)) || tls(h, cfg, l, a.take(i)).2 is Some,
+    ensures
+        left_behind(h, cfg, l, a) || tls(h, cfg, l, a).2 is Some,
+    decreases a.len(),
+{
+    if i == a.len() {
+        assert(a.take(i) =~= a);
+    } else {
+        let b = a.drop_last();
+        assert(b.take(i) =~= a.take(i));
+        lemma_behind_on(h, cfg, l, b, i);
+        assert(b.push(a.last()) =~= a);
+        if tls(h, cfg, l, b).2 is Some {
+            assert(b =~= a.take(b.len() as int));
+            lemma_stopped(h, cfg, l, a, b.len() as int);
+        } else {
+            lemma_tls_once(h, cfg, l, b);
+            lemma_behind_push(h, cfg, l, b, a.last());
+        }
+    }
+}
+
+/// TLS gives the secrets of a level once, and past the ClientHello.
+proof fn lemma_tls_once(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        once(tls(h, cfg, l, a).0, tls(h, cfg, l, a).1),
+    decreases a.len(),
+{
+    hide(spec_on_crypto);
+    if a.len() > 0 {
+        let b = a.drop_last();
+        lemma_tls_once(h, cfg, l, b);
+        let (s, ev, stop) = tls(h, cfg, l, b);
+        if let Act::Tls { level, data, rand } = a.last() {
+            if stop is None {
+                lemma_once_step(cfg.chains, l.tp, s, ev, level, data, tls_rand(h, rand));
+            }
+        }
+    }
+}
+
+/// The same of CRYPTO data left behind.
+#[verifier::spinoff_prover]
+proof fn lemma_no_behind_before(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, i: int)
+    requires
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(a, g.len() as int),
+        a.is_prefix_of(z.acts),
+        errors_end(h, cfg, z),
+        0 <= i <= s < a.len(),
+        a[s] is Sent && live_act(a[s]),
+    ensures
+        !left_behind(g, cfg, z, a.take(i)),
+{
+    hide(tls);
+    lemma_live_unended(h, cfg, z, a, s);
+    if left_behind(g, cfg, z, a.take(i)) {
+        let b = a.take(s);
+        assert(b.take(i) =~= a.take(i));
+        lemma_behind_on(g, cfg, z, b, i);
+        lemma_within_front(a, g.len() as int, s);
+        lemma_folds_then(h, g, cfg, z, b);
+        assert(left_behind(h, cfg, z, b) || tls(h, cfg, z, b).2 is Some) by {
+            assert(forall|k: PacketKind, n: nat| #[trigger] crypto_past(h, b, k, n) == crypto_past(g, b, k, n));
+        }
+        assert(must_end(h, cfg, z, b));
+    }
+}
+
 /// So nothing had ended it by act `s`, if none of `arms_left` had.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_unended(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int)
@@ -352,6 +593,7 @@ pub(crate) proof fn lemma_unended(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Li
             lemma_no_packet_before(h, g, cfg, z, a, s, i);
             lemma_no_stop_before(h, g, cfg, z, a, s, i);
             lemma_no_params_before(h, g, cfg, z, a, s, i);
+            lemma_no_behind_before(h, g, cfg, z, a, s, i);
             crate::still::lemma_must_split(g, cfg, z, b);
         }
     }
