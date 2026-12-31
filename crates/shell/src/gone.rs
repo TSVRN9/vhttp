@@ -121,6 +121,7 @@ pub open spec fn state_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool 
 pub open spec fn over_told(h: Seq<Ev>, now: u64, x: Else, c: SpecConn) -> bool {
     ||| closed_sent(c)
     ||| peer_end(c)
+    ||| token_end(h, c)
     ||| retire_end(c)
     ||| spent_all(c.out_log)
     ||| x.held
