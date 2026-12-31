@@ -500,6 +500,35 @@ proof fn lemma_unreset(a: Seq<Act>, b: Seq<Act>)
     }
 }
 
+/// The two predicates of `left_pre`, from what they say.
+proof fn lemma_mk_pre(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ms.len(),
+        0 <= j < led_of(run, units, m + 1).0.ls.len() && j < whole_of(run, units, i).len() && j < whole_of(run, units, m + 1).len(),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            &&& g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& starts(a) && a.len() > 0 && (a[0] is Opened || a[0] is Refused)
+            &&& all_within(a, g.len() as int)
+            &&& homebody(g, a, x)
+            &&& whole_of(run, units, m + 1)[j].is_prefix_of(a)
+            &&& tls_failed_at(g, cfg, ms[j], a, e) && quiet_end(g, a, e)
+        }),
+    ensures
+        left_pre(h, cfg, run, units, ms, i, m, c, j, x, e),
+{
+    reveal(ended_pre);
+    reveal(fail_pre);
+}
+
 /// The lives have an entry for life `j` at view `k`.
 proof fn lemma_has_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
     requires
@@ -512,6 +541,90 @@ proof fn lemma_has_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(server_ok_run);
     lemma_wholes_upto(h, cfg, run, units, k, k);
     reveal(wholes);
+}
+
+/// The unit that ended it, and what the acts until then and until view `i` are.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr,
+    e: int) -> (m: int)
+    requires
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        ms == whole(run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]) && life_timed(h, ms[j]),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& g.is_prefix_of(h)
+            &&& g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& strip(a) == strip(b) && starts(a) && starts(b)
+            &&& all_within(a, g.len() as int) && all_within(b, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& closed_by_us(g, a) is None
+            &&& !was_reset(a)
+            &&& stayed_till(h, ms[j], a, g.len() as int, x)
+            &&& tls_failed_at(g, cfg, ms[j], a, e) && quiet_end(g, a, e)
+            &&& must_close(g, cfg, ms[j], a)
+            &&& !spent(g, cfg, ms[j], a)
+        }),
+    ensures
+        ({
+            let (a, f) = (whole_of(run, units, i)[j], whole_of(run, units, m + 1)[j]);
+            &&& ends_unit(run, m, i, c)
+            &&& run_ok(h, cfg, run, units) && run_told(h, cfg, run, units, ls)
+            &&& f.len() <= a.len() && a.take(f.len() as int) == f
+            &&& a.len() > 0 && (a[0] is Opened || a[0] is Refused)
+            &&& clocked(h, ms[j]) && homebody(run[i].hist, a, x)
+            &&& left_pre(h, cfg, run, units, ms, i, m, c, j, x, e)
+        }),
+{
+    hide(server_ok_run);
+    let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+    let (z, b) = (ms[j], led_of(run, units, i).0.ls[j].acts);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert(run_told(h, cfg, run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_run_len(h, cfg, run, units);
+    let m = lemma_ends_unit(h, cfg, run, units, i, c);
+    assert(run[m + 1].slots.contains_key(c)) by {
+        assert(stays(run, c, m + 1, i));
+    }
+    crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
+    lemma_has_life(h, cfg, run, units, m + 1, j);
+    lemma_has_life(h, cfg, run, units, i, j);
+    lemma_ender_acts(h, cfg, run, units, ls, i, m, c, j);
+    let f = whole_of(run, units, m + 1)[j];
+    assert(b.len() > 0 && a.len() > 0) by {
+        let b1 = led_of(run, units, m + 1).0.ls[j].acts;
+        assert(b.take(b1.len() as int).len() == b1.len());
+        assert(a.take(f.len() as int).len() == f.len());
+    }
+    assert(b[0] is Opened || b[0] is Refused) by {
+        lemma_led_heard(h, cfg, run, units, i);
+        assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
+    }
+    assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused)) by {
+        let n = crate::strip::lemma_place(a, b, 0);
+        crate::strip::lemma_strip_len(a.take(n));
+        assert(b.take(0) =~= Seq::<Act>::empty());
+        if n > 0 {
+            assert(a.take(n)[0] == a[0]);
+        }
+    }
+    lemma_home_clocked(h, cfg, run, units, ls, i, j, z, a, x);
+    lemma_mk_pre(h, cfg, run, units, ms, i, m, c, j, x, e);
+    m
 }
 
 /// What the unit that ended it left, as view `i` has it: the period of three PTOs, and the reason the state still tells.
@@ -561,46 +674,7 @@ proof fn lemma_tls_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         }),
 {
     hide(server_ok_run);
-    let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
-    let (z, b) = (ms[j], led_of(run, units, i).0.ls[j].acts);
-    assert(run_ok(h, cfg, run, units)) by {
-        reveal(server_ok_run);
-    }
-    assert(run_told(h, cfg, run, units, ls)) by {
-        reveal(run_told);
-    }
-    lemma_run_len(h, cfg, run, units);
-    let m = lemma_ends_unit(h, cfg, run, units, i, c);
-    assert(run[m + 1].slots.contains_key(c)) by {
-        assert(stays(run, c, m + 1, i));
-    }
-    crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
-    lemma_has_life(h, cfg, run, units, m + 1, j);
-    lemma_has_life(h, cfg, run, units, i, j);
-    lemma_ender_acts(h, cfg, run, units, ls, i, m, c, j);
-    let f = whole_of(run, units, m + 1)[j];
-    assert(b.len() > 0 && a.len() > 0) by {
-        let b1 = led_of(run, units, m + 1).0.ls[j].acts;
-        assert(b.take(b1.len() as int).len() == b1.len());
-        assert(a.take(f.len() as int).len() == f.len());
-    }
-    assert(b[0] is Opened || b[0] is Refused) by {
-        lemma_led_heard(h, cfg, run, units, i);
-        assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
-    }
-    assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused)) by {
-        let n = crate::strip::lemma_place(a, b, 0);
-        crate::strip::lemma_strip_len(a.take(n));
-        assert(b.take(0) =~= Seq::<Act>::empty());
-        if n > 0 {
-            assert(a.take(n)[0] == a[0]);
-        }
-    }
-    lemma_home_clocked(h, cfg, run, units, ls, i, j, z, a, x);
-    assert(left_pre(h, cfg, run, units, ms, i, m, c, j, x, e)) by {
-        reveal(ended_pre);
-        reveal(fail_pre);
-    }
+    let m = lemma_tls_acts(h, cfg, run, units, ls, ms, i, c, j, x, e);
     lemma_left(h, cfg, run, units, ms, i, m, c, j, x, e);
     let q = run[m + 1].slots[c].q.h3s.conn;
     lemma_kept_till(h, cfg, run, units, m, i, c);
