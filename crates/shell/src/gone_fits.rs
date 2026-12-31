@@ -138,7 +138,7 @@ proof fn lemma_not_valid(h: Seq<Ev>, b: Seq<Act>, x: Addr)
         !validated(h, b, x),
 {
     reveal(answered_in);
-    let c = since_drop(b, x);
+    let c = since_drop(h, b, x);
     assert(!answered_in(h, c, x, false)) by {
         assert forall|i: int, d: Seq<u8>| !(0 <= i < c.len() && #[trigger] answered_by(c[i], d) && answer_counts(h, c.take(i), x, d, false)) by {
             if 0 <= i < c.len() {
@@ -152,63 +152,106 @@ proof fn lemma_not_valid(h: Seq<Ev>, b: Seq<Act>, x: Addr)
 proof fn lemma_since_asks(h: Seq<Ev>, b: Seq<Act>, x: Addr, i: int)
     requires
         !asked_ever(h, b),
-        0 <= i < since_drop(b, x).len(),
+        0 <= i < since_drop(h, b, x).len(),
     ensures
-        asks_sent_to(h, since_drop(b, x).take(i), x) == Seq::<(Seq<u8>, bool)>::empty(),
-    decreases b.len(),
+        asks_sent_to(h, since_drop(h, b, x).take(i), x) == Seq::<(Seq<u8>, bool)>::empty(),
 {
-    let c = since_drop(b, x);
-    assert(!asked_ever(h, c.take(i))) by {
-        if asked_ever(h, c.take(i)) {
-            lemma_since_part(h, b, x, i);
-        }
-    }
+    let c = since_drop(h, b, x);
+    lemma_since_unasked(h, b, x);
+    lemma_take_unasked(h, c, i);
     lemma_no_asks(h, c.take(i), x);
 }
 
-/// The frames sent since the path to `x` was forgotten are some of those sent.
-proof fn lemma_since_part(h: Seq<Ev>, b: Seq<Act>, x: Addr, i: int)
+/// What is left of acts that asked nothing, once the path to `x` is forgotten, asked nothing.
+proof fn lemma_since_unasked(h: Seq<Ev>, b: Seq<Act>, x: Addr)
     requires
-        0 <= i <= since_drop(b, x).len(),
-        asked_ever(h, since_drop(b, x).take(i)),
+        !asked_ever(h, b),
     ensures
-        asked_ever(h, b),
+        !asked_ever(h, since_drop(h, b, x)),
     decreases b.len(),
 {
-    let c = since_drop(b, x);
     if b.len() == 0 {
-        assert(c.take(i) =~= b);
-    } else if b.last() == (Act::Dropped { to: x }) {
-        assert(c =~= Seq::<Act>::empty());
-        assert(c.take(i) =~= Seq::<Act>::empty());
-        assert(frames_out(h, c.take(i)) =~= Seq::<Fr>::empty());
+        assert(since_drop(h, b, x) =~= b);
     } else {
         let d = b.drop_last();
-        let cd = since_drop(d, x);
-        assert(c == cd.push(b.last()));
-        if i <= cd.len() {
-            assert(c.take(i) =~= cd.take(i));
-            lemma_since_part(h, d, x, i);
+        if asked_ever(h, d) {
             lemma_asked_on(h, d, b);
-        } else {
-            assert(c.take(i) =~= c);
-            assert(cd.take(cd.len() as int) =~= cd);
-            let tail = match b.last() {
-                Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
-                _ => Seq::empty(),
-            };
-            assert(c.drop_last() =~= cd);
-            assert(frames_out(h, c) == frames_out(h, cd) + tail);
-            assert(frames_out(h, b) == frames_out(h, d) + tail);
-            let n = choose|n: int| 0 <= n < frames_out(h, c).len() && (#[trigger] frames_out(h, c)[n]).f is PathChallenge;
-            if n < frames_out(h, cd).len() {
-                assert(asked_ever(h, cd));
-                lemma_since_part(h, d, x, cd.len() as int);
-                lemma_asked_on(h, d, b);
-            } else {
-                assert(frames_out(h, b)[frames_out(h, d).len() + (n - frames_out(h, cd).len())] == tail[n - frames_out(h, cd).len()]);
-            }
         }
+        if b.last() == (Act::Dropped { to: x }) {
+            lemma_unsent_unasked(h, d, x);
+        } else {
+            lemma_since_unasked(h, d, x);
+            lemma_push_unasked(h, since_drop(h, d, x), b);
+        }
+    }
+}
+
+proof fn lemma_unsent_unasked(h: Seq<Ev>, b: Seq<Act>, x: Addr)
+    requires
+        !asked_ever(h, b),
+    ensures
+        !asked_ever(h, unsent_to(h, b, x)),
+    decreases b.len(),
+{
+    reveal(unsent_to);
+    if b.len() == 0 {
+        assert(unsent_to(h, b, x) =~= b);
+    } else {
+        let d = b.drop_last();
+        if asked_ever(h, d) {
+            lemma_asked_on(h, d, b);
+        }
+        lemma_unsent_unasked(h, d, x);
+        lemma_push_unasked(h, unsent_to(h, d, x), b);
+    }
+}
+
+/// The last act of `b`, after other acts that asked nothing.
+proof fn lemma_push_unasked(h: Seq<Ev>, c: Seq<Act>, b: Seq<Act>)
+    requires
+        b.len() > 0,
+        !asked_ever(h, b),
+        !asked_ever(h, c),
+    ensures
+        !asked_ever(h, c.push(b.last())),
+{
+    let e = c.push(b.last());
+    let d = b.drop_last();
+    let tail = match b.last() {
+        Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
+        _ => Seq::empty(),
+    };
+    assert(e.drop_last() =~= c);
+    assert(frames_out(h, e) == frames_out(h, c) + tail);
+    assert(frames_out(h, b) == frames_out(h, d) + tail);
+    if asked_ever(h, e) {
+        let n = choose|n: int| 0 <= n < frames_out(h, e).len() && (#[trigger] frames_out(h, e)[n]).f is PathChallenge;
+        if n < frames_out(h, c).len() {
+            assert(frames_out(h, c)[n] == frames_out(h, e)[n]);
+        } else {
+            let k = n - frames_out(h, c).len();
+            assert(frames_out(h, b)[frames_out(h, d).len() + k] == tail[k]);
+        }
+    }
+}
+
+proof fn lemma_take_unasked(h: Seq<Ev>, c: Seq<Act>, i: int)
+    requires
+        !asked_ever(h, c),
+        0 <= i <= c.len(),
+    ensures
+        !asked_ever(h, c.take(i)),
+    decreases c.len(),
+{
+    if i < c.len() {
+        let d = c.drop_last();
+        if asked_ever(h, d) {
+            lemma_asked_on(h, d, c);
+        }
+        lemma_take_unasked(h, d, i);
+        assert(d.take(i) =~= c.take(i));
+    } else {
+        assert(c.take(i) =~= c);
     }
 }
 

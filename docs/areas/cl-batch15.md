@@ -21,3 +21,10 @@ gates. Not run: whole crates, ct-check, mutants, acceptance.
 ## Second handover: phase-land-paths aad2e4cfa
 
 Seven fns split. Checked (seed 0): shell amps, critic::cut_short, critic::decided, home_lasting, paths_cc, paths_q, server.
+
+## Third handover: phase-cl-shutrest f3cf4eff9
+
+The merged tree needed: `gone_fits` to `since_drop(h, ..)` of the base's `master` (the acts left after a drop are not a suffix any more), with
+`lemma_since_part` replaced by `lemma_since_unasked` and three lemmas under it; no statement changed. Roadmap row land-paths, which `carryovers` asks
+for. Checked (seed 0): shell gone_fits, gone_idle, gone_lead, gone_past, gone_probed, gone_probed_room, gone_spaced, gone_still, gone_brought,
+gone_lone, gone_first; `cargo test --workspace`; the cheap gates.
