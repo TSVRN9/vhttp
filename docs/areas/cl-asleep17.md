@@ -24,7 +24,10 @@ What is left is the shell's: `gone_tls::lemma_mad_there` carries the value only 
 ## Checked
 
 Seeds 0-4 with `scripts/quick.sh` of `shell/{uses_ended, uses_rest, assembly, still, shut_silent, gone_closed, gone_idle, gone_lift,
-gone_unasked, uses_close}` (the others changed only in visibility).
+gone_unasked, uses_close}` (all pass; the last five changed only in visibility). The dearest new lemmas are
+`uses_ended::lemma_ended_case` (79% of the cap) and `lemma_ended_facts` (75%), by `scripts/dev.sh`. `cargo test -p shell`; `textgate`,
+`proof-callers`, `conflict-markers`, `stub-gate`, `comment-gate`, `check-quotes`, `duvet`, `clean-tree`. `carryovers` fails on the
+roadmap's cl-rulings row, not touched here. No crate was run whole.
 
 ## Next
 
