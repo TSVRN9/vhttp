@@ -358,6 +358,80 @@ pub proof fn lemma_moves_without_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_path_may(h, cfg, l, a, to);
 }
 
+/// No ID that may go to `x` counts against it (the client moved there from an address that no holder of one is directly joined to, and
+/// none is left unused): the connection may stay where it is.
+pub proof fn lemma_moves_past_unjoined_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, to: Addr)
+    requires
+        a.len() > 1 && a.last() is Opened,
+        current_path(h, cfg, l, a) == x && current_path(h, cfg, l, a.drop_last()) == to && to != x,
+        forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x),
+    ensures
+        act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    let m = Map::<Seq<u8>, Addr>::empty();
+    assert(set_aside(h, a, x, m));
+    reveal(path_ok);
+    lemma_path_may(h, cfg, l, a, to);
+}
+
+/// The ID went on: each that may go to `x` went last to an address that no packet with the same Destination Connection ID as `x`'s came
+/// from, though it may have gone to one that did before. The connection may stay where it is.
+pub proof fn lemma_moves_past_went_on_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, to: Addr, at: spec_fn(Seq<u8>) -> int, z: spec_fn(Seq<u8>) -> Addr)
+    requires
+        a.len() > 1 && a.last() is Opened,
+        current_path(h, cfg, l, a) == x && current_path(h, cfg, l, a.drop_last()) == to && to != x,
+        forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> c.len() > 0 && !twice_given(h, a, c) && 0 <= at(c) < a.len()
+            && sent_with(h, a[at(c)], c, z(c)) && last_with(h, a, at(c), c) && z(c) != x && !one_id(h, a, x, z(c)),
+    ensures
+        act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    assert forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) implies !counts_for(h, a, c, x) by {
+        assert(sent_with(h, a[at(c)], c, z(c)));
+        assert forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && last_with(h, a, n, c) implies !(y == x || one_id(h, a, x, y)) by {
+            if n < at(c) {
+                assert(!sent_with(h, a[at(c)], c, z(c)));
+            }
+            if at(c) < n {
+                assert(!sent_with(h, a[n], c, y));
+            }
+            assert(n == at(c));
+            assert(y == z(c));
+        }
+    }
+    lemma_moves_past_unjoined_rejects(h, cfg, l, a, x, to);
+}
+
+/// The breach: `x` is directly joined to the address the ID `c` went to last, and may be sent to with it.
+pub proof fn lemma_stays_behind_joined_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, n: int, y: Addr, to: Addr)
+    requires
+        a.len() > 0,
+        current_path(h, cfg, l, a) == x,
+        cid_for(h, a, c, x),
+        0 <= n < a.len() && sent_with(h, a[n], c, y) && one_id(h, a, x, y),
+        last_with(h, a, n, c),
+        forall|z: Addr| #[trigger] addrs(h, a).contains(z) && z != x ==> !without_id(h, a, z),
+        !too_small(h, cfg, l, a, x),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    lemma_stays_behind_rejects(h, cfg, l, a, x, c, to);
+}
+
+/// The breach: an ID that may go to `x` was never sent to any address.
+pub proof fn lemma_stays_behind_unused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, to: Addr)
+    requires
+        a.len() > 0,
+        current_path(h, cfg, l, a) == x,
+        cid_for(h, a, c, x),
+        forall|n: int, y: Addr| 0 <= n < a.len() ==> !#[trigger] sent_with(h, a[n], c, y),
+        forall|z: Addr| #[trigger] addrs(h, a).contains(z) && z != x ==> !without_id(h, a, z),
+        !too_small(h, cfg, l, a, x),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    lemma_stays_behind_rejects(h, cfg, l, a, x, c, to);
+}
+
 proof fn lemma_path_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         path_ok(h, cfg, l, a, to),
@@ -389,6 +463,7 @@ pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         a.len() > 0,
         current_path(h, cfg, l, a) == x,
         cid_for(h, a, c, x),
+        counts_for(h, a, c, x),
         forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != x ==> !without_id(h, a, y),
         !too_small(h, cfg, l, a, x),
     ensures
@@ -478,6 +553,7 @@ pub proof fn lemma_reverts_past_an_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     requires
         a.len() > 0 && !(a.last() is Opened),
         cid_for(h, a, c, current_path(h, cfg, l, a)),
+        counts_for(h, a, c, current_path(h, cfg, l, a)),
         forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != current_path(h, cfg, l, a) ==> !without_id(h, a, y),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),

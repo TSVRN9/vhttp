@@ -120,6 +120,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::conn::v_cids_inv(v)
     // RFC 9000 §5.1.1: the client holds no more of our connection IDs than it allows.
     &&& crate::api_spec::ids_held::ids_allowed(v.cids.local_cids, v.hs.peer_tp)
+    // RFC 9000 §9.5: while anything may be sent, an ID of the client's that a path was given and that is not retired is still
+    // held by one (but for the current one).
+    &&& v.v_phase_spec() !is Closed ==> crate::api_spec::p10a::held_but_current(v.paths.paths, v.cids.peer_cids.entries(),
+        v.cids.peer_cids.current_spec(), v.cids.peer_cids.received_cids())
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's

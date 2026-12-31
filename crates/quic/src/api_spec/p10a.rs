@@ -337,6 +337,18 @@ pub open spec fn all_given(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
     forall|i: int| 0 <= i < e.len() ==> given_once(ps, (#[trigger] e[i]).1@)
 }
 
+/// Every connection ID of `e` that the peer issued once is some path's now.
+pub open spec fn all_held(ps: Paths, e: Seq<crate::cid::PeerEntry>, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>) -> bool {
+    forall|i: int| 0 <= i < e.len() && crate::api_spec::cid_hist::cid_once(rc, (#[trigger] e[i]).1@) ==> exists|r: PathId| #[trigger] ps.has(r)
+        && ps.path(r).dcid == Some(e[i].1@)
+}
+
+/// An ID of `e` marked used, not the current one `cur` and issued once, is some path's now.
+pub open spec fn held_but_current(ps: Paths, e: Seq<crate::cid::PeerEntry>, cur: u64, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>) -> bool {
+    forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && e[i].0 != cur && crate::api_spec::cid_hist::cid_once(rc, e[i].1@)
+        ==> exists|r: PathId| #[trigger] ps.has(r) && ps.path(r).dcid == Some(e[i].1@)
+}
+
 /// `fallback_target` among the paths that had a connection ID to send under in `o`, the table before the step.
 pub open spec fn homed_target(hist: Seq<PathId>, ps: Paths, o: Paths) -> Option<PathId>
     decreases hist.len(),

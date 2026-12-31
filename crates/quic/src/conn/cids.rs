@@ -731,6 +731,8 @@ impl Connection {
             // ... and, while anything may be sent, each was given to some path.
             final(self).paths.path(q).dcid is None && !(final(self).lc.phase_spec() is Closed)
                 ==> crate::api_spec::p10a::all_given(final(self).paths, final(self).peer_cids.entries()),
+            final(self).paths.path(q).dcid is None && !(final(self).lc.phase_spec() is Closed)
+                ==> crate::api_spec::p10a::all_held(final(self).paths, final(self).peer_cids.entries(), final(self).peer_cids.received_cids()),
     {
         let ghost s0 = *self;
         self.feed_home(Tracked(bud));
@@ -890,6 +892,48 @@ impl Connection {
         }
     }
 
+    /// An ID given to a path and issued once is still some path's: none is let go by its only holder (`hist_open`).
+    proof fn lemma_all_held(&self)
+        requires
+            self.wf_hist(),
+            !self.closed_spec(),
+            crate::api_spec::p10a::all_given(self.paths, self.peer_cids.entries()),
+        ensures
+            crate::api_spec::p10a::all_held(self.paths, self.peer_cids.entries(), self.peer_cids.received_cids()),
+    {
+        reveal(parts::wf_hist);
+        let (e, rc) = (self.peer_cids.entries(), self.peer_cids.received_cids());
+        assert forall|i: int| 0 <= i < e.len() && crate::api_spec::cid_hist::cid_once(rc, (#[trigger] e[i]).1@) implies exists|r: PathId| #[trigger] self.paths.has(r)
+            && self.paths.path(r).dcid == Some(e[i].1@) by {
+            assert(crate::api_spec::p10a::given_once(self.paths, e[i].1@));
+            let q = choose|q: PathId| #[trigger] crate::api_spec::cid_hist::cid_held(self.paths, q, e[i].1@);
+            assert(crate::api_spec::cid_hist::cid_held(self.paths, q, e[i].1@));
+            assert(super::hist::cid_in_use(self.paths, e[i].1@));
+        }
+    }
+
+    /// At any time while the connection may send, not only where a path was just left without: an ID given to some path and not
+    /// retired is still held by one (`parts::used_held`, `hist_open`). `fix_current`'s current one may be held by none.
+    pub proof fn lemma_view_held(&self)
+        requires
+            self.wf(),
+            self.phase_spec() !is Closed,
+        ensures
+            crate::api_spec::p10a::held_but_current(self.view_spec().paths.paths, self.view_spec().cids.peer_cids.entries(),
+                self.view_spec().cids.peer_cids.current_spec(), self.view_spec().cids.peer_cids.received_cids()),
+    {
+        reveal(parts::wf_hist);
+        reveal(parts::used_all);
+        let (e, rc, cur) = (self.peer_cids.entries(), self.peer_cids.received_cids(), self.peer_cids.current_spec());
+        assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && e[i].0 != cur && crate::api_spec::cid_hist::cid_once(rc, e[i].1@)
+            implies exists|r: PathId| #[trigger] self.paths.has(r) && self.paths.path(r).dcid == Some(e[i].1@) by {
+            assert(crate::api_spec::p10a::given_once(self.paths, e[i].1@));
+            let q = choose|q: PathId| #[trigger] crate::api_spec::cid_hist::cid_held(self.paths, q, e[i].1@);
+            assert(crate::api_spec::cid_hist::cid_held(self.paths, q, e[i].1@));
+            assert(super::hist::cid_in_use(self.paths, e[i].1@));
+        }
+    }
+
     /// `q`, with no ID left for it, takes that of a path the peer's reuse lets it share (§9.5 MAY), if there is one.
     #[verifier::spinoff_prover]
     fn rebound_dcid(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>)
@@ -966,6 +1010,8 @@ impl Connection {
                 && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()),
             final(self).paths.path(q).dcid is None && !(final(self).lc.phase_spec() is Closed)
                 ==> crate::api_spec::p10a::all_given(final(self).paths, final(self).peer_cids.entries()),
+            final(self).paths.path(q).dcid is None && !(final(self).lc.phase_spec() is Closed)
+                ==> crate::api_spec::p10a::all_held(final(self).paths, final(self).peer_cids.entries(), final(self).peer_cids.received_cids()),
             final(self).paths.path(q).dcid is Some ==> final(self).not_stale(q),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -990,6 +1036,11 @@ impl Connection {
     {
         if !self.fresh_dcid(q, Tracked(bud)) && !self.current_dcid(q, Tracked(bud)) {
             self.rebound_dcid(q, Tracked(bud));
+        }
+        proof {
+            if self.paths.path(q).dcid is None && !self.closed_spec() {
+                self.lemma_all_held();
+            }
         }
     }
 
@@ -1025,6 +1076,8 @@ impl Connection {
             // ... and, while anything may be sent, each was given to some path.
             final(self).paths.path(q).dcid is None && !(final(self).lc.phase_spec() is Closed)
                 ==> crate::api_spec::p10a::all_given(final(self).paths, final(self).peer_cids.entries()),
+            final(self).paths.path(q).dcid is None && !(final(self).lc.phase_spec() is Closed)
+                ==> crate::api_spec::p10a::all_held(final(self).paths, final(self).peer_cids.entries(), final(self).peer_cids.received_cids()),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {

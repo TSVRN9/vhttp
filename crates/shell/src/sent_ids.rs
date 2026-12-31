@@ -215,7 +215,7 @@ proof fn lemma_theirs_acts(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, c: Seq<u8>)
     }
 }
 
-proof fn lemma_rx_there(l: Seq<RxPkt>, i: int, x: int) -> (k: int)
+pub proof fn lemma_rx_there(l: Seq<RxPkt>, i: int, x: int) -> (k: int)
     requires
         0 <= i < l.len(),
         0 <= x < l[i].p.frames.len(),

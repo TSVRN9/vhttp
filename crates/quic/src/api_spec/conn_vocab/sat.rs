@@ -130,6 +130,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.local_cids.sent_spec().len() == 0 && z.cids.local_cids.active_spec().len() == 1
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
+    &&& z.cids.peer_cids.current_spec() == z.cids.peer_cids.entries()[0].0
     &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (z.hs.ids@.client_scid, None))
     &&& crate::rfc_given::floor_zero(z.cids.peer_cids)
@@ -1097,6 +1098,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& crate::rfc_conn::levels_fresh(crate::conn::rxq_of(z))
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
+    &&& z.cids.peer_cids.current_spec() == z.cids.peer_cids.entries()[0].0
     &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.out_log.len() == 0
     &&& z.tls_out == crate::api_spec::crypto_log::SpecTlsOut::none(z.tls_out.key)
@@ -1663,7 +1665,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.hs.hs_path == 0,
         z.rx_log.len() <= 1,
         z.rx_log.len() > 0 ==> !(z.rx_log[0].p.kind is Handshake),
-        z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0,
+        z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0 && z.cids.peer_cids.current_spec() == z.cids.peer_cids.entries()[0].0,
         sat_unsent(z.lc.lc),
         z.cids.local_cids.active_spec().len() == 1,
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
@@ -1774,7 +1776,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.paths.paths.wf()
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
-    &&& z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0
+    &&& z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0 && z.cids.peer_cids.current_spec() == z.cids.peer_cids.entries()[0].0
     &&& z.rx_log.len() > 0 ==> z.rx_log[0].p.kind is OneRtt
     &&& sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1
     &&& !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending)
@@ -2713,6 +2715,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& crate::conn::n9_polled(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
+    &&& z.cids.peer_cids.current_spec() == z.cids.peer_cids.entries()[0].0
     &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None

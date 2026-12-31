@@ -26,9 +26,15 @@ pub mod whole_heard;
 pub mod stand;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod cid_table;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod sent_ids;
 pub mod went;
 pub mod one_road;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod no_id;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod sent_known;
