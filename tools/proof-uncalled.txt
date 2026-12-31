@@ -86,3 +86,6 @@ shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to 
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
 shell::lemma_chals_upto	open work (row mm-rec-paths): chal_told at every view; its premise sends_settled is not proved (row mm-late-answer), so nothing calls it yet (docs/areas/cl-recpaths.md)
 shell::lemma_wait_over	open work (row mm-rec-paths): the converse of chal_told, for the failed arms of dg_left; no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_born_served	open work (rows mm-late-answer, mm-path-late-expiry): for the transmit arm of wake::worked_run, which Server::part blocks (docs/areas/cl-recpaths.md)
+shell::lemma_chain_served	open work (rows mm-late-answer, mm-path-late-expiry): for the transmit arm of wake::worked_run, which Server::part blocks (docs/areas/cl-recpaths.md)
+shell::lemma_later_served	open work (rows mm-late-answer, mm-path-late-expiry): for the transmit arm of wake::worked_run, which Server::part blocks (docs/areas/cl-recpaths.md)
