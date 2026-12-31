@@ -369,7 +369,6 @@ pub mod record;
 pub mod shut;
 pub mod slot_paths;
 pub mod token_table;
-pub mod tokens_room;
 pub mod id_table;
 pub mod answers;
 pub mod begun;

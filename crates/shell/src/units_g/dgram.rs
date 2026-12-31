@@ -963,43 +963,6 @@ fn passes<'a, S: QsNeeds<'a>>(q: &S, m0: quic::taken_mark::TakenMark, shut: bool
     r
 }
 
-/// `receive`, and `passes` of what it left: a fn of its own, for what `receive` ensures is much for its caller to carry along.
-#[verifier::spinoff_prover]
-fn receive_judged<'a, S: QsNeeds<'a>>(q: &mut S, d: &[u8], p: usize, now: u64, rr: &quictls::glue::Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
-    CapVec<AppEvent>, bool))
-    requires
-        old(q).wf(),
-        old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 3 * x_q(0),
-    ensures
-        final(q).wf(),
-        r.0.wf(),
-        r.0.cap() <= quictls::api_spec::qs_step::qs_ev_cap(),
-        quictls::api_spec::qs_step::receive_step(old(q).view(), d@, p as u64, now, qs_rand(*rr), final(q).view(), r.0@),
-        !spare ==> quictls::api_spec::qs_step::stash_kept(old(q).view(), d@, p as u64, now, qs_rand(*rr), final(q).view(), r.0@),
-        spare ==> final(q).view().stash is None,
-        r.1 == (crate::told_token::took_none(old(q).view(), final(q).view()) && final(q).view().stash is None),
-        old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 3 * x_q(0),
-        S::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()),
-{
-    let ghost q0 = q.view();
-    proof {
-        q.lemma_wf();
-        lemma_q_le(
-            d@.len() + quictls::api::qs_events(q0),
-            d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
-            q.mem_len(),
-        );
-        lemma_q_le(0, 0, q.mem_len());
-    }
-    let m0 = q.taken_mark(Tracked(b));
-    let (ev, shut) = q.receive(d, p as u64, now, rr, spare, Tracked(b));
-    proof {
-        q.lemma_wf();
-        lemma_q_le(0, 0, q.mem_len());
-    }
-    let passed = passes(&*q, m0, shut, Ghost(q0), Ghost(d@), Ghost(p as u64), Ghost(now), Ghost(qs_rand(*rr)), Ghost(ev@), Tracked(b));
-    (ev, passed)
-}
 
 /// The gate passes where, and only where, `b` took no packet (`told_token::took_none`).
 #[verifier::spinoff_prover]
@@ -1990,6 +1953,47 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.no_slot(Ghost(h))
     }
 
+    /// `receive`, and `passes` of what it left: a fn of its own, for what `receive` ensures is much for its caller to carry along.
+    #[verifier::spinoff_prover]
+    fn receive_judged(g: &mut SlotG<S>, d: &[u8], p: usize, now: u64, rr: &quictls::glue::Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        CapVec<AppEvent>, bool))
+        requires
+            old(g).q.wf(),
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 3 * x_q(0),
+        ensures
+            final(g).q.wf(),
+            final(g).addrs == old(g).addrs,
+            final(g).hshake == old(g).hshake,
+            r.0.wf(),
+            r.0.cap() <= quictls::api_spec::qs_step::qs_ev_cap(),
+            quictls::api_spec::qs_step::receive_step(old(g).q.view(), d@, p as u64, now, qs_rand(*rr), final(g).q.view(), r.0@),
+            !spare ==> quictls::api_spec::qs_step::stash_kept(old(g).q.view(), d@, p as u64, now, qs_rand(*rr), final(g).q.view(), r.0@),
+            spare ==> final(g).q.view().stash is None,
+            r.1 == (crate::told_token::took_none(old(g).q.view(), final(g).q.view()) && final(g).q.view().stash is None),
+            old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + 3 * x_q(0),
+            S::capped() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()),
+    {
+        let g = g;
+        let ghost q0 = g.q.view();
+        proof {
+            g.q.lemma_wf();
+            lemma_q_le(
+                d@.len() + quictls::api::qs_events(q0),
+                d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
+                g.q.mem_len(),
+            );
+            lemma_q_le(0, 0, g.q.mem_len());
+        }
+        let m0 = g.q.taken_mark(Tracked(b));
+        let (ev, shut) = g.q.receive(d, p as u64, now, rr, spare, Tracked(b));
+        proof {
+            g.q.lemma_wf();
+            lemma_q_le(0, 0, g.q.mem_len());
+        }
+        let passed = passes(&g.q, m0, shut, Ghost(q0), Ghost(d@), Ghost(p as u64), Ghost(now), Ghost(qs_rand(*rr)), Ghost(ev@), Tracked(b));
+        (ev, passed)
+    }
+
     /// `existing`'s delivery once path `p` is chosen and the pool drawn fresh: `receive` on slot `c` (`g`, out of the
     /// table), the path recorded, then `finish`.
     #[verifier::spinoff_prover]
@@ -2047,7 +2051,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let rr = pool_rand(rnd);
         let ghost q0 = g.q.view();
-        let (ev, passed) = receive_judged(&mut g.q, d, p, now, &rr, spare, Tracked(b));
+        let (ev, passed) = Self::receive_judged(&mut g, d, p, now, &rr, spare, Tracked(b));
         let ghost qr = g.q.view();
         let ghost ks = dgram_ids(rnd@, v0.route);
         proof {
