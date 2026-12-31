@@ -78,7 +78,7 @@ impl Connection {
             Connection::rx_hush(a, b),
             crate::api_spec::path_heard::tr_same(a.paths, b.paths),
             b.paths.active_spec() == a.paths.active_spec(),
-            b.frames_kept_g(a, g),
+            b.frames_marked_g(a, g),
             g == 0,
         ensures
             Connection::rx_still(a, b, path),
@@ -95,7 +95,7 @@ impl Connection {
     pub(super) proof fn lemma_calm_parts(a: Connection, b: Connection, path: PathId, g: nat)
         requires
             Connection::rx_hush(a, b),
-            b.frames_kept_g(a, g),
+            b.frames_marked_g(a, g),
             g == 0,
         ensures
             b.rs == a.rs,
@@ -112,7 +112,7 @@ impl Connection {
     /// A frame helper's frame (`frames_kept_g`) owes nothing.
     pub(super) proof fn lemma_base_frames(a: Connection, b: Connection, path: PathId, g: nat)
         requires
-            b.frames_kept_g(a, g),
+            b.frames_marked_g(a, g),
             g == 0,
         ensures
             Connection::rx_owes_base(a, b, path),
@@ -450,7 +450,7 @@ impl Connection {
             a.chal_used <= 2 ==> b.chal_used <= 2,
             a.chal_used <= b.chal_used,
             a.paths.wf() && b.paths.wf(),
-            b.frames_kept_g(a, g),
+            b.frames_marked_g(a, g),
             g == 0,
             !(cx.packets[i].frames[j] is Ack) && !(cx.packets[i].frames[j] is PathChallenge),
             !(cx.packets[i].frames[j] is Crypto),
@@ -472,7 +472,7 @@ impl Connection {
             a.chal_used <= 2 ==> b.chal_used <= 2,
             a.chal_used <= b.chal_used,
             a.paths.wf() && b.paths.wf(),
-            b.frames_kept_g(a, g),
+            b.frames_marked_g(a, g),
             g == 0,
             0 <= i < cx.packets.len(),
             0 <= j < cx.packets[i].frames.len(),
@@ -705,6 +705,205 @@ impl Connection {
             assert(b.recv(k).received_pns() == a.recv(k).received_pns());
         }
         assert(rx_evs_in_order(cx.packets, Seq::<RxRecEv>::empty()));
+    }
+
+    /// How many of the events of `e`, in datagram order, come before position `pos`.
+    pub(super) proof fn lemma_events_before(packets: Seq<SpecPlain>, e: Seq<RxRecEv>, pos: (int, int)) -> (m: int)
+        requires
+            rx_evs_in_order(packets, e),
+        ensures
+            0 <= m <= e.len(),
+            forall|x: int| 0 <= x < m ==> pos_lt(rx_ev_pos(packets, #[trigger] e[x]), pos),
+            forall|x: int| m <= x < e.len() ==> !pos_lt(rx_ev_pos(packets, #[trigger] e[x]), pos),
+        decreases e.len(),
+    {
+        if e.len() == 0 {
+            0
+        } else if pos_lt(rx_ev_pos(packets, e.last()), pos) {
+            assert forall|x: int| 0 <= x < e.len() implies pos_lt(rx_ev_pos(packets, #[trigger] e[x]), pos) by {
+                if x < e.len() - 1 {
+                    assert(pos_lt(rx_ev_pos(packets, e[x]), rx_ev_pos(packets, e[e.len() - 1])));
+                }
+            }
+            e.len() as int
+        } else {
+            let d = e.drop_last();
+            assert(rx_evs_in_order(packets, d)) by {
+                assert forall|x: int, y: int| 0 <= x < y < d.len() implies pos_lt(rx_ev_pos(packets, #[trigger] d[x]), rx_ev_pos(packets, #[trigger] d[y])) by {
+                    assert(d[x] == e[x] && d[y] == e[y]);
+                }
+            }
+            let m = Connection::lemma_events_before(packets, d, pos);
+            assert forall|x: int| 0 <= x < m implies pos_lt(rx_ev_pos(packets, #[trigger] e[x]), pos) by {
+                assert(e[x] == d[x]);
+            }
+            assert forall|x: int| m <= x < e.len() implies !pos_lt(rx_ev_pos(packets, #[trigger] e[x]), pos) by {
+                if x < e.len() - 1 {
+                    assert(e[x] == d[x]);
+                }
+            }
+            m
+        }
+    }
+
+    /// The packet's end moved the connection (`settle_stranding`): for the NEW_CONNECTION_ID at frame `j`, which no later move
+    /// follows. The events `e2` are `e` with that move in its place.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_work_rehome(a: Connection, s: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int, j: int) -> (e2: Seq<RxRecEv>)
+        requires
+            Connection::rx_work(a, s, e, cx),
+            Connection::rx_quiet_any(s, c),
+            c.frames_marked_g(s, 0),
+            s.paths.wf(),
+            c.paths.wf(),
+            s.hs_path == a.hs_path,
+            s.amp_grew(a),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] is NewConnectionId,
+            has_short(cx.packets),
+            forall|x: int| 0 <= x < e.len() ==> rx_ev_pos(cx.packets, #[trigger] e[x]).0 == i && rx_ev_pos(cx.packets, e[x]).1 < cx.packets[i].frames.len(),
+            forall|x: int| 0 <= x < e.len() && #[trigger] e[x] is Moved ==> rx_ev_pos(cx.packets, e[x]).1 <= j,
+        ensures
+            Connection::rx_work(a, c, e2, cx),
+            forall|x: int| 0 <= x < e2.len() ==> rx_ev_pos(cx.packets, #[trigger] e2[x]).0 == i && rx_ev_pos(cx.packets, e2[x]).1 < cx.packets[i].frames.len(),
+            forall|v: RxRecEv| #[trigger] e.contains(v) ==> e2.contains(v),
+    {
+        let m = Connection { paths: s.paths, ..c };
+        Connection::lemma_still_quiet(s, m, cx.path, 0);
+        Connection::lemma_work_still(s, m, cx);
+        let none = Seq::<RxRecEv>::empty();
+        assert(rx_evs_before(cx.packets, e, none));
+        Connection::lemma_work_cat(a, s, m, e, none, cx);
+        assert(e + none =~= e);
+        reveal(Connection::rx_work);
+        let n = Connection::lemma_events_before(cx.packets, e, (i, j));
+        let mv = RxRecEv::Moved(i as nat, j as nat);
+        let there = n < e.len() && rx_ev_pos(cx.packets, e[n]) == (i, j);
+        assert(rx_frame(cx.packets, i as nat, j as nat) == Some(cx.packets[i].frames[j]));
+        let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(a.rec_st(), m.rec_st(), e, t, cx);
+        let v = c.rec_st().active;
+        let e2 = if there { e } else { e.take(n).push(mv) + e.skip(n) };
+        let len: int = e2.len() as int;
+        let t2 = Seq::new((len + 1) as nat, |k: int| if k <= n { t[k] } else {
+            let b = if there { t[k] } else { t[k - 1] };
+            RecSt { active: v, ..b }
+        });
+        assert forall|x: int| n <= x < e.len() && !(there && x == n) implies !(#[trigger] e[x] is Moved) by {
+            if e[x] is Moved {
+                assert(rx_ev_pos(cx.packets, e[x]).1 <= j);
+                if x > n {
+                    assert(pos_lt(rx_ev_pos(cx.packets, e[n]), rx_ev_pos(cx.packets, e[x])));
+                }
+            }
+        }
+        if there {
+            // Only a move stands at a NEW_CONNECTION_ID.
+            assert(rx_rec_ev_ok(t[n], t[n + 1], e[n], cx.path, cx.packets, cx.now, cx.tp, cx.at));
+            assert(e[n] == mv);
+        }
+        assert(t2.len() == e2.len() + 1);
+        assert(t2[0] == a.rec_st());
+        assert(t2.last() == c.rec_st()) by {
+            if len <= n {
+                assert(there ==> n < e.len());
+            }
+        }
+        assert forall|x: int| 0 <= x < e2.len() implies rx_rec_ev_ok(t2[x], t2[x + 1], #[trigger] e2[x], cx.path, cx.packets, cx.now, cx.tp, cx.at) by {
+            if x < n {
+                assert(e2[x] == e[x]);
+                assert(rx_rec_ev_ok(t[x], t[x + 1], e[x], cx.path, cx.packets, cx.now, cx.tp, cx.at));
+            } else if x == n {
+                assert(e2[x] == mv);
+                if there {
+                    assert(rx_rec_ev_ok(t[x], t[x + 1], e[x], cx.path, cx.packets, cx.now, cx.tp, cx.at));
+                }
+            } else {
+                let y = if there { x } else { x - 1 };
+                assert(e2[x] == e[y]);
+                assert(rx_rec_ev_ok(t[y], t[y + 1], e[y], cx.path, cx.packets, cx.now, cx.tp, cx.at));
+                assert(!(e[y] is Moved));
+            }
+        }
+        assert(rx_sound_t(a.rec_st(), c.rec_st(), e2, t2, cx));
+        assert forall|x: int| 0 <= x < e2.len() implies rx_ev_pos(cx.packets, #[trigger] e2[x]).0 == i && rx_ev_pos(cx.packets, e2[x]).1 < cx.packets[i].frames.len() by {
+            if !there && x != n {
+                let y = if x < n { x } else { x - 1 };
+                assert(e2[x] == e[y]);
+            }
+        }
+        assert(rx_evs_in_order(cx.packets, e2)) by {
+            if !there {
+                assert forall|x: int, y: int| 0 <= x < y < e2.len() implies pos_lt(rx_ev_pos(cx.packets, #[trigger] e2[x]), rx_ev_pos(cx.packets, #[trigger] e2[y])) by {
+                    let x0 = if x < n { x } else { x - 1 };
+                    let y0 = if y < n { y } else { y - 1 };
+                    if x != n {
+                        assert(e2[x] == e[x0]);
+                    }
+                    if y != n {
+                        assert(e2[y] == e[y0]);
+                    }
+                }
+            }
+        }
+        assert forall|w: RxRecEv| #[trigger] e.contains(w) implies e2.contains(w) by {
+            let y = choose|y: int| 0 <= y < e.len() && e[y] == w;
+            if there || y < n {
+                assert(e2[y] == w);
+            } else {
+                assert(e2[y + 1] == w);
+            }
+        }
+        assert forall|w: RxRecEv| #[trigger] e2.contains(w) implies e.contains(w) || w == mv by {
+            let x = choose|x: int| 0 <= x < e2.len() && e2[x] == w;
+            if !there && x != n {
+                let y = if x < n { x } else { x - 1 };
+                assert(e[y] == w);
+            } else if there {
+                assert(e[x] == w);
+            }
+        }
+        // The paths: as `m`'s, but for the move and the IDs.
+        crate::api_spec::path_heard::lemma_heard_same(s.paths, c.paths, none, a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_heard_grew(a.paths, s.paths, e, a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_heard_grew(s.paths, c.paths, none, a.hs_path, cx, false);
+        crate::api_spec::path_heard::lemma_heard_cat(a.paths, s.paths, c.paths, e, none, a.hs_path, cx, false);
+        crate::api_spec::path_reset::lemma_resets_cat(a.paths, s.paths, c.paths, e, none, cx.packets);
+        assert(crate::api_spec::path_heard::paths_heard(a.paths, c.paths, e2, a.hs_path, cx, false)) by {
+            if !there {
+                crate::api_spec::path_heard::lemma_heard_moved(a.paths, c.paths, e, n, i as nat, j as nat, a.hs_path, cx);
+            }
+        }
+        assert(crate::api_spec::path_reset::resets_traced(a.paths, c.paths, e2, cx.packets)) by {
+            assert forall|x: int| 0 <= x < e2.len() implies crate::api_spec::path_reset::reset_traced(a.paths, c.paths, #[trigger] e2[x], cx.packets) by {
+                if e2[x] != mv {
+                    assert(e2.contains(e2[x]));
+                    assert(e.contains(e2[x]));
+                    let y = choose|y: int| 0 <= y < e.len() && e[y] == e2[x];
+                    assert(crate::api_spec::path_reset::reset_traced(a.paths, c.paths, e[y], cx.packets));
+                }
+            }
+        }
+        let (r1, r2) = (m.rx_rec_req(a, cx.path), c.rx_rec_req(a, cx.path));
+        assert(rx_rec_complete(e2, cx.path, cx.packets, r2)) by {
+            assert forall|q: PathId| #[trigger] (r2.validated)(q) implies (r1.validated)(q) by {
+                assert(a.paths.has(q));
+                assert(s.paths.has(q));
+                assert(c.paths.has(q));
+            }
+            assert forall|k: PacketKind, pn: u64| #[trigger] (r2.recorded)((k, pn)) implies (r1.recorded)((k, pn)) by {
+                assert(c.recv(k) == m.recv(k));
+            }
+            assert forall|w: RxRecEv| #[trigger] e2.contains(w) implies rx_ev_recorded(w, cx.packets, r2) by {
+                if w != mv {
+                    assert(e.contains(w));
+                }
+            }
+            assert(r2.new_path ==> r1.new_path);
+            assert(r2.discarded ==> r1.discarded);
+            assert(r2.shut == r1.shut);
+        }
+        e2
     }
 
     /// A path the PATH_RESPONSE step validated has, in its trace, the answer that did it.

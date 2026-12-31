@@ -334,13 +334,13 @@ proof fn lemma_pop_pieces(r0: RecSpaces, r1: RecSpaces, k0: PacketKind, ds: Seq<
     let ds_ms = desc_pieces(ds);
     match k0 {
         PacketKind::Initial => {
-            assert(np == PendPieces { i: ds_ms, h: Multiset::empty(), o: Multiset::empty() });
+            assert(np == PendPieces { i: ds_ms, h: Multiset::empty(), o: Multiset::empty(), stranding: false });
         },
         PacketKind::Handshake => {
-            assert(np == PendPieces { i: Multiset::empty(), h: ds_ms, o: Multiset::empty() });
+            assert(np == PendPieces { i: Multiset::empty(), h: ds_ms, o: Multiset::empty(), stranding: false });
         },
         PacketKind::OneRtt => {
-            assert(np == PendPieces { i: Multiset::empty(), h: Multiset::empty(), o: ds_ms });
+            assert(np == PendPieces { i: Multiset::empty(), h: Multiset::empty(), o: ds_ms, stranding: false });
         },
     }
     assert(padd(np, x1).i =~= padd(e, x0).i);

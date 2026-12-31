@@ -1500,7 +1500,7 @@ impl Connection {
     }
 
     closed spec fn wf_dcids(&self) -> bool {
-        parts::wf_dcids(self.paths, self.peer_cids)
+        parts::wf_dcids(self.paths, self.peer_cids, self.pend@.stranding)
     }
 
     closed spec fn wf_pieces(&self) -> bool {
@@ -2990,6 +2990,7 @@ impl Connection {
         let e = self.peer_cids.entries();
         self.peer_cids.lemma_wf();
         if self.paths.path(q).dcid == Some(e[i].1@) {
+            assert(peer_has_cid(e, e[i].1@));
             let j = choose|j: int| 0 <= j < e.len() && (#[trigger] e[j]).1@ == e[i].1@ && e[j].3;
             if j < i {
                 assert(e[j].1@ != e[i].1@);

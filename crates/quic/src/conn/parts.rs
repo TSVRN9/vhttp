@@ -278,11 +278,13 @@ pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathI
 /// The active path has a DCID, every DCID is active (§5.1.2 "MUST stop using") and used, and
 /// §9.5: two paths share a DCID that is not the zero-length one (§5.1.1) only if the peer used the same CID on both (its MAY: the
 /// peer used the same CID from a new address, NAT rebinding).
+/// But `stranding` (`PendPieces::stranding`): the active path alone may then hold one the peer has retired.
 #[verifier::opaque]
-pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
+pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids, stranding: bool) -> bool {
     &&& paths.path(paths.active_spec()).dcid is Some
     &&& forall|q: PathId| #[trigger]
-        paths.has(q) ==> (paths.path(q).dcid matches Some(c) ==> used_cid(peer_cids.entries(), c))
+        paths.has(q) ==> (paths.path(q).dcid matches Some(c) ==> used_cid(peer_cids.entries(), c)
+        || stranding && q == paths.active_spec() && !peer_has_cid(peer_cids.entries(), c))
 }
 
 /// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO

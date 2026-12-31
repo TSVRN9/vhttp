@@ -729,6 +729,24 @@ impl Lifecycle {
         self.phase = Phase::Closed;
     }
 
+    /// A close not yet sent is dropped and the connection ends silently: there is no connection ID to send it with
+    /// (`Connection::settle_stranding`).
+    pub fn close_unsaid(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
+            final(self).phase_spec() == Phase::Closed,
+            phase_le(old(self).phase_spec(), final(self).phase_spec()),
+            final(self).owed_spec() == old(self).owed_spec(),
+            final(self).close_spec() is None,
+            final(self).closes_spec() == old(self).closes_spec(),
+    {
+        self.phase = Phase::Closed;
+        self.close = None;
+    }
+
     // Byte cap only, one reply per datagram (no doubling reply threshold).
     /// A datagram of `n` bytes arrived while closing: it counts toward the budget and a
     /// close is owed in reply. One read again (`refeed`, `n` 0) was counted and answered when it came.

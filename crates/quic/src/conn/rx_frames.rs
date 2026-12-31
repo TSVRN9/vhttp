@@ -238,6 +238,7 @@ impl Connection {
     }
 
     /// After a NEW_CONNECTION_ID: the paths off the IDs it retired, then the IDs owed (split from `on_cid_frame` for the rlimit).
+    /// With no ID left for the active path it only marks: a later frame of the packet may give one (`settle_stranding`).
     #[verifier::spinoff_prover]
     fn settle_ids(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -247,14 +248,16 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked() + 10 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_rw_stale() + c_owed(),
-            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
-            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
+            final(self).lc == old(self).lc,
+            old(self).not_stale(old(self).paths.active_spec()) ==> !final(self).pend@.stranding,
+            // Marked, what `assign_owed` would have used is left for the packet's end.
+            final(self).pend@.stranding ==> final(bud).asked() <= old(bud).asked() + 8 * crate::ask::m_cid() + 640
+                && old(bud).n() - final(bud).n() <= c_rw_stale()
+                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()) && final(self).two_paths(),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
-            final(self).frames_kept(*old(self)),
+            final(self).frames_marked(*old(self)),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_quiet_any(*old(self), *final(self)),
@@ -265,9 +268,10 @@ impl Connection {
             final(self).chal_used == old(self).chal_used,
     {
         let ghost n0 = *self;
-        self.rewrite_stale(rand, Tracked(bud));
+        let marked = self.rewrite_stale(rand, Tracked(bud));
         let ghost s1 = *self;
-        if !self.is_closed() {
+        // The DCIDs owed are not shared out while the active path has none to send with: the packet's end decides.
+        if !marked && !self.is_closed() {
             self.assign_owed(Tracked(bud));
         }
         proof {
@@ -289,18 +293,22 @@ impl Connection {
             f@ is RetireConnectionId ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(f@),
-            // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
-            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            // No frame closes for want of an ID: the packet's end does (`settle_stranding`).
+            final(self).lc == old(self).lc,
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid@, f@, r),
-            // RFC 9000 §10: it closes only with no path left to send on.
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
             final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
-            final(self).frames_kept(*old(self)),
+            final(self).frames_marked(*old(self)),
+            // Only a frame that has us retire leaves the mark, with what it did not use of its budgets (`take_frames_b`).
+            final(self).pend@.stranding && !old(self).pend@.stranding ==> f@ matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to > 0,
+            f@ is NewConnectionId && final(self).pend@.stranding ==> final(bud).asked() <= old(bud).asked() + 9 * crate::ask::m_cid() + 640
+                && old(bud).n() - final(bud).n() + c_owed() <= c_frame(f@)
+                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()) && final(self).two_paths(),
+            !(f@ is NewConnectionId) ==> final(self).pend@.stranding == old(self).pend@.stranding,
             r matches Err(c) ==> c <= VARINT_MAX,
             // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
             r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c),
@@ -359,18 +367,21 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
-            // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
-            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            // No frame closes for want of an ID: the packet's end does (`settle_stranding`).
+            final(self).lc == old(self).lc,
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, r),
-            // RFC 9000 §10: it closes only with no path left to send on.
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             // §9.3: the challenges of the datagram's end (`ask_moved`) keep their slices.
             final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
-            final(self).frames_kept(*old(self)),
+            final(self).frames_marked(*old(self)),
+            // Only a frame that has us retire leaves the mark, with what it did not use of its budgets (`take_frames_b`).
+            final(self).pend@.stranding && !old(self).pend@.stranding ==> retire_prior_to > 0,
+            final(self).pend@.stranding ==> final(bud).asked() <= old(bud).asked() + 9 * crate::ask::m_cid() + 640
+                && old(bud).n() - final(bud).n() + c_owed() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ })
+                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()) && final(self).two_paths(),
             r matches Err(c) ==> c <= VARINT_MAX,
             // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
             r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, c),
@@ -404,25 +415,31 @@ impl Connection {
             }
             return Err(c);
         }
+        let ghost n0 = *self;
+        // A retired ID that the active path holds may come again under a new number: it has been used.
+        let a = self.paths.active();
+        if let Some(d) = self.paths.dcid(a) {
+            self.peer_cids.use_this(d, Tracked(bud));
+        }
         proof {
-            self.lemma_after_new_cid(s0);
+            self.lemma_after_new_cid(s0, n0.peer_cids);
             assert(s0.phase_spec() is Open ==> s0.close_spec() is None) by {
                 reveal(parts::wf_parts);
                 s0.lc.lemma_open_no_close();
             }
         }
-        let ghost n0 = *self;
+        let ghost u0 = *self;
         proof {
-            if retire_prior_to == 0 {
+            if retire_prior_to == 0 && !s0.pend@.stranding {
                 s0.lemma_weak_of_wf();
                 s0.paths.lemma_wf();
                 assert(s0.not_stale(s0.paths.active_spec()));
-                assert(n0.not_stale(n0.paths.active_spec()));
+                assert(u0.not_stale(u0.paths.active_spec()));
             }
         }
         self.settle_ids(rand, Tracked(bud));
         proof {
-            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, n0.paths, self.paths);
+            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, u0.paths, self.paths);
             reveal(parts::wf_parts);
             assert(n0.peer_cids.retire_pending_spec() =~= s0.peer_cids.retire_pending_spec() + crate::cid::seq_range(
                 s0.peer_cids.largest_rpt_spec(), retire_prior_to));
@@ -505,13 +522,20 @@ impl Connection {
     }
 
     /// `self` is `o` with `on_new_cid` applied: only stale paths can break `wf_dcids`.
-    pub(super) proof fn lemma_after_new_cid(&self, o: Connection)
+    pub(super) proof fn lemma_after_new_cid(&self, o: Connection, p: PeerCids)
         requires
             o.wf(),
             self.peer_cids.wf(),
-            entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
-            crate::cid::cids_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(), self.peer_cids.received_cids()),
-            crate::cid::marks_moved(o.peer_cids, self.peer_cids),
+            p.wf(),
+            entries_survive(o.peer_cids.entries(), p.entries()),
+            crate::cid::cids_step(o.peer_cids.entries(), o.peer_cids.received_cids(), p.entries(), p.received_cids()),
+            crate::cid::marks_moved(o.peer_cids, p),
+            // `p`, but that the entry holding the active path's DCID is marked used (`use_this`).
+            self.peer_cids.received_cids() == p.received_cids(),
+            self.peer_cids.current_spec() == p.current_spec(),
+            self.peer_cids.entries().len() == p.entries().len(),
+            forall|i: int| 0 <= i < p.entries().len() ==> #[trigger] self.peer_cids.entries()[i] == (p.entries()[i].0, p.entries()[i].1, p.entries()[i].2,
+                p.entries()[i].3 || o.paths.path(o.paths.active_spec()).dcid == Some(p.entries()[i].1@), p.entries()[i].4),
             self.closed_spec() == o.closed_spec(),
             self.hs_path == o.hs_path,
             self.complete == o.complete,
@@ -534,22 +558,56 @@ impl Connection {
     {
         reveal(parts::wf_dcids);
         self.peer_cids.lemma_wf();
+        p.lemma_wf();
+        o.paths.lemma_wf();
+        let spare = o.paths.path(o.paths.active_spec()).dcid;
+        let (e0, e1) = (o.peer_cids.entries(), self.peer_cids.entries());
+        assert(entries_survive(e0, e1)) by {
+            assert forall|i: int, j: int| 0 <= i < e0.len() && 0 <= j < e1.len() implies {
+                &&& (#[trigger] e0[i]).0 == (#[trigger] e1[j]).0 ==> e1[j].1@ == e0[i].1@ && (e0[i].3 ==> e1[j].3)
+                &&& e0[i].1@ == e1[j].1@ ==> e0[i].0 == e1[j].0
+            } by {
+                assert(e0[i].0 == p.entries()[j].0 ==> p.entries()[j].1@ == e0[i].1@ && (e0[i].3 ==> p.entries()[j].3));
+            }
+        }
+        assert(crate::cid::cids_step(e0, o.peer_cids.received_cids(), e1, self.peer_cids.received_cids())) by {
+            reveal(crate::cid::cids_step);
+            let pe = p.entries();
+            let rc0 = o.peer_cids.received_cids();
+            assert forall|j: int| 0 <= j < e1.len() implies crate::cid::entry_from(e0, #[trigger] e1[j]) || !rc0.dom().contains(e1[j].0) && e1[j].4 == 0 by {
+                if crate::cid::entry_from(e0, pe[j]) {
+                    let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == pe[j].0 && e0[i].1@ == pe[j].1@ && (e0[i].3 ==> pe[j].3)
+                        && pe[j].4 == e0[i].4;
+                    assert(e0[i].0 == e1[j].0);
+                }
+            }
+        }
         super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
+        assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 && e1[j].0 != self.peer_cids.current_spec() && spare != Some(e1[j].1@) implies exists|i: int|
+            0 <= i < e0.len() && (#[trigger] e0[i]).1@ == e1[j].1@ && e0[i].3 && e0[i].0 != o.peer_cids.current_spec() by {
+            assert(p.entries()[j].3);
+        }
         super::hist::lemma_used_step(o.paths, o.peer_cids.entries(), o.peer_cids.current_spec(), self.peer_cids.entries(),
-            self.peer_cids.current_spec(), o.closed_spec(), None);
+            self.peer_cids.current_spec(), o.closed_spec(), spare);
+        assert(!o.closed_spec() ==> (spare matches Some(c) ==> crate::api_spec::p10a::given_once(o.paths, c))) by {
+            if spare is Some {
+                assert(o.paths.has(o.paths.active_spec()));
+                assert(crate::api_spec::cid_hist::cid_held(o.paths, o.paths.active_spec(), spare->0));
+            }
+        }
+        super::hist::lemma_used_given(o.paths, self.peer_cids.entries(), self.peer_cids.current_spec(), o.closed_spec(), spare);
         super::hist::lemma_went_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.out_log@, o.spin);
         Connection::lemma_epoch_kept(o, *self);
         reveal(parts::wf_ev);
         assert(o.wf_ev());
-        let e0 = o.peer_cids.entries();
-        let e1 = self.peer_cids.entries();
         assert forall|q: PathId, i: int|
             #[trigger] self.paths.has(q) && 0 <= i < e1.len() && !(#[trigger] e1[i]).3 implies self.paths.path(q).dcid
             != Some(e1[i].1@) by {
             if self.paths.path(q).dcid == Some(e1[i].1@) {
                 assert(o.paths.has(q));
+                assert(q != o.paths.active_spec());
                 let k = choose|k: int| 0 <= k < e0.len() && (#[trigger] e0[k]).1@ == e1[i].1@ && e0[k].3;
                 assert(e0[k].1@ == e1[i].1@ ==> e0[k].0 == e1[i].0);
             }

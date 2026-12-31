@@ -686,6 +686,20 @@ pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spec
     reveal(frames_end);
 }
 
+/// A frame that ran and has us retire ends the run silently, should the packet's end find no ID to send with.
+pub proof fn lemma_frames_may_strand(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ)
+    requires
+        0 <= n < fs.len(),
+        frames_run(q, k, dcid, fs.take(n), m),
+        frame_stop(m, k, dcid, fs[n]) is None,
+        crate::frame::frame_wf(fs[n]),
+        retires(fs[n]),
+    ensures
+        frames_end(q, k, dcid, fs, None, false),
+{
+    lemma_frames_end(q, k, dcid, fs, n, m, None, false);
+}
+
 /// No frame ends the Initial level.
 proof fn lemma_run_live(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, q2: RxQ)
     requires

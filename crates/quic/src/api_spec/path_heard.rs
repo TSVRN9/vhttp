@@ -594,6 +594,52 @@ pub proof fn lemma_ev_chals_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, packets: Seq
     }
 }
 
+/// A move in the middle of the events is neither a challenge nor a datagram's record: the paths' history reads it not.
+pub proof fn lemma_heard_moved(a: Paths, b: Paths, e: Seq<RxRecEv>, n: int, i: nat, j: nat, hs: PathId, cx: RxCx)
+    requires
+        0 <= n <= e.len(),
+        paths_heard(a, b, e, hs, cx, false),
+    ensures
+        paths_heard(a, b, e.take(n).push(RxRecEv::Moved(i, j)) + e.skip(n), hs, cx, false),
+{
+    reveal(paths_heard);
+    let mv = RxRecEv::Moved(i, j);
+    let e2 = e.take(n).push(mv) + e.skip(n);
+    assert(e =~= e.take(n) + e.skip(n));
+    assert(e2 =~= e.take(n) + seq![mv] + e.skip(n));
+    lemma_ev_chals_cat(e.take(n), e.skip(n), cx.packets);
+    lemma_ev_chals_cat(e.take(n) + seq![mv], e.skip(n), cx.packets);
+    lemma_ev_chals_cat(e.take(n), seq![mv], cx.packets);
+    assert forall|x: int| 0 <= x < seq![mv].len() implies !(#[trigger] seq![mv][x] is Challenge) by {}
+    lemma_ev_chals_none(seq![mv], cx.packets);
+    assert(ev_chals(e2, cx.packets) =~= ev_chals(e, cx.packets));
+    assert forall|v: RxRecEv| #[trigger] e.contains(v) implies e2.contains(v) by {
+        let y = choose|y: int| 0 <= y < e.len() && e[y] == v;
+        if y < n {
+            assert(e2[y] == v);
+        } else {
+            assert(e2[y + 1] == v);
+        }
+    }
+    assert forall|q: PathId, m: int| tr(a, q).len() <= m < tr(b, q).len() implies path_ev_ok(#[trigger] tr(b, q)[m], q, e2, hs, cx) by {
+        let ev = tr(b, q)[m];
+        assert(path_ev_ok(ev, q, e, hs, cx));
+        if ev is Validated {
+            let h = choose|h: nat| #[trigger] handshake_done(e, h) && h < cx.packets.len() && cx.packets[h as int].kind is Handshake;
+            assert(handshake_done(e2, h));
+        }
+    }
+    assert(resets_answered(a, b, e2, cx.packets)) by {
+        assert forall|y: int| 0 <= y < e2.len() implies ((#[trigger] e2[y]) matches RxRecEv::Validated(q, vi, vj)
+            ==> exists|x: [u8; 8]| rx_frame(cx.packets, vi, vj) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, b, q, x)) by {
+            if y != n {
+                let y0 = if y < n { y } else { y - 1 };
+                assert(e2[y] == e[y0]);
+            }
+        }
+    }
+}
+
 /// Events that are no PATH_CHALLENGE's hold none.
 pub proof fn lemma_ev_chals_none(evs: Seq<RxRecEv>, packets: Seq<SpecPlain>)
     requires

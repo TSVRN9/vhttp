@@ -4252,6 +4252,82 @@ impl PeerCids {
         }
         None
     }
+
+    /// Marks the active CID `cid` used, if it is one: `use_next` for an ID that a path holds already (`Connection::revive_active`).
+    pub fn use_this(&mut self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_pc_walk(),
+        ensures
+            final(self).wf(),
+            final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= c_pc_walk(),
+            final(self).entries().len() == old(self).entries().len(),
+            forall|i: int| 0 <= i < old(self).entries().len() ==> #[trigger] final(self).entries()[i] == (
+                old(self).entries()[i].0,
+                old(self).entries()[i].1,
+                old(self).entries()[i].2,
+                old(self).entries()[i].3 || old(self).entries()[i].1@ == cid@,
+                old(self).entries()[i].4,
+            ),
+            forall|x: Seq<u8>| #[trigger] peer_has_cid(final(self).entries(), x) == peer_has_cid(old(self).entries(), x),
+            final(self).acked() == old(self).acked(),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
+            forall|s: u64| #[trigger] final(self).evicted(s) == old(self).evicted(s),
+            final(self).received_cids() == old(self).received_cids(),
+            final(self).current_spec() == old(self).current_spec(),
+            final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
+            final(self).retire_pending_spec() == old(self).retire_pending_spec(),
+            final(self).retire_unacked_spec() == old(self).retire_unacked_spec(),
+    {
+        proof { reveal(rings_of); }
+        let ghost e0 = self.active@;
+        let ghost s0 = *self;
+        let mut i: usize = 0;
+        while i < self.active.len()
+            invariant
+                bud.asked() <= old(bud).asked(),
+                self.rings_ok(),
+                e0 == self.active@,
+                *self == *old(self),
+                *old(self) == s0,
+                old(self).wf(),
+                i <= e0.len(),
+                forall|j: int| 0 <= j < i ==> (#[trigger] e0[j]).1@ != cid@ || e0[j].3,
+                e0.len() <= PEER_CID_CAP,
+                old(bud).n() >= c_pc_walk(),
+                old(bud).n() - bud.n() == i,
+            decreases e0.len() - i,
+        {
+            tick(Tracked(bud), 1);
+            proof { reveal(rings_of); }
+            if !self.active.get(i).3 && eq_bytes(self.active.get(i).1.as_slice(), cid) {
+                let e = self.active.replace(i, (0u64, Vec::new(), None, false, 0));
+                self.active.set(i, (e.0, e.1, e.2, true, e.4));
+                proof {
+                    assert(self.rings_ok());
+                    let e1 = self.active@;
+                    assert(e1 =~= e0.update(i as int, (e.0, e.1, e.2, true, e.4)));
+                    lemma_mark_parts(s0, *self, i as int);
+                    lemma_update_used(e0, i as int, self.largest_rpt);
+                    lemma_used_after_mark(e0, i as int);
+                    let w = choose|w: int| 0 <= w < e0.len() && (#[trigger] e0[w]).0 == self.current && e0[w].3;
+                    assert(e1[w].0 == self.current && e1[w].3);
+                    assert(peer_distinct(e0));
+                    assert forall|j: int| 0 <= j < e0.len() implies #[trigger] e1[j] == (e0[j].0, e0[j].1, e0[j].2, e0[j].3 || e0[j].1@ == cid@, e0[j].4) by {
+                        if j != i && e0[j].1@ == cid@ {
+                            assert(e0[j].1@ != e0[i as int].1@);
+                        }
+                    }
+                }
+                return;
+            }
+            i = i + 1;
+        }
+        proof {
+            assert forall|j: int| 0 <= j < e0.len() implies #[trigger] self.active@[j] == (e0[j].0, e0[j].1, e0[j].2, e0[j].3 || e0[j].1@ == cid@, e0[j].4) by {}
+        }
+    }
 }
 
 impl PeerCids {
