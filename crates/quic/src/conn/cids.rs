@@ -1806,20 +1806,67 @@ impl Connection {
             assert(lone_off(s0.paths.path(q), s1.paths.path(q)));
             assert(lone_off(s0.paths.path(r), s1.paths.path(r)));
         }
-        self.hold_dcid(q, Some(c));
-        let ghost s2 = *self;
+        self.hold_marked(q, r, c, fresh);
         proof {
             reveal(Connection::moved_dcid);
             Connection::lemma_rx_quiet_trans(s0, s1, *self);
             assert forall|p: PathId| p != q implies lone_off(s0.paths.path(p), #[trigger] self.paths.path(p)) by {
                 assert(lone_off(s0.paths.path(p), s1.paths.path(p)));
+                assert(lone_off(s1.paths.path(p), self.paths.path(p)));
             }
         }
+    }
+
+    /// `join_dcid` from there: `q` takes the ID, `lone` if `r` is (apart for the rlimit).
+    #[verifier::spinoff_prover]
+    fn hold_marked(&mut self, q: PathId, r: PathId, c: &[u8], fresh: bool)
+        requires
+            old(self).wf_rest(),
+            old(self).wf_rest_but(Some(c@)),
+            old(self).dcids_weak(),
+            old(self).paths.has(q),
+            old(self).paths.has(r),
+            old(self).paths.path(r).dcid == Some(c@),
+            old(self).paths.path(q).dcid != Some(c@),
+            fresh == old(self).paths.path(r).lone,
+            c@.len() <= MAX_CID_LEN,
+            peer_has_cid(old(self).peer_cids.entries(), c@),
+            forall|i: int|
+                0 <= i < old(self).peer_cids.entries().len() && !(#[trigger] old(self).peer_cids.entries()[i]).3
+                    ==> old(self).peer_cids.entries()[i].1@ != c@,
+            old(self).may_drop(q),
+            old(self).may_take(q, c@),
+        ensures
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::moved_dcid(*old(self), *final(self)),
+            final(self).crypto_same(*old(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).frames_kept(*old(self)),
+            final(self).peer_cids == old(self).peer_cids,
+            kept_lone(old(self).paths, final(self).paths, q),
+            final(self).paths.path(q).state == old(self).paths.path(q).state,
+            usable(final(self).paths.path(q)) == usable(old(self).paths.path(q)),
+            final(self).peer_used_kept(*old(self)),
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+            final(self).paths.path(q).dcid == Some(c@),
+    {
+        let ghost s1 = *self;
+        self.hold_dcid(q, Some(c));
+        let ghost s2 = *self;
         if fresh && !self.is_closed() {
             self.mark_shared(q, r, Ghost(c@), Ghost(s1));
             proof {
-                Connection::lemma_rx_quiet_trans(s0, s2, *self);
-                assert forall|p: PathId| p != q implies lone_off(s0.paths.path(p), #[trigger] self.paths.path(p)) by {
+                reveal(Connection::moved_dcid);
+                Connection::lemma_rx_quiet_trans(s1, s2, *self);
+                assert forall|p: PathId| p != q implies lone_off(s1.paths.path(p), #[trigger] self.paths.path(p)) by {
                     assert(self.paths.path(p) == s2.paths.path(p));
                 }
             }
