@@ -30,7 +30,7 @@ pub open spec fn brought_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     &&& s < e <= a.len() && ending(h, cfg, l, a.take(e))
     &&& forall|i: int| 0 <= i < e ==> !ending(h, cfg, l, #[trigger] a.take(i))
     &&& e == s + 1 || brought_close(h, cfg, l, a.take(e), s)
-    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !asked_ever(h, a)
 }
 
 /// `gone_ok` of such a life, whole.

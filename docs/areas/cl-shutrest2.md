@@ -27,16 +27,20 @@ That row of `cl-goneshut.md` rested on a reading of `lemma_lasts`.
 whose packets have ACK frames is no excuse any more. The server has sent nothing, so they give no round-trip sample:
 `quictls::qsg::born_rtt::lemma_born_first` now asks only `unprobed_log` (it used no more).
 
+## A token that reset nothing, after a close of ours that went
+
+`closed_after`, `closed_brought` and `closed_led` asked `!(token_came && !was_reset)`; their proofs never needed it, and it is gone. The excuses
+for a close that never went still ask `!end_told`, which any datagram ending in a token breaks.
+
 ## Left
 
 Of `closed_fits`: `bytes_to + 292 <= u64::MAX` and a clock short of `u64::MAX`. Nothing bounds the length of a history, so these need either a
 bound from quic's own counters or a ruling.
 
 Rows of `cl-goneshut.md`'s table not proved here:
-- **A token of the client's that reset nothing.** `gone_excused` still counts any datagram that ends in a token as a ground (`gone_pn::told_end`).
-  Tried: asking `was_reset` of it (the reset itself is no excuse since cl-gone2). `gone_pn`'s `lemma_shut_there` and three more then fail: a
-  connection that drains is told by `token_end` of its history, and that it drained only by an `Act::Reset` is not said anywhere the proof can
-  read. Wanted: `quictls`/`quic` saying that Draining without the peer's close is `reset_now`. Not done, the edit reverted.
+- **A token of the client's that reset nothing, of a close that never went.** `closed_held`, `closed_woken`, `closed_early`, `closed_probed`,
+  `closed_halted` and `closed_fits` ask `!end_told`, and `gone_else_unasked` counts such a datagram (`gone_pn::told_end`). `drain_told` already
+  says that a connection draining with no close of its own has its `Reset`; one that drains with a close queued has not.
 - **The pump's kept 1-RTT packet after bytes for TLS** (`fed_kept`), **a shutdown's close that had no room** with its reason already standing,
   **a failed handshake outside `closed_by_tls` and `closed_tls_born`** and `quiet_end`: not started.
 

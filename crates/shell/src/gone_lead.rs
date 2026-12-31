@@ -103,7 +103,7 @@ pub open spec fn closed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 /// ... acts `n` to `s` of `a` are those packets.
 pub open spec fn led_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, n: int, s: int) -> bool {
     &&& led_last(a, n, s) && ending(h, cfg, l, a.take(s + 1))
-    &&& !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 

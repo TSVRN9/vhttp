@@ -38,7 +38,7 @@ pub open spec fn whole_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 pub open spec fn after_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& crate::gone_first::took_far(a, s)
     &&& whole_period(h, cfg, l, a, s) || (exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n))
-    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !(token_came(h, a, at) && !was_reset(a)) && !asked_ever(h, a)
+    &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
 
