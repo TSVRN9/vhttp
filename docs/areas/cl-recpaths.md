@@ -976,3 +976,25 @@ lack of an ID, that is, `last_homed` asks `!unusable` and `reverts_past` asks `u
 
 What it means for the induction: the road after a revert cannot be proved equal to `current_path` while a marked path is one
 the statement still names. That case stays in `road_left`, named: the last validated address is `too_small`.
+
+## cl-recpaths15: the joint induction over the table's paths, so far
+
+The invariant is `met_paths::met_told` of each path of the table, with the path's address `x`, over the acts of its life: the
+history's challenges are the acts' sends to `x` in order (`asks_sent_to == asked_pairs`, matched by place, not by data); no act
+sent `x` two; each answer in the history is one an act counted after at least as many sends; no timed challenge was replaced
+(`path_met::none_replaced`); and 1200 bytes the history says the path carries, the acts have it carry. From it a usable path that
+is served in time has not failed (`met_paths::lemma_usable_unfailed`).
+
+Proved, one kind of unit at a time:
+- a unit that is no transmit, of a path the table held, of an open connection whose timers were served
+  (`met_units::lemma_met_unit`);
+- one send (`met_sends::lemma_met_sent`), and any other act (`met_sends::lemma_met_other`).
+
+Still to prove: the transmit unit as a chain of polls and acts; the timer unit (its timers are not served before it); a path new
+to the table (and a connection born); the run induction; then the active unvalidated path and `sends_settled`.
+
+Choices and findings:
+- quic `answered_path` took a challenge of 1200 bytes older than the newest nine to say the path carries 1200 bytes; fixed
+  (docs/rca/2026-12-31-a-wide-challenge-older-than-the-newest.md).
+- `conn_fed` now says a validation started is so at the connection's clock at the latest, as it said of one given up.
+- `hide` of the run predicates made every lemma of `met_units` run out of rlimit; with none they pass.
