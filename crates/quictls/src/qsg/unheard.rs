@@ -409,7 +409,7 @@ pub(super) proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: Sp
     reveal(crate::api_spec::qs_heard::log_by);
 }
 
-proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
             qs_ensures_feed(s2b, s3, tls::flight::Level::OneRtt, now, r, true, max, ok, w, wb),

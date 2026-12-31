@@ -307,6 +307,8 @@ pub mod gone_first;
 #[cfg(verus_keep_ghost)]
 pub mod gone_halt;
 #[cfg(verus_keep_ghost)]
+pub mod gone_probed;
+#[cfg(verus_keep_ghost)]
 pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
 pub mod gone_spaced;
@@ -338,6 +340,8 @@ pub mod gone_closed;
 pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
 pub mod gone_app;
+#[cfg(verus_keep_ghost)]
+pub mod gone_aead;
 #[cfg(verus_keep_ghost)]
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]

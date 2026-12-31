@@ -20,7 +20,7 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
 ## The arm: what `gone_excused` still excuses at one address
 
 `gone_else_unasked` (a close of ours or of the client's is in the acts, or a reset token; or `unproved` or numbers used up, with `shut_said`) and none
-of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_early`, `closed_halted`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
+of `closed_by_packet`, `closed_by_server`, `closed_by_stop`, `closed_by_tls`, `closed_tls_born`, `closed_held`, `closed_woken`, `closed_early`, `closed_halted`, `closed_probed`, `closed_at_birth`, `closed_after`, `closed_led`, `closed_late`. "Left" includes
 every history not marked proved.
 
 | History | State | Where / what is needed |
@@ -30,7 +30,9 @@ every history not marked proved.
 | Our close (any code) to a proved client after a packet that did not end the connection, whose frames gave no shorter probe timeout than the whole packet (no ACK, or one that did not raise it) | proved | `gone_still::lemma_gone_after`, `closed_after` |
 | The same with H3_NO_ERROR, whatever the ACK did | proved | `closed_by_stop` |
 | An application's close (any code) after that packet, whatever the ACK did | proved | `closed_after`: HTTP/3 closes only once all the frames are taken (quictls `lemma_one_app`, `gone_first::took_whole`, `gone_app`) |
-| A transport close of ours after a packet that did not end the connection, with an ACK frame that raised the probe timeout | left | the close is TLS's (`closed_by_tls` covers some), the AEAD limit's or a timer's; `gone_took` keeps only the least of the cuts |
+| Our close for AEAD_LIMIT_REACHED after that packet, whatever the ACK did (and after a packet of an earlier call) | proved | `closed_after`: the glue closes for the AEAD's limits only once the call's packets are through, so all the frames were taken (quictls `qsg::aead_end::lemma_one_aead`, `gone_aead::lemma_aead_ended`, `gone_first::took_whole`) |
+| Any other transport close of ours found in that packet's datagram, with an ACK frame that raised the probe timeout | left; for part of it the server is right and the statement asks more (below) | a frame the server may close for, or a later packet of the datagram it refuses |
+| Any other transport close of ours of a later call (a full table of packets sent) with no datagram of ours before it, the packet's ACK having raised the probe timeout | left | `lasted_at` or `waited_at` should hold, but `closed_after` asks the ACK condition of them too |
 | The closing packet (ours found, or the client's CLOSE) not first of its datagram, no two packets of the datagram up to it, it too, with an ACK frame in one packet number space (as Initial, Handshake and 1-RTT packets all acknowledging, the last closing) | proved | `gone_lead::lemma_gone_led`, `closed_led` (`gone_spaced::acks_apart`), `cut_left::lemma_closing_left`; `quictls::qsg::heard_lead`, `gone_alike` |
 | Two packets of one packet number space in the closing (or failing) datagram, each with an ACK frame | left (carryover `goneshut-acks`) | since the merge into phase-land-goneshut the acts of the datagram that ended a connection are woven with recovery's (`ending_heard::cuts_here`), so they judge the second ACK as recovery did; what is left is to drop `gone_spaced::acks_apart` from `gone_lead::led_last` and its like from `gone_lone` |
 | Bytes for TLS before that packet, datagram of ours after them or not (rows of `closed_by_packet`, `closed_led`, `closed_after`, `closed_held`, `closed_woken`), but for the next row | proved | `gone_first::took_far`, `gone_lead::led_last`; `quictls::api_spec::qs_late::fed_then_app`. Only the unit's own call of TLS mattered to the proof |
@@ -40,13 +42,14 @@ every history not marked proved.
 | A close of ours to a client that never proved its address, gone at the packet's time (`gone_still::close_timely`), with the ACK condition or an application's close as above | proved | `closed_after`; `lasted_for` gives the period from the packet, and `close_timely` puts the first end no later |
 | The same, the close first going out later (the amplification limit held it), a close of choice: nobody asked, no space's numbers used up (any `max_ack_delay` of the client's, or none told) | proved | `gone_latest::lemma_gone_late`, `gone_late::closed_late` |
 | A close of ours first sent after the connection ended, of a client that HAS proved its address: after a datagram of ours | proved | `closed_by_server`, which asks nothing of when the close went (`closed_late` asks nothing of the address either) |
-| The same after a packet of the client's, with the ACK condition or an application's close as above | proved | `closed_after`: `close_timely` holds of a proved client whenever the close goes; a transport close after an ACK that raised the probe timeout is the row above |
+| The same after a packet of the client's, with the ACK condition or an application's close as above | proved | `closed_after`: `close_timely` holds of a proved client whenever the close goes; a transport close after an ACK that raised the probe timeout is one of the rows above |
 | A close never sent: the packet first of its datagram and last heard, nothing sent or heard after, `ended_for >= kept_for` | proved | `closed_held` |
 | A close never sent, the client having sent more after the packet, its address still unproved, and the server having waited after the last of those datagrams (a clock read with `slept`, before the last clock read, no datagram of the client's between them) | proved | `gone_woken::lemma_gone_woken`, `closed_woken` |
 | The same, the clock read after the client's last datagram ending no wait, the read before that one not yet past the period from the packet (`kept_for` from the packet, RFC 9000 §10.2) | proved | `gone_early::lemma_gone_early`, `closed_early` (`early_period::lemma_period_over`: a connection still Closed has that period over) |
 | The same, the read before that one already past the period: the client's last datagram came in a turn that began after the period was over | left; cannot be proved as stated (below) | the server is within RFC 9000 §10.2, the statement asks more here |
-| A close never sent, and a datagram of ours after the packet (a probe, or other): the server did not close on that packet | left | `shut_unsaid` needs an `n` behind our last datagram; `gone_took` does not give its end |
-| A close never sent, `ended_for < kept_for` (the packet's first frames gave a shorter probe timeout than all of them) | left, not decided | `shut_unsaid` asks three PTOs by the whole packet (`kept_for`), `lasted_for` gives `ended_for`. An application's close takes all the frames first, so is provable as in `gone_app`; a transport close before a later ACK in the packet may be a history where the server is right and the statement asks more |
+| A close never sent, a datagram of ours after the packet, a clock read before that datagram, and the reason first standing after it: the reason had to end the connection (no earlier acts did), or it may, and the client never proved its address and sent nothing after some packet's datagram or the server waited after its last | proved | `gone_probed::lemma_gone_probed`, `closed_probed`: the datagram is where the period counts from; the ending unit left the reason in its acts (`gone_halt::lemma_ender_said`), so it came three PTOs before the drop (RFC 9000 §10.2) |
+| A close never sent and a datagram of ours after the packet, outside that row | left | a reason that stood before our last datagram (the server went on sending); the datagram sent in the connection's first turn, before any clock read; the client's datagrams as in the two "left" rows on a held close |
+| A close never sent, `ended_for < kept_for` (the packet's first frames gave a shorter probe timeout than all of them) | left: no statement change needed, a proof is missing (below) | no packet's close can be held back where `ended_for < kept_for`; `closed_halted` and `closed_probed` ask nothing of `ended_for` |
 | A shutdown's close never sent: the packet the last taken, no prefix of the acts before the stop's gave a reason to close (`close_known`), a clock read between the packet and the stop's reason, nothing of ours sent after the packet, the address never proved, and the client silent after its datagram or the server having waited after its last one | proved | `gone_halt::lemma_gone_halted`, `closed_halted`: the unit that ended the connection left a reason in its acts, so it began after the clock read and took no packet (whatever unit it was: no argument about `Part` is needed) |
 | The same with a reason already in some earlier prefix, or the stop's reason before the next clock read | left, but for the rows of `closed_held` and `closed_woken` | a packet's reason is those rows'; the clock read is what puts the packet before the unit that ended the connection |
 | Closed in the first datagram but for `closed_at_birth` | left | the born-closed work |
@@ -54,6 +57,55 @@ every history not marked proved.
 | A handshake TLS failed in the connection's first datagram, whatever ACKs its packets (or any other) carried | proved | `gone_tls_born::lemma_gone_tls_born`, `closed_tls_born` (below) |
 | A handshake TLS failed, outside `closed_by_tls` and `closed_tls_born` | left | `gone_tls` (below) |
 | The client's reset token | left | `cl-gone2` |
+
+**A transport close found in a packet with a later ACK.** TLS's closes are not in this class: `took_far` allows no call of TLS after the packet,
+so they are the failed handshake's rows. What is left is a close raised inside the call that took the packet, but for the AEAD limit's.
+
+A history in which the server is right and the statement asks more (read off the code and the statement; not run as a test):
+
+1. A connection whose handshake is complete and whose client's address is proved.
+2. The client sends one 1-RTT packet: a NEW_CONNECTION_ID frame that gives an earlier sequence number another connection ID, then an ACK frame
+   of a packet of ours late enough that its sample raises the probe timeout.
+3. The server refuses the first frame with PROTOCOL_VIOLATION and processes nothing behind it (`conn::rx`, `on_frames_b` returns at the first
+   refusal), so its PTO is the one from before the ACK. It sends the close and drops the state three of those PTOs later.
+
+The clause: `master::progress`, `end_at` and `ended_for`, as `gone_ok` asks them. The close is one we may make, not one we must
+(`may_close_read`), so the connection is first `ending` at the `Sent` of our close. That act is no `Opened`, so `ended_for` is `kept_for`, whose
+round trip reads every ACK of every packet opened, this one's too: the state must stay three times the PTO that the unprocessed ACK would have
+left.
+
+The RFC permits the close (RFC 9000 §19.15): "If an endpoint receives a NEW_CONNECTION_ID frame that repeats a previously issued connection ID
+with a different Stateless Reset Token field value or a different Sequence Number field value, or if a sequence number is used for different
+connection IDs, the endpoint MAY treat that receipt as a connection error of type PROTOCOL_VIOLATION." And of the period (§10.2): "These states
+SHOULD persist for at least three times the current PTO interval as defined in [QUIC-RECOVERY]."
+
+The smallest change of words (not made; master is the owner's): `ended_for` takes its `Opened` arm, the least over the packet's cuts, also where
+the connection is first ending by our close whose reason that packet brought: "A packet that ends it, or brings the reason it is closed for,
+does so at one of its frames".
+
+The rest of the two rows is not shown either way. With the ACK before the refused frame the server keeps the whole period and the statement
+holds, but the proof cannot say so: quic's contract says of a packet that did not leave the connection open only that recovery took its first
+few frames, not which (`ld_cut`), and nothing ties that number to the frame refused.
+
+**`ended_for < kept_for`, the close never sent: decided, not proved.** The two periods differ only by an ACK frame in the closing packet.
+Such a packet cannot have its close held back:
+- a 1-RTT packet needs a complete handshake, and a Handshake packet proves the address as it is opened (RFC 9000 §8.1; the server does so
+  also when the packet closes), so §8.1 has no limit left;
+- an Initial packet is processed only from a datagram of 1200 bytes or more (RFC 9000 §14.1; `master::opened` asks it), which is counted
+  before the packet is read and so leaves room for 3600 bytes, more than `CLOSE_DATAGRAM_MAX`.
+So the server sends the close, and the statement asks nothing it does not do: there is no history to rule on, and no change of words is
+proposed. This also means an application's close cannot be proved here "as in `gone_app`": that reads the close that was sent, and an
+HTTP/3 reason from a packet needs 1-RTT, hence a validated client. To drop the excuse, `gone_excused`'s case has to be shown not to
+happen: that the slot is never found held back (`holds_back`) after such a datagram with nothing sent since. `amp_kept` alone does not
+give it: it counts `bytes_for`, `close_fits` counts `bytes_from`; it needs the view's own counts (that the unit which took the datagram
+added its length to path 0, and that what was sent before it was within three times what had come). Read off the code and the statement;
+not proved, not run as a test.
+
+**Checked for the AEAD limit's row** (branch `cl-goneshut-transport`). `ready.sh origin/phase-cl-goneshut` at 1a1f2a191: quictls all proved, its
+dear fns on five seeds; shell all proved, but its dear look found `gone_aead`'s two lemmas over 8,000,000 (cut up since: the module by
+`quick.sh`, and its ceilings by `dev.sh` on seeds 0 to 4, not by a second whole run), and, in files the branch does not change,
+`units_g::state::UnitsG::existing` over (8.4M on seed 0) and `ruling.smt_transcript` unknown on seed 1; neither was run on the base.
+`closes` and `mutants` fail as before; the other gates passed. `cargo test --workspace` passed.
 
 **A held close that goes out late** (docs/rca/2026-12-29-late-held-close-deadline.md). The first send of a close of choice (`lifecycle::by_choice`)
 restarts the closing period, so the server keeps the state three PTOs from when it was said, as `end_at` counts. Where a required close carries the
@@ -304,6 +356,10 @@ run is exhibited that satisfies `closed_halted`.
 
 ## A close held back, the state still there after its period (left, for the owner to rule on)
 
+**The reason in step 1 cannot be a packet's** (by the argument under "decided, not proved" above, read, not proved): a packet that gives a
+reason comes validated or in a datagram of 1200 bytes, so its close fits. The history stands for a reason that no packet brought, as the
+server's being asked to stop (`closed_halted`'s), and `closed_probed`'s may-close arm, which have the same condition on the client.
+
 **History** (one client address `x`, never proved). "A Closed slot is removed before the next clock read" is false: a unit that closes
 leaves the slot on the backlog, only a later Pump unit takes it away, and the turns are clock read, due timer, then backlog step or
 datagram by turns.
@@ -347,3 +403,9 @@ them; the hand-overs ran a shorter list of gates).
 - Open: `closes` — quictls `QuicServerG::poll_close` has no row in tools/mutants.tsv.
 - Open: `mutants` — T1-M1.patch applies only with an offset.
 Both are the mutant registry's; this area writes no mutants.
+
+**Checked (`closed_probed`)**: seeds 0 to 4 by `dev.sh` of `shell/{gone_probed,gone_halt,gone_idle}`. Not run: a whole crate, ct-check; no
+run is exhibited that satisfies `closed_probed`. `quick.sh` on those three and `shell/act_ok`, `cargo test --workspace` and `ready.sh`'s
+gates but `closes` and `mutants` pass (both red as before).
+
+Whole shell crate on the merged tree (seed 0, `scripts/quick.sh shell`): everything proves; `units_g::state::UnitsG::existing` (units_g/dgram.rs, not changed by this work) is over the cap at 8,357,446. Not checked on the base. The transport-close run also saw `ruling.smt_transcript` return unknown on seed 1. Both are open before the merge.

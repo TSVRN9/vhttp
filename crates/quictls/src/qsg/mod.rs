@@ -71,6 +71,8 @@ pub mod rans;
 #[cfg(verus_keep_ghost)]
 pub mod cuts;
 #[cfg(verus_keep_ghost)]
+pub mod aead_end;
+#[cfg(verus_keep_ghost)]
 pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod went;
