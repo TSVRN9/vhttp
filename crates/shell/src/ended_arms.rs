@@ -1,6 +1,7 @@
 //! For `uses_ended`: what had to end a connection stays so as acts are added, and a datagram sent after it carries closes alone
 //! (`master::errors_end`). So an end by such a reason is not before a datagram of an open connection. Proved of a packet refused or with a
-//! frame that breaks a rule, and of a failure of TLS; `arms_left` names the rest (row asleep-tls-end).
+//! frame that breaks a rule, of a failure of TLS, and of the client's transport parameters, which TLS reports once; `arms_left` names the
+//! rest (row asleep-tls-end).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -9,6 +10,9 @@ use crate::master::*;
 use crate::still::{all_within, app_must, lemma_folds_then, packet_must, within};
 use crate::theorem::*;
 use quic::tp::rfc_transport_params;
+use tls::flight::{Level, SpecTlsEvent};
+use tls::server::{spec_on_crypto, spec_rank, theorem_event_discipline, SpecServerHs};
+use tls::config::SpecCertChain;
 
 verus! {
 
@@ -22,7 +26,7 @@ pub open spec fn params_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
 
 /// The reasons to end a connection of which it is not proved here that they last as acts are added.
 pub open spec fn arms_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    app_must(h, cfg, l, a) || left_behind(h, cfg, l, a) || params_end(h, cfg, l, a) || spent(h, cfg, l, a)
+    app_must(h, cfg, l, a) || left_behind(h, cfg, l, a) || spent(h, cfg, l, a)
 }
 
 /// None of them held at the acts until `s`, nor before.
@@ -206,6 +210,117 @@ proof fn lemma_no_stop_before(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, 
     }
 }
 
+/// Once TLS has reported the client's parameters it is past the ClientHello, which alone brings them.
+spec fn params_done(s: SpecServerHs, ev: Seq<SpecTlsEvent>) -> bool {
+    peer_params(ev) is Some ==> spec_rank(s.phase) <= 1
+}
+
+proof fn lemma_params_more(ev: Seq<SpecTlsEvent>, e: Seq<SpecTlsEvent>)
+    requires
+        forall|i: int| 0 <= i < e.len() ==> !((#[trigger] e[i]) is PeerParams),
+    ensures
+        peer_params(ev + e) == peer_params(ev),
+    decreases e.len(),
+{
+    if e.len() == 0 {
+        assert(ev + e =~= ev);
+    } else {
+        let f = e.drop_last();
+        assert((ev + e).drop_last() =~= ev + f);
+        assert((ev + e).last() == e[e.len() - 1]);
+        lemma_params_more(ev, f);
+    }
+}
+
+/// One step of TLS: parameters that it has already are kept, and none comes after them.
+#[verifier::spinoff_prover]
+proof fn lemma_params_step(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, ev: Seq<SpecTlsEvent>, level: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        params_done(s, ev),
+    ensures
+        ({
+            let (n, r) = spec_on_crypto(cfg, tp, s, level, data, rand);
+            let v = match r {
+                Ok(e) => ev + e,
+                Err(_) => ev,
+            };
+            &&& params_done(n, v)
+            &&& peer_params(ev) is Some ==> peer_params(v) == peer_params(ev)
+        }),
+{
+    hide(spec_on_crypto);
+    theorem_event_discipline(cfg, tp, s, level, data, rand);
+    let (n, r) = spec_on_crypto(cfg, tp, s, level, data, rand);
+    if let Ok(e) = r {
+        if exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]) is PeerParams {
+            let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]) is PeerParams;
+            assert((s.phase is Start || s.phase is HrrSent) && n.phase is WaitFinished);
+        } else {
+            lemma_params_more(ev, e);
+        }
+    }
+}
+
+/// The parameters that TLS has by act `i` it has by each later one.
+proof fn lemma_params_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        params_done(tls(h, cfg, l, a).0, tls(h, cfg, l, a).1),
+        peer_params(tls(h, cfg, l, a.take(i)).1) is Some ==> peer_params(tls(h, cfg, l, a).1) == peer_params(tls(h, cfg, l, a.take(i)).1),
+    decreases a.len(),
+{
+    hide(spec_on_crypto);
+    if i == a.len() {
+        assert(a.take(i) =~= a);
+    }
+    if a.len() > 0 {
+        let b = a.drop_last();
+        let k = if i < a.len() { i } else { 0 };
+        assert(b.take(k) =~= a.take(k));
+        lemma_params_kept(h, cfg, l, b, k);
+        let (s, ev, stop) = tls(h, cfg, l, b);
+        if let Act::Tls { level, data, rand } = a.last() {
+            if stop is None {
+                lemma_params_step(cfg.chains, l.tp, s, ev, level, data, tls_rand(h, rand));
+            }
+        }
+    }
+}
+
+/// The same of the client's transport parameters.
+#[verifier::spinoff_prover]
+proof fn lemma_no_params_before(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, i: int)
+    requires
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(a, g.len() as int),
+        a.is_prefix_of(z.acts),
+        errors_end(h, cfg, z),
+        0 <= i <= s < a.len(),
+        a[s] is Sent && live_act(a[s]),
+    ensures
+        !params_end(g, cfg, z, a.take(i)),
+{
+    hide(tls);
+    lemma_live_unended(h, cfg, z, a, s);
+    if params_end(g, cfg, z, a.take(i)) {
+        let b = a.take(s);
+        assert(b.take(i) =~= a.take(i));
+        assert(i > 0) by {
+            assert(a.take(0) =~= Seq::<Act>::empty());
+            reveal_with_fuel(tls, 1);
+        }
+        assert(first_scid(a.take(i)) == first_scid(b)) by {
+            assert(a.take(i)[0] == b[0]);
+        }
+        lemma_params_kept(g, cfg, z, b, i);
+        lemma_within_front(a, g.len() as int, s);
+        lemma_folds_then(h, g, cfg, z, b);
+        assert(must_end(h, cfg, z, b));
+    }
+}
+
 /// So nothing had ended it by act `s`, if none of `arms_left` had.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_unended(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int)
@@ -236,6 +351,7 @@ pub(crate) proof fn lemma_unended(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Li
         if must_close(g, cfg, z, b) {
             lemma_no_packet_before(h, g, cfg, z, a, s, i);
             lemma_no_stop_before(h, g, cfg, z, a, s, i);
+            lemma_no_params_before(h, g, cfg, z, a, s, i);
             crate::still::lemma_must_split(g, cfg, z, b);
         }
     }
