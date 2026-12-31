@@ -44,10 +44,6 @@ proof fn lemma_stop_unit(old: SpecServer, u: Unit, new: SpecServer, i: int)
         u == (Unit::Observe { e: Ev::Stop }),
 {
     hide(unit_step);
-    hide(dispatch_ok);
-    hide(sent_ok);
-    hide(crate::taken::took);
-    hide(crate::taken::sent_by);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new)) by {

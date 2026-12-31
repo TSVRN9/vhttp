@@ -2512,8 +2512,6 @@ pub proof fn lemma_stays_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     ensures
         crate::resting::stays_till_all(h, run, units, whole(run, units, ls)[j], j),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let ms = whole(run, units, ls);
     assert forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
         h,

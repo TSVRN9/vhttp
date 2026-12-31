@@ -77,6 +77,14 @@ proof fn lemma_one_back(a: SpecQuicServer, now: u64, b: SpecQuicServer, r: Optio
         let d = lemma_one_sent(a, now, b, r, out);
         lemma_unfold_v_out_log(b.h3s.conn);
         if is_closing(b) || r is Some && has_close(sent_log(b).last()) {
+            if !is_closing(b) {
+                let ps = sent_log(b).last();
+                let (m, x) = choose|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose;
+                let d = b.h3s.conn.v_out_log().last();
+                assert(ps == d.packets);
+                assert(d.packets[m].frames[x] is ConnectionClose);
+                assert(!quic::conn::no_close(d));
+            }
             quictls::qsg::aead_end::lemma_shut_sent(a, now, b, r, out);
         } else {
             let i = choose|i: int| 0 <= i < sent_log(b).len() && has_close(#[trigger] sent_log(b)[i]);

@@ -148,13 +148,6 @@ pub open spec fn qs_reset_step(
     &&& crate::api_spec::qs_gone::timer_told(old)
 }
 
-/// `qs_reset_step` of a datagram that came by `path` (RFC 9000 §10.3.1): the connection's step drains only for a token of an ID sent with on it.
-pub open spec fn qs_reset_at(old: SpecQuicServer, tail: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
-    &&& qs_reset_step(old, tail, now, new, ev)
-    &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
-        && conn_reset_at(old.h3s.conn, m.conn, tail, path) && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
-}
-
 /// `count_record()`: one record of loss recovery's queue processed. Only the connection moves, by `count_record`'s
 /// relation; nothing is received, and h3 and the glue's fields stay.
 pub open spec fn qs_count_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
@@ -170,6 +163,13 @@ pub open spec fn qs_count_step(old: SpecQuicServer, new: SpecQuicServer) -> bool
 /// `count_record`'s work: the connection's step and the key slots' sync, both constants.
 pub open spec fn x_qs_count() -> nat {
     quic::api::cost::x_bstep() + 4 * crate::qsg::cost::k_h3s()
+}
+
+/// `qs_reset_step` of a datagram that came by `path` (RFC 9000 §10.3.1): the connection's step drains only for a token of an ID sent with on it.
+pub open spec fn qs_reset_at(old: SpecQuicServer, tail: Seq<u8>, path: PathId, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    &&& qs_reset_step(old, tail, now, new, ev)
+    &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && conn_reset_at(old.h3s.conn, m.conn, tail, path) && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
 }
 
 /// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog

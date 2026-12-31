@@ -417,7 +417,6 @@ proof fn lemma_timer_step_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         acts_as(led_of(run, units, i + 1).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0)),
 {
     hide(server_ok_run);
-    hide(unit_ok);
     assert(world_ok(run[i], led_of(run, units, i).0) && unit_ok(run[i], units[i], run[i + 1])) by {
         lemma_led_heard(h, cfg, run, units, i);
         lemma_led_step(h, cfg, run, units, i);

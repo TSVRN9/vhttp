@@ -30,6 +30,7 @@ use quic::api_spec::conn_api::route_spec;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::rfc_tokens::has_token;
+#[cfg(verus_keep_ghost)]
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quic::route::{find_key, reset_of};
@@ -337,7 +338,7 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         units[k] is Datagram,
         slots_sound(run[k]),
         run[k].slots.contains_key(c),
-        held_token(run[k].slots[c].q, t),
+        held_token(run[k].slots[c].q, t) || takes_token(run[k].slots[c], ev_data(h[run[k].hist.len() as int]), ev_peer(h[run[k].hist.len() as int])),
         ev_data(h[run[k].hist.len() as int]).len() >= 21,
         t == ev_data(h[run[k].hist.len() as int]).skip(ev_data(h[run[k].hist.len() as int]).len() - 16),
         run[k].hist.is_prefix_of(h),
@@ -380,7 +381,11 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(slots_sound);
         reveal(crate::theorem::tokens_synced);
     }
-    crate::tokens_here::lemma_held_here(h, cfg, l, s.slots[c], d);
+    if held_token(q, t) {
+        crate::tokens_here::lemma_held_here(h, cfg, l, s.slots[c], d);
+    } else {
+        crate::tokens_here::lemma_taken_here(h, cfg, l, s.slots[c], d, ev_peer(h[n]));
+    }
     if q.h3s.conn.v_phase_spec() is Open {
         assert(reset_ok(h, m.acts.take(e), n));
         assert(ends_in_token(h, ls, n));
@@ -526,6 +531,11 @@ proof fn lemma_answered_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_answered_reset(h, cfg, run, units, ls, k, at);
         return;
     }
+    if shell_route(old, d, from) is Reset {
+        let _ = lemma_owner_taken(h, cfg, run, units, ls, k, at);
+        lemma_answered_given(h, cfg, ls, at);
+        return;
+    }
     lemma_answered_else(h, cfg, run, units, ls, k, at);
 }
 
@@ -556,6 +566,7 @@ proof fn lemma_answered_moved_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     requires
         moved_pre(h, cfg, run, units, ls, ms, k, at),
         !(route_spec(run[k].route, h[at]->Recv_bytes) is Reset),
+        !(shell_route(run[k], h[at]->Recv_bytes, h[at]->Recv_from) is Reset),
     ensures
         crate::blind_recv::answered_body(h, cfg, ls, at),
 {
@@ -703,11 +714,13 @@ proof fn lemma_answered_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         ends_in_given(h, cfg, ms, at) || crate::blind_recv::answered_body(h, cfg, ls, at),
 {
     hide(route_spec);
-    assert(0 <= k < units.len() && at < h.len() && h[at] is Recv) by {
+    assert(0 <= k < units.len() && at < h.len() && h[at] is Recv && ms == whole(run, units, ls)) by {
         reveal(moved_pre);
     }
     if route_spec(run[k].route, h[at]->Recv_bytes) is Reset {
         lemma_answered_moved_reset(h, cfg, run, units, ls, ms, k, at);
+    } else if shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset {
+        lemma_answered_moved_owner(h, cfg, run, units, ls, k, at);
     } else {
         lemma_answered_moved_else(h, cfg, run, units, ls, ms, k, at);
     }
@@ -739,6 +752,52 @@ proof fn lemma_answered_moved_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     }
 }
 
+/// ... of a datagram with a token that the table does not lead to (`lemma_owner_moved`).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_moved_owner(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        moved_pre(h, cfg, run, units, ls, whole(run, units, ls), k, at),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset,
+    ensures
+        ends_in_given(h, cfg, whole(run, units, ls), at),
+{
+    hide(server_ok_run);
+    hide(route_spec);
+    hide(shell_route);
+    hide(run_ok);
+    hide(took);
+    reveal(moved_pre);
+    lemma_owner_moved(h, cfg, run, units, ls, k, at);
+}
+
+/// `lemma_owner_taken`, by the whole lives.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_owner_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        crate::blind_recv::both_timed(h, ls, whole(run, units, ls)),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        at == run[k].hist.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset,
+    ensures
+        ends_in_given(h, cfg, whole(run, units, ls), at),
+{
+    hide(server_ok_run);
+    let (j, e) = lemma_owner_taken(h, cfg, run, units, ls, k, at);
+    crate::blind_recv::lemma_moved_token(h, cfg, ls, whole(run, units, ls), at, j, e);
+}
+
 /// The datagram that no token takes: its Version Negotiation packet, or its Stateless Reset.
 #[verifier::spinoff_prover]
 proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
@@ -755,6 +814,7 @@ proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         h[at] is Recv,
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        !(shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset),
     ensures
         answered_ok(h, cfg, ls, at),
         crate::blind_recv::answered_body(h, cfg, ls, at),
@@ -762,6 +822,46 @@ proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_version(h, cfg, run, units, k, at);
     lemma_reset(h, cfg, run, units, ls, k, at);
     reveal(answered_ok);
+}
+
+/// A datagram whose token the table does not lead to, but a connection takes (`token_owner`): it ends in one that its life was given.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_owner_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int) -> (r: (int, int))
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        at == run[k].hist.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset,
+    ensures
+        ends_in_given(h, cfg, ls, at),
+        ({
+            let (j, e) = r;
+            &&& 0 <= j < ls.len() && had_by(ls[j], at, e) && alive(h, ls, at).contains(j)
+            &&& reset_ok(h, ls[j].acts.take(e), at) || held_to(h, ls[j].acts.take(e), ev_data(h[at])) && crate::moved_over::over_moved(h, cfg, ls[j],
+                whole(run, units, ls)[j], e, at)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (d, from) = (ev_data(h[at]), ev_peer(h[at]));
+    assert(unit_ok(old, u, run[k + 1]) && unit_turn(old, u));
+    assert(u is Datagram);
+    let c = token_owner(old, d, from)->0;
+    assert(shell_route(old, d, from) == SpecRoute::Reset(c));
+    reveal(token_owner);
+    assert(first_taker(old, d, from, c));
+    assert(slots_sound(old));
+    lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16))
 }
 
 /// A datagram that ends in a token given is owed no answer.
@@ -841,6 +941,7 @@ proof fn lemma_version(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         h[at] is Recv,
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        !(shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset),
     ensures
         rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at + 1] matches Ev::Sent { to, bytes, .. } && to
             == ev_peer(h[at]) && bytes == v),
@@ -871,6 +972,7 @@ proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
         h[at] is Recv,
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        !(shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset),
     ensures
         rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
             alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) ==> at + 1 < h.len()
@@ -900,6 +1002,7 @@ proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
         units[k] is Datagram,
         route_spec(run[k].route, units[k]->Datagram_d) is Drop,
+        !(shell_route(run[k], units[k]->Datagram_d, units[k]->Datagram_from) is Reset),
         unit_step(run[k], units[k], run[k + 1]),
         unit_turn(run[k], units[k]),
         rfc_reset_dcid(units[k]->Datagram_d) == Some(x),
@@ -924,6 +1027,7 @@ proof fn lemma_reset_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
         units[k] is Datagram,
         route_spec(run[k].route, units[k]->Datagram_d) is Drop,
+        !(shell_route(run[k], units[k]->Datagram_d, units[k]->Datagram_from) is Reset),
         unit_step(run[k], units[k], run[k + 1]),
         unit_turn(run[k], units[k]),
         rfc_reset_dcid(units[k]->Datagram_d) == Some(x),
@@ -959,12 +1063,14 @@ proof fn lemma_reset_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         h[at] is Recv,
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        !(shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset),
         rfc_reset_dcid(ev_data(h[at])) == Some(x),
         forall|j: int| #![trigger ls[j]] alive(h, ls, at).contains(j) ==> x != ls[j].odcid && !issued_id(h, ls[j], x),
     ensures
         units[k] is Datagram,
         h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
         route_spec(run[k].route, ev_data(h[at])) is Drop,
+        !(shell_route(run[k], units[k]->Datagram_d, units[k]->Datagram_from) is Reset),
         unit_step(run[k], units[k], run[k + 1]),
         unit_turn(run[k], units[k]),
 {
@@ -1005,6 +1111,7 @@ proof fn lemma_reset_sent(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         at == old.hist.len(),
         h[at] == (Ev::Recv { now: u->Datagram_now, from: u->Datagram_from, bytes: u->Datagram_d }),
         route_spec(old.route, u->Datagram_d) is Drop,
+        !(shell_route(old, u->Datagram_d, u->Datagram_from) is Reset),
         rfc_reset_dcid(u->Datagram_d) == Some(x),
     ensures
         at + 1 < h.len() && h[at + 1] is Sent && reset_answers(h, cfg, at + 1),

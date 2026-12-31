@@ -35,7 +35,7 @@ Goneids' 5e3bafdb1 (a `Reset` also where the logs after the datagram still give 
 its ID was sent on) and phase-srv-int 1a8d14fe4. Narrowed, not proved: `reset_corner` is left with
 
 - the datagram's first ID names another connection (close-resets; row reset-token-addr, docs/rca/2026-12-28-reset-token-behind-another-connections-id.md);
-- `given_elsewhere` without `given_to_another` (close-resets; the table keyed by address and token).
+- `given_elsewhere` without `given_to_another` (done since, docs/areas/cl-toldcorner.md: the shell asks every owner).
 
 The "longer than a UDP payload" clause is gone: no unit takes such a datagram (`lemma_one_own`).
 
