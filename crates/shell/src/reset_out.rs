@@ -904,9 +904,68 @@ proof fn lemma_slot_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, s: Spec
     assert(token_given_at(h, z, at, x.0, x.1));
 }
 
+/// Slot `s` looks for the last bytes of `d` on path `p`, which is `from`'s or free, and each datagram it sent is on a path with its address.
+#[verifier::opaque]
+pub open spec fn path_held(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, d: Seq<u8>, from: Addr, p: PathId) -> bool {
+    &&& d.len() >= 21
+    &&& slot_sound(s.q)
+    &&& slot_path(h, a, s)
+    &&& addrs_apart(s.addrs)
+    &&& s.q.h3s.conn.v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), p)
+    &&& p < quic::path::MAX_PATHS
+    &&& s.addrs.contains_key(p) ==> s.addrs[p] == from
+    &&& !s.addrs.contains_key(p) ==> forall|q: PathId| #[trigger] s.addrs.contains_key(q) ==> s.addrs[q] != from
+}
+
+/// The facts of `path_held`, put under its name where nothing else is in scope.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_path_hold(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, d: Seq<u8>, from: Addr, p: PathId)
+    requires
+        d.len() >= 21,
+        slot_sound(s.q),
+        slot_path(h, a, s),
+        addrs_apart(s.addrs),
+        s.q.h3s.conn.v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), p),
+        p < quic::path::MAX_PATHS,
+        s.addrs.contains_key(p) ==> s.addrs[p] == from,
+        !s.addrs.contains_key(p) ==> forall|q: PathId| #[trigger] s.addrs.contains_key(q) ==> s.addrs[q] != from,
+    ensures
+        path_held(h, a, s, d, from, p),
+{
+    reveal(path_held);
+}
+
+/// ... so it takes `d` from `from` as a reset.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_path_takes(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, d: Seq<u8>, from: Addr, p: PathId)
+    requires
+        path_held(h, a, s, d, from, p),
+    ensures
+        takes_token(s, d, from),
+        d.len() >= 21,
+{
+    reveal(path_held);
+    let v = s.q.h3s.conn;
+    let t = d.subrange(d.len() - 16, d.len() as int);
+    assert(quic::api::conn::conn_inv(v)) by {
+        reveal(slot_sound);
+    }
+    assert(quic::rfc_tokens::tokens_given(v) && v.cids.peer_cids.wf() && quic::rfc_resets::used_sent(v));
+    let (i, j, sq, c) = quic::rfc_tokens::lemma_held_given_on(v, t, p);
+    let out = v.out_log;
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    let y = choose|y: int| 0 <= y < out.len() && (#[trigger] out[y]).packets.len() > 0 && out[y].packets[0].dcid == c && out[y].path % 16 == p % 16;
+    let p0 = out[y].path;
+    assert(s.addrs.contains_key(p0));
+    assert(p0 == p) by {
+        assert(p0 < quic::path::MAX_PATHS && p < quic::path::MAX_PATHS);
+    }
+    reveal(takes_token);
+}
+
 /// The life of a slot that takes the datagram was given its token with an ID sent to the address it came from.
 #[verifier::spinoff_prover]
-proof fn lemma_taker_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, at: int)
+pub(crate) proof fn lemma_taker_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, at: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -988,6 +1047,40 @@ pub(crate) proof fn lemma_owner_or_twice(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
         let (n, f) = choose|n: int, f: int| #[trigger] token_given_at(h, ls[w.who[i]], at, n, f);
         assert(token_given_at(h, ls[w.who[i]], at, n, f));
     }
+}
+
+/// Another slot than `c`'s takes it: its client gave the token too, so it was given to a life that is not `c`'s.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_other_takes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, i: ConnId, c: ConnId,
+    j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        all_ticked(h, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].hist.is_prefix_of(h),
+        run[k].cfg == cfg,
+        at == run[k].hist.len(),
+        at < h.len(),
+        i != c,
+        run[k].slots.contains_key(i),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        takes_token(run[k].slots[i], ev_data(h[at]), ev_peer(h[at])),
+        ev_data(h[at]).len() >= 21,
+    ensures
+        given_to_another(h, ls, at, j),
+{
+    hide(server_ok_run);
+    lemma_taker_given(h, cfg, run, units, ls, k, i, at);
+    let w = led_of(run, units, k).0;
+    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+    assert(w.who.contains_key(c));
+    assert(w.who[i] != j);
+    let (n, f) = choose|n: int, f: int| #[trigger] token_given_at(h, ls[w.who[i]], at, n, f);
+    assert(token_given_at(h, ls[w.who[i]], at, n, f));
 }
 
 /// The connection takes it: the datagram goes to it, or to another whose client gave the token too, for the same address.

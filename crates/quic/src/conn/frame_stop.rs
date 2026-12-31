@@ -1279,6 +1279,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
+    // ... nor a token or a mark: it looks for the reset tokens it looked for (RFC 9000 §10.3.1)
+    &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids == old.cids.peer_cids
     // nor does it take a path: one that is closing, draining or closed holds the paths it held (RFC 9000 §10.2)
     &&& !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids()
     // §10.2.1: a closing connection owes its close again to the bytes of a datagram on a path it has, and to nothing else.
@@ -1324,6 +1326,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
     requires
         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
             && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec(),
+        !(old.v_phase_spec() is Open) ==> new.cids.peer_cids == old.cids.peer_cids,
         !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids(),
         len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new),
         if new.v_phase_spec() is Open {
