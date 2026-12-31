@@ -412,7 +412,27 @@ proof fn lemma_hist_stands(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
+/// The datagram's unit that the `Told` at `k` follows.
+#[verifier::spinoff_prover]
+proof fn lemma_told_behind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> (d: int)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Told,
+    ensures
+        0 <= d < k,
+        told_follows_at(run, units, k, d),
+{
+    assert(told_follows(run, units, k)) by {
+        reveal(told_run);
+        assert(all_follow(run, units));
+    }
+    reveal(told_follows);
+    choose|d: int| 0 <= d < k && #[trigger] told_follows_at(run, units, k, d)
+}
+
 /// The unit that took up the datagram of the `Told` at `k`: its history ends where the `Told`'s does.
+#[verifier::spinoff_prover]
 pub proof fn lemma_told_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> (d: int)
     requires
         told_run(h, cfg, run, units),
@@ -425,21 +445,28 @@ pub proof fn lemma_told_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         run[k].hist == run[d].hist.push(run[k].hist.last()),
         run[k].hist.last() is Recv,
 {
-    assert(told_follows(run, units, k)) by {
-        reveal(told_run);
-        assert(all_follow(run, units));
-    }
-    lemma_run_step(h, cfg, run, units, k);
-    reveal(told_follows);
-    let d = choose|d: int| 0 <= d < k && #[trigger] told_follows_at(run, units, k, d);
+    let d = lemma_told_behind(h, cfg, run, units, k);
     lemma_hist_stands(h, cfg, run, units, d, k);
     lemma_run_step(h, cfg, run, units, d);
-    let (x, from, now, rnd) = (units[d]->Datagram_d, units[d]->Datagram_from, units[d]->Datagram_now, units[d]->Datagram_rnd);
-    assert(tell_due(run[d], x, from, run[d + 1]) is Some);
-    let b = told_pair(run[d], x, from)->Some_0.0;
-    assert(shell_route(run[d], x, from) == SpecRoute::Existing(b));
-    assert(dispatch_ok(run[d], x, from, now, rnd, run[d + 1]));
+    lemma_due_recv(run[d], units[d], run[d + 1]);
     d
+}
+
+/// A datagram's unit that leaves a connection due logs the datagram and nothing more.
+#[verifier::spinoff_prover]
+proof fn lemma_due_recv(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_ok(old, u, new),
+        u is Datagram,
+        tell_due(old, u->Datagram_d, u->Datagram_from, new) is Some,
+    ensures
+        new.hist == old.hist.push(new.hist.last()),
+        new.hist.last() is Recv,
+{
+    let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let b = told_pair(old, x, from)->Some_0.0;
+    assert(shell_route(old, x, from) == SpecRoute::Existing(b));
+    assert(dispatch_ok(old, x, from, now, rnd, new));
 }
 
 // =====================================================================================================================

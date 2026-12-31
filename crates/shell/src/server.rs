@@ -2647,14 +2647,29 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_work_drew(v, run, units, p, p0, m2, u, c, vs, r);
     lemma_told_trans(v, vs[0], vs.last());
     lemma_ran_unit(v, run, units, u, vs, r.0, r.1, c, Some(t));
-    reveal(explained);
+    lemma_unit_stands(v, run, units, u, vs[0], r);
+    r
+}
+
+/// Where unit `u` and the views on its two sides are in a run that went on from it.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_stands(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, w: SpecServer, r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        explained(v, run, units),
+        ran(run.push(w), units.push(u), r.0, r.1, None),
+    ensures
+        r.1.len() > units.len(),
+        r.0[units.len() as int] == v,
+        r.0[units.len() as int + 1] == w,
+        r.1[units.len() as int] == u,
+{
+    lemma_explained_len(v, run, units);
     reveal(ran);
     reveal(crate::compose::ran_part);
-    assert(r.0.take(run.len() as int + 1) == run.push(vs[0]) && r.1.take(units.len() as int + 1) == units.push(u));
+    assert(r.0.take(run.len() as int + 1) == run.push(w) && r.1.take(units.len() as int + 1) == units.push(u));
     assert(r.0[units.len() as int] == r.0.take(run.len() as int + 1)[units.len() as int]);
     assert(r.0[units.len() as int + 1] == r.0.take(run.len() as int + 1)[units.len() as int + 1]);
     assert(r.1[units.len() as int] == r.1.take(units.len() as int + 1)[units.len() as int]);
-    r
 }
 
 /// Where the datagram's random input comes from.
@@ -3494,6 +3509,112 @@ proof fn lemma_dgram_after(
     }
 }
 
+/// What the unit's note says, one or none (`lemma_unit_left`, `lemma_note_none`).
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_note(
+    v: (SpecServer, SpecServer),
+    x: (Seq<u8>, Addr, u64),
+    y: (ConnId, SpecRand),
+    t: Option<ConnId>,
+    r: (Seq<SpecServer>, Seq<Unit>),
+    n: int,
+    tn: Turn,
+    note: Option<(usize, usize)>,
+    m: SpecServer,
+)
+    requires
+        dispatch_ok(v.0, x.0, x.1, x.2, y.1, m) ==> crate::units_g::dgram::told_note(v.0, x.0, x.1, m, note, v.1, t),
+        note is Some ==> dispatch_ok(v.0, x.0, x.1, x.2, y.1, m),
+        x.0.len() <= MAX_RECV,
+        0 <= n < r.1.len() && r.1.len() + 1 == r.0.len() && r.0[n] == v.0 && r.0[n + 1] == m,
+        dispatch_ok(v.0, x.0, x.1, x.2, y.1, m) ==> r.1[n] == (Unit::Datagram { d: x.0, from: x.1, now: x.2, rnd: y.1 }),
+        !dispatch_ok(v.0, x.0, x.1, x.2, y.1, m) ==> r.1[n] is Dropped,
+        forall|k: int| n < k < r.1.len() ==> #[trigger] r.1[k] == (Unit::Slot { c: y.0 }),
+        clock_read(v.1.hist),
+        v.1.hist == m.hist,
+        t == Some(y.0) || t is None,
+        others_kept(v.0, t, v.1),
+        tn.src is Datagram && tn.pumped is None,
+        dispatch_hist(v.0.hist, Ev::Recv { now: x.2, from: x.1, bytes: x.0 }, v.1.hist),
+    ensures
+        note is None ==> unit_none((v.0, x.1, x.2), x.0, y, r, n),
+        note matches Some(j) ==> unit_left(v, x, y, t, r, n, tn, j),
+{
+    hide(dispatch_ok);
+    match note {
+        None => lemma_note_none(v, x, y, t, r, n, m),
+        Some(j) => lemma_unit_left(v, x, y, t, r, n, tn, j, m),
+    }
+}
+
+/// What `Units::on_datagram` ensures of the views, brought to the run: `datagram_unit`'s ghost half. `x`: the datagram; `p`: the turn's
+/// pools, the work's before the unit and after it; `o`: the unit's result.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_done(
+    v: (SpecServer, SpecServer),
+    r: (Seq<SpecServer>, Seq<Unit>),
+    x: (Seq<u8>, Addr, u64),
+    p: (Seq<u8>, Seq<u8>, Seq<u8>),
+    o: UnitOut,
+    note: Option<(usize, usize)>,
+    next: bool,
+    ask: Option<Ask>,
+) -> (rt: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        x.2 == v.0.last_now,
+        explained(v.0, r.0, r.1),
+        at_draw(v.0.hist, r.0, r.1, 2, p.0, p.1),
+        tokens_synced(v.0) && slots_sound(v.0) && routes_held(v.0) && units_inv(v.1),
+        x.0.len() <= MAX_RECV && p.1.len() == crate::io::RAND_POOL,
+        next || v.0.backlog.len() == 0,
+        crate::units::dgram_pool(v.0, x.0, p.1, p.2, o.1@, v.1),
+        dispatch_ok(v.0, x.0, x.1, x.2, rand_of(p.2), o.2@[0]) ==> crate::units_g::dgram::told_note(v.0, x.0, x.1, o.2@[0], note, v.1, o.0),
+        dispatch_ok(v.0, x.0, x.1, x.2, rand_of(p.2), o.2@[0]) || unit_ok(v.0, Unit::Dropped { d: x.0, from: x.1, now: x.2, pool: p.1 }, o.2@[0]),
+        note is Some ==> dispatch_ok(v.0, x.0, x.1, x.2, rand_of(p.2), o.2@[0]),
+        admitted_ok(v.0, o.2@[0]),
+        tail_ok(o, v.1),
+        unit_served(v.0, o.1@, o.2@),
+        units_frame(v.0, v.1, Some(o.1@)),
+        unit_frame(v.0, v.1, o.0),
+        ring_grew(v.0.backlog, v.1.backlog),
+        timer_left(v.0, x.2, o, v.1),
+        forall|c: ConnId| route_spec(v.0.route, x.0) == quic::route::SpecRoute::Existing(c) ==> #[trigger] timers_run(v.0, c, x.2),
+    ensures
+        ({
+            let (tn, n) = (turn_of_unit(Src::Datagram, true, o.1@, v.0.backlog, v.1.backlog, ask), r.1.len() as int);
+            &&& explained(v.1, rt.0, rt.1)
+            &&& ran(r.0, r.1, rt.0, rt.1, Some(tn))
+            &&& at_draw(v.1.hist, rt.0, rt.1, 3, p.0, p.1)
+            &&& told_kept(v.0, v.1)
+            &&& others_kept(v.0, o.0, v.1)
+            &&& v.1.cfg == v.0.cfg && v.1.last_now == v.0.last_now && v.1.size <= v.0.size + size_step()
+            &&& o.0 matches Some(c) ==> v.1.slots.contains_key(c)
+            &&& work_fair(next, tn, false)
+            &&& flush_over(r.0, r.1, rt.0, rt.1, o.0)
+            &&& timer_kept(v.0, x.2, o.0, v.1)
+            &&& unit_tied(v.0, x.2, p.1, tn, o.0, v.1)
+            &&& unit_hist(v.0.hist, v.1.hist, x.0.len())
+            &&& dispatch_hist(v.0.hist, Ev::Recv { now: x.2, from: x.1, bytes: x.0 }, v.1.hist)
+            &&& o.0 matches Some(c) ==> v.0.slots.contains_key(c) ==> cids_after(v.0.route, v.1.route, p.1)
+            &&& note is None ==> unit_none((v.0, x.1, x.2), x.0, (o.1@, rand_of(p.2)), rt, n)
+            &&& note matches Some(j) ==> unit_left(v, x, (o.1@, rand_of(p.2)), o.0, rt, n, tn, j)
+        }),
+{
+    let (t, tc, vs) = (o.0, o.1@, o.2@);
+    let tn = turn_of_unit(Src::Datagram, true, tc, v.0.backlog, v.1.backlog, ask);
+    lemma_timer_kept(v.0, x.2, o, v.1);
+    if v.0.slots.contains_key(tc) {
+        lemma_dgram_drawn(v.0, x.0, p.1, p.2, tc, v.1);
+    }
+    let rt = lemma_dgram_run(v.0, r.0, r.1, x.0, x.1, x.2, p.0, p.1, p.2, tc, vs, tn);
+    lemma_dgram_after(v, r, rt, (t, tc), tn, x, p.1, next, ask);
+    lemma_grew_same(v.1.backlog);
+    lemma_kept_grew(v.1.backlog, v.1.backlog);
+    lemma_explained_len(v.1, rt.0, rt.1);
+    lemma_dgram_note(v, x, (tc, rand_of(p.2)), t, rt, r.1.len() as int, tn, note, vs[0]);
+    rt
+}
+
 /// The held datagram's own unit, and whom it leaves to be told (RFC 9000 §10.3.1).
 #[verifier::spinoff_prover]
 fn datagram_unit<'a, U: Units<'a>, I: Io>(
@@ -3579,39 +3700,17 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
     let ((t, Ghost(tc), Ghost(vs)), note) = u.on_datagram(d, from, now, pool, io, Tracked(b));
     let ghost m2 = pool@;
     let ghost v3 = u.view();
-    proof {
-        u.lemma_wf();
-        lemma_timer_kept(v2, now, (t, Ghost(tc), Ghost(vs)), v3);
-        if v2.slots.contains_key(tc) {
-            lemma_dgram_drawn(v2, d@, p0, pool@, tc, v3);
-        }
-    }
     let ghost tn = turn_of_unit(Src::Datagram, true, tc, v2.backlog, v3.backlog, ask@);
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();
     proof {
-        let (a, z) = lemma_dgram_run(v2, run@, units@, d@, from, now, p, p0, pool@, tc, vs, tn);
+        u.lemma_wf();
+        assert(d@ == rx@.take(len as int));
+        let (a, z) = lemma_dgram_done((v2, v3), (run@, units@), (d@, from, now), (p, p0, m2), (t, Ghost(tc), Ghost(vs)), note, dgrams_next@, ask@);
         rt = a;
         ut = z;
         if tallies(old(io).seen(), v2.hist, waiting(Some((len, from)), rx@)) {
-            assert(d@ == rx@.take(len as int));
             lemma_tally_taken(old(io).seen(), io.seen(), v2.hist, v3.hist, now, from, d@);
-        }
-    }
-    proof {
-        lemma_dgram_after((v2, v3), (run@, units@), (rt, ut), (t, tc), tn, (d@, from, now), p0, dgrams_next@, ask@);
-    }
-    proof {
-        lemma_grew_same(v3.backlog);
-        lemma_kept_grew(v3.backlog, v3.backlog);
-        if note is None {
-            assert(d@ == rx@.take(len as int));
-            lemma_explained_len(v3, rt, ut);
-            lemma_note_none((v2, v3), (d@, from, now), (tc, rand_of(m2)), t, (rt, ut), units@.len() as int, vs[0]);
-        }
-        if let Some((j, path)) = note {
-            assert(d@ == rx@.take(len as int));
-            lemma_unit_left((v2, v3), (d@, from, now), (tc, rand_of(m2)), t, (rt, ut), units@.len() as int, tn, (j, path), vs[0]);
         }
     }
     (t, Ghost(rt), Ghost(ut), Ghost(tn), note, Ghost((tc, rand_of(m2))))
