@@ -372,3 +372,9 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **To learn whether a step relation can say more, say it and run its modules**: `shut_went` took "no later than three PTOs, and the PTO stays" with no new proof.
 - **A building lemma lands with its caller.** proof-callers refuses one without, and the uncalled list only shrinks.
 - `quick.sh` stops at its first target that fails; a `dev.sh` run beside it on a crate below can leave that target with no verdict. Run them one at a time.
+
+## From cl-gonemoved2
+- **"Given up, so taken" may be read of a promise.** A path holds a client's ID from when it is heard; "no unused ID is left" counted it as in use though nothing went
+  under it, and the server closed silently (docs/rca/2026-12-30-reserved-id-counted-as-taken.md). Ask of each "taken" whether the thing was used or only set aside.
+- **One `quick.sh` at a time, or each with its own `QUICK_OUT`.** Two at once on one target gave failures with no error ("0 checks replayed, 0 new"): run seeds in one
+  script, in turn. A submodule is named `CRATE/conn::cids`; `conn/cids` reads as a function.

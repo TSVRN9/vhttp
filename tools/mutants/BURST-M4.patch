@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 1961bce0a..207a5f2f8 100644
+index 0c9ecdaa8..61fa06daf 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -3665,7 +3665,7 @@ impl Connection {
-             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+@@ -3756,7 +3756,7 @@ impl Connection {
+             !ids ==> final(self).issued_g@ == old(self).issued_g@,
      {
          let t = if now > self.now { now } else { self.now };
 -        if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {
 +        if matches!(self.lc.phase(), Phase::Open) && false {
-             self.timeout_quiet(now, rand, Tracked(bud));
+             self.timeout_quiet(now, rand, ids, Tracked(bud));
          } else {
-             self.timeout_fired_b(now, rand, Tracked(bud));
+             self.timeout_fired_b(now, rand, ids, Tracked(bud));

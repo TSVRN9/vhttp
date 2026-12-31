@@ -1118,10 +1118,11 @@ pub open spec fn one_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10
 //# An endpoint MAY discard connection state if it does not have a
 //# validated path on which it can send packets; see Section 8.2.
-/// Every validated address was given up, or the client left us no connection ID to send to it with.
+/// Every validated address was given up, or the client left us no connection ID to send to it with: of those that may go there none
+/// counts for it (`counts_for`, as in `set_aside`).
 pub open spec fn no_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     hs_complete(h, cfg, l, a) && forall|x: Addr| #[trigger] validated(h, a, x) ==> given_up(h, cfg, l, a, x) || forall|c: Seq<u8>|
-        !#[trigger] cid_for(h, a, c, x)
+        #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x)
 }
 
 /// The state is dropped only once the connection's end is over, it has been idle too long, or it can send nothing.
@@ -1178,8 +1179,10 @@ pub open spec fn first_read_past(h: Seq<Ev>, a: Seq<Act>, d: int) -> Option<int>
 }
 
 /// As of the first `n` events a CONNECTION_CLOSE may go to `to`: 292 bytes hold one in an Initial and a Handshake packet, with the longest IDs.
+/// What came is counted since the path there was last forgotten, and for an address the client moved to since a packet from it was
+/// opened (`bytes_close`).
 pub open spec fn close_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
-    validated(h, a, to) || bytes_to(h, a, to) + CLOSE_DATAGRAM_MAX <= 3 * bytes_from(h, cfg, l, n, to)
+    validated(h, a, to) || bytes_to(h, a, to) + CLOSE_DATAGRAM_MAX <= 3 * bytes_close(h, cfg, l, a, n, to)
 }
 
 /// `x` was known when the turn that drew the pool `h[at]` began: drawn as an ID in an earlier turn, or a client's first choice,

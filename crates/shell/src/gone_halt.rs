@@ -471,7 +471,7 @@ pub(crate) proof fn lemma_halted_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
             reveal(world_ok);
         }
         crate::gone_held::lemma_one_path(h, cfg, run, units, ls, p, c, j, x);
-        crate::gone_held::lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s);
+        crate::later_room::lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s, 0);
     } else {
         let k = choose|k: int| #[trigger] slept_since(h, cfg, l, a, k, x);
         crate::gone_woken::lemma_woken_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, k);

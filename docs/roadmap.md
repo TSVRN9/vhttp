@@ -213,6 +213,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-recpaths11 | the server's challenges by its own acts: a sent challenge that can still fail is kept over every unit but a transmit, a timed one past its deadline on an address not validated has failed (`chal_told`, `live_told`); follows phase-cl-recpaths to phase-cl-recpaths10; mm-rec-paths stays open | merged | cl-pathact | 2d563c66c |
 | land-paths | the next main: two proofs split, pins, patches, roadmap rows and the uncalled list, then seven fns over the rlimit cap on some seed split | merged | cl-recpaths11 | aad2e4cfa |
 | cl-pathact2 | a client that moved, the no-ID arm: `set_aside` asks `counts_for`, `act_ok::path_left` wired where a run left a path with no connection ID, `conn_inv` and `path_followed` say what the record of the paths has of the client's IDs (holds phase-cl-pathact; follows cl-pathact); mm-path-act stays open | merged | cl-pathact | 677e074ea |
+| cl-gonemoved6 | gone_ok of a client that moved: the road and round-trip lemmas of the arms, the lone ID taken back in quic; the lemmas wait for the road induction (rows mm-path-act, cl-gonemoved-tls-road stay open) | merged | cl-gonemoved | 9c6e789d2 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

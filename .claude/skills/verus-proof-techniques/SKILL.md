@@ -876,3 +876,22 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   Prove it from the parts in a lemma of its own, with the parts as its `requires` (150% to under 3%). Bisect with a temporary `assume(false)`
   and `scripts/dev.sh CRATE/MOD/FN`; take it out again. `quick.sh` had passed the fn that `dev.sh` showed at 148%: run the seeds before
   trusting a module.
+
+- A thin wrapper (a `choose`, then two calls) over `server_ok_run` and `run_ok` took over 150% with `hide(server_ok_run); hide(run_ok)` and 10%
+  with no hide (`shell::gone_road::lemma_road_view`).
+- `hide(f)` of a `f` that is opaque-unable or already `#[verifier::opaque]` (`lives_are`, `gone_closed::stays`, `same_life`, `life_timed`, `ticks_ok`)
+  can panic Verus with "use of undeclared variable fuel%..": delete the hide.
+- A new module of proofs only needs `#[cfg(verus_keep_ghost)]` on its `mod` line, or plain `cargo build` cannot resolve its imports.
+
+## From cl-gonemoved3 (2026-12-30)
+
+- In `shell` run proofs more `hide`s can break a valid proof: `hide(run_ok)`, `hide(unit_ok)`/`hide(unit_turn)`, `hide(bytes_from)` or
+  `hide(close_fits)` gave "Resource limit exceeded" that went away without them. `hide(server_ok_run)` alone has been safe.
+- A missing precondition of a call reads as a rlimit, not as "precondition not satisfied". Put `assert(<each require>); assume(false);` before
+  the call in a scratch copy and run `--verify-function` with `--output-json --time-expanded`: the one that costs 12000000 is missing.
+- The same holds of a helper lemma you have just split out: if it costs 12000000 while the lines it took were cheap, compare its `requires`
+  with those of every lemma it calls before bisecting further (here `tps_as` and the acts' equality, which `lemma_viewed` asks).
+- An `assume(false)` inside an `assert .. by` block does not cut off what follows the block; put it at statement level.
+- A big spec fn's unfolding in an `ensures` is paid for by every caller: state the bound through a small opaque spec fn
+  (`later_room::close_within`).
+

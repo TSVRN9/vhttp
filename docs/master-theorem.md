@@ -48,7 +48,7 @@ Mended in the statement too: three lawful ends that the acts do not show (`shuts
 Mended in the statement: the room for a held-back close is read at the first clock read at or past the end of the closing period, not at the last read before the state goes; what comes after the period obliges nothing (RFC 9000 §10.2; `shut_unsaid`, docs/rca/2026-12-31-room-read-after-the-period.md).
 
 Mended in the statement: a close that the server may make for a frame it refuses is counted from the PTO as some first frames of that packet left it, since it processes nothing behind the frame (`ended_for`, `brought_close`; docs/rca/2026-12-31-period-from-an-ack-never-taken.md).
-Mended in the statement: an ID of the client's that went only further along a chain of addresses no longer counts as left for an address; RFC 9000 §9.5 lets it be kept only for one whose packets have the same Destination Connection ID (`set_aside`, `counts_for`, docs/rca/2026-12-31-an-id-asked-for-over-a-chain.md). Nor does one that went on to another address since: what counts is where it went last (docs/rca/2026-12-31-an-id-that-moved-on.md). What may be sent is unchanged.
+Mended in the statement: an ID of the client's that went only further along a chain of addresses no longer counts as left for an address; RFC 9000 §9.5 lets it be kept only for one whose packets have the same Destination Connection ID (`set_aside`, `counts_for`, docs/rca/2026-12-31-an-id-asked-for-over-a-chain.md). Nor does one that went on to another address since: what counts is where it went last (docs/rca/2026-12-31-an-id-that-moved-on.md). What may be sent is unchanged. The same word went into `no_path` (E5): a connection may be dropped when no ID that may go to a validated address counts for it (`critic::clauses::lemma_gone_unjoined_rejects`, `lemma_gone_behind_id_rejects`). It loosens the statement.
 
 Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md). The last address validated is the one where the client was last heard, once validated, or last answered a challenge (docs/rca/2026-12-28-reverts-to-the-path-left.md).
 
@@ -206,7 +206,7 @@ Each is a question for its area: change the code, or show that the RFC allows it
 - For IDs to be retired that pile up a server MAY close (`may_close`, RFC 9000 §5.1.2). Ours does not, and `closes_known` says so: it sends sixteen RETIRE_CONNECTION_IDs at a time and the rest wait.
 
 - The active path loses its connection ID while another validated path has one: `rewrite_active` closes silently, and
-  `no_path` allows that only when no validated path is left (E5).
+  `no_path` allows that only when no validated path is left with an ID that counts for it (E5).
 - A path's challenge timer runs from the server's own PTO at the time; `given_up` takes three times the larger of the
   current path's PTO and the new path's (RFC 9000 §8.2.4) (E5).
 - `errors_seen` and `asleep_ok` oblige a CONNECTION_CLOSE for every violation; the refusal paths that drop a packet with an

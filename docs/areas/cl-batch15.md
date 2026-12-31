@@ -44,3 +44,18 @@ left those unchecked. A `dev.sh` run over all of them found what follows; none c
 
 Checked (seed 0): `quick.sh` on the modules named here; `dev.sh` on all modules of the join and of pathact2; `cargo test --workspace`; the gates.
 `quic::Connection::poll_transmit` (8.55M, over the line) has a solver of its own: 7.54M.
+
+## Fifth handover: phase-cl-gonemoved6 9c6e789d2
+
+What needed a choice (the statement as merged is the one of each side; nothing further changed):
+- MAX_UNCALLED 89 to 98: the lemmas of a moved client that gonemoved6 stages wait for the road induction (rows mm-path-act,
+  cl-gonemoved-tls-road). gonemoved6 itself fails `proof-callers`.
+- `gone_road`: this side's `held_close_at` asks `took_far`, which is wider than gonemoved6's `took_last`. The four staged road lemmas of held
+  closes keep gonemoved6's scope (`took_last` in their premises). A history with `took_far` only is not covered by them; they have no caller.
+- `critic::cut_short`: gonemoved6's two new rejecting lemmas restated with this side's case of the first read past the deadline.
+- Over the limit in the merged tree, split with no contract change: `Paths::abandon_at`, `Connection::fresh_dcid`, `part_from`, `home_first`'s
+  step (quic), `lemma_unfit_either`, `lemma_pump_room` (shell). gonemoved6 itself has `fresh_dcid` and `rewrite_active` over.
+- Mutant patches BURST-M4, T1-M1, T1-M7 regenerated: stale since ee6fac7fe.
+
+Checked: `quick.sh quic/conn::cids`, `quic/path`; `dev.sh` on the merge's modules, quic cids and path on seeds 1-4; `cargo test --workspace`; the
+cheap gates. Not run: whole crates, ct-check, mutants.

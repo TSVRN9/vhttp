@@ -534,6 +534,8 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         conn_fed(b, c, path, m),
         // the path was there for the first, or that had no bytes to count
         n == 0 || (path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)),
+        // and only one of the two had bytes
+        m == 0 || n == 0 && (path matches Some(p) ==> !b.paths.paths.has(p)),
     ensures
         conn_fed(a, c, path, n + m),
 {
@@ -793,7 +795,8 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         first || a.v_phase_spec() is Open,
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
         !(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids(),
-        first && a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> crate::conn::recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
+        first && a.v_has_path(cx.path) && !(a.v_phase_spec() is Draining) && !(a.v_phase_spec() is Closed) ==> crate::conn::recv_counted(
+            a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
         b.v_phase_spec() is Open ==> takes_fed(a, b),
     ensures
         conn_fed(a, b, Some(cx.path), if first || !a.paths.paths.ever(cx.path) { len as nat } else { 0 }),

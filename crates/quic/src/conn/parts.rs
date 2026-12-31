@@ -224,6 +224,8 @@ pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths
     &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.ever(out_log[i].path)
     // §9.5: every packet went under a CID its path was given.
     &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
+    // None went under an ID a path holds alone and has sent nothing on, so it may be given to another.
+    &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_spent(paths, #[trigger] out_log[i])
 }
 
 /// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer and not the zero-length one, are joined

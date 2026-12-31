@@ -491,7 +491,7 @@ proof fn lemma_view_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(ls == led_of(run, units, units.len() as int).0.ls) by {
         reveal(lives_are);
     }
-    lemma_run_len(h, cfg, run, units);
+    crate::moves::lemma_run_len(h, cfg, run, units);
     lemma_born_at(h, cfg, run, units, ls, j);
     lemma_born_before(h, cfg, run, units, ls, i, i, c, j);
     assert(ticks_ok(h, ls[j])) by {

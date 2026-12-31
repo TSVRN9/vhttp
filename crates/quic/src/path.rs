@@ -454,9 +454,35 @@ pub struct Path {
     /// The data of the newest `PAST_CAP` challenges sent, answered or not, each with whether its datagram reached 1200
     /// bytes (`sent_ok`): data another path sent too validates neither (§8.2.1).
     sent: Past,
+    /// `dcid` was given fresh, to this path alone since (`Connection::unlone`), and no datagram went on the path since (`on_sent`).
+    lone: bool,
 }
 
 impl Path {
+    /// The outstanding challenge is kept in `past` and cleared (split from `Paths::abandon_at` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn give_up_challenge(&mut self)
+        requires
+            old(self).past.wf(),
+            old(self).challenge is Some,
+        ensures
+            final(self).past.wf(),
+            final(self).past.view() == past_push(old(self).past.view(), (old(self).challenge.unwrap().0, old(self).challenge.unwrap().2)),
+            final(self).lost == lost_after(old(self)@),
+            *final(self) == (Path { challenge: None, past: final(self).past, lost: final(self).lost, ..*old(self) }),
+    {
+        if let Some((d, _, padded)) = self.challenge {
+            let full = self.past.full();
+            self.past.push((d, padded));
+            if padded && !self.mtu_ok {
+                self.lost = self.past.older_count();
+            } else if full && self.lost > 0 {
+                self.lost = self.lost - 1;
+            }
+        }
+        self.challenge = None;
+    }
+
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     closed spec fn drop_work(&self) -> nat {
         let Path {
@@ -479,6 +505,7 @@ impl Path {
             lost: _,
             heard: _,
             sent: _,
+            lone: _,
         } = *self;
         amp.drop_work()
         // `responses`: `Copy` elements.
@@ -530,6 +557,8 @@ pub struct SpecPath {
     pub sent: Seq<([u8; 8], bool)>,
     /// How many of the oldest `past` are older than a challenge of 1200 bytes given up while `mtu_ok` was not set.
     pub lost: u8,
+    /// No other path was ever given its DCID, and no datagram went on it since: RFC 9000 §9.5 binds such an ID to no address.
+    pub lone: bool,
 }
 
 pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
@@ -571,6 +600,7 @@ impl View for Path {
             heard: self.heard,
             sent: self.sent.view(),
             lost: self.lost,
+            lone: self.lone,
         }
     }
 }
@@ -650,6 +680,7 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
         heard: 0,
         sent: Seq::empty(),
         lost: 0,
+        lone: false,
     }
 }
 
@@ -661,6 +692,21 @@ pub open spec fn dcid_set(p: SpecPath, d: Option<Seq<u8>>, rec: bool) -> SpecPat
             Some(c) if rec => p.dcids.push(c),
             _ => p.dcids,
         },
+        lone: false,
+        ..p
+    }
+}
+
+/// `p` with no DCID, and `c` left out of its history.
+pub open spec fn forgot_path(p: SpecPath, drop: bool) -> SpecPath {
+    SpecPath {
+        dcid: None,
+        dcids: if drop {
+            p.dcids.drop_last()
+        } else {
+            p.dcids
+        },
+        lone: false,
         ..p
     }
 }
@@ -1122,6 +1168,27 @@ pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
     &&& b.active_spec() == a.active_spec()
     &&& b.retired_spec() == a.retired_spec()
     &&& forall|q: PathId| q != id ==> #[trigger] b.path(q) == a.path(q)
+}
+
+/// `b` is `a` but for `lone`, which only goes.
+pub open spec fn lone_off(a: SpecPath, b: SpecPath) -> bool {
+    b == (SpecPath { lone: b.lone, ..a }) && (b.lone ==> a.lone)
+}
+
+/// `kept`, but that other paths may have stopped being `lone`.
+pub open spec fn kept_lone(a: Paths, b: Paths, id: PathId) -> bool {
+    &&& b.ids() == a.ids()
+    &&& b.active_spec() == a.active_spec()
+    &&& b.retired_spec() == a.retired_spec()
+    &&& forall|q: PathId| q != id ==> lone_off(a.path(q), #[trigger] b.path(q))
+}
+
+pub proof fn lemma_kept_lone(a: Paths, b: Paths, id: PathId)
+    requires
+        kept(a, b, id),
+    ensures
+        kept_lone(a, b, id),
+{
 }
 
 /// T7: a `Path`'s slot in the vector (rustc checks it, at the end of this file).
@@ -1996,6 +2063,7 @@ impl Paths {
             lost: 0,
             heard: 0,
             sent: Past::new(),
+            lone: false,
         };
         proof {
             reveal(sent_told);
@@ -2652,6 +2720,7 @@ impl Paths {
             final(self).path(id) == (SpecPath {
                 amp_trace: old(self).path(id).amp_trace.push(AmpEv::Sent(n as nat)),
                 budget: final(self).path(id).budget,
+                lone: false,
                 ..old(self).path(id)
             }),
             final(self).path(id).budget <= old(self).path(id).budget,
@@ -2664,6 +2733,7 @@ impl Paths {
             assert(path_wf(self.paths@[i as int]));
         }
         self.paths.at_mut(i).amp.on_sent(n);
+        self.paths.at_mut(i).lone = false;
         proof {
             let t = a.paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Sent(n as nat)).drop_last() =~= t);
@@ -3449,16 +3519,7 @@ impl Paths {
             assert(path_wf(self.paths@[i as int]));
             Paths::lemma_lowest_expired(a, i as int, now, pto_us);
         }
-        if let Some((d, _, padded)) = self.paths.index(i).challenge {
-            let full = self.paths.index(i).past.full();
-            self.paths.at_mut(i).past.push((d, padded));
-            if padded && !self.paths.index(i).mtu_ok {
-                self.paths.at_mut(i).lost = self.paths.index(i).past.older_count();
-            } else if full && self.paths.index(i).lost > 0 {
-                self.paths.at_mut(i).lost = self.paths.index(i).lost - 1;
-            }
-        }
-        self.paths.at_mut(i).challenge = None;
+        self.paths.at_mut(i).give_up_challenge();
         match self.paths.index(i).state {
             PathState::Validated => {
                 if !self.paths.index(i).mtu_ok {
@@ -3772,8 +3833,133 @@ impl Paths {
             None => None,
         };
         self.paths.at_mut(i).dcids = Ghost(dcid_set(a.path(id), opt_slice_view(d), rec).dcids);
+        self.paths.at_mut(i).lone = false;
         proof {
             lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            Paths::lemma_set(a, *self, i as int);
+        }
+    }
+
+    /// Whether no other path was ever given `id`'s DCID.
+    pub fn lone(&self, id: PathId) -> (r: bool)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            r == self.path(id).lone,
+    {
+        let i = self.find(id);
+        self.paths.index(i).lone
+    }
+
+    /// Path `id`'s DCID is its own alone (`lone`), or may be another's too.
+    pub fn set_lone(&mut self, id: PathId, lone: bool)
+        requires
+            old(self).wf(),
+            old(self).has(id),
+        ensures
+            final(self).wf(),
+            kept(*old(self), *final(self), id),
+            final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
+            final(self).path(id) == (SpecPath { lone, ..old(self).path(id) }),
+    {
+        let i = self.find(id);
+        let ghost a = *self;
+        proof {
+            assert(path_wf(self.paths@[i as int]));
+        }
+        self.paths.at_mut(i).lone = lone;
+        proof {
+            lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            reveal(sent_told);
+            Paths::lemma_set(a, *self, i as int);
+        }
+    }
+
+    /// Every path that sends with `c` stops being `lone`: `c` is about to be another path's too.
+    pub fn unlone(&mut self, c: &[u8])
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).ids() == old(self).ids(),
+            final(self).active_spec() == old(self).active_spec(),
+            final(self).retired_spec() == old(self).retired_spec(),
+            final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
+            forall|q: PathId| lone_off(old(self).path(q), #[trigger] final(self).path(q)),
+            forall|q: PathId| #[trigger] final(self).has(q) && final(self).path(q).dcid == Some(c@) ==> !final(self).path(q).lone,
+    {
+        let ghost s0 = *self;
+        let mut i: usize = 0;
+        while i < self.paths.len()
+            invariant
+                s0 == *old(self),
+                self.wf(),
+                i <= self.paths@.len(),
+                self.ids() == s0.ids(),
+                self.active_spec() == s0.active_spec(),
+                self.retired_spec() == s0.retired_spec(),
+                self.last_validated_spec() == s0.last_validated_spec(),
+                self.hist_spec() == s0.hist_spec(),
+                forall|q: PathId| lone_off(s0.path(q), #[trigger] self.path(q)),
+                forall|k: int| 0 <= k < i ==> ((#[trigger] self.paths@[k])@.dcid == Some(c@) ==> !self.paths@[k]@.lone),
+            decreases self.paths@.len() - i,
+        {
+            let same = match &self.paths.index(i).dcid {
+                Some(d) => crate::cid::eq_bytes(d.as_slice(), c),
+                None => false,
+            };
+            if same {
+                let ghost a = *self;
+                proof {
+                    assert(path_wf(self.paths@[i as int]));
+                }
+                self.paths.at_mut(i).lone = false;
+                proof {
+                    lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            reveal(sent_told);
+                    Paths::lemma_set(a, *self, i as int);
+                    assert(self.ids() =~= a.ids());
+                    assert forall|q: PathId| lone_off(s0.path(q), #[trigger] self.path(q)) by {
+                        assert(lone_off(s0.path(q), a.path(q)));
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|q: PathId| #[trigger] self.has(q) && self.path(q).dcid == Some(c@) implies !self.path(q).lone by {
+                let j = self.lemma_has(q);
+                self.lemma_index(j);
+            }
+        }
+    }
+
+    /// Path `id` gives up its DCID; `drop`: as if never given it, for no datagram went under it there.
+    pub fn forget_dcid(&mut self, id: PathId, Ghost(drop): Ghost<bool>)
+        requires
+            old(self).wf(),
+            old(self).has(id),
+        ensures
+            final(self).wf(),
+            kept(*old(self), *final(self), id),
+            final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
+            final(self).path(id) == forgot_path(old(self).path(id), drop),
+    {
+        let i = self.find(id);
+        let ghost a = *self;
+        proof {
+            assert(path_wf(self.paths@[i as int]));
+        }
+        self.paths.at_mut(i).dcid = None;
+        self.paths.at_mut(i).dcids = Ghost(forgot_path(a.path(id), drop).dcids);
+        self.paths.at_mut(i).lone = false;
+        proof {
+            lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            reveal(sent_told);
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -3911,6 +4097,18 @@ impl Paths {
     {
         let (i, j) = (self.find(p), self.find(q));
         self.paths.index(i).heard & self.paths.index(j).heard != 0
+    }
+
+    /// `SpecPath::heard` of path `id`.
+    pub fn heard_of(&self, id: PathId) -> (r: u32)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            r == self.path(id).heard,
+    {
+        let i = self.find(id);
+        self.paths.index(i).heard
     }
 
     /// The peer used our CID `d` on path `id`.

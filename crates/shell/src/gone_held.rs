@@ -9,7 +9,7 @@ use vstd::prelude::*;
 
 use crate::amps::{amp_told, amps_told, path_counts, lemma_amps_upto, slot_amp};
 use crate::amps_low::home_recv;
-use crate::amps_named::{counted_le, counted_within, home_is, lemma_from_counted, lemma_named_counted, lemma_slot_home};
+use crate::amps_named::{counted_le, counted_within, home_is, lemma_from_counted, lemma_named_counted, lemma_slot_home, lemma_view_hist};
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_closed::lemma_home_stays;
@@ -351,6 +351,7 @@ pub(crate) proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         0 <= n <= run[p].hist.len(),
     ensures
         bytes_from(h, cfg, ts[j], n as nat, x) <= recv_sum(tr(run[p].slots[c].q.h3s.conn.paths.paths, 0)),
+        ev_peer(h[born(ts[j])]) == x,
 {
     hide(server_ok_run);
     lemma_run_len(h, cfg, run, units);
@@ -373,7 +374,7 @@ pub(crate) proof fn lemma_view_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
 
 /// The acts at the view hold the packet of act `s` of the later `a`.
 #[verifier::spinoff_prover]
-proof fn lemma_in_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId, j: int, a: Seq<Act>, s: int)
+pub(crate) proof fn lemma_in_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId, j: int, a: Seq<Act>, s: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= p < i <= units.len(),
@@ -384,6 +385,8 @@ proof fn lemma_in_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         0 <= s < a.len() && a[s] is Opened,
     ensures
         0 <= a[s]->Opened_at < run[p].hist.len(),
+        exists|v: int| 0 <= v < led_of(run, units, p).0.ls[j].acts.len() && (#[trigger] led_of(run, units, p).0.ls[j].acts[v]) is Opened
+            && led_of(run, units, p).0.ls[j].acts[v]->Opened_at == a[s]->Opened_at,
 {
     hide(server_ok_run);
     let (b, f) = (led_of(run, units, p).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
@@ -416,6 +419,7 @@ proof fn lemma_quiet_holds(h: Seq<Ev>, hp: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a:
         0 <= s < a.len() && a[s] is Opened,
     ensures
         0 <= a[s]->Opened_at < hp.len(),
+        exists|v: int| 0 <= v < b.len() && (#[trigger] b[v]) is Opened && b[v]->Opened_at == a[s]->Opened_at,
 {
     reveal(quiet_since);
     let v = lemma_place(f, a, s);
@@ -441,65 +445,68 @@ pub(crate) proof fn lemma_no_room(t: Seq<quic::amp::AmpEv>, to: nat, from: nat)
 {
 }
 
-/// The close did not fit: the slot was found held back at view `p`, on its first path, however the client moved; `ts` are the lives, `z` the
-/// whole one.
+/// The counts of `lemma_unfit`, at the view: what came by the last clock read is no more than what came through the packet's datagram,
+/// which the path counted.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, p: int, i: int, c: ConnId,
-    j: int, x: Addr, s: int)
+pub(crate) proof fn lemma_unfit_count(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, z: Life, p: int, c: ConnId, j: int, x: Addr,
+    a: Seq<Act>, t: nat, o: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ts),
         ts == led_of(run, units, units.len() as int).0.ls,
-        tps_as(led_of(run, units, units.len() as int).0, ls),
         0 <= j < ts.len(),
         ticks_ok(h, ts[j]),
-        same_life(ts[j], ls[j]),
+        ts[j].acts.len() > 0,
+        same_life(ts[j], z),
         life_timed(h, ts[j]),
-        life_timed(h, ls[j]),
-        ls[j].acts == whole_of(run, units, units.len() as int)[j],
-        0 <= p < i < units.len(),
-        stays(run, c, p, i),
-        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
-        holds_back(run[p], units[p], c),
-        // the server holds the close back on its first path, which goes to `x`
+        life_timed(h, z),
+        z.acts == whole_of(run, units, units.len() as int)[j],
+        z.acts.len() > 0 && z.acts.last() is Gone,
+        a == z.acts.drop_last(),
+        0 <= p < units.len(),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        j < led_of(run, units, p).0.ls.len(),
+        run[p].slots.contains_key(c),
+        crate::amps_low::counting(run[p].slots[c].q),
+        born(ts[j]) < run[p].hist.len(),
+        0 <= o < run[p].hist.len(),
         run[p].slots[c].addrs.contains_key(0) && run[p].slots[c].addrs[0] == x,
         lacks_room(tr(run[p].slots[c].q.h3s.conn.paths.paths, 0), CLOSE_DATAGRAM_MAX as nat),
-        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        strip(ls[j].acts.drop_last()) == strip(led_of(run, units, i).0.ls[j].acts),
-        0 <= s < ls[j].acts.drop_last().len(),
-        ls[j].acts.drop_last()[s] is Opened,
-        !validated(h, ls[j].acts.drop_last(), x),
-        silent_after(h, cfg, ls[j], ls[j].acts.drop_last(), s, x),
+        !validated(h, a, x),
+        bytes_from(h, cfg, z, t, x) <= bytes_from(h, cfg, z, (o + 1) as nat, x),
+        bytes_from(h, cfg, z, (o + 1) as nat, x) <= u64::MAX / 4,
     ensures
-        last_tick(ls[j].acts.drop_last()) matches Some(t) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t as nat, x),
+        !close_fits(h, cfg, z, a, t, x),
 {
     hide(server_ok_run);
-    lemma_run_len(h, cfg, run, units);
-    let (z, a) = (ls[j], ls[j].acts.drop_last());
-    let o = a[s]->Opened_at;
-    let t = last_tick(a)->0;
-    lemma_who_back(h, cfg, run, units, p, i, c);
-    assert(run[p].slots.contains_key(c));
-    assert(j < led_of(run, units, p).0.ls.len()) by {
-        lemma_led_heard(h, cfg, run, units, p);
-        reveal(world_ok);
-    }
-    lemma_in_view(h, cfg, run, units, p, i, c, j, a, s);
     lemma_apart(h, cfg, run, units, p, c);
-    lemma_born_at(h, cfg, run, units, ts, j);
     let tr0 = tr(run[p].slots[c].q.h3s.conn.paths.paths, 0);
-    let e = led_of(run, units, p).0.ls[j].acts;
     assert(born(ts[j]) == born(z)) by {
         lemma_same_born(ts[j], z);
-    }
-    assert(born(ts[j]) < run[p].hist.len()) by {
-        lemma_born_before(h, cfg, run, units, ts, p, i, c, j);
     }
     lemma_view_recv(h, cfg, run, units, ts, p, c, j, x, o + 1);
     lemma_bytes_blind(h, cfg, ts[j], z, (o + 1) as nat, x);
     lemma_sent_upto(h, cfg, run, units, p, j, z, x);
-    lemma_no_room(tr0, bytes_to(h, a, x), bytes_from(h, cfg, z, t as nat, x));
+    lemma_unfit_home(h, cfg, z, a, t, x, tr0);
+}
+
+/// At the address the life began at, a path with no room for the close leaves the statement's count none.
+#[verifier::spinoff_prover]
+proof fn lemma_unfit_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr, t: Seq<quic::amp::AmpEv>)
+    requires
+        x == ev_peer(h[born(l)]),
+        !validated(h, a, x),
+        lacks_room(t, CLOSE_DATAGRAM_MAX as nat),
+        sent_sum(t) <= bytes_to(h, a, x),
+        bytes_from(h, cfg, l, n, x) <= recv_sum(t),
+        bytes_from(h, cfg, l, n, x) <= u64::MAX / 4,
+    ensures
+        !close_fits(h, cfg, l, a, n, x),
+{
+    assert(bytes_close(h, cfg, l, a, n, x) == bytes_since(h, cfg, l, a, n, x));
+    assert(bytes_since(h, cfg, l, a, n, x) <= bytes_from(h, cfg, l, n, x));
+    lemma_no_room(t, bytes_to(h, a, x), bytes_from(h, cfg, l, n, x));
 }
 
 /// The life was born by the view.
@@ -735,7 +742,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 
 /// A period as long as the whole packet's, from the packet on, was over.
 #[verifier::spinoff_prover]
-proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
+pub(crate) proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
@@ -755,7 +762,7 @@ proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int)
 }
 
 /// What `gone_first::took_far` leaves after the packet.
-proof fn lemma_quiet_after(a: Seq<Act>, s: int)
+pub(crate) proof fn lemma_quiet_after(a: Seq<Act>, s: int)
     requires
         crate::gone_fed::last_taken(a, s),
         forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent),
@@ -857,7 +864,7 @@ pub(crate) proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: i
     crate::gone_closed::lemma_waited_stays(h, cfg, l, s, n);
 }
 
-proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
+pub(crate) proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 1,
         crate::gone_idle::clocked(h, l),
@@ -922,7 +929,7 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(world_ok);
     }
     lemma_one_path(h, cfg, run, units, ls, p, c, j, x);
-    lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s);
+    crate::later_room::lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s, 0);
     lemma_home_stays(h, cfg, l, a, s + 1, x);
     lemma_held_ok(h, cfg, l, s);
 }
