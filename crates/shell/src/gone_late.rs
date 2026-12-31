@@ -1028,8 +1028,9 @@ pub(crate) proof fn lemma_late_ending(h: Seq<Ev>, cfg: SpecConfig, z: Life, b: S
         closed_by_us(h, b) is Some,
     ensures
         ending(h, cfg, z, b),
-        ended_for(h, cfg, z, b, false) == kept_for(h, cfg, z, b, false),
+        ended_for(h, cfg, z, b, false) <= kept_for(h, cfg, z, b, false),
 {
+    crate::closing_period::lemma_closed_bound(h, cfg, z, b, false);
     assert(ending(h, cfg, z, b));
 }
 
@@ -1063,7 +1064,7 @@ pub(crate) proof fn lemma_late_ran(h: Seq<Ev>, cfg: SpecConfig, z: Life, e: Seq<
     lemma_late_ending(h, cfg, z, b);
     lemma_late_earlier(h, cfg, z, e, n);
     lemma_end_first(h, cfg, z, e, n + 1);
-    lemma_over_gone(h, cfg, z, e, time_of(h, b) + kept_for(h, cfg, z, b, false));
+    lemma_over_gone(h, cfg, z, e, time_of(h, b) + ended_for(h, cfg, z, b, false));
 }
 
 /// The wait for the client had run out.

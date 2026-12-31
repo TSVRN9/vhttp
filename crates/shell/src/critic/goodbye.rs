@@ -170,10 +170,29 @@ proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spec
 {
     lemma_kept(h, cfg, l, a, p, ch, long);
     lemma_first_time(h, a);
+    if a.len() == 2 {
+        lemma_no_close(h, cfg, l, a);
+        crate::closing_period::lemma_closed_whole(h, cfg, l, a, long);
+    }
     if a.len() == 1 {
         lemma_first_period();
         lemma_first_delay();
         crate::critic::ended::lemma_ended_first(h, cfg, l, a, long, first_closing());
+    }
+}
+
+/// A packet and what TLS made of it are no close of ours.
+proof fn lemma_no_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() == 2 && a[0] is Opened && a[1] is Tls,
+    ensures
+        forall|s: int| !#[trigger] brought_close(h, cfg, l, a, s),
+{
+    reveal_with_fuel(closed_by_us, 3);
+    assert(a.drop_last().last() == a[0] && a.drop_last().drop_last().len() == 0);
+    assert(closed_by_us(h, a) is None);
+    assert forall|s: int| !#[trigger] brought_close(h, cfg, l, a, s) by {
+        reveal(brought_close);
     }
 }
 

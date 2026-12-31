@@ -5,9 +5,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
+use crate::closing_period::{lemma_brought, lemma_closed_whole, lemma_one_bringer};
+#[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{rtt_base, rtt_init};
+#[cfg(verus_keep_ghost)]
+use quic::codes::AEAD_LIMIT_REACHED;
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -90,6 +94,126 @@ pub proof fn lemma_end_acks_late_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
     lemma_end_begins(h, cfg, l, a, true);
     lemma_upto_bounds(h, cfg, l, a, n, a.last()->Opened_p.frames.len());
+}
+
+/// The period that such a close begins.
+proof fn lemma_close_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int)
+    requires
+        a.len() > 0 && a.last() is Sent,
+        brought_close(h, cfg, l, a, s),
+    ensures
+        ended_for(h, cfg, l, a, false) <= kept_upto(h, cfg, l, a.take(s + 1), a[s]->Opened_p.frames.len(), false),
+{
+    reveal(ended_closed);
+    let c = choose|c: int| #[trigger] brought_close(h, cfg, l, a, c);
+    lemma_one_bringer(h, cfg, l, a, c, s);
+}
+
+/// The end that begins with `a`, whatever ended it.
+proof fn lemma_end_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int)
+    requires
+        a.len() > 0,
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a.drop_last(), false) is None,
+        e == ended_for(h, cfg, l, a, false),
+    ensures
+        end_at(h, cfg, l, a, false) == Some(time_of(h, a) + e),
+{
+}
+
+/// Named after the old rule, which counted such a close from the PTO as the whole packet left it. The packet brings a reason that the server may
+/// close for, and an ACK frame of it raises the round trip. A server that refused the frame before that one never took the ACK: three times the PTO
+/// as the first `n` frames left it, from the close on, is long enough (RFC 9000 §10.2).
+pub proof fn lemma_close_before_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int, n: int)
+    requires
+        a.len() > 0 && a.last() is Sent,
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a.drop_last(), false) is None,
+        brought_close(h, cfg, l, a, s),
+        0 <= n <= a[s]->Opened_p.frames.len(),
+    ensures
+        end_at(h, cfg, l, a, false) matches Some(d) && d <= time_of(h, a) + ptos_to(h, cfg, l, a.take(s).push(cut_to(a[s], n)), current_path(h, cfg,
+            l, a.take(s + 1))),
+{
+    lemma_brought(h, cfg, l, a, s);
+    lemma_close_period(h, cfg, l, a, s);
+    lemma_end_first(h, cfg, l, a, ended_for(h, cfg, l, a, false));
+    lemma_packet_cut(h, cfg, l, a, s, n);
+}
+
+/// The least over the cuts of the packet of act `s` is no more than the period as its first `n` frames left it.
+proof fn lemma_packet_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int, n: int)
+    requires
+        0 <= s < a.len(),
+        a[s] is Opened,
+        0 <= n <= a[s]->Opened_p.frames.len(),
+    ensures
+        kept_upto(h, cfg, l, a.take(s + 1), a[s]->Opened_p.frames.len(), false) <= ptos_to(h, cfg, l, a.take(s).push(cut_to(a[s], n)), current_path(
+            h, cfg, l, a.take(s + 1))),
+{
+    let b = a.take(s + 1);
+    assert(b.drop_last() =~= a.take(s) && b.last() == a[s]);
+    lemma_upto_bounds(h, cfg, l, b, n, a[s]->Opened_p.frames.len());
+    lemma_cut_is(h, cfg, l, b, n);
+}
+
+/// The near case: the reason stood before the last packet was opened, so the server went on reading after it. The whole of what it took counts, and
+/// a state gone sooner is refused.
+pub proof fn lemma_reason_before_last_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int)
+    requires
+        a.len() > 0 && a.last() is Sent,
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a.drop_last(), false) is None,
+        0 <= s < a.len() && a[s] is Opened,
+        forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Opened),
+        closed_by_us(h, a) matches Some((app, c)) && may_close_read(h, cfg, l, a.take(s), app, c),
+    ensures
+        end_at(h, cfg, l, a, false) == Some(time_of(h, a) + kept_for(h, cfg, l, a, false)),
+{
+    assert forall|t: int| !#[trigger] brought_close(h, cfg, l, a, t) by {
+        if brought_close(h, cfg, l, a, t) {
+            lemma_brought(h, cfg, l, a, t);
+            if t < s {
+                assert(a[s] is Opened);
+            } else if s < t {
+                assert(a[t] is Opened);
+            }
+        }
+    }
+    lemma_end_whole(h, cfg, l, a);
+}
+
+/// ... and so of a reason that the server MUST close for, which ends the connection with its packet (`ending`), and of the other closes of ours that
+/// no frame refused brought: the application's, and the AEAD's limits', which close once the packets are through.
+pub proof fn lemma_other_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0 && a.last() is Sent,
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a.drop_last(), false) is None,
+        must_close(h, cfg, l, a) || (closed_by_us(h, a) matches Some((app, c)) && (app || c == AEAD_LIMIT_REACHED)),
+    ensures
+        end_at(h, cfg, l, a, false) == Some(time_of(h, a) + kept_for(h, cfg, l, a, false)),
+{
+    assert forall|t: int| !#[trigger] brought_close(h, cfg, l, a, t) by {
+        if brought_close(h, cfg, l, a, t) {
+            lemma_brought(h, cfg, l, a, t);
+        }
+    }
+    lemma_end_whole(h, cfg, l, a);
+}
+
+/// An end that begins with a datagram of ours that no packet's refused frame brought.
+proof fn lemma_end_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0 && a.last() is Sent,
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a.drop_last(), false) is None,
+        forall|t: int| !#[trigger] brought_close(h, cfg, l, a, t),
+    ensures
+        end_at(h, cfg, l, a, false) == Some(time_of(h, a) + kept_for(h, cfg, l, a, false)),
+{
+    lemma_closed_whole(h, cfg, l, a, false);
+    lemma_end_first(h, cfg, l, a, kept_for(h, cfg, l, a, false));
 }
 
 /// A packet without an ACK frame, before any round trip was measured: the period is the first one, whichever frames were taken.

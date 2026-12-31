@@ -294,6 +294,7 @@ pub(crate) proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
     }
     crate::gone_waited::lemma_three(h, cfg, l, b, x);
     assert(kept_for(h, cfg, l, b, false) <= 3 * pto);
+    crate::closing_period::lemma_closed_bound(h, cfg, l, b, false);
     assert(ended_for(h, cfg, l, b, false) <= kept_for(h, cfg, l, b, false)) by {
         if b.last() is Opened {
             lemma_upto_low(h, cfg, l, b, b.last()->Opened_p.frames.len());

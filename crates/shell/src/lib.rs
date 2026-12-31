@@ -161,6 +161,12 @@ pub mod home_wait;
 pub mod home_near;
 #[cfg(verus_keep_ghost)]
 pub mod late;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod late_room;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod closing_period;
 #[cfg(verus_keep_ghost)]
 pub mod late_reply;
 #[cfg(verus_keep_ghost)]
@@ -376,6 +382,12 @@ pub mod gone_first;
 pub mod gone_halt;
 #[cfg(verus_keep_ghost)]
 pub mod gone_probed;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gone_past;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gone_brought;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
