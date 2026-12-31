@@ -763,7 +763,7 @@ pub trait H3ServerApi: Sized {
     ;
 
     /// `Connection::on_timeout`, then `pump`.
-    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<
         AppEvent,
     >)
         requires
@@ -791,6 +791,8 @@ pub trait H3ServerApi: Sized {
                 h3s_pending_events(old(self).view()),
                 old(self).mem_len(),
             ),
+            // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
+            !ids ==> final(self).view().conn.cids.issued_g == old(self).view().conn.cids.issued_g,
     ;
 
     /// The response head to request stream `id` and `resp.body` as the first piece of its body (refused `Busy` while

@@ -46,7 +46,7 @@ fn open() -> Connection {
 fn over(c: &mut Connection) -> u64 {
     loop {
         let t = c.next_timeout().expect("a deadline until it is closed");
-        c.on_timeout_b(t, &rnd(3), Tracked::assume_new());
+        c.on_timeout_b(t, &rnd(3), true, Tracked::assume_new());
         if c.phase() == Phase::Closed {
             return t;
         }

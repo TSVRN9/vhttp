@@ -196,9 +196,9 @@ fn refused_first_datagram_kept_three_pto() {
         }
         let t = s.next_timeout(Tracked::assume_new()).expect("the closing period's end");
         assert!(t >= 2_997_000, "{t}"); // three times the initial PTO, 999 ms (RFC 9002 §6.2.2)
-        s.on_timeout(t - 1, &R(2).conn, Tracked::assume_new());
+        s.on_timeout(t - 1, &R(2).conn, true, Tracked::assume_new());
         assert!(!s.is_closed(Tracked::assume_new()));
-        s.on_timeout(t, &R(3).conn, Tracked::assume_new());
+        s.on_timeout(t, &R(3).conn, true, Tracked::assume_new());
         assert!(s.is_closed(Tracked::assume_new()));
     }
 }

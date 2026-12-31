@@ -430,22 +430,24 @@ proof fn lemma_count(v0: SpecServer, w: SpecServer, c: ConnId)
     }
 }
 
-/// The timer's step leaves its slot ready for the unit's tail: its CIDs are the pool's, its paths and deadline kept.
-proof fn lemma_timer_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>)
+/// The timer's step leaves its slot ready for the unit's tail: its CIDs are the pool's, or none were drawn (not `ids`); its
+/// paths and deadline kept.
+proof fn lemma_timer_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, now: u64, rnd: Seq<u8>, ids: bool, ev: Seq<AppEvent>)
     requires
         units_inv(v0),
         routes_ok::<S>(v0.slots, v0.route),
         v0.slots.contains_key(c),
         rnd.len() == RAND_POOL,
-        part_fresh(rnd, v0.route),
+        ids ==> part_fresh(rnd, v0.route),
+        !ids ==> quictls::drawn::draws_of(q) == quictls::drawn::draws_of(v0.slots[c].q),
         timeout_step(v0.slots[c].q, now, rand_of(rnd).conn, q, ev),
     ensures
         slot_from(v0.cfg.reset_key, SpecSlot { q, ..v0.slots[c] }),
         qs_paths_same(v0.slots[c].q, q),
-        tail_pre::<S>(v0.route, c, q, part_ranges(rand_of(rnd).conn)),
+        tail_pre::<S>(v0.route, c, q, timer_ks(rnd, ids)),
 {
     let q0 = v0.slots[c].q;
-    let ks = part_ranges(rand_of(rnd).conn);
+    let ks = timer_ks(rnd, ids);
     quictls::api::lemma_accept_kept(q0, q);
     lemma_slot_at(v0, c, q);
     lemma_qsg_paths(q0, q, 0);
@@ -453,8 +455,21 @@ proof fn lemma_timer_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQ
         arbitrary(), arbitrary(), arbitrary());
     S::lemma_issues(q0, q, arbitrary(), arbitrary(), now, arbitrary(), rand_of(rnd).conn, ev, arbitrary(), arbitrary(),
         arbitrary(), arbitrary());
-    lemma_ks_part(rnd, v0.route);
+    if ids {
+        lemma_ks_part(rnd, v0.route);
+    } else {
+        assert(ks_fresh(v0.route, ks));
+    }
     lemma_pre_slot::<S>(v0, c, q, ks);
+}
+
+/// The ranges a timer unit may issue: its part's, or none.
+spec fn timer_ks(rnd: Seq<u8>, ids: bool) -> Seq<Seq<u8>> {
+    if ids {
+        part_ranges(rand_of(rnd).conn)
+    } else {
+        Seq::empty()
+    }
 }
 
 /// `lemma_timer_pre` for the backlog's step.
@@ -1826,14 +1841,15 @@ proof fn lemma_timer_done(v0: SpecServer, s1: SpecServer, v3: SpecServer, cc: Co
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
-    /// The timer unit on slot `c`, due, once the connection's part of its pool is fresh (`part_fresh`): its `on_timeout`,
+    /// The timer unit on slot `c`, due: its `on_timeout`, which issues IDs (`ids`) once the connection's part of its pool is fresh
+    /// (`part_fresh`),
     /// then `finish`.
     #[verifier::spinoff_prover]
-    fn timer_unit(&mut self, c: usize, now: u64, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn timer_unit(&mut self, c: usize, now: u64, rnd: &Pool, ids: bool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
             slot_due(old(self).v@, c as u64, now),
-            part_fresh(rnd@, old(self).v@.route),
+            ids ==> part_fresh(rnd@, old(self).v@.route),
             old(b).n() >= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
         ensures
             final(self).inv(),
@@ -1876,14 +1892,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             lemma_q_le(quictls::api::qs_events(q0), QS_EVENTS_CAP as nat, g.q.mem_len());
         }
-        let ev = g.q.on_timeout(now, &draw, Tracked(b));
+        let ev = g.q.on_timeout(now, &draw, ids, Tracked(b));
         // the call's randomness is done with (tr-43)
         wipe129(&mut draw);
         assert(draw@ == zeroed(129));
-        let ghost ks = part_ranges(rand_of(rnd@).conn);
+        let ghost ks = timer_ks(rnd@, ids);
         proof {
             assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
-            lemma_timer_pre::<S>(v0, cc, g.q.view(), now, rnd@, ev@);
+            lemma_timer_pre::<S>(v0, cc, g.q.view(), now, rnd@, ids, ev@);
         }
         let ghost base0 = SpecServer {
             slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
@@ -2290,50 +2306,34 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
 
     fn on_timer(&mut self, at: ConnId, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         let ghost v0 = self.v@;
-        let ghost p0 = rnd@;
         proof {
             lemma_unit_covers(0, v0.size);
             self.route.lemma_wf();
         }
         let none: Option<Vec<u8>> = None;
-        if !draw(rnd, &self.route, &none, Tracked(b)) {
-            proof {
-                assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
-            }
-            let r = self.no_slot(Ghost(v0.hist));
-            proof {
-                assert(r.2@[0] == v0);
-                assert(starved(p0, v0.route, None));
-                assert(dgram_end(v0, now, r, self.v@, rnd@));
-                assert(admitted_ok(v0, v0));
-                assert(unit_ok(v0, Unit::Deferred { pool: p0 }, r.2@[0]));
-            }
-            return r;
-        }
+        // with no fresh IDs to give, the timer is served all the same and issues none
+        let ids = draw(rnd, &self.route, &none, Tracked(b));
         let c = if self.due(at, now) {
             at as usize
         } else {
             self.timer_slot(now)
         };
         proof {
-            lemma_fresh_part(rnd@, v0.route, None);
+            if ids {
+                lemma_fresh_part(rnd@, v0.route, None);
+            }
         }
-        self.timer_unit(c, now, rnd, Tracked(b))
+        self.timer_unit(c, now, rnd, ids, Tracked(b))
     }
 
     fn on_timer_of(&mut self, c: ConnId, now: u64, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         proof {
             lemma_unit_covers(0, self.v@.size);
             assert(self.v@.slots.contains_key(c));
-        }
-        self.timer_unit(c as usize, now, rnd, Tracked(b))
-    }
-
-    fn spare(&self, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
-        proof {
             self.route.lemma_wf();
         }
-        part_new(rnd, &self.route, Tracked(b))
+        let ids = part_new(rnd, &self.route, Tracked(b));
+        self.timer_unit(c as usize, now, rnd, ids, Tracked(b))
     }
 
     fn aim(&self, d: Option<&[u8]>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<ConnId>) {
