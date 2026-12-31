@@ -21,6 +21,12 @@ packet's datagram came. A pump opens 1-RTT packets alone (quictls `qs_late::late
 connection was waited for or kept in full. So `closed_after`'s `whole_period` arm is not needed of such a life, whatever the packet's ACK did.
 That row of `cl-goneshut.md` rested on a reading of `lemma_lasts`.
 
+## The first datagram with ACK frames
+
+`born_shut::closed_at_birth` asks `calm_acts` (no PATH_RESPONSE, no retiring NEW_CONNECTION_ID) where it asked `mild_acts`, so a first datagram
+whose packets have ACK frames is no excuse any more. The server has sent nothing, so they give no round-trip sample:
+`quictls::qsg::born_rtt::lemma_born_first` now asks only `unprobed_log` (it used no more).
+
 ## Left
 
 Of `closed_fits`: `bytes_to + 292 <= u64::MAX` and a clock short of `u64::MAX`. Nothing bounds the length of a history, so these need either a
@@ -31,9 +37,6 @@ Rows of `cl-goneshut.md`'s table not proved here:
   Tried: asking `was_reset` of it (the reset itself is no excuse since cl-gone2). `gone_pn`'s `lemma_shut_there` and three more then fail: a
   connection that drains is told by `token_end` of its history, and that it drained only by an `Act::Reset` is not said anywhere the proof can
   read. Wanted: `quictls`/`quic` saying that Draining without the peer's close is `reset_now`. Not done, the edit reverted.
-- **The first datagram, a later packet, or with an ACK in the life.** `closed_at_birth` asks `mild_acts` because `quictls`'s
-  `born_rtt::lemma_born_first` is of packets with no ACK; an ACK of a first datagram acknowledges nothing sent and gives no sample, which needs a
-  lemma of `quictls` to say.
 - **The pump's kept 1-RTT packet after bytes for TLS** (`fed_kept`), **a shutdown's close that had no room** with its reason already standing,
   **a failed handshake outside `closed_by_tls` and `closed_tls_born`** and `quiet_end`: not started.
 
