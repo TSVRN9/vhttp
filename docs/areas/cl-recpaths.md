@@ -751,3 +751,23 @@ timers (`accepted_ok`, `quic::accept_conn`), and `Server::part` on a draw withou
 Checked: `quick.sh shell/{road_late,road_joined}` seeds 0-4; `shell/{chal_run,chal_due,chal_unit,assembly}` seed 0; `cargo test
 --workspace`, textgate, stub-gate, deps-gate, escape-gate, comment gate. proof-callers is red on MAX_UNCALLED alone (86 lines, 84
 allowed: recpaths10's two lemmas listed), left to the merge. Whole `shell` not run.
+
+## cl-recpaths12: a transmit while a validation is over
+
+`served_paths` states the fact rows `mm-late-answer` and `mm-rec-paths` need at one connection (`paths_served`): no
+challenge sent and still waited for is over. A served timer gives it, a new connection has it, a send keeps it, and so
+does every call that sends nothing and adds no path.
+
+The turn's sends follow from it. One case needs the last part: `work_rest` after `serve_again`, whose draw may be starved
+while the connection was served earlier in the same turn. It is not proved: `receive` may add a path, and
+`lemma_served_on` allows none.
+
+`Server::part` does not follow. `serve_first` on a starved draw runs no timer and the step still transmits. Looked at:
+
+- redraw: the random source is the I/O trait's, so no number of draws has to give fresh IDs;
+- tell, then end, in two `Part` units: the run takes one work step a turn (`compose::stretch`);
+- end in the one unit: `part_step` with `!end` ends only a connection that is not open or not started;
+- skip the transmit: the step would leave the connection unswept (`flushed`).
+
+What closes it is a change outside the step: quic's `poll_transmit` sending nothing on a path whose validation is over
+(this closes the turn's starved case too), or a wider `part_step`. Neither was made here.
