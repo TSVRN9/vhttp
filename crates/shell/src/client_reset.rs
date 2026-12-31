@@ -385,27 +385,38 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         lemma_reset_on(old.slots[c], d, from, now, q);
     } else {
         assert(u is Datagram);
-        let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(dispatch_ok(old, d, from, now, rnd, new));
-        let e = Ev::Recv { now, from, bytes: d };
-        match shell_route(old, d, from) {
-            SpecRoute::Existing(b) => {
-                assert(b == c);
-                assert(new.hist.last() == e);
-                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
-                lemma_unit_received(p, d, path, now, rnd, q, ev);
-            },
-            SpecRoute::Reset(b) => {
-                assert(b == c);
-                assert(new.hist.last() == e);
-                assert(d.len() >= 21);
-                lemma_reset_on(old.slots[c], d, from, now, q);
-            },
-            _ => {
-                assert(false);
-            },
-        }
+        lemma_datagram_reset(old, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new, c);
+    }
+}
+
+/// `lemma_unit_reset` of a datagram's unit (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_datagram_reset(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        shell_route(old, d, from) == SpecRoute::Existing(c) || shell_route(old, d, from) == SpecRoute::Reset(c),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        reset_now(Some(old.slots[c].q), new.slots[c].q, d),
+        old.slots[c].q != new.slots[c].q,
+        quic::api::conn::conn_inv(old.slots[c].q.h3s.conn),
+    ensures
+        new.hist == old.hist.push(new.hist.last()),
+        new.hist.last() == (Ev::Recv { now, from, bytes: d }),
+        d.len() >= 21,
+        reset_told(new.slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    match shell_route(old, d, from) {
+        SpecRoute::Existing(b) => {
+            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+            lemma_unit_received(p, d, path, now, rnd, q, ev);
+        },
+        SpecRoute::Reset(b) => {
+            lemma_reset_on(old.slots[c], d, from, now, q);
+        },
+        _ => {},
     }
 }
 
