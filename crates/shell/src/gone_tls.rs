@@ -3682,7 +3682,7 @@ pub proof fn lemma_moved_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         crate::gone_idle::clocked(h, ls[j]),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         closed_by_tls(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
-        // TLS failed where the packets of the failing call leave the round trip readable (of the moved, `lone_last` is not proved)
+        // TLS failed where the packets of the failing call leave the round trip readable (of the moved, `lone_last` is not proved: carryover cl-gonemoved-tls-road)
         exists|e: int| #[trigger] tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e) && (mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e)),
         rtts_told(h, cfg, ls, run, units),
         tls_new_road(h, cfg, ls, run, units),
