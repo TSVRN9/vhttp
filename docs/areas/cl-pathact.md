@@ -294,11 +294,34 @@ Connection ID as the current one).
 RFC 9000 §9.5 forbids it from two local addresses) and gives none of its own twice (`one_number`), a path left with no ID has
 `no_id_for`: no two paths ever share or are parted, and `m` keeps each unsent ID for the address of the path that holds it.
 
-**The premise is as it was.** The lemma has no caller. What wiring it takes, in order:
-1. quic: `no_id::ids_kept` in the connection's view. Its clauses are in `conn`'s private `wf` but for the two marked (*): a datagram's
-   IDs were held by its path (`wf_log_paths`), a path holds the ID it has and joined holders (`wf_hist`), no ID of the peer's evicted while no
-   path is forgotten (*), number 0 on record (*), no ID empty for a client that chose one.
-2. quic to shell: `all_held` of the state after the unit, when its datagram's path was left with no ID (`assign_dcid` ensures it; it is no
-   invariant). The unit end also has to be related to the acts before the `Path` act, not all of the unit's.
-3. A run clause as `roads_told`, so that `accounted_by` has `no_id_for` where the act was written for want of an ID; then `path_left` asks
-   `unusable(x)` only of a client that reuses an ID, or of a path too small. `to == was || validated(to) && ..` is not of this item and stays.
+**Wired into the premise.** `act_ok::path_left` asks `unusable` of the packet's address only where `act_ok::for_want` does not hold.
+`for_want`: a run has a datagram's unit leave the path to that address with no ID and not the one sent on (`noid_run::noid_unit`), and the
+client has sent no ID of ours from two addresses (`never_rebound`), given none of its own twice (`one_number`), and none as number 0 or
+empty (`noid_run::gives_well`; RFC 9000 §5.1.1, §19.15). `noid_run::lemma_noid_shown` then has `no_id_for` of the acts until that packet.
+
+**Wired so far (quic first).** `conn_inv` has `p10a::ids_logged` of every view: a datagram's IDs were held by its path; while open a path's
+ID is on its record; the holders of an ID issued once are joined. `lemma_no_id` takes the connection's `conn_tied`, from which it has that
+no ID is evicted above Retire Prior To and that number 0 is on record while Retire Prior To is 0. `path_followed` has `p10a::all_held` of a
+path left with no ID that is not the active one.
+
+**The acts until the packet, and the unit's end.** `set_aside` reads the packets opened, the datagrams sent and the addresses forgotten, in
+their order (`skel`): the unit writes none after the packet, and recovery's records are none, so `no_id_for` of the life at the unit's end is
+`no_id_for` of the acts until the packet (`skel::lemma_no_id_skel`).
+
+**Still in the premise, of this arm:** a client that reuses an ID; a path of a `Pump` unit, or one the unit did not hear; `to == was ||
+validated(to) && ..`, which is not of this item; and `too_small` (above, "Item (3)").
+
+### `conn_stranded` and `master::no_path` (for row cl-gonemoved-stranded): not proved
+
+Read, not proved. `no_path` (with `counts_for`, as on phase-cl-gonemoved6) asks: every validated `x` is given up, or no ID has `cid_for` and
+`counts_for` for it. For a client with the manners of `for_want` no two paths share an ID, so an ID with both for `x` must be shown
+retired, or sent under only to another address (then `cid_for` fails), or `x` given up. What the connection's `conn_stranded` does not give:
+
+1. **The IDs are held.** `conn_stranded` has every ID marked used, not that each is some path's. `conn_inv` has `held_but_current` only
+   while the connection is not Closed, and the state that strands is Closed. quic would have to ensure, of the close for stranding,
+   `p10a::all_held` of the state it closes in (the paths and IDs do not change there), through `conn_tail_ended`.
+2. **The active path's ID is retired.** `conn_stranded` is not by itself that; `shell::gone::last_retires` with the close is.
+3. **A holder that cannot be used sent under its ID.** A non-active holder is unusable (MTU failed, or not validated). If it sent under the
+   ID to `y`, `cid_for` fails for every `x != y`. If it never sent (`lone`), the ID has `cid_for` and `counts_for` of every `x`, and
+   `no_path` is false unless `x` is given up. Whether a run gives an unusable path an ID that it never sends under was not checked.
+4. **An unusable path's address is `given_up`** by the acts: nothing ties quic's `mtu_failed` or path state to `validated`/`given_up` here.

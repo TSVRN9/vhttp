@@ -934,6 +934,38 @@ impl Connection {
         }
     }
 
+    /// The connection's record of the IDs its paths were given (`parts::wf_log_paths`, `wf_hist`).
+    pub proof fn lemma_view_logged(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::p10a::ids_logged(self.view_spec().paths.paths, self.view_spec().cids.peer_cids.received_cids(),
+                self.view_spec().v_phase_spec() is Closed, self.view_spec().out_log),
+    {
+        reveal(parts::wf_log_paths);
+        reveal(parts::wf_hist);
+        reveal(crate::api_spec::p10a::ids_logged);
+        super::bridge::lemma_bridge_phase_spec();
+        let v = self.view_spec();
+        assert(v.paths.paths == self.paths && v.cids.peer_cids == self.peer_cids && v.out_log == self.out_log@);
+        assert((v.v_phase_spec() is Closed) == self.closed_spec());
+        assert(!self.closed_spec() ==> super::hist::hist_open(self.paths, self.peer_cids.entries(), self.peer_cids.received_cids()));
+        assert forall|p: PathId| !(v.v_phase_spec() is Closed) && #[trigger] self.paths.has(p) && self.paths.path(p).dcid is Some
+            implies crate::api_spec::cid_hist::cid_held(self.paths, p, self.paths.path(p).dcid->0) by {
+            assert(super::hist::hist_open(self.paths, self.peer_cids.entries(), self.peer_cids.received_cids()));
+        }
+        assert forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_tied(self.peer_cids.received_cids(), c)
+            implies #[trigger] crate::api_spec::cid_hist::cid_joined(self.paths, c) by {}
+        assert forall|k: int, i: int| 0 <= k < self.out_log@.len() && 0 <= i < self.out_log@[k].packets.len()
+            && self.out_log@[k].packets[i].dcid.len() > 0 implies crate::api_spec::cid_hist::cid_held(
+            self.paths,
+            self.out_log@[k].path,
+            (#[trigger] self.out_log@[k].packets[i]).dcid,
+        ) by {
+            assert(super::hist::dgram_held(self.paths, self.out_log@[k]));
+        }
+    }
+
     /// `q`, with no ID left for it, takes that of a path the peer's reuse lets it share (§9.5 MAY), if there is one.
     #[verifier::spinoff_prover]
     fn rebound_dcid(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>)
@@ -3829,6 +3861,9 @@ impl Connection {
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
             non_probing && old(self).recv_1.largest_spec() == Some(pn) ==> crate::api_spec::conn_paths::went_there(final(self).paths, path)
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            // A path left without a DCID is left so for want of one (`path_followed`).
+            !(old(self).lc.phase_spec() is Closed) && path != final(self).paths.active_spec() && final(self).paths.path(path).dcid is None
+                ==> crate::api_spec::p10a::all_held(final(self).paths, final(self).peer_cids.entries(), final(self).peer_cids.received_cids()),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,

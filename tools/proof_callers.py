@@ -48,7 +48,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_names  # noqa: E402
 
-MAX_UNCALLED = 90  # lower this in the commit that deletes lines (81 again once cl-gone's born-closed forms call born::lemma_born_rtt, lemma_born_pto and lemma_born_kept_view)
+MAX_UNCALLED = 89  # lower this in the commit that deletes lines (81 again once cl-gone's born-closed forms call born::lemma_born_rtt, lemma_born_pto and lemma_born_kept_view)
 MAX_UNSHIPPED = 180  # the same for tools/proof-unshipped.txt
 LIST, HELD = 'tools/proof-uncalled.txt', 'tools/proof-unshipped.txt'
 MAX_PROVED = 17  # the same for tools/proved-unshipped.txt

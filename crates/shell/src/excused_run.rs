@@ -203,7 +203,7 @@ pub open spec fn run_said(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
 pub proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
+        0 <= k <= units.len(),
     ensures
         run_said(h, run[k], led_of(run, units, k).0),
 {

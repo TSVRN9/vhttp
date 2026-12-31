@@ -167,11 +167,13 @@ pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
 //# validation is not already underway.
 /// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
 /// connection is on `path` now (`went_there`), or could not go there. That `path` has no connection ID is no excuse where the server took it: each ID
-/// that the handshake's path `h` was given and the client has not retired (`ids`) stays with a path that is proven (`home_ids`).
+/// that the handshake's path `h` was given and the client has not retired (`ids`) stays with a path that is proven (`home_ids`). And a `path`
+/// left without one is left so for want of an ID: each that the client issued once is some path's now (`all_held`).
 pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, ids: crate::cid::PeerCids, h: PathId) -> bool {
     frames_probe(fs) || went_there(c, path) || {
         &&& !reaches(c, path)
         &&& ids.zero_len_spec() ==> has_dcid(c, path)
+        &&& path != c.active_spec() && !has_dcid(c, path) ==> crate::api_spec::p10a::all_held(c, ids.entries(), ids.received_cids())
         &&& super::home_ids::home_ids(c, ids.entries(), ids.received_cids(), h)
     }
 }
@@ -352,6 +354,26 @@ pub open spec fn ids_stand(a: crate::cid::PeerCids, b: crate::cid::PeerCids) -> 
     &&& id_seq(a.entries()) == id_seq(b.entries())
 }
 
+/// `all_held` follows the paths' IDs and the client's.
+proof fn lemma_held_stand(a: crate::path::Paths, b: crate::path::Paths, x: crate::cid::PeerCids, y: crate::cid::PeerCids)
+    requires
+        homes_stand(a, b),
+        ids_stand(x, y),
+        crate::api_spec::p10a::all_held(b, y.entries(), y.received_cids()),
+    ensures
+        crate::api_spec::p10a::all_held(a, x.entries(), x.received_cids()),
+{
+    reveal(homes_stand);
+    let (e, f, rc) = (x.entries(), y.entries(), y.received_cids());
+    assert forall|i: int| 0 <= i < e.len() && super::cid_hist::cid_once(x.received_cids(), (#[trigger] e[i]).1@) implies exists|r: PathId| #[trigger] a.has(r)
+        && a.path(r).dcid == Some(e[i].1@) by {
+        assert(id_seq(e)[i] == e[i].1@ && id_seq(f).len() == f.len() && id_seq(e).len() == e.len());
+        assert(id_seq(f)[i] == f[i].1@);
+        let r = choose|r: PathId| #[trigger] b.has(r) && b.path(r).dcid == Some(f[i].1@);
+        assert(a.has(r));
+    }
+}
+
 /// `path_followed` lasts through a step that keeps the paths and the IDs.
 pub proof fn lemma_followed_stand(a: crate::path::Paths, b: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, x: crate::cid::PeerCids,
     y: crate::cid::PeerCids, h: PathId)
@@ -366,6 +388,9 @@ pub proof fn lemma_followed_stand(a: crate::path::Paths, b: crate::path::Paths, 
         lemma_homes_stand(a, b, y.entries(), y.received_cids(), h);
     }
     assert(reaches(a, path) == reaches(b, path) && has_dcid(a, path) == has_dcid(b, path));
+    if path != a.active_spec() && !has_dcid(a, path) && path_followed(b, path, fs, y, h) && !(frames_probe(fs) || went_there(b, path)) {
+        lemma_held_stand(a, b, x, y);
+    }
     let (e, f, rc) = (x.entries(), y.entries(), y.received_cids());
     if super::home_ids::home_ids(a, f, rc, h) {
         assert(super::home_ids::home_ids(a, e, rc, h)) by {

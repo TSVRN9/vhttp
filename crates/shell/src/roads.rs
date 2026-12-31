@@ -354,7 +354,7 @@ proof fn lemma_active_held(c: SpecConn)
 }
 
 /// ... and the slot has its address.
-proof fn lemma_slot_road(s: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_slot_road(s: SpecServer, c: ConnId)
     requires
         slots_on_paths(s),
         s.slots.contains_key(c),
@@ -372,7 +372,7 @@ proof fn lemma_slot_road(s: SpecServer, c: ConnId)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
+pub(crate) proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
     requires
         unit_at(h, old, u, new, w, w2),
         amps_told(h, new, w2),
@@ -468,7 +468,7 @@ proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m:
 
 /// Every packet the unit put into the life is of its datagram, and a unit that heard put no datagram sent there.
 #[verifier::spinoff_prover]
-proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
+pub(crate) proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -579,7 +579,7 @@ proof fn lemma_log_at(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat
 
 /// The packets processed and the acts, met: act `m - 1` is the unit's last packet, and the connection went where it came from.
 #[verifier::spinoff_prover]
-proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int, m: int, x: Addr)
+pub(crate) proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int, m: int, x: Addr)
     requires
         s.q.h3s.conn.v_phase_spec() is Open,
         came_along(p, s.q.h3s.conn, path),
@@ -593,6 +593,8 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
         s.q.h3s.conn.paths.paths.active_spec() == path && s.addrs.contains_key(path) && s.addrs[path] == x || shut(s, x),
         forall|i: int| m <= i < a.len() ==> !((#[trigger] a[i]) is Opened),
         s.q.h3s.conn.rx_log.len() > p.rx_log.len(),
+        path_followed(s.q.h3s.conn.paths.paths, path, a[m - 1]->Opened_p.frames, s.q.h3s.conn.cids.peer_cids, s.q.h3s.conn.hs.hs_path),
+        !frames_probe(a[m - 1]->Opened_p.frames),
 {
     let q = s.q.h3s.conn;
     let b = a.take(m);
@@ -624,6 +626,7 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
         reveal(rx_followed);
     }
     assert(probing(a[m - 1]->Opened_p.frames) == frames_probe(a[m - 1]->Opened_p.frames));
+    assert(!probing(a[m - 1]->Opened_p.frames));
 }
 
 /// One unit, of a slot that it left open.

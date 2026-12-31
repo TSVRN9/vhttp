@@ -1475,6 +1475,8 @@ mod crates/shell/src/lib.rs pub sent_ids ;
 mod crates/shell/src/lib.rs pub went ;
 mod crates/shell/src/lib.rs pub one_road ;
 mod crates/shell/src/lib.rs pub no_id ;
+mod crates/shell/src/lib.rs pub skel ;
+mod crates/shell/src/lib.rs pub noid_run ;
 mod crates/shell/src/lib.rs pub sent_known ;
 mod crates/shell/src/lib.rs pub sent_shut ;
 mod crates/shell/src/lib.rs pub shut_why ;

@@ -902,7 +902,7 @@ proof fn lemma_judged_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_judged_scid(h: Seq<Ev>, l: Life, q: SpecQuicServer)
+pub(crate) proof fn lemma_judged_scid(h: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         l.acts.len() > 0 && l.acts[0] is Opened,
         crate::why_run::led_ok(l, q),
