@@ -35,3 +35,5 @@ moved (the path branches).
 ## Checks
 `then_rtt`, `gone_tls`, `gone_tls_lone`, `gone_tls_fed`, `uses_tls`, `uses_rest`, `uses_ended`, `assembly`, `gone_idle` of shell,
 seeds 0-4; `cargo test -p shell`; textgate, proof-callers, stub-gate, check-quotes, duvet, comment gate. No whole-crate run.
+Not run: cost-charge, gates-wired, requirements, exec-callers, ask-sites, deps-gate, mutants, prepush. `carryovers.sh` reports the
+roadmap cell of phase cl-rulings, which this branch does not touch.
