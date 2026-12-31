@@ -427,6 +427,9 @@ pub mod gone_moved;
 // `Gone` of a client that moved: the timer's, the stop's and our close's arms
 #[cfg(verus_keep_ghost)]
 pub mod gone_road;
+// no late move to an address never validated (`gone_closed::stays` of a held close)
+#[cfg(verus_keep_ghost)]
+pub mod stays_unproved;
 #[cfg(verus_keep_ghost)]
 pub mod open_until;
 #[cfg(verus_keep_ghost)]

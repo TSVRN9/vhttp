@@ -57,6 +57,11 @@ Over `phase-cl-gonemoved5`. **`gone_excused` is unchanged.**
 - **TLS arm:** `gone_tls::lemma_moved_server` takes the path from the slot where the slot had one before the unit; the premise is now
   `tls_new_road`, which says something only of an address the slot had no path to, after a packet that moved a round-trip estimate (with
   none, path 0 serves: `lemma_road_there`; row cl-gonemoved-tls-road).
+- **Amplification arm (held close over `bytes_close`):** it is `gone_road::lemma_road_held`, proved since cl-gonemoved3 over road premises.
+  One is narrower now: `stays(s+1)` follows where no `Path` act comes after the packet (`stays_unproved::lemma_unproved_stays`: every late
+  way off an address leads to a validated one, and the close was held on one never validated). **Still asked:** `stays` where a `Path` act
+  does follow, `held_on_path` (every view holding the close back has that address as its active path), `cuts_told`, `rtts_told`,
+  `ends_road`; so `gone_excused` still has the arm.
 
 ## cl-gonemoved5
 

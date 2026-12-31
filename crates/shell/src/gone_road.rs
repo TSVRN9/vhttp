@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 use crate::exact::*;
 use crate::gone::*;
+use crate::amps::no_drop;
 use crate::gone_closed::stays;
 use crate::gone_first::took_far;
 use crate::gone_held::{held_close_at, lemma_held_time, lemma_held_unsaid, lemma_held_waited, lemma_quiet_after, lemma_why_closed};
@@ -621,6 +622,11 @@ proof fn lemma_road_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     (i, c)
 }
 
+/// No act after `s` says that the server went on at another address.
+pub open spec fn no_path_act(a: Seq<Act>, s: int) -> bool {
+    forall|v: int| s < v < a.len() ==> !((#[trigger] a[v]) is Path)
+}
+
 /// `gone_held::lemma_gone_held`, whatever addresses the client used, of a close held back on any path of the connection, after a packet
 /// that does not have us retire IDs.
 #[verifier::spinoff_prover]
@@ -652,7 +658,7 @@ pub proof fn lemma_road_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             ls[j],
             ls[j].acts.drop_last(),
             s + 1,
-        ),
+        ) || no_path_act(ls[j].acts.drop_last(), s),
         forall|m: int, c: ConnId| 0 <= m < units.len() && led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j
             ==> stays(h, cfg, ls[j], ls[j].acts.drop_last(), #[trigger] whole_of(run, units, m)[led_of(run, units, m).0.who[c]].len() as int),
         held_on_path(h, cfg, run, units, ls[j], j),
@@ -663,6 +669,22 @@ pub proof fn lemma_road_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let l = ls[j];
     let s = choose|s: int| #[trigger] held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s);
     let (i, c) = lemma_road_held_at(h, cfg, run, units, ts, l, j, s);
+    assert(stays(h, cfg, l, l.acts.drop_last(), s + 1)) by {
+        let a = l.acts.drop_last();
+        if !stays(h, cfg, l, a, s + 1) {
+            assert(no_drop(a)) by {
+                assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+                    reveal(run_told);
+                }
+                crate::heard_out::lemma_none_dropped(h, cfg, run, units, i, c);
+                crate::gone_tls::lemma_no_drop_strip(a, led_of(run, units, i).0.ls[j].acts);
+            }
+            assert forall|v: int| s + 1 <= v < a.len() implies !((#[trigger] a[v]) is Opened) && !(a[v] is Path) by {
+                assert(!heard_act(a[v]));
+            }
+            crate::stays_unproved::lemma_unproved_stays(h, cfg, l, a, s + 1);
+        }
+    }
     if held_since(run, units, i, c) {
         lemma_road_held_why(h, cfg, run, units, ts, ls, j, i, c, s);
         assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_are(run, units, ts)) by {

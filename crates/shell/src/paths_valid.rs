@@ -74,7 +74,7 @@ pub proof fn lemma_in_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// An address validated stays so, in a life that forgets no path.
-proof fn lemma_validated_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
+pub(crate) proof fn lemma_validated_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     requires
         a.is_prefix_of(b),
         no_drop(b),

@@ -3415,7 +3415,7 @@ pub(crate) proof fn lemma_tls_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
 // =====================================================================================================================
 
 /// `strip` keeps what forgets a path.
-proof fn lemma_no_drop_strip(a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_no_drop_strip(a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
         no_drop(b),
