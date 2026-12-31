@@ -2890,6 +2890,26 @@ proof fn lemma_told_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
     lemma_told_drew(run, units, run1, units1, v, u, new);
 }
 
+/// A unit that follows the datagram's at `i` still does on a longer run.
+proof fn lemma_follows_at_kept(run1: Seq<SpecServer>, units1: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int)
+    requires
+        0 <= i < k < units1.len(),
+        run1.len() == units1.len() + 1,
+        run1.len() <= run.len() && units1.len() <= units.len(),
+        run.take(run1.len() as int) == run1 && units.take(units1.len() as int) == units1,
+        crate::told_token::told_follows_at(run1, units1, k, i),
+    ensures
+        crate::told_token::told_follows_at(run, units, k, i),
+{
+    hide(crate::told_token::tell_due);
+    assert(units[k] == units.take(units1.len() as int)[k] && units[i] == units.take(units1.len() as int)[i]);
+    assert(run[i] == run.take(run1.len() as int)[i] && run[i + 1] == run.take(run1.len() as int)[i + 1]);
+    assert(run[k] == run.take(run1.len() as int)[k] && run[k + 1] == run.take(run1.len() as int)[k + 1]);
+    assert forall|m: int| i < m < k implies #[trigger] units[m] is Slot by {
+        assert(units[m] == units.take(units1.len() as int)[m]);
+    }
+}
+
 /// The `Told` unit and its tail's steps.
 #[verifier::spinoff_prover]
 proof fn lemma_told_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, j: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, i: int, vs: Seq<SpecServer>) -> (r: (Seq<SpecServer>, Seq<Unit>))
@@ -2932,15 +2952,7 @@ proof fn lemma_told_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, j
     assert(r.0.take(run1.len() as int) == run1 && r.1.take(units1.len() as int) == units1);
     assert forall|k: int| units.len() < k < r.1.len() implies #[trigger] r.1[k] == (Unit::Slot { c: j }) by {}
     lemma_ran_unit(v, run, units, u, vs, r.0, r.1, j, None);
-    assert(crate::told_token::told_follows_at(r.0, r.1, units.len() as int, i)) by {
-        let k = units.len() as int;
-        assert(r.1[k] == r.1.take(units1.len() as int)[k] && r.1[i] == r.1.take(units1.len() as int)[i]);
-        assert(r.0[i] == r.0.take(run1.len() as int)[i] && r.0[i + 1] == r.0.take(run1.len() as int)[i + 1]);
-        assert(r.0[k] == r.0.take(run1.len() as int)[k] && r.0[k + 1] == r.0.take(run1.len() as int)[k + 1]);
-        assert forall|m: int| i < m < k implies #[trigger] r.1[m] is Slot by {
-            assert(r.1[m] == r.1.take(units1.len() as int)[m]);
-        }
-    }
+    lemma_follows_at_kept(run1, units1, r.0, r.1, units.len() as int, i);
     lemma_told_trans(v, vs[0], vs.last());
     lemma_none_drew_trans(run, units, run1, units1, r.0, r.1);
     r
