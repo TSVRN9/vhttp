@@ -481,6 +481,13 @@ pub(crate) proof fn lemma_unfit_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
       }
     }
     let q = lemma_close_from(h, cfg, z, a, t, x);
+    assert(run[p].hist.len() <= h.len());
+    assert(q <= t);
+    assert(q < t ==> opened_from(h, a, x, q as int));
+    assert(0 <= f <= run[p].hist.len());
+    assert(sum_from(h, led_of(run, units, p).0.owner, j, f, run[p].hist.len() as int, x) <= recv_sum(tr(run[p].slots[c].q.h3s.conn.paths.paths, pa)));
+    assert(came_since(h, a, x, o, f));
+    assert(0 <= p < units.len());
     lemma_later_from(h, cfg, run, units, ts, z, p, c, j, pa, x, a, t, o, f, q);
     lemma_close_bounded(h, cfg, z, a, t, x, q, recv_sum(tr0), bytes_from(h, cfg, z, (o + 1) as nat, x));
     lemma_sent_upto(h, cfg, run, units, p, j, z, x);

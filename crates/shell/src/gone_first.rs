@@ -1398,7 +1398,7 @@ pub(crate) proof fn lemma_first_lasts_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Se
     assert(a.take(v) =~= w.ls[j].acts);
     lemma_first_place(q, xs[0], f, e, w.ls[j].acts, s);
     assert(s < f.len()) by {
-        lemma_put_first(q, xs);
+        reveal(after_first);
     }
     assert forall|v: int| f.len() <= v < e.len() implies !((#[trigger] e[v]) is Sent) by {
         assert(s < v);

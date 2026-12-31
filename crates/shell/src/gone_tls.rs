@@ -1877,7 +1877,7 @@ proof fn lemma_moved_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
         unit_ok(run[m], units[m], run[m + 1]),
-        !(units[m] is Observe) && !(units[m] is Timer),
+        !(units[m] is Observe) && !(units[m] is Timer) && !(units[m] is Transmit),
         run[m + 1].last_now == run[m].last_now,
         rtts_at(h, cfg, ls, run, units, m, c),
         // the server had a path to where the acts have the connection
@@ -2384,6 +2384,7 @@ proof fn lemma_moved_called(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         !(units[m] is Observe),
         run[m + 1].last_now == run[m].last_now,
         !(units[m] is Timer),
+        !(units[m] is Transmit),
 {
     hide(server_ok_run);
     let l = ls[j];
@@ -2600,7 +2601,7 @@ proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
-        mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e),
+        quiet_end(h, ls[j].acts.drop_last(), e),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
@@ -3233,7 +3234,6 @@ pub(crate) proof fn lemma_ended_time_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
         one_clock(h),
         !was_reset(ls[j].acts.drop_last()),
         !asked_ever(h, ls[j].acts.drop_last()),
-        forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         !(units[m] is Timer),
         run[m + 1].last_now == run[m].last_now,
@@ -3513,7 +3513,7 @@ proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         strip(ls[j].acts.drop_last()) == strip(led_of(run, units, i).0.ls[j].acts),
         starts(ls[j].acts.drop_last()) && starts(led_of(run, units, i).0.ls[j].acts),
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
-        quiet_end(h, ls[j].acts.drop_last(), e),
+        mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e),
         rtts_told(h, cfg, ls, run, units),
         tls_road(h, cfg, ls, run, units),
     ensures
@@ -3592,6 +3592,8 @@ pub proof fn lemma_moved_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         crate::gone_idle::clocked(h, ls[j]),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         closed_by_tls(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        // TLS failed where the packets of the failing call leave the round trip readable (of the moved, `lone_last` is not proved)
+        exists|e: int| #[trigger] tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e) && (mild_acts(ls[j].acts.drop_last()) || mild_last(h, ls[j].acts.drop_last(), e)),
         rtts_told(h, cfg, ls, run, units),
         tls_road(h, cfg, ls, run, units),
         moved_about(h, ts[j]) ==> never_held(run, units, j),

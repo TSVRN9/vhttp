@@ -659,6 +659,10 @@ pub proof fn lemma_moved_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life)
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    if spent(h, cfg, m, m.acts.drop_last()) {
+        return;
+    }
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
     assert(spoke_last(a, s));
