@@ -117,8 +117,16 @@ pub(crate) open spec fn hist_open(ps: Paths, e: Seq<PeerEntry>, rc: CidRec) -> b
     // A `lone` path's ID was never another path's, nor its own before.
     &&& forall|q: PathId| #[trigger] ps.has(q) && ps.path(q).lone ==> (ps.path(q).dcid matches Some(c) ==> (cid_tied(rc, c)
         ==> !ps.path(q).dcids.drop_last().contains(c)))
+    // .. and a `lone` one's live ID, which several paths may share (§9.5), is still with every path that was given it: so if each of
+    // its holders is `lone`, nothing went under it anywhere.
     &&& forall|q: PathId, r: PathId| #[trigger] ps.has(q) && ps.path(q).lone && (ps.path(q).dcid matches Some(c) && cid_tied(rc, c)
-        && #[trigger] cid_held(ps, r, ps.path(q).dcid->0)) ==> r == q
+        && peer_has_cid(e, c) && #[trigger] cid_held(ps, r, ps.path(q).dcid->0)) ==> ps.has(r) && ps.path(r).dcid == ps.path(q).dcid
+}
+
+/// A live ID that `q` leaves is no other path's `lone` one.
+pub(crate) open spec fn leaves_none_lone(ps: Paths, e: Seq<PeerEntry>, q: PathId) -> bool {
+    ps.path(q).dcid matches Some(x) ==> x.len() > 0 && peer_has_cid(e, x) ==> forall|p: PathId|
+        #[trigger] ps.has(p) && p != q && ps.path(p).dcid == Some(x) ==> !ps.path(p).lone
 }
 
 /// `cid_joined` of an ID whose holders and whose paths' peer CIDs are as they were.
@@ -142,16 +150,18 @@ pub(super) proof fn lemma_joined_same(a: Paths, b: Paths, x: Seq<u8>)
     }
 }
 
-/// `hist_open` once `q`, the one holder of `c` besides none, gave it up.
-pub(super) proof fn lemma_forgot_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, act: PathId, q: PathId, c: Seq<u8>)
+/// `b` is `a`, but that each path that sent with `c` sends with no ID.
+pub(super) open spec fn all_left(a: Paths, b: Paths, c: Seq<u8>) -> bool {
+    &&& forall|r: PathId| #[trigger] b.has(r) == a.has(r)
+    &&& forall|r: PathId| #[trigger] a.has(r) && a.path(r).dcid == Some(c) ==> b.path(r).dcid is None && !b.path(r).lone
+    &&& forall|r: PathId| !(a.has(r) && a.path(r).dcid == Some(c)) ==> #[trigger] b.path(r) == a.path(r)
+}
+
+/// `hist_open` once every path that sent with `c` gave it up: tied, no path has it in its history then.
+pub(super) proof fn lemma_forgot_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, c: Seq<u8>)
     requires
         hist_open(a, e, rc),
-        a.has(q),
-        kept(a, b, q),
-        a.path(q).dcid == Some(c),
-        b.path(q).dcid is None,
-        !b.path(q).lone,
-        forall|p: PathId| #[trigger] a.has(p) && p != q ==> a.path(p).dcid != Some(c),
+        all_left(a, b, c),
         forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(b, r, y) ==> cid_held(a, r, y),
         forall|r: PathId, y: Seq<u8>| y != c && #[trigger] cid_held(a, r, y) ==> cid_held(b, r, y),
         cid_tied(rc, c) ==> forall|r: PathId| !#[trigger] cid_held(b, r, c),
@@ -171,7 +181,6 @@ pub(super) proof fn lemma_forgot_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc:
         assert(y != c);
         assert(cid_held(a, r, e[i].1@));
         let u = choose|u: PathId| #[trigger] a.has(u) && a.path(u).dcid == Some(y);
-        assert(u != q);
         assert(b.has(u));
     }
     assert forall|r: PathId, i: int| 0 <= i < e.len() && #[trigger] cid_held(b, r, e[i].1@) && cid_once(rc, e[i].1@) implies cid_in_use(b, e[i].1@) by {
@@ -179,7 +188,6 @@ pub(super) proof fn lemma_forgot_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc:
         assert(y != c);
         assert(cid_held(a, r, e[i].1@));
         let u = choose|u: PathId| #[trigger] a.has(u) && a.path(u).dcid == Some(y);
-        assert(u != q);
         assert(b.has(u));
     }
     assert forall|p: PathId| #[trigger] b.has(p) && b.path(p).lone implies (b.path(p).dcid matches Some(y) ==> (cid_tied(rc, y)
@@ -187,22 +195,21 @@ pub(super) proof fn lemma_forgot_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc:
         assert(a.has(p));
     }
     assert forall|p: PathId, r: PathId| #[trigger] b.has(p) && b.path(p).lone && (b.path(p).dcid matches Some(y) && cid_tied(rc, y)
-        && #[trigger] cid_held(b, r, b.path(p).dcid->0)) implies r == p by {
+        && peer_has_cid(e, y) && #[trigger] cid_held(b, r, b.path(p).dcid->0)) implies b.has(r) && b.path(r).dcid == b.path(p).dcid by {
         assert(a.has(p));
-        assert(cid_held(a, r, a.path(p).dcid->0));
+        let y = b.path(p).dcid->0;
+        assert(cid_held(a, r, y));
+        assert(a.has(r) && a.path(r).dcid == Some(y));
     }
 }
 
-/// `home_ids` once `q`, the one holder of `c` besides none, gave it up.
-pub(super) proof fn lemma_forgot_home(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, h: PathId, q: PathId, c: Seq<u8>)
+/// `home_ids` once every path that sent with `c` gave it up.
+pub(super) proof fn lemma_forgot_home(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, h: PathId, c: Seq<u8>)
     requires
         hist_open(a, e, rc),
         home_ids(a, e, rc, h),
         a.has(h),
-        a.has(q),
-        kept(a, b, q),
-        a.path(q).dcid == Some(c),
-        forall|p: PathId| #[trigger] a.has(p) && p != q ==> a.path(p).dcid != Some(c),
+        all_left(a, b, c),
         forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(b, r, y) ==> cid_held(a, r, y),
         cid_tied(rc, c) ==> forall|r: PathId| !#[trigger] cid_held(b, r, c),
         cid_once(rc, c) ==> cid_tied(rc, c),
@@ -218,7 +225,6 @@ pub(super) proof fn lemma_forgot_home(a: Paths, b: Paths, e: Seq<PeerEntry>, rc:
             assert(cid_held(a, h, e[i].1@));
             assert(with_proven(a, y));
             let u = choose|u: PathId| #[trigger] a.has(u) && proven(a.path(u)) && a.path(u).dcid == Some(y);
-            assert(u != q);
             assert(b.has(u));
         }
     }
@@ -620,12 +626,11 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
         a.has(q),
         kept(a, b, q),
         b.path(q) == crate::path::dcid_set(a.path(q), d, !closed),
-        !closed ==> dcid_free(a, e, q),
+        !closed ==> dcid_free(a, e, q) && leaves_none_lone(a, e, q),
         a.wf(),
         d matches Some(c) ==> closed || {
             &&& cid_grant_ok(a, e, rc, q, c)
             &&& forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != c
-            &&& c.len() > 0 ==> forall|r: PathId| #[trigger] a.has(r) && r != q && a.path(r).dcid == Some(c) ==> !a.path(r).lone
         },
     ensures
         parts::wf_hist(b, e, rc, closed, h, sc),
@@ -741,17 +746,22 @@ proof fn lemma_hist_set_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, 
         dcid_free(a, e, q),
         d matches Some(c) ==> cid_grant_ok(a, e, rc, q, c) && forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != c,
         !b.path(q).lone,
-        d matches Some(c) ==> c.len() > 0 ==> forall|r: PathId| #[trigger] a.has(r) && r != q && a.path(r).dcid == Some(c) ==> !a.path(r).lone,
+        leaves_none_lone(a, e, q),
     ensures
         hist_open(b, e, rc),
 {
     assert forall|p: PathId, r: PathId| #[trigger] b.has(p) && b.path(p).lone && (b.path(p).dcid matches Some(c) && cid_tied(rc, c)
-        && #[trigger] cid_held(b, r, b.path(p).dcid->0)) implies r == p by {
+        && peer_has_cid(e, c) && #[trigger] cid_held(b, r, b.path(p).dcid->0)) implies b.has(r) && b.path(r).dcid == b.path(p).dcid by {
         assert(a.has(p));
         assert(p != q);
         let c = b.path(p).dcid->0;
         if !cid_held(a, r, c) {
             assert(r == q && d == Some(c));
+        } else {
+            assert(a.has(r) && a.path(r).dcid == Some(c));
+            if r == q && d != Some(c) {
+                assert(c.len() > 0);
+            }
         }
     }
     assert forall|r: PathId| #[trigger] b.has(r) implies (b.path(r).dcid matches Some(c) ==> cid_held(b, r, c)) by {

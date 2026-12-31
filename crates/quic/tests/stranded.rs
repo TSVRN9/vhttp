@@ -197,6 +197,30 @@ fn takes_back_an_id_that_nothing_went_under() {
     assert_eq!(t.c.path_dcid(1), None);
 }
 
+/// The only ID left is held by two paths that nothing was sent to: their datagrams only probed, under one ID of ours, so the second
+/// took the first's (§9.5 MAY). No datagram went under it, so it is bound to no address, and the connection goes on with it where
+/// its validated path is. It used to close silently.
+#[test]
+fn takes_back_an_id_that_two_paths_share_unused() {
+    let mut t = open();
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    for (path, now) in [(1, 3_000), (2, 3_500)] {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid: other.clone(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 1, D2)] };
+        t.pn += 1;
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(70 + path as u8), true, Tracked::assume_new());
+        while let Some(d) = t.c.poll_transmit_b(now, Tracked::assume_new()) {
+            assert_eq!(d.path, 0, "nothing goes to a probing address");
+        }
+    }
+    assert_eq!((t.c.path_dcid(1), t.c.path_dcid(2)), (Some(D2.to_vec()), Some(D2.to_vec())), "both are given the one ID");
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+    assert_eq!((t.c.path_dcid(1), t.c.path_dcid(2)), (None, None));
+}
+
 /// RFC 9000 §9.5: the client used one of our IDs on both addresses, so it linked the two itself, and one of its IDs sent to both
 /// links nothing more. The active path loses its ID, and the only one left is held by such a path, which is not validated: the
 /// connection goes on with that ID. It used to close silently.
