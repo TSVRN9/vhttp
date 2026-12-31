@@ -1655,6 +1655,7 @@ mod crates/shell/src/lib.rs pub met_units ;
 mod crates/shell/src/lib.rs pub met_sends ;
 mod crates/shell/src/lib.rs pub met_chain ;
 mod crates/shell/src/lib.rs pub met_timer ;
+mod crates/shell/src/lib.rs pub met_table ;
 mod crates/shell/src/lib.rs pub chal_dgram ;
 mod crates/shell/src/lib.rs pub chal_kept ;
 mod crates/shell/src/lib.rs pub chal_live ;
