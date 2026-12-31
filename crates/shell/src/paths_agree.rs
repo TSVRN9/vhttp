@@ -750,8 +750,8 @@ proof fn lemma_long_told(h: Seq<Ev>, q: Seq<Act>, o: Act, a: Seq<Act>, m: Map<Pa
     }
 }
 
-/// No answer is lost at any frame of the 1-RTT packet `o`, through whatever states the server took its frames in (`frame_kept`,
-/// row mm-past-full), from `d` and the table `pa`.
+/// No answer is lost at any frame of the 1-RTT packet `o`, through whatever states the server took its frames in (`frame_kept`),
+/// from `d` and the table `pa`.
 pub open spec fn pkt_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, m: Map<PathId, Addr>, d: LdRun, pa: Paths, hs: PathId, path: PathId, now: u64, tp: AckTp) -> bool {
     forall|ts: Seq<(LdRun, Paths)>| #[trigger] moved_chain(ts, hs, path, PacketKind::OneRtt, o->Opened_p.frames, now, tp) && gap(d, ts[0].0, pa, ts[0].1, hs, path)
         ==> forall|j: int| 0 <= j < o->Opened_p.frames.len() ==> frame_kept(h, q, o, j, (#[trigger] ts[j]).1, m)

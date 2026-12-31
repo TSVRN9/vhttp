@@ -1200,7 +1200,7 @@ proof fn lemma_dg_shook(g: Dg, k: int, q: SpecQuicServer)
 }
 
 /// The packets of a delivered datagram are `all_held` of the road hypothesis and of no answer lost (`paths_unit::roads_kept`,
-/// `answers_kept`, row mm-past-full).
+/// `answers_kept`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires

@@ -396,7 +396,7 @@ pub open spec fn holds_answer(old: SpecServer, new: SpecServer, c: ConnId, to: A
 }
 
 /// No answer was lost, before view `k`: each PATH_RESPONSE that first validated an address in the acts answered a challenge that
-/// the server's path for it still held. It can fail where a path abandoned more than `path::MAX_PAST` validations (row mm-past-full).
+/// the server's path for it still held. It can fail where a path abandoned more than `path::MAX_PAST` validations.
 pub open spec fn answers_kept(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
     forall|i: int, to: Addr| 0 <= i < k && #[trigger] newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to)
 }
@@ -1185,7 +1185,7 @@ proof fn lemma_told_valid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// At view `k` of an open slot, the acts and its path table validate the same addresses: `to` is `master::validated` by the
 /// whole acts of the life exactly when the path for `to` is validated (or was), but where the server lost an answer
-/// (`answers_kept`; row mm-past-full).
+/// (`answers_kept`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires

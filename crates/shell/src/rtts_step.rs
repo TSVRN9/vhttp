@@ -31,7 +31,7 @@ use crate::paths_carry::carried;
 verus! {
 
 /// What `road_view` before a datagram does not say of its packets, of entry `k`: the acts before it have the connection where
-/// the acts before the datagram had it; and of a 1-RTT packet no answer is lost at any of its frames (row mm-past-full).
+/// the acts before the datagram had it; and of a 1-RTT packet no answer is lost at any of its frames.
 pub open spec fn entry_left(g: Dg, k: int) -> bool {
     &&& current_path(g.h, g.cfg, g.l, g.laid(k)) == current_path(g.h, g.cfg, g.l, g.b)
     &&& g.log[k]->Got_p.kind is OneRtt ==> pkt_kept(g.h, g.laid(k), moved(g.laid(k), g.all()[g.xs(k).len() as int]), g.m, g.state(k).0,

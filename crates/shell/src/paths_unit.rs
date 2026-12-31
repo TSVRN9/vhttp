@@ -179,8 +179,7 @@ impl Dg {
 }
 
 /// What is left of `all_held`, of each packet entered: the road hypothesis (`m[w]` is where the acts have the connection,
-/// RFC 9002 §6.1.2, row mm-path-act), and of a 1-RTT packet that no answer is lost at any of its frames (`paths_agree::pkt_kept`,
-/// row mm-past-full).
+/// RFC 9002 §6.1.2, row mm-path-act), and of a 1-RTT packet that no answer is lost at any of its frames (`paths_agree::pkt_kept`).
 #[verifier::opaque]
 pub open spec fn roads_kept(g: Dg) -> bool {
     forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> g.m[g.w] == current_path(g.h, g.cfg, g.l, g.laid(k)) && (g.log[k]->Got_p.kind is OneRtt

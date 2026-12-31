@@ -57,7 +57,7 @@ pub open spec fn win_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: i
 
 /// Of each delivered datagram: on a new path, its life's acts so far count no persistent congestion that did not last
 /// (`paths_heard::lasting_new`, `home_lasting::lasting_views`); no answer to a challenge was lost before it (`paths_valid::answers_kept`), and of its packets the road
-/// hypothesis (RFC 9002 §6.1.2, row mm-path-act) and no answer lost at a frame (`paths_unit::roads_kept`, row mm-past-full).
+/// hypothesis (RFC 9002 §6.1.2, row mm-path-act) and no answer lost at a frame (`paths_unit::roads_kept`).
 #[verifier::opaque]
 pub open spec fn dg_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     forall|i: int, c: ConnId|
