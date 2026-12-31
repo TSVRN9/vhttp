@@ -18,6 +18,8 @@ use quic::api_spec::conn_step::{conn_reset_at, conn_step_on_datagram, conn_step_
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_pns_keyed, lemma_unfold_v_pns_same, lemma_unfold_v_recv};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::h3s_closes::{h3_reports, h3s_pump_closes, h3s_run, h3s_run_by};
 use quic::api_spec::h3s_compose::*;
@@ -565,16 +567,18 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
     lemma_drained_trans(a, b, new.h3s.conn, t);
 }
 
-/// A pass that takes no packet leaves the tokens the connection looks for, whatever its error.
+/// A pass that takes no packet leaves the tokens the connection looks for, whatever its error; and an open connection's packet numbers.
 #[verifier::spinoff_prover]
-proof fn lemma_untaken_cids(a: SpecConn, c: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
+pub(crate) proof fn lemma_untaken_cids(a: SpecConn, c: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64,
     rand: Seq<u8>, first: bool)
     requires
         conn_step_pass(a, c, path, len, ps, e, now, rand, first),
         c.rx_log.len() == a.rx_log.len(),
     ensures
         c.cids.peer_cids == a.cids.peer_cids,
+        a.v_phase_spec() is Open ==> crate::told_marks::pns_eq(a, c),
 {
+    reveal(crate::told_marks::pns_eq);
     let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c.v_dgram_in(a, ps, took, e) && (c.v_phase_spec() is Open
         ==> c.v_dgram_took(a, path, ps, took)) && quic::rfc_conn::conn_took_logged(a, c, path, len, now, ps, e, took);
     let got = quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), ps, took);
@@ -592,6 +596,13 @@ proof fn lemma_untaken_cids(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
         assert(c.cids.peer_cids == a.cids.peer_cids) by {
             reveal(quic::conn::conn_frames_judged);
         }
+        if a.v_phase_spec() is Open {
+            assert(c.v_pns_same(a)) by {
+                reveal(quic::conn::conn_frames_judged);
+                lemma_unfold_v_pns_keyed(c, a);
+            }
+            lemma_pns_kept(a, c);
+        }
     } else {
         reveal(conn_marked);
         let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(a, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, c,
@@ -600,6 +611,10 @@ proof fn lemma_untaken_cids(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
             assert(!took[i]);
         }
         lemma_marks_none(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v);
+        assert(v0.v_pns_same(a)) by {
+            lemma_unfold_v_pns_keyed(v0, a);
+        }
+        lemma_pns_kept(a, v0);
         if n < ps.len() {
             assert(!took[n]);
             assert(c.v_phase_spec() is Open);
@@ -612,6 +627,29 @@ proof fn lemma_untaken_cids(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
         assert(v0.cids.peer_cids == a.cids.peer_cids) by {
             assert(quic::conn::rxq_of(v0) == quic::conn::rxq_of(a));
         }
+        // ... nor a packet number: it is as `v0`, or closing for an error
+        assert(c.v_pns_same(v)) by {
+            if c.v_phase_spec() is Open {
+                lemma_unfold_v_pns_keyed(c, v);
+            }
+        }
+        lemma_pns_kept(v0, c);
+    }
+}
+
+/// The same numbers processed, by `v_pns_same`.
+#[verifier::spinoff_prover]
+proof fn lemma_pns_kept(a: SpecConn, c: SpecConn)
+    requires
+        c.v_pns_same(a),
+    ensures
+        crate::told_marks::pns_eq(a, c),
+{
+    reveal(crate::told_marks::pns_eq);
+    lemma_unfold_v_pns_same(c, a);
+    assert forall|k: PacketKind| (#[trigger] c.v_recv(k)).received_pns() == a.v_recv(k).received_pns() by {
+        lemma_unfold_v_recv(a, k);
+        lemma_unfold_v_recv(c, k);
     }
 }
 

@@ -18,10 +18,16 @@ pub struct TakenMark {
     pub draining: bool,
     /// Closed by us for the AEAD limit (RFC 9001 §6.6): the one close of an open connection that no packet causes.
     pub aead: bool,
+    /// Closed by us for a key update that came too early (RFC 9001 §6): the packet that shows it is refused unopened.
+    pub update: bool,
 }
 
 pub open spec fn closed_for_aead(c: Option<(bool, u64, Seq<u8>)>) -> bool {
     c matches Some((app, code, _)) && !app && code == crate::codes::AEAD_LIMIT_REACHED
+}
+
+pub open spec fn closed_for_update(c: Option<(bool, u64, Seq<u8>)>) -> bool {
+    c matches Some((app, code, _)) && !app && code == crate::codes::KEY_UPDATE_ERROR
 }
 
 pub open spec fn taken_mark_of(v: SpecConn) -> TakenMark {
@@ -32,6 +38,7 @@ pub open spec fn taken_mark_of(v: SpecConn) -> TakenMark {
         open: v.v_phase_spec() is Open,
         draining: v.v_phase_spec() is Draining,
         aead: closed_for_aead(v.v_close_spec()),
+        update: closed_for_update(v.v_close_spec()),
     }
 }
 
