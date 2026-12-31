@@ -18,7 +18,7 @@ pub struct TakenMark {
     pub draining: bool,
     /// Closed by us for the AEAD limit (RFC 9001 §6.6): the one close of an open connection that no packet causes.
     pub aead: bool,
-    /// Closed by us for a key update that came too early (RFC 9001 §6): the packet that shows it is refused unopened.
+    /// Closing, by us, for a key update that came too early (RFC 9001 §6): the packet that shows it is refused unopened.
     pub update: bool,
 }
 
@@ -38,7 +38,7 @@ pub open spec fn taken_mark_of(v: SpecConn) -> TakenMark {
         open: v.v_phase_spec() is Open,
         draining: v.v_phase_spec() is Draining,
         aead: closed_for_aead(v.v_close_spec()),
-        update: closed_for_update(v.v_close_spec()),
+        update: v.v_phase_spec() is Closing && closed_for_update(v.v_close_spec()),
     }
 }
 

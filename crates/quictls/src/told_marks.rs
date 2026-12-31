@@ -39,6 +39,7 @@ use quic::rfc_conn::{
     closed_why_of, conn_rx_logged, frame_ended, frame_may, lawful_at, lemma_closed_retires, lemma_drained_closed,
     packet_got, packets_got, rx_logged_by,
 };
+use quic::conn::conn_close_kept;
 use quic::taken_mark::{closed_for_aead, closed_for_update, mark_stood, taken_mark_of, TakenMark};
 use tls::config::SpecCertChain;
 use tls::flight::Level;
@@ -1356,6 +1357,40 @@ proof fn lemma_open_shut(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     lemma_shut_mark(old.h3s.conn, new.h3s.conn);
 }
 
+/// A state the pipeline left last that is closed keeps its close to the end of the call.
+#[verifier::spinoff_prover]
+proof fn lemma_last_close(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        conn_close_kept(s1.h3s.conn, new.h3s.conn),
+        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
+            ==> conn_close_kept(s2b.h3s.conn, new.h3s.conn),
+{
+    crate::closing::lemma_after_pipe(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
+    crate::cids::lemma_settle_cids(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+}
+
+/// What a pass from `a` left at `t` has its records of the packets processed: open, or closed for a key update that came
+/// too early, a close that stays to `n`.
+#[verifier::spinoff_prover]
+proof fn lemma_tied_kept(a: SpecConn, t: SpecConn, n: SpecConn)
+    requires
+        a.v_phase_spec() is Open,
+        passed(a, t),
+        t.v_phase_spec() is Open ==> rec_tied(t),
+        !(t.v_phase_spec() is Open) ==> conn_close_kept(t, n) && n.v_phase_spec() is Closing && closed_for_update(
+            n.v_close_spec()),
+    ensures
+        pns_tied(t),
+{
+    if t.v_phase_spec() is Open {
+        lemma_tied_of(t);
+    }
+}
+
 /// Where neither run ended it: the counts moved if the log took a packet, and are the same records' if it took none.
 #[verifier::spinoff_prover]
 proof fn lemma_open_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
@@ -1367,9 +1402,10 @@ proof fn lemma_open_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         acts_ok(new.tls.cfg, new.tls.tp, new.log),
         conn_inv(new.h3s.conn),
         rx_pkts(new.h3s.conn) == got_pkts(new.log),
-        s1.h3s.conn.v_phase_spec() is Open,
-        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
-            && s2.h3s.conn.v_phase_spec() is Open ==> s2b.h3s.conn.v_phase_spec() is Open,
+        // neither run ended it, or it is closed for a key update that came too early
+        (s1.h3s.conn.v_phase_spec() is Open && (!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(
+            PacketKind::OneRtt) && s2.h3s.conn.v_phase_spec() is Open ==> s2b.h3s.conn.v_phase_spec() is Open)) || (
+        new.h3s.conn.v_phase_spec() is Closing && closed_for_update(new.h3s.conn.v_close_spec())),
     ensures
         mark_stood(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> no_got(old.log, new.log),
         counts_same(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> no_got(old.log, new.log),
@@ -1407,7 +1443,10 @@ proof fn lemma_open_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         reveal(recs_told);
     }
     lemma_stood_nothing(t, new);
-    lemma_tied_of(t.h3s.conn);
+    if !(t.h3s.conn.v_phase_spec() is Open) {
+        lemma_last_close(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    }
+    lemma_tied_kept(if refed_open { s2.h3s.conn } else { old.h3s.conn }, t.h3s.conn, new.h3s.conn);
     lemma_counts(new.tls.cfg, new.tls.tp, old, t, new);
 }
 
@@ -1601,6 +1640,9 @@ proof fn lemma_marks_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
             taken_mark_of(new.h3s.conn)),
         !mark_stood(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) && none_taken(old.log, new.log) && !(
         new.h3s.conn.v_phase_spec() is Draining) ==> silent_close(old, new),
+        new.h3s.conn.v_phase_spec() is Closing && closed_for_update(new.h3s.conn.v_close_spec()) && counts_same(taken_mark_of(
+            old.h3s.conn), taken_mark_of(new.h3s.conn)) ==> forall|i: int| old.log.len() <= i < new.log.len() ==> !(
+        #[trigger] new.log[i] is Got),
 {
     hide(unbroken);
     hide(passed);
@@ -1614,6 +1656,12 @@ proof fn lemma_marks_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     hide(qs_aead_close);
     hide(qs_kp_glue);
     hide(rx_of_kp);
+    if new.h3s.conn.v_phase_spec() is Closing && closed_for_update(new.h3s.conn.v_close_spec()) {
+        lemma_open_counts(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        if counts_same(taken_mark_of(old.h3s.conn), taken_mark_of(new.h3s.conn)) {
+            reveal(no_got);
+        }
+    }
     let (cfg, tp) = (new.tls.cfg, new.tls.tp);
     let (a, n) = (old.h3s.conn, new.h3s.conn);
     let (ma, mn) = (taken_mark_of(a), taken_mark_of(n));
@@ -1921,6 +1969,9 @@ pub proof fn lemma_receive_marks(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
         none_taken(old.log, new.log) && !(new.v_conn_spec().v_phase_spec() is Draining
             && !(old.v_conn_spec().v_phase_spec() is Draining)) ==> counts_same(taken_mark_of(old.v_conn_spec()),
             taken_mark_of(new.v_conn_spec())),
+        new.v_conn_spec().v_phase_spec() is Closing && closed_for_update(new.v_conn_spec().v_close_spec()) && counts_same(
+            taken_mark_of(old.v_conn_spec()), taken_mark_of(new.v_conn_spec())) ==> forall|i: int| old.log.len() <= i
+            < new.log.len() ==> !(#[trigger] new.log[i] is Got),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
