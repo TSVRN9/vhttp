@@ -388,3 +388,27 @@ fn takes_back_an_id_that_a_parted_path_left_unused() {
     assert_eq!(t.c.phase(), Phase::Open);
     assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
 }
+
+#[test]
+fn takes_back_an_id_that_two_parted_paths_left_unused() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 8;
+    let mut pp = ptp();
+    pp.active_connection_id_limit = 8;
+    let mut t = open_with(&tp, &pp);
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let (y1, y2) = (t.ids[0].clone(), t.ids[1].clone());
+    for (path, id, now) in [(1, y1.clone(), 3_000), (2, y1.clone(), 3_500), (3, y1.clone(), 3_550), (3, y2, 3_600)] {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid: id, scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 1, D2)] };
+        t.pn += 1;
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(70 + t.pn as u8), true, Tracked::assume_new());
+        while let Some(d) = t.c.poll_transmit_b(now, Tracked::assume_new()) {
+            assert_eq!(d.path, 0, "nothing goes to a probing address");
+        }
+    }
+    eprintln!("held: {:?}", (t.c.path_dcid(1), t.c.path_dcid(2), t.c.path_dcid(3)));
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+}

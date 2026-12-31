@@ -2849,8 +2849,8 @@ impl Connection {
         }
     }
 
-    /// `q` drops the ID it shares with one other path, neither having sent under it (`Paths::lone_pair`): as if `q` never had it,
-    /// so the other stays `lone` and the ID can still be taken back (docs/rca/2026-12-31-a-parted-id-nothing-went-under.md).
+    /// `q` drops the ID it shares with other paths, none having sent under it (`Paths::lone_center`): as if `q` never had it,
+    /// so the others stay `lone` and the ID can still be taken back (docs/rca/2026-12-31-a-parted-id-nothing-went-under.md).
     #[verifier::spinoff_prover]
     fn unshare_dcid(&mut self, q: PathId, Ghost(r): Ghost<PathId>)
         requires
@@ -2894,12 +2894,14 @@ impl Connection {
         }
     }
 
-    /// `q` and `r` alone send with one live ID, both `lone`, and `q` may lose it (`unshare_dcid`).
+    /// `q` and every other holder of its live ID are `lone`, `r` among them was heard with what each of them was, and `q` may
+    /// lose it (`unshare_dcid`).
     pub(super) open(super) spec fn may_part(&self, q: PathId, r: PathId) -> bool {
         let c = self.paths.path(q).dcid->0;
         &&& self.paths.path(q).lone && self.paths.path(q).dcid is Some && c.len() > 0 && peer_has_cid(self.peer_cids.entries(), c)
-        &&& r != q && self.paths.has(r) && self.paths.path(r).lone && self.paths.path(r).dcid == Some(c)
-        &&& forall|o: PathId| #[trigger] self.paths.has(o) && self.paths.path(o).dcid == Some(c) ==> o == q || o == r
+        &&& r != q && self.paths.has(r) && self.paths.path(r).dcid == Some(c)
+        &&& forall|o: PathId| #[trigger] self.paths.has(o) && o != q && self.paths.path(o).dcid == Some(c) ==> self.paths.path(o).lone
+            && (o == r || crate::api_spec::cid_hist::cid_rebound(self.paths, o, r))
         &&& crate::path::proven(self.paths.path(q)) ==> crate::path::proven(self.paths.path(r))
         &&& !(c == self.ids@.client_scid && q == self.hs_path)
     }
@@ -3037,13 +3039,12 @@ impl Connection {
                 assert(h.drop_last()[k] == y);
             }
         }
-        // Tied: `r` alone has `c` in its history now.
+        // Tied: the other holders alone have `c` in their histories now.
         if cid_tied(rc, c) {
             assert(!cid_held(pb, q, c));
-            assert forall|p: PathId| #[trigger] cid_held(pb, p, c) implies p == r by {
+            assert forall|p: PathId| #[trigger] cid_held(pb, p, c) implies pa.has(p) && pa.path(p).dcid == Some(c) && p != q by {
                 assert(cid_held(pa, p, c));
                 assert(cid_held(pa, p, pa.path(q).dcid->0));
-                assert(pa.has(p) && pa.path(p).dcid == Some(c));
             }
         }
         assert forall|x: Seq<u8>| cid_tied(rc, x) implies #[trigger] cid_joined(pb, x) by {
@@ -3051,8 +3052,22 @@ impl Connection {
             if x == c {
                 reveal(cid_joined);
                 assert forall|s: spec_fn(PathId) -> bool, u: PathId, w: PathId| #[trigger] crate::api_spec::cid_hist::cid_parted(pb, c, s, u, w) implies crate::api_spec::cid_hist::cid_crossing(pb, c, s) by {
-                    reveal(crate::api_spec::cid_hist::cid_joined);
-                    assert(u == r && w == r);
+                    // Each was heard with what `r` was, so `r` and whichever end is across `s` from it are a step of the reuse.
+                    assert(cid_held(pb, r, c)) by { assert(cid_held(pa, r, c)); }
+                    let z = if s(r) { w } else { u };
+                    assert(cid_held(pa, z, c));
+                    assert(z != r);
+                    assert(cid_held(pa, z, pa.path(q).dcid->0));
+                    assert(pa.has(z) && pa.path(z).dcid == Some(c) && z != q);
+                    assert(crate::api_spec::cid_hist::cid_rebound(pa, z, r));
+                    let y = choose|y: Seq<u8>| #[trigger] pa.path(z).peer_dcids.contains(y) && pa.path(r).peer_dcids.contains(y);
+                    assert(pb.path(z).peer_dcids == pa.path(z).peer_dcids && pb.path(r).peer_dcids == pa.path(r).peer_dcids);
+                    assert(pb.path(z).peer_dcids.contains(y) && pb.path(r).peer_dcids.contains(y));
+                    if s(r) {
+                        assert(crate::api_spec::cid_hist::cid_rebound(pb, r, w));
+                    } else {
+                        assert(crate::api_spec::cid_hist::cid_rebound(pb, u, r));
+                    }
                 }
             } else {
                 assert forall|p: PathId| #[trigger] pb.path(p).peer_dcids == pa.path(p).peer_dcids by {}
@@ -3140,8 +3155,8 @@ impl Connection {
         }
     }
 
-    /// `q` drops its ID, which stays with another path. Where one other path has it and neither sent under it (`Paths::lone_pair`),
-    /// that one stays `lone` (`unshare_dcid`).
+    /// `q` drops its ID, which stays with another path. Where none of its holders sent under it (`Paths::lone_center`),
+    /// the others stay `lone` (`unshare_dcid`).
     #[verifier::spinoff_prover]
     fn drop_dcid(&mut self, q: PathId)
         requires
@@ -3170,21 +3185,18 @@ impl Connection {
     {
         proof { reveal(parts::wf_parts); }
         proof { self.paths.lemma_wf(); self.peer_cids.lemma_wf(); }
-        if !self.is_closed() && self.paths.lone_pair(q) && self.live_dcid(q) && !(self.hs_path == q && opt_eq(self.paths.dcid(q), Some(self.ids.client_scid()))) {
-            let ghost c = self.paths.path(q).dcid->0;
-            let ghost r = choose|r: PathId| {
-                &&& r != q && #[trigger] self.paths.has(r) && self.paths.path(r).lone && self.paths.path(r).dcid == self.paths.path(q).dcid
-                &&& forall|o: PathId| #[trigger] self.paths.has(o) && self.paths.path(o).dcid == self.paths.path(q).dcid ==> o == q || o == r
-            };
-            proof {
-                let w = choose|w: PathId| r != w && w != q && #[trigger] self.paths.has(w) && self.paths.path(w).dcid == Some(c)
-                    && (crate::path::proven(self.paths.path(q)) ==> crate::path::proven(self.paths.path(w)));
-                assert(self.may_part(q, r));
+        if !self.is_closed() && self.live_dcid(q) && !(self.hs_path == q && opt_eq(self.paths.dcid(q), Some(self.ids.client_scid()))) {
+            if let Some(r) = self.paths.lone_center(q) {
+                proof {
+                    let w = choose|w: PathId| w != q && #[trigger] self.paths.has(w) && self.paths.path(w).dcid == self.paths.path(q).dcid
+                        && (crate::path::proven(self.paths.path(q)) ==> crate::path::proven(self.paths.path(w)));
+                    assert(self.may_part(q, r));
+                }
+                self.unshare_dcid(q, Ghost(r));
+                return;
             }
-            self.unshare_dcid(q, Ghost(r));
-        } else {
-            self.drop_shared(q);
         }
+        self.drop_shared(q);
     }
 
     /// `q`'s ID is one the peer has not retired.

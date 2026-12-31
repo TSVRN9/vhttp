@@ -9,8 +9,11 @@
 - **Escape**: `leave_lone` cleared `lone` on the holders for "`q` may have sent under it", also where `q` was `lone` and so had not.
 - **Class**: C5, a close whose condition was read from the code, not from the RFC (as
   docs/rca/2026-12-31-a-shared-unsent-id-counted-as-used.md, which named this under-approximation and left it).
-- **Fix**: where the leaving path and one other holder are both `lone` (`Paths::lone_pair`), the leaving path forgets the ID as if
-  it never had it (`unshare_dcid`) and the other stays `lone`. `hist_open` gives that only the two were ever given it.
-- **Class closure.** Not closed. With three or more holders, a `lone` one that leaves still marks the others, for without it the rest
-  need not be joined by the client's reuse (`cid_joined`). And a path that takes a new ID instead of none (`use_current`) marks them as
-  before. Row cl-gonemoved-stranded.
+- **Fix**: where the leaving path and every other holder are `lone`, and one holder was heard with what each other one was
+  (`Paths::lone_center`), the leaving path forgets the ID as if it never had it (`unshare_dcid`) and the others stay `lone`.
+  `hist_open` gives that no other path was ever given it, and the one holder keeps the rest joined by the client's reuse (`cid_joined`).
+  The first fix took two holders only; `takes_back_an_id_that_two_parted_paths_left_unused` closed with three.
+- **Class closure.** A path leaves a live ID by `drop_dcid` alone: with a temporary `requires` that the leaving path has no ID or a
+  retired one, on `use_current`, `join_dcid`, `ready_join`, `share_dcid` and `take_rebound`, every call verified (`use_current`
+  then at rlimit 40, so the clause is not kept). Not closed: holders joined only in a chain, with no one heard with what all the
+  others were, are still marked. No run of that is known. Row cl-gonemoved-stranded.

@@ -378,8 +378,8 @@ Branch `phase-cl-pathact3`, on `phase-cl-pathact2` (45ab67579).
 **An ID given twice** (ruled by the task). `no_path` excuses it where it last went elsewhere (`master::progress::given_again`;
 docs/rca/2026-12-31-an-id-given-again-counted-everywhere.md). `no_id_for` and `set_aside` are as they were.
 
-**A server defect: a parted ID nothing went under** (docs/rca/2026-12-31-a-parted-id-nothing-went-under.md). Fixed for two holders
-(`unshare_dcid`). Left: three or more holders, and `use_current`.
+**A server defect: a parted ID nothing went under** (docs/rca/2026-12-31-a-parted-id-nothing-went-under.md). Fixed
+(`unshare_dcid`), for any number of holders that one of them keeps joined. No other route leaves a live ID.
 
 ### cl-pathact3: checks and what is left
 
@@ -387,7 +387,16 @@ Checked: `given_again`: `dev.sh`, seed 0, on the critic modules that could prove
 `quick.sh shell/critic::clauses`, seed 0. The server fix (42aced07d): `quick.sh` `quic/{conn::cids, path, cid}` on seeds 0-4; `cargo test` of `quic`,
 `quictls`, `shell`; `textgate`, `check-quotes`. Not run: whole crates, `ct-check`, the other gates; `proof-callers` is red as before.
 
-**Step 3 is not proved** (row cl-gonemoved-stranded). Left, in order: (a) the server still marks an unsent ID as sent where three or more
-paths hold it, or a leaving path takes a new ID (`use_current`), so `conn_stranded` cannot give "every unsent ID is taken back"; (b) the ties
+**Three or more holders.** `quick.sh` `quic/{conn::cids, path}`, seeds 0-4; `cargo test` of `quic`, `quictls`, `shell`.
+
+**Step 3 is not proved** (row cl-gonemoved-stranded). Left, in order: (a) the server still marks an unsent ID as sent where its holders are
+joined only in a chain, so `conn_stranded` cannot yet give "every unsent ID is taken back"; (b) the ties
 of the record to the acts for a Closed connection (`conn_tied` has `tokens_given` for Open alone); (c) the address of a path that cannot be
 used is `given_up` or never `validated`, or `too_small`, by the acts; (d) a client that reuses an ID of ours.
+
+**Open: the server is stranded in the middle of a packet.** `on_cid_frame` closes at the NEW_CONNECTION_ID that strands it, and a later
+one in the same packet, which gives an ID, is not applied. The acts have that ID, never given to a path, so `master::no_path` is false of
+the close and no other arm excuses it: `acts_allowed` cannot be proved of that run. Seen by a run, not kept as a test: path 0 holds D1 (number
+1); path 1, probing under our `y1`, holds D2 (number 2) and was sent a PATH_RESPONSE under it; one packet then has NEW_CONNECTION_ID (2, 2, D2)
+and (3, 2, D3): `Closed`, silently. The client repeats number 2 with a higher Retire Prior To, which §19.15 does not forbid. A fix decides
+"nothing to send with" after the packet's last frame (`cids.rs` `rewrite_active` runs per frame); master needs no change.
