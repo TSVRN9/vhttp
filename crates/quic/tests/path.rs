@@ -429,3 +429,22 @@ fn a_later_shorter_pto_does_not_cut_a_challenge_short() {
     assert_eq!(p.deadline(), Some(3_000));
     assert_eq!(p.on_timeout(3_000, 100), Some(1));
 }
+
+/// A kept challenge outlives later ones that are answered and so not kept: after `path::MAX_PAST + 1` later sends, the
+/// answer to it is no longer one that counts (`master::counted_at`, RFC 9000 §8.2.4), though the path still holds its data
+/// (docs/rca/2026-12-30-a-kept-challenge-older-than-the-newest.md).
+#[test]
+fn an_answer_older_than_the_newest_sends_is_not_taken() {
+    let answer_first_after = |later: u8| {
+        let mut p = challenged(100, false);
+        for k in 1..=later {
+            let t = 100 + 10_000_000 * u64::from(k);
+            p.start_challenge(1, D(9 + k), t, vstd::prelude::Ghost::assume_new());
+            assert_eq!(p.take_challenge(1, true, t, 999_000), Some(D(9 + k)));
+            assert_eq!(p.on_response(D(9 + k)), Some(1));
+        }
+        p.on_response(D(9))
+    };
+    assert_eq!(answer_first_after(8), Some(1));
+    assert_eq!(answer_first_after(9), None);
+}

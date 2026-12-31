@@ -224,3 +224,17 @@ Whole `shell`, seeds 0-4: every proof passes. `quic/api_spec::path_heard`, `quic
   `shell::gone_tls::lemma_there_over` (8.0-8.7M), `shell::paths_q_weave::lemma_weave_ok` (8.6M, seed 2);
 - proof-callers: `lemma_held_bare`, `lemma_paths_took`, `lemma_road_datagram`, `lemma_rtts_step` uncalled and unlisted, stale and doubled
   lines, more than MAX_UNCALLED.
+
+## The failing timer's road step, first half (`shell/chal_expired.rs`)
+
+`lemma_expired_failed`: where `chal_wait::chal_told` holds, a server path whose timed challenge has run out by the acts' time is
+`path_failed` in them, given `chal_expired::unmet` of its data. No caller yet. `road_upto::lemma_road_strayed`: the arm where
+`woven::strays` holds keeps `road_view` (the `Act::Path` is last); the arm that goes to `last_validated` needs that to be `last_valid`. Owed: `chal_told` (recpaths10's induction), `unmet` from a
+run (no counted answer while the path still times the challenge; nothing since that keeps the address from failing), and the second half
+(the server falls back where `last_valid` does).
+
+`chal_expired::lemma_unmet_kept`: `unmet` holds on over an act that opens no packet, forgets no path, does not send the data again and
+is no answered challenge. Left of `unmet` from a run: that act by act over the units that receive nothing; its start at the send;
+units that receive a datagram (they need recpaths9's clause that no deadline is due); and `Act::Dropped`.
+For the datagram units, recpaths10's `chal_due::lemma_wait_over` (phase-cl-recpaths10 dc1034f06, not merged here, not read) is said to
+give: timers served and the statement's wait over, so the path's history has ended that challenge.
