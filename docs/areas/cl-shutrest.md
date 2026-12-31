@@ -16,3 +16,29 @@ Left of the row: a client of more than `u64::MAX / 4` bytes, which `closed_past`
 **Checked**: `quick.sh` on `shell/{gone_probed,gone_probed_room,gone_idle,gone_brought,gone_past}`, seeds 0 to 4; `cargo test --workspace`,
 `cargo check --all-targets`; the text gates of `prepush.sh` but `carryovers` (fails on docs/roadmap.md, the merge's) and `requirements`' history
 walk (the clone is shallow). Not run: a whole crate, ct-check, `mutants`.
+
+## A close never sent with `ended_for < kept_for`
+
+`gone_fits::closed_fits` takes out of `gone_excused` a connection whose close for the last packet had room under §8.1, whatever the two
+periods are: nothing of ours sent after that packet, no end told, no challenge asked, the clock short of `u64::MAX`, and either
+
+- a Handshake packet was opened before it (`shaken_before`): a view that held the close back would have a path not validated
+  (`gone_told::lemma_held_view`, `unproved`); or
+- it is an Initial of a datagram of 1200 bytes or more that every datagram of ours went before (`initial_room`): the view's path counted it
+  and three times that covers all that went and a close (`amps`, `amps_low`).
+
+No view holds such a close back, so the connection's end was timed (`gone_halt::lemma_halted_why`), and `gone_held::lemma_held_timed` gives
+`gone_ok`.
+
+Left of the row, neither proved nor shown false:
+
+1. **The first Handshake packet ends the connection.** The server validates the path as it takes it (`validate_closed_b` in
+   `quic/conn/rx_gone.rs`; docs/rca/2026-12-28-close-held-on-the-closing-handshake-packet.md), so it holds nothing back, but no exported
+   contract of `quic` says so: `held::lemma_held_back` speaks of every packet but the last. The contract wanted: a Closing connection on one
+   path whose `rx_log` has a Handshake packet, the last one too, has that path validated or has one recorded.
+2. **`initial_room`'s "every datagram of ours went before the packet's".** It is true of every run (nothing is sent between a datagram's
+   arrival and the reading of it) and not proved; it needs the shape of the unit that opens an Initial, the pump's among them. A connection
+   with a datagram of ours after that event is not in `closed_fits`.
+3. `bytes_to + 292 <= u64::MAX`: a connection to which the server has sent nearly `2^64` bytes.
+
+The row "a datagram of ours after the packet" is not touched by this predicate.
