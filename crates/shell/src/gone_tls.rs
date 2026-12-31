@@ -2007,9 +2007,7 @@ proof fn lemma_read_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
     assert(w1 =~= none + (ys + ss));
     lemma_read_there(h, cfg, l, none, f1, none, w1, ys, ss, e);
-    assert(their_mad(tls(h, cfg, l, none).1) == 25_000) by {
-        reveal_with_fuel(crate::master::handshake::peer_params, 1);
-    }
+    lemma_mad_of_none(h, cfg, l);
 }
 
 /// A first datagram's connection reads no max_ack_delay over the default: we sent nothing before its packets.

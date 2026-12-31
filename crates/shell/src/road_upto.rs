@@ -686,41 +686,6 @@ pub(crate) proof fn lemma_active_address(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     assert(s.addrs.dom().contains(q));
 }
 
-/// A datagram of its life's came from each address that a slot holds.
-#[verifier::spinoff_prover]
-proof fn lemma_address_came(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, q: PathId) -> (at: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].addrs.contains_key(q),
-    ensures
-        road_came(run[k].hist, led_of(run, units, k).0, led_of(run, units, k).0.who[c], at, run[k].slots[c].addrs[q]),
-{
-    hide(led_of);
-    let w = led_of(run, units, k).0;
-    let s = run[k].slots[c];
-    crate::pathed::lemma_roads_upto(h, cfg, run, units, k);
-    assert(exists|at: int| #[trigger] road_came(run[k].hist, w, w.who[c], at, s.addrs[q])) by {
-        reveal(roads_known);
-    }
-    choose|at: int| #[trigger] road_came(run[k].hist, w, w.who[c], at, s.addrs[q])
-}
-
-/// Where the life's datagrams all came from `x`, such a one did.
-proof fn lemma_came_stayed(h: Seq<Ev>, s: Seq<Ev>, w: World, j: int, at: int, y: Addr, x: Addr)
-    requires
-        road_came(s, w, j, at, y),
-        stayed(h, w, j, x),
-        s.is_prefix_of(h),
-    ensures
-        y == x,
-{
-    assert(h.take(s.len() as int)[at] == h[at]);
-    assert(w.owner.contains_key(at) && w.owner[at] == j && h[at] is Recv);
-    reveal(stayed);
-}
-
 /// A timer after which the unit writes where it went (`woven::strays`) keeps the road: the last act says the server's path, or
 /// opened a packet from there that the connection follows.
 pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)

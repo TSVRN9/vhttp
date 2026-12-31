@@ -73,6 +73,11 @@ shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable fro
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
 shell::theorem_every_step_gated	theorem for review (catalog C10): over every run, what a stranger can make the server keep grows only on a packet that opened; the statement itself, so no caller
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
+shell::lemma_history_counted	staged (row mm-late-answer): an answer in the history is one the acts count; for the induction of sends_settled, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_lives_upto	staged (row mm-late-answer): live_told at every view; waits for sends_settled, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_road_strayed	staged (row mm-rec-paths): a timer's unit that writes where it went keeps the road; for the timer's road step, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_told_failed	staged (row mm-late-answer): a challenge timed past the clock has failed by the acts; for the failed arms of dg_left, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_wait_over	staged (row mm-rec-paths): the converse of chal_told, for the failed arms of dg_left; no caller yet (docs/areas/cl-recpaths.md)
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow (and token_lives::lemma_tokens_given, closed row aud-s5); no caller by design
 tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
@@ -84,7 +89,3 @@ tls::theorem_hs_roundtrip	the only statement that rfc_next_message frames every 
 tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on a ClientHello with key_share, so no unsolicited extension (RFC 8446 s4.2; docs/requirements.md cites it); a theorem about rfc_negotiate, no caller
 tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master theorem's fold (crates/shell/src/master.rs, phase-cl-live), which will call it; the shipped server's own is TlsApi::lemma_wf
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
-shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
-shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
-shell::lemma_wait_over	open work (row mm-rec-paths): the converse of chal_told, for the failed arms of dg_left; no caller yet (docs/areas/cl-recpaths.md)

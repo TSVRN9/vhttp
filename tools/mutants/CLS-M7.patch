@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index a0df0d62e..d4c7546a7 100644
+index a5af564a2..49cdc8136 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -841,7 +841,7 @@ impl Connection {
+@@ -838,7 +838,7 @@ impl Connection {
              } {
                  self.lc.mark_may(false, c);
              }
