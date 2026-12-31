@@ -39,6 +39,18 @@ addresses is needed there: the current path of a one-act life is that packet's a
 unit, and a view's TLS and acts are read without "stayed at one address" (`gone_tls::lemma_viewed`, `home_unit::lemma_before_unit_tls`).
 The same two lemmas are what the TLS arm needs first; what it still takes from one address is the round trip (`home`).
 
+## cl-gonemoved5
+
+Over `phase-cl-gonemoved4` with `phase-land-countsfor`. **`gone_excused` is unchanged: no arm is taken out of it yet.**
+
+- **Statement loosened (ruled by the coordinator):** `master::progress::no_path` asks only IDs with `cid_for` and `counts_for`
+  (`critic::clauses::lemma_gone_unjoined_rejects`, `lemma_gone_behind_id_rejects`).
+- **Server:** a validated path other than the active one that can take the ID joined to it gets it and becomes the active one
+  (`give_up`, `join_home`; test `gives_the_linked_id_to_another_validated_path`). So `rewrite_active` moving away from `a` now ensures
+  the new path `is_home` afterwards, where it ensured that it was before.
+- **Item 1 not done:** the unsent ID two non-active paths share, and the proof of the arm (row cl-gonemoved-stranded).
+- **Choice:** phase-srv-int was not merged; the task named phase-cl-gonemoved4 as the start, and the merge conflicts in 17 files.
+
 ## cl-gonemoved4
 
 Joined over `phase-cl-pathact`. **`lives_asleep_rest` is unchanged: no arm was taken out of it.**
