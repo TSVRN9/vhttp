@@ -3021,6 +3021,55 @@ fn tell_drain<'a, U: Units<'a>>(
     (Ghost(run1), Ghost(units1))
 }
 
+/// A connection that could be served still can be.
+#[verifier::opaque]
+pub open spec fn ready_kept(q0: quictls::api_spec::qs_view::SpecQuicServer, q1: quictls::api_spec::qs_view::SpecQuicServer, now: u64) -> bool {
+    now < u64::MAX && ready(q0, now) ==> ready(q1, now)
+}
+
+proof fn lemma_ready_kept(q0: quictls::api_spec::qs_view::SpecQuicServer, q1: quictls::api_spec::qs_view::SpecQuicServer, now: u64)
+    requires
+        now < u64::MAX && ready(q0, now) ==> ready(q1, now),
+    ensures
+        ready_kept(q0, q1, now),
+{
+    reveal(ready_kept);
+}
+
+/// The transmit of a connection that drains (split off for the rlimit): `Units::transmit`'s contract where nothing is sent.
+#[verifier::spinoff_prover]
+fn sweep_tx<'a, U: Units<'a>, I: Io>(u: &mut U, j: usize, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>)
+    requires
+        old(u).wf(),
+        old(u).view().slots.contains_key(j as u64) && crate::told_token::silent(old(u).view().slots[j as u64].q),
+        none_waiting(old(u).view().slots[j as u64].q),
+        old(b).n() >= crate::units_g::costs::x_silent(),
+    ensures
+        final(u).view().size == old(u).view().size,
+        old(b).n() - final(b).n() <= crate::units_g::costs::x_silent(),
+        final(u).view().hist.len() == old(u).view().hist.len(),
+        kept(*old(io), *final(io)),
+        final(io).seen().only_sent(old(io).seen()),
+        old(io).seen().sent == sent_of(old(u).view().hist) ==> final(io).seen().sent == sent_of(final(u).view().hist),
+        final(u).wf(),
+        sent_ok(old(u).view(), j as u64, now, r@),
+        polled_out(old(u).view(), j as u64, now, r@),
+        admitted_ok(old(u).view(), r@),
+        crate::units::polled_on(r@, j as u64, final(u).view()),
+        crate::units::unit_frame(old(u).view(), final(u).view(), Some(j as u64)),
+        ring_grew(old(u).view().backlog, final(u).view().backlog),
+        ready_kept(old(u).view().slots[j as u64].q, final(u).view().slots[j as u64].q, now),
+        sent_later(old(u).view(), j as u64, now, final(u).view()),
+        U::capped() ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_silent_sweep(),
+{
+    let ghost q0 = u.view().slots[j as u64].q;
+    let r = u.transmit(j as u64, now, io, Tracked(b));
+    proof {
+        lemma_ready_kept(q0, u.view().slots[j as u64].q, now);
+    }
+    r
+}
+
 /// The second half of `tell_after`: the transmit of the connection that drains, which sends nothing.
 #[verifier::spinoff_prover]
 fn tell_sweep<'a, U: Units<'a>, I: Io>(
@@ -3072,7 +3121,7 @@ fn tell_sweep<'a, U: Units<'a>, I: Io>(
         ring_kept(v3.backlog, final(u).view().backlog),
         cids_fewer(old(u).view().route, final(u).view().route),
         now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> !slot_due(final(u).view(), j as u64, now),
-        now < u64::MAX && ready(old(u).view().slots[j as u64].q, now) ==> ready(final(u).view().slots[j as u64].q, now),
+        ready_kept(old(u).view().slots[j as u64].q, final(u).view().slots[j as u64].q, now),
         old(b).n() - final(b).n() <= crate::units_g::costs::x_silent(),
         U::capped() ==> final(b).asked() <= old(b).asked() + crate::mem_ask::m_silent_sweep(),
 {
@@ -3081,7 +3130,7 @@ fn tell_sweep<'a, U: Units<'a>, I: Io>(
     proof {
         u.lemma_wf();
     }
-    let Ghost(m) = u.transmit(j as u64, now, io, Tracked(b));
+    let Ghost(m) = sweep_tx(u, j, now, io, Tracked(b));
     let ghost v5 = u.view();
     let ghost mut run2 = Seq::<SpecServer>::empty();
     let ghost mut units2 = Seq::<Unit>::empty();
@@ -3167,6 +3216,7 @@ fn tell_after<'a, U: Units<'a>, I: Io>(
     let (Ghost(run2), Ghost(units2)) = tell_sweep(u, j, now, io, Ghost(v3), run, units, Ghost(run1), Ghost(units1), Tracked(b));
     proof {
         lemma_told_still(v4, run1, units1, run2, units2, units@.len() as int, i);
+        reveal(ready_kept);
         reveal(m_told_all);
         assert forall|key: Seq<u8>| #[trigger] find_key(u.view().route.cids, key) is Some implies find_key(v3.route.cids, key) is Some by {
             assert(find_key(v4.route.cids, key) is Some);
