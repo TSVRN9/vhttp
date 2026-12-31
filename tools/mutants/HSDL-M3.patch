@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index fb5598e5f..50f6b7738 100644
+index 2d9341218..69198eb08 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1243,6 +1243,7 @@ impl Connection {
+@@ -1251,6 +1251,7 @@ impl Connection {
              PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
          }
          self.idle.on_packet_processed(now);
