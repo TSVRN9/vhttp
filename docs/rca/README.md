@@ -238,3 +238,6 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-30-expiry-replaced-before-the-timer.md`: a challenge whose time had passed, replaced by a move before any timer ran, gave its path up never, so the server went back to a path that carries no 1200 bytes (C9). Fixed: the turn serves the due timer first (55029c2f7).
 - `2026-12-30-batch-moved-the-near-cap.md`: batch 13 took nine quic proofs over the cap or out of rlimit: exec fns unfolding their contract at the return, cost products left to the solver, a grown module process; no contract changed (C11).
 - `2026-12-30-a-path-act-to-where-the-acts-are.md`: on the join, the run's writer could put a path act naming the address the acts were already at; it leaves it out now (C11).
+- `2026-12-31-the-current-id-that-no-path-took.md`: an ID made current when the last current one was retired was marked used with no path to hold it, so a new address got no ID though one had never been sent; given to it now (C6).
+- `2026-12-31-a-witness-left-unchecked.md`: a conjunct added to `sat_base` broke its witness in `api::conn`, which was not checked (C11).
+- `2026-12-31-an-id-asked-for-over-a-chain.md`: the statement counted an ID as left for an address over a chain of addresses, where RFC 9000 §9.5 lets it go only to one joined directly; `counts_for` (C6).

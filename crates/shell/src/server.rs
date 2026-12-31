@@ -3387,6 +3387,8 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
         old(b).n() >= x_datagram(MAX_RECV as nat, n_max()),
         len <= MAX_RECV,
         dgrams_next@ || old(u).view().backlog.len() == 0,
+        forall|x: ConnId| route_spec(old(u).view().route, rx@.subrange(0, len as int)) == quic::route::SpecRoute::Existing(x)
+            ==> #[trigger] timers_run(old(u).view(), x, now),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),

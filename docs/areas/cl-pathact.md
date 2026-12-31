@@ -198,3 +198,55 @@ Not done: the direction "the server gives a path up only where `given_up` holds"
 
 `qsg::paths::lemma_begun_first` (7.72M) is split: `lemma_begun_rx` takes the states `pipe_receive_rx` has between. Module
 `quictls/qsg::paths` passes on seeds 0-4 at cec029bd6 (29 verified; the two at 71k and 240k).
+
+## Item (1) of row mm-path-act, step A: the client's IDs are in quic's record (2026-12-31)
+
+`no_id_for` needs that an ID `cid_for` allows is one quic holds. `quic` had one half, that each ID recorded came in a frame
+(`rfc_tokens::recorded_told`). The other is `rfc_given::ids_given`, now a part of `tokens_given` and so of `conn_tied`, for an open
+connection: each NEW_CONNECTION_ID frame of a packet processed has its ID recorded under its number, unless the number is below
+Retire Prior To or was retired with an evicted path; and Retire Prior To is one that a frame asked for. No exec code changed.
+
+**This narrows no premise yet.** Left of item (1), in order: (B) an ID recorded and not retired is an entry of the peer table, and
+a used one is held by a path (`conn::hist::hist_open`, `lemma_recorded_held`); (C) the same over the acts of a life, with the
+address of each path, and `sent_with` against the DCIDs a path's datagrams went under; (D) `same_id` against `cid_same`; then
+`set_aside` from `p10a::all_used` of the path left without an ID, and `act_ok::path_left`'s arm.
+
+`lemma_sat_open_counted` passed at 11.7M or not at all (seed 1 failed before this change too); its reflexivity is now
+`lemma_sat_counted_of`, over any connection with no recovery state.
+
+## Item (1) of row mm-path-act, step B: a path left with no ID
+
+**Was false of the server.** `fix_current` marks the new current ID used with no path to take it (RCA
+`2026-12-31-the-current-id-that-no-path-took.md`); `assign_bare` now gives it to a new path (`current_dcid`).
+
+**Proved.** `parts::used_held`, a part of `wf_hist`: while the connection may send, every ID of the peer's table marked used
+and not current was given to a path at some time (`cid::marks_moved` carries it over NEW_CONNECTION_ID). From it,
+`assign_dcid`: a path left with no DCID, while the connection is not closed, means every ID in the table is used
+(`p10a::all_used`) and was given to some path (`p10a::all_given`). That a recorded, unretired ID is in the table is
+`PeerCids::lemma_recorded_held` (step A).
+
+**Left.** (C) the same over a life's acts, with each path's address (`sent_with` against the DCIDs its datagrams went under);
+(D) `same_id` against `conn`'s `cid_same`; then the `set_aside` map and the no-ID arm of `act_ok::path_left`.
+
+## Item (D): the statement's `same_id` is wider than what the server takes. Stopped here
+
+**The run** (`crates/quic/tests/shared_id_two_hops.rs`; the client has given IDs 0 and 1). A (the handshake's, holds 0) and B
+(validated, holds 1). C sends under our IDs s2 and s3, which no one used: nothing is left for it. A and B each send under s2.
+Then D sends under s3. The server sends nothing to D: D shares an ID of ours with C alone, and C has none of the client's.
+
+**The statement.** `same_id(D, A)` and `same_id(D, B)` hold, by the chains D, C, A and D, C, B (`one_id` of s3, then of s2). So
+`cid_for` holds of both of the client's IDs for D. `set_aside` needs two addresses, other than D, with no ID: only C is one. So
+`no_id_for(D)` is false, `path_left` does not hold of the `Act::Path` that leaves D, and `path_ok` refuses it. By reading: no
+proof says that the run's acts are refused. The server's behaviour is what the test checks.
+
+**The RFC** (9000 §9.5) lets an ID be kept where packets from the new address carry the same Destination Connection ID ("MAY
+continue to use the current connection ID with the new remote address"). No packet of D's carried one that came from A or B. So
+the RFC does not ask for what the statement asks, and arguably forbids it ("MUST NOT reuse a connection ID when sending to more
+than one destination address"). The server is left as it is.
+
+**Ruled (coordinator), and made.** The server does not share over chains: §9.5's MAY covers only keeping the current ID for a packet
+with the same Destination Connection ID from a new address. The statement is loosened in `set_aside` alone (`counts_for`): an ID with
+`cid_for(h, a, c, x)` has to be accounted for only if it went to no address yet, or to `x`, or it is empty, or `twice_given`, or it went
+to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's IDs then counts for D, and `no_id_for(D)` holds.
+`cid_for`, `id_goes`, `same_id` and `without_id` are as they were, so what may be sent is unchanged
+(docs/rca/2026-12-31-an-id-asked-for-over-a-chain.md).

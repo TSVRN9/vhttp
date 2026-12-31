@@ -132,6 +132,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (z.hs.ids@.client_scid, None))
+    &&& crate::rfc_given::floor_zero(z.cids.peer_cids)
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.next_pn_spec() == 0
@@ -2059,6 +2060,7 @@ proof fn lemma_sat_open_tied_first(w: SatOpen, p: SatOpenParts)
     let _ = lemma_dgram_tied(w.zo, w.zs, 0, 1200, 0, seq![w.pkt], None);
     lemma_lawful_new(w.zx);
     crate::api_spec::credit::lemma_credit_new(w.zx);
+    crate::rfc_given::lemma_floor_zero(w.zx.cids.peer_cids);
     crate::rfc_tokens::lemma_tokens_new(w.zx);
 }
 
@@ -2276,6 +2278,7 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv_a1(w, p);
     lemma_sat_open_inv_a2(w, p);
     lemma_sat_open_inv_a3(w, p);
+    lemma_sat_open_inv_a4(w, p);
 }
 
 #[verifier::spinoff_prover]
@@ -2284,7 +2287,6 @@ proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
         sat_open_base(w, p),
     ensures
         conn_inv(w.zp),
-        conn_inv(w.zq),
 {
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -2292,6 +2294,20 @@ proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
     lemma_sat_ev_data(w.tp, p);
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zp, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_a4(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zq),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zq, w.tp);
 }
 
@@ -3911,6 +3927,18 @@ proof fn lemma_sat_open_pump_rec(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
 }
 
+/// What `lemma_sat_open_counted` reads of `zu` (split from it for the rlimit).
+proof fn lemma_sat_open_zu_parts(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        sat_ctx(w.zu.crypto.ctx_i),
+        sat_ctx(w.zu.crypto.ctx_h),
+        w.zu.streams.streams == Some(p.s6),
+        p.s6.wf(),
+{
+}
+
 /// `count_record` with no record left.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_counted(w: SatOpen, p: SatOpenParts)
@@ -3919,13 +3947,29 @@ proof fn lemma_sat_open_counted(w: SatOpen, p: SatOpenParts)
     ensures
         conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu }),
 {
-    let z = SpecConn { rs: None, ..w.zu };
+    lemma_sat_open_zu_parts(w, p);
+    lemma_sat_open_limits(w, p);
+    lemma_sat_counted_of(SpecConn { rs: None, ..w.zu }, p.s6);
+}
+
+/// Of any such connection with no recovery state: of the witness only its streams and Initial and Handshake keys count
+/// (split from `lemma_sat_open_counted` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_counted_of(z: SpecConn, s: Streams)
+    requires
+        sat_ctx(z.crypto.ctx_i),
+        sat_ctx(z.crypto.ctx_h),
+        z.streams.streams == Some(s),
+        s.wf(),
+        z.rs is None,
+    ensures
+        conn_step_counted(z, z),
+{
     lemma_sat_unheard(z);
-    lemma_sat_refl(z, p.s6);
+    lemma_sat_refl(z, s);
     reveal(crate::conn::conn_ld_pumped);
     reveal(crate::api::recovery::burst_ok);
     reveal(crate::conn::conn_rec_kept);
-    lemma_sat_open_limits(w, p);
     crate::api::recovery::lemma_sat_rec_chain();
     crate::api_spec::ld_run::lemma_sat_ld();
 }

@@ -246,6 +246,17 @@ pub(crate) open spec fn wf_hist(
     &&& !closed ==> super::hist::hist_open(paths, entries, received) && crate::api_spec::home_ids::home_ids(paths, entries, received, hs_path)
 }
 
+/// While the connection may send, an ID of the peer's marked used was given to a path, but for the current one, which
+/// `fix_current` marks with no path to take it, and `spare`, one just marked and not yet given.
+pub(crate) open spec fn used_held(paths: Paths, e: Seq<crate::cid::PeerEntry>, cur: u64, closed: bool, spare: Option<Seq<u8>>) -> bool {
+    closed || used_all(paths, e, cur, spare)
+}
+
+#[verifier::opaque]
+pub(crate) open spec fn used_all(paths: Paths, e: Seq<crate::cid::PeerEntry>, cur: u64, spare: Option<Seq<u8>>) -> bool {
+    forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && e[i].0 != cur && spare != Some(e[i].1@) ==> crate::api_spec::p10a::given_once(paths, e[i].1@)
+}
+
 /// Each ID marked as sent with has a datagram in the log (cid_went.rs): only its reset token is looked for (RFC 9000 §10.3.1).
 #[verifier::opaque]
 pub(crate) open spec fn wf_went(entries: Seq<crate::cid::PeerEntry>, log: Seq<SpecOutDatagram>, spin: bool) -> bool {

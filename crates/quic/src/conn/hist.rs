@@ -232,6 +232,61 @@ pub(crate) broadcast proof fn lemma_hist_closed(ps: Paths, e: Seq<PeerEntry>, rc
     reveal(parts::wf_hist);
 }
 
+/// `used_held` as histories grow, or the connection closes.
+pub(super) proof fn lemma_used_grew(a: Paths, b: Paths, e: Seq<PeerEntry>, cur: u64, c0: bool, c1: bool, spare: Option<Seq<u8>>)
+    requires
+        parts::used_held(a, e, cur, c0, spare),
+        !c1 ==> !c0 && forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(a, q, x) ==> cid_held(b, q, x),
+    ensures
+        parts::used_held(b, e, cur, c1, spare),
+{
+    reveal(parts::used_all);
+    if !c1 {
+        assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && e[i].0 != cur && spare != Some(e[i].1@) implies crate::api_spec::p10a::given_once(b, e[i].1@) by {
+            let q = choose|q: PathId| #[trigger] cid_held(a, q, e[i].1@);
+            assert(cid_held(b, q, e[i].1@));
+        }
+    }
+}
+
+/// An ID may be left aside.
+pub(super) proof fn lemma_used_spare(ps: Paths, e: Seq<PeerEntry>, cur: u64, closed: bool, x: Option<Seq<u8>>)
+    requires
+        parts::used_held(ps, e, cur, closed, None),
+    ensures
+        parts::used_held(ps, e, cur, closed, x),
+{
+    reveal(parts::used_all);
+}
+
+/// The ID left aside was given.
+pub(super) proof fn lemma_used_given(ps: Paths, e: Seq<PeerEntry>, cur: u64, closed: bool, x: Option<Seq<u8>>)
+    requires
+        parts::used_held(ps, e, cur, closed, x),
+        !closed ==> (x matches Some(c) ==> crate::api_spec::p10a::given_once(ps, c)),
+    ensures
+        parts::used_held(ps, e, cur, closed, None),
+{
+    reveal(parts::used_all);
+}
+
+/// The table moved: each ID it newly asks a path for was asked for before.
+pub(super) proof fn lemma_used_step(ps: Paths, e0: Seq<PeerEntry>, cur0: u64, e1: Seq<PeerEntry>, cur1: u64, closed: bool, x: Option<Seq<u8>>)
+    requires
+        parts::used_held(ps, e0, cur0, closed, None),
+        forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 && e1[j].0 != cur1 && x != Some(e1[j].1@) ==> exists|i: int|
+            0 <= i < e0.len() && (#[trigger] e0[i]).1@ == e1[j].1@ && e0[i].3 && e0[i].0 != cur0,
+    ensures
+        parts::used_held(ps, e1, cur1, closed, x),
+{
+    reveal(parts::used_all);
+    if !closed {
+        assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 && e1[j].0 != cur1 && x != Some(e1[j].1@) implies crate::api_spec::p10a::given_once(ps, e1[j].1@) by {
+            let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).1@ == e1[j].1@ && e0[i].3 && e0[i].0 != cur0;
+        }
+    }
+}
+
 /// `b` is `a`, perhaps with paths added that hold and heard nothing, and each old path with its DCIDs kept and its peer
 /// CIDs kept or added to.
 pub(crate) open spec fn hist_kept(a: Paths, b: Paths) -> bool {
@@ -371,13 +426,15 @@ proof fn lemma_home_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, h: 
 }
 
 /// The paths moved, no DCID did.
-pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, c: Seq<u8>)
+pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, c: Seq<u8>, cur: u64)
     requires
         parts::wf_hist(a, e, rc, closed, h, c),
+        parts::used_held(a, e, cur, closed, None),
         hist_kept(a, b),
         !closed ==> proof_kept(a, b, h) && a.has(h),
     ensures
         parts::wf_hist(b, e, rc, closed, h, c),
+        parts::used_held(b, e, cur, closed, None),
 {
     reveal(parts::wf_hist);
     assert forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(b, q, x) implies cid_held(a, q, x) by {
@@ -413,6 +470,7 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: 
         }
         lemma_home_paths(a, b, e, rc, h);
     }
+    lemma_used_grew(a, b, e, cur, closed, closed, None);
 }
 
 /// The peer's CIDs moved (`cids_step`), no path did.
@@ -554,9 +612,10 @@ pub(crate) open spec fn dcid_free(ps: Paths, e: Seq<PeerEntry>, q: PathId) -> bo
 }
 
 /// `Paths::set_dcid` on `q`.
-pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, sc: Seq<u8>, q: PathId, d: Option<Seq<u8>>)
+pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, sc: Seq<u8>, q: PathId, d: Option<Seq<u8>>, cur: u64)
     requires
         parts::wf_hist(a, e, rc, closed, h, sc),
+        parts::used_held(a, e, cur, closed, d),
         entries_recv(e, rc),
         a.has(q),
         kept(a, b, q),
@@ -570,6 +629,7 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
         },
     ensures
         parts::wf_hist(b, e, rc, closed, h, sc),
+        parts::used_held(b, e, cur, closed, None),
         forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(a, r, y) ==> cid_held(b, r, y),
 {
     reveal(parts::wf_hist);
@@ -620,6 +680,13 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
         lemma_hist_set_open(a, b, e, rc, q, d);
         lemma_home_set(a, b, e, rc, q, d, h);
     }
+    lemma_used_grew(a, b, e, cur, closed, closed, d);
+    if !closed && d is Some {
+        assert(b.ever(q));
+        assert(db[da.len() as int] == d->0);
+        assert(cid_held(b, q, d->0));
+    }
+    lemma_used_given(b, e, cur, closed, d);
 }
 
 /// `home_ids` over `set_dcid`.
@@ -814,7 +881,8 @@ impl Connection {
         ensures
             self.wf_hist(),
     {
-        lemma_hist_paths(o.paths, self.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
+        lemma_hist_paths(o.paths, self.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid,
+            o.peer_cids.current_spec());
     }
 
     /// One path edited, its DCID and histories kept.

@@ -154,11 +154,30 @@ pub open spec fn no_id_for(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     exists|m: Map<Seq<u8>, Addr>| #[trigger] set_aside(h, a, x, m)
 }
 
-/// Each ID that may be used to send to `x` is kept by `m` for another address the client came from, that has none: no two for one address.
+/// Each ID that may be used to send to `x`, and that counts against `x` (`counts_for`), is kept by `m` for another address the client
+/// came from, that has none: no two for one address.
 pub open spec fn set_aside(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: Map<Seq<u8>, Addr>) -> bool {
     &&& m.is_injective()
-    &&& forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> c.len() > 0 && m.contains_key(c) && m[c] != x && addrs(h, a).contains(m[c])
-        && without_id(h, a, m[c])
+    &&& forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) && counts_for(h, a, c, x) ==> c.len() > 0 && m.contains_key(c) && m[c] != x
+        && addrs(h, a).contains(m[c]) && without_id(h, a, m[c])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
+//# more than one destination address.  Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value,
+//# in which case it MAY continue to use the current connection ID with
+//# the new remote address while still sending from the same local
+//# address.
+/// An ID that may go to `x` leaves `x` with none unless it went nowhere yet, went to `x`, is empty or was given twice, or went to an
+/// address from which packets came with the same Destination Connection ID as from `x`. One that went only further along a chain of
+/// such addresses (`same_id`) may still be sent to `x`, but need not be.
+pub open spec fn counts_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
+    ||| c.len() == 0
+    ||| twice_given(h, a, c)
+    ||| forall|n: int, y: Addr| 0 <= n < a.len() ==> !#[trigger] sent_with(h, a[n], c, y)
+    ||| exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && (y == x || one_id(h, a, x, y))
 }
 
 /// No ID that was used to send to `y` may be used there any more.

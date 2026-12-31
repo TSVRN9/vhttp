@@ -195,7 +195,38 @@ proof fn lemma_none_out(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     }
 }
 
+/// An act that sent `to` no frame adds no PATH_CHALLENGE sent there.
+#[verifier::spinoff_prover]
+proof fn lemma_no_ask_last(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0,
+        forall|i: int| 0 <= i < frames_out(h, a).len() ==> (#[trigger] frames_out(h, a)[i]).peer != to,
+    ensures
+        asks_sent_to(h, a, to) =~= asks_sent_to(h, a.drop_last(), to),
+        forall|i: int| 0 <= i < frames_out(h, a.drop_last()).len() ==> (#[trigger] frames_out(h, a.drop_last())[i]).peer != to,
+{
+    let q = a.drop_last();
+    let e = match a.last() {
+        Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
+        _ => Seq::empty(),
+    };
+    assert(frames_out(h, a) =~= frames_out(h, q) + e);
+    assert forall|i: int| 0 <= i < frames_out(h, q).len() implies (#[trigger] frames_out(h, q)[i]).peer != to by {
+        assert(frames_out(h, a)[i] == frames_out(h, q)[i]);
+    }
+    if let Act::Sent { at, ps, .. } = a.last() {
+        if ev_peer(h[at]) == to {
+            lemma_frames_to(ev_now(h[at]), to, ps);
+            if e.len() > 0 {
+                assert(frames_out(h, a)[frames_out(h, q).len() as int] == e[0]);
+            }
+            assert(e =~= Seq::empty());
+        }
+    }
+}
+
 /// Where no frame went, no PATH_CHALLENGE did, at any time.
+#[verifier::spinoff_prover]
 proof fn lemma_no_asks(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     requires
         forall|i: int| 0 <= i < frames_out(h, a).len() ==> (#[trigger] frames_out(h, a)[i]).peer != to,
@@ -203,38 +234,17 @@ proof fn lemma_no_asks(h: Seq<Ev>, a: Seq<Act>, to: Addr)
         forall|i: int| 0 <= i <= a.len() ==> asks_sent_to(h, #[trigger] a.take(i), to).len() == 0,
     decreases a.len(),
 {
-    if a.len() == 0 {
-        assert forall|i: int| 0 <= i <= a.len() implies asks_sent_to(h, #[trigger] a.take(i), to).len() == 0 by {
-            assert(a.take(i) =~= a);
-        }
-    } else {
-        let q = a.drop_last();
-        let e = match a.last() {
-            Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
-            _ => Seq::empty(),
-        };
-        assert(frames_out(h, a) =~= frames_out(h, q) + e);
-        assert forall|i: int| 0 <= i < frames_out(h, q).len() implies (#[trigger] frames_out(h, q)[i]).peer != to by {
-            assert(frames_out(h, a)[i] == frames_out(h, q)[i]);
-        }
+    let q = a.drop_last();
+    if a.len() > 0 {
+        lemma_no_ask_last(h, a, to);
         lemma_no_asks(h, q, to);
         assert(q.take(q.len() as int) =~= q);
-        if let Act::Sent { at, ps, .. } = a.last() {
-            if ev_peer(h[at]) == to {
-                lemma_frames_to(ev_now(h[at]), to, ps);
-                if e.len() > 0 {
-                    assert(frames_out(h, a)[frames_out(h, q).len() as int] == e[0]);
-                }
-                assert(e =~= Seq::empty());
-            }
-        }
-        assert(asks_sent_to(h, a, to) =~= asks_sent_to(h, q, to));
-        assert forall|i: int| 0 <= i <= a.len() implies asks_sent_to(h, #[trigger] a.take(i), to).len() == 0 by {
-            if i < a.len() {
-                assert(a.take(i) =~= q.take(i));
-            } else {
-                assert(a.take(i) =~= a);
-            }
+    }
+    assert forall|i: int| 0 <= i <= a.len() implies asks_sent_to(h, #[trigger] a.take(i), to).len() == 0 by {
+        if i < a.len() {
+            assert(a.take(i) =~= q.take(i));
+        } else {
+            assert(a.take(i) =~= a);
         }
     }
 }
