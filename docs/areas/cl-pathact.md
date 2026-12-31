@@ -332,3 +332,7 @@ retired, or sent under only to another address (then `cid_for` fails), or `x` gi
    ID to `y`, `cid_for` fails for every `x != y`. If it never sent (`lone`), the ID has `cid_for` and `counts_for` of every `x`, and
    `no_path` is false unless `x` is given up. Whether a run gives an unusable path an ID that it never sends under was not checked.
 4. **An unusable path's address is `given_up`** by the acts: nothing ties quic's `mtu_failed` or path state to `validated`/`given_up` here.
+
+Checked (cl-pathact2, 2026-12-31): `quick.sh` on seeds 0-4 for the six `quic` modules of step 1 and for `shell` `noid_run`, `skel`,
+`act_ok`, `roads`, `early_home`, `born_shut`, `excused_run`, `paths_heard`, `assembly`, `paths_join`, `stay_sent`, `sent_known`,
+`settling`, `critic::{premises, fits}`; `cargo test -p quic -p quictls -p shell`; `textgate`. Red: `proof-callers` (`MAX_UNCALLED`, 85).
