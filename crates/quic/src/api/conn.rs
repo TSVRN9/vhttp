@@ -1615,17 +1615,20 @@ proof fn lemma_sat_budget()
     assert(crate::amp::recv_sum(t3) == 1600 && crate::amp::sent_sum(t3) == 1200);
 }
 
+/// What `sat_open_lcs` says of one of the closing states of `sat_ConnApi_open`.
+#[cfg(verus_keep_ghost)]
+spec fn sat_closing(l: Lifecycle, app: bool, code: u64) -> bool {
+    &&& sat_unsent(l) && l.phase_spec() is Closing && l.deadline_spec() == Some(3_072_000u64)
+    &&& l.close_spec() == Some((app, code, Seq::<u8>::empty()))
+}
+
 /// The three closing states of `sat_ConnApi_open`, each for three PTOs of 1,024,000: a fn of its own for the rlimit.
 #[cfg(verus_keep_ghost)]
 fn sat_open_closing() -> (r: (Lifecycle, Lifecycle, Lifecycle))
     ensures
-        sat_unsent(r.0) && sat_unsent(r.1) && sat_unsent(r.2),
-        r.0.phase_spec() is Closing && r.0.close_spec() == Some((false, 0x178u64, Seq::<u8>::empty())),
-        r.0.deadline_spec() == Some(3_072_000u64),
-        r.1.phase_spec() is Closing && r.1.close_spec() == Some((true, 0x100u64, Seq::<u8>::empty())),
-        r.1.deadline_spec() == Some(3_072_000u64),
-        r.2.phase_spec() is Closing && r.2.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty())),
-        r.2.deadline_spec() == Some(3_072_000u64),
+        sat_closing(r.0, false, 0x178),
+        sat_closing(r.1, true, 0x100),
+        sat_closing(r.2, false, 0x128),
 {
     let reason: Vec<u8> = Vec::new();
     proof {
