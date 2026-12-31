@@ -1071,3 +1071,13 @@ Left, in order:
 3. The road's induction over `met_road` and `met_paths::lemma_usable_unfailed`. A transmit needs the fact to begin with, and
    the road's step (`road_joined::lemma_road_step`, from `road_left`) and `rtts_step` (from `dg_left`, a premise of the theorem)
    are stated over whole runs, so `sends_settled` needs them taken one view at a time first.
+
+Step 1, so far. `met_waits_chain::lemma_waits_chain` carries each send's wait along a transmit's polls, and `met_waits_table`
+states it of a whole table (`waits_table`) over the two kinds of unit: `lemma_waits_quiet` (no challenge sent: datagram,
+pump, timer, a transmit of another connection, a birth with `a` empty) and `lemma_waits_transmit`. What is left of step 1 is
+the run induction: for each unit kind, `quiet_path` of every path of the table from what `met_views` and `met_born` already
+derive, and at a transmit of the connection the premises `chal_live_run::lemma_sent_from` derives (`starts`, `settled_on`).
+The last makes it one more member of the joint induction with `lives_upto`, and needs `sends_settled` of the view, as
+`chals_upto` does. Steps 2 and 3 are not begun.
+
+`met_waits_chain` and `met_waits` were made stable over seeds by hiding `waits_until`.
