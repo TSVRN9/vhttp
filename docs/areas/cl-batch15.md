@@ -17,3 +17,7 @@ Checked by module, seed 0 (`quick.sh`): quictls qsg::rans; shell over_why, clien
 shut_silent, critic::clauses, road_upto, gone_tls, uses_held, plain, assembly, resets_left, act_ok, why_run, critic::client_reset, critic::table_close.
 over_why, client_reset, blind_early, blind_rest, moved_over, beside pass on seeds 1-4 by `dev.sh`; uses_held too. `cargo test --workspace`, the cheap
 gates. Not run: whole crates, ct-check, mutants, acceptance.
+
+## Second handover: phase-land-paths aad2e4cfa
+
+Seven fns split. Checked (seed 0): shell amps, critic::cut_short, critic::decided, home_lasting, paths_cc, paths_q, server.
