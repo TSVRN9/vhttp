@@ -55,7 +55,8 @@ Over `phase-cl-gonemoved5`. **`gone_excused` is unchanged.**
   under it, and an ID the client gave under two numbers counts for every address (`twice_given`). Whether a run reaches either was not checked.
 
 - **TLS arm:** `gone_tls::lemma_moved_server` takes the path from the slot where the slot had one before the unit; the premise is now
-  `tls_new_road`, which says something only of an address the slot had no path to (row cl-gonemoved-tls-road).
+  `tls_new_road`, which says something only of an address the slot had no path to, after a packet that moved a round-trip estimate (with
+  none, path 0 serves: `lemma_road_there`; row cl-gonemoved-tls-road).
 
 ## cl-gonemoved5
 
