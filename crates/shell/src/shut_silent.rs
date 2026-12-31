@@ -263,7 +263,7 @@ proof fn lemma_readless_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// ... nor is anything taken in or sent, but closes.
 #[verifier::spinoff_prover]
-proof fn lemma_still_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_still_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -295,7 +295,7 @@ proof fn lemma_still_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// The unit whose timer ended the connection, and all that follow.
 #[verifier::spinoff_prover]
-proof fn lemma_still_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_still_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -391,7 +391,7 @@ pub open spec fn ticks_in(h: Seq<Ev>, a: Seq<Act>) -> bool {
 
 /// The time does not go back over the acts.
 #[verifier::spinoff_prover]
-proof fn lemma_time_up(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub(crate) proof fn lemma_time_up(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         one_clock(h),
         ticks_in(h, a),

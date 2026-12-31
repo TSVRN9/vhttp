@@ -646,7 +646,7 @@ proof fn lemma_rested_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// The step of the run that the clock read of view `k` of the schedule is.
 #[verifier::spinoff_prover]
-proof fn lemma_read_step(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, k: int)
+pub(crate) proof fn lemma_read_step(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, k: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         reads_at(t.r, k),

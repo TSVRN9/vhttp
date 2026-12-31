@@ -394,6 +394,8 @@ pub mod uses_held;
 #[cfg(verus_keep_ghost)]
 mod uses_initial;
 #[cfg(verus_keep_ghost)]
+mod uses_ended;
+#[cfg(verus_keep_ghost)]
 pub mod uses_hs;
 #[cfg(verus_keep_ghost)]
 pub mod drain_told;

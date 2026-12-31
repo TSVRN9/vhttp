@@ -94,7 +94,7 @@ pub open spec fn app_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_app_same(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_app_same(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         says_same(h, g, cfg, l, a, b),
         app_must(h, cfg, l, a),
@@ -127,7 +127,7 @@ pub open spec fn hs_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_hs_same(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_hs_same(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         says_same(h, g, cfg, l, a, b),
         hs_must(h, cfg, l, a),
@@ -146,7 +146,7 @@ pub open spec fn packet_must(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
 
 /// `must_close` is these three.
 #[verifier::spinoff_prover]
-proof fn lemma_must_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub(crate) proof fn lemma_must_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         must_close(h, cfg, l, a),
     ensures
@@ -155,7 +155,7 @@ proof fn lemma_must_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_must_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub(crate) proof fn lemma_must_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         packet_must(h, cfg, a) || app_must(h, cfg, l, a) || hs_must(h, cfg, l, a),
     ensures
@@ -174,7 +174,7 @@ pub open spec fn folds_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
     &&& a.len() > 0 && first_scid(b) == first_scid(a)
 }
 
-proof fn lemma_folds_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+pub(crate) proof fn lemma_folds_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         a.len() > 0,
         still_act(x),
@@ -195,7 +195,7 @@ proof fn lemma_folds_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
 }
 
 /// What HTTP/3 needed of a stream, too.
-proof fn lemma_reads_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+pub(crate) proof fn lemma_reads_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         still_act(x),
         folds_same(h, cfg, l, a, a.push(x)),
@@ -247,7 +247,7 @@ proof fn lemma_must_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     lemma_must_join(h, cfg, l, b);
 }
 
-proof fn lemma_packet_one(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, x: Act)
+pub(crate) proof fn lemma_packet_one(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, x: Act)
     requires
         packet_must(h, cfg, a),
     ensures

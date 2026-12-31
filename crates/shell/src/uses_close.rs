@@ -116,7 +116,7 @@ proof fn lemma_cut_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 /// What the open connection of view `i`, led by the life `l`, has: nothing that must end it by the history of that view, and a first
 /// datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_no_end_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_no_end_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
@@ -257,7 +257,7 @@ proof fn lemma_named_in(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
 
 /// What the run has of the life that leads the open connection of view `i`, at the history `g` of that view.
 #[verifier::spinoff_prover]
-proof fn lemma_open_facts(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, c: ConnId)
+pub(crate) proof fn lemma_open_facts(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
