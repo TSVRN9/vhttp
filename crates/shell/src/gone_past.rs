@@ -293,7 +293,7 @@ proof fn lemma_past_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The view that saw the clock read: its unit, and the whole acts before it.
 #[verifier::spinoff_prover]
-proof fn lemma_past_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
+pub(crate) proof fn lemma_past_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
     c: ConnId, v: int, k: int) -> (p: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -356,7 +356,7 @@ proof fn lemma_past_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_past_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, q: int, i: int, c: ConnId,
+pub(crate) proof fn lemma_past_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, q: int, i: int, c: ConnId,
     j: int, x: Addr, n: int)
     requires
         run_told(h, cfg, run, units, ts),
