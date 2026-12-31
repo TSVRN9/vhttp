@@ -8,6 +8,8 @@ use vstd::prelude::*;
 use crate::critic::closes::lemma_groundless_rejects;
 #[cfg(verus_keep_ghost)]
 use crate::beside::{accounts_beside, closes_beside, dgram_beside, done_at, done_beside};
+#[cfg(verus_keep_ghost)]
+use crate::client_reset::{acts_reset, acts_reset_beside};
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::strip::{is_rec, strip};
@@ -471,15 +473,30 @@ pub proof fn lemma_beside_other_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, m:
     }
 }
 
-/// `accounts_beside` differs from `accounts_proved` in `closes_beside` for `closes_known` and nothing else: what `accounts_proved` refuses
-/// of lives whose closes the plain acts know, it refuses too.
+/// `accounts_beside` differs from `accounts_proved` in `closes_beside` for `closes_known`, in `acts_reset_beside` for `acts_reset`, and
+/// nothing else: what `accounts_proved` refuses of lives whose closes and resets the plain acts justify, it refuses too.
 pub proof fn lemma_beside_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         !accounts_proved(h, cfg, ls),
-        forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> closes_known(h, cfg, #[trigger] ls[j]) && acts_reset(h, cfg, ls[j]),
     ensures
         !accounts_beside(h, cfg, ls, ms),
 {
+}
+
+/// And the other reset arm asks for the token the client holds, as `reset_shut_ok` does, whatever the whole acts hold.
+pub proof fn lemma_beside_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        l.acts[i] matches Act::Reset { at } && !reset_ok(h, l.acts.take(i), at) && forall|to: Addr| !#[trigger] is_held_to(
+            h, l.acts.take(i), ev_data(h[at]), to),
+    ensures
+        !acts_reset_beside(h, cfg, l, m),
+{
+    reveal(acts_reset_beside);
+    if acts_reset_beside(h, cfg, l, m) {
+        assert(l.acts[i] is Reset);
+    }
 }
 
 /// A CONNECTION_CLOSE of INTERNAL_ERROR alone.
@@ -498,6 +515,7 @@ pub open spec fn internal_close() -> Act {
 
 /// The whole-acts case is met (`closes_beside`): the plain life `l` is `m` without the one act of loss recovery, the Lost of the
 /// HANDSHAKE_DONE, and its close over the full table is taken for known by what `m` has there.
+#[verifier::spinoff_prover]
 pub proof fn lemma_beside_done_witness(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         hs_complete(h, cfg, m, dropped_brim()),

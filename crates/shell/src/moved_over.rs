@@ -349,9 +349,7 @@ proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             told_why(h, a) || was_reset(a) ==> end_told(h, a, run[k].hist.len() as int)
         }),
 {
-    hide(server_ok_run);
     hide(told_why);
-    hide(token_came);
     hide(told_logs);
     hide(asked_path);
     let w = led_of(run, units, k).0;
