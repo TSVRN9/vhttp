@@ -778,3 +778,40 @@ The two cases above came from one cause: the timer unit was put off when its dra
 (rca/2026-12-31-starved-timer-sent-late.md). `Connection::on_timeout` now takes `ids`, and without it issues none. No turn
 or part step leaves a due timer unserved, so neither quic's `poll_transmit` nor `part_step` changes, and the transmit arm
 needs no excuse.
+## The lead settled: an answer older than the newest sends was taken (cl-recpaths11, phase-cl-recpaths11)
+
+The run exists (`crates/quic/tests/path.rs`, `an_answer_older_than_the_newest_sends_is_not_taken`), so no lemma of the history
+could say otherwise: fixed in the server, RCA docs/rca/2026-12-30-a-kept-challenge-older-than-the-newest.md. `path::sole_taker`
+asks `recent` of the taking path, and `path_run::answers_new` (in `path_ran`) says of each `Answered(d)` of a path's history that
+`d` was among its newest `MAX_PAST + 1` sent by then. The statement did not change. That no other address was sent `d`
+(`master::counted_elsewhere`) is still to be shown where the history's answer is used.
+
+The merge of recpaths10 and recpaths5 into pathact: `chal_expired::unmet` did not verify (pathact's `taken_for` takes the act's
+index); it asks it of each send now.
+
+## A sent challenge that can still fail, act by act (cl-recpaths11, the failing timer's road step, part)
+
+`chal_live::live_at` says that the send at act `n` has had no counted answer, no later challenge to that address, and no packet
+from it since its wait was over. It begins at the send (`lemma_live_start`), stays over acts that do none of the three
+(`lemma_live_grown`), and once the wait is over on a path not validated it is `path_failed` (`lemma_live_failed`). It takes the
+place of `chal_expired::unmet`, which had no user. Over a unit:
+
+- a datagram that leaves the path holding the challenge: no counted answer (`chal_dgram::lemma_live_unit`, by the new conjunct of
+  quic's `conn_fed::takes_fed`: an answer that stays held was sent to another path);
+- no packet at or after the deadline: the connection had its due timers served, and every act of the unit says its clock read
+  (`chal_time::lemma_heard_early`).
+
+That every path timing a challenge has such a send is `chal_still::live_told`; a unit that is no transmit and no observation
+keeps it (`lemma_told_unit`, the served timers by `lemma_served_datagram`, `lemma_served_pump`).
+
+Not yet: the transmit (the send that times a challenge is `lemma_live_start`'s; which send it is needs `chals_upto`'s wait, so
+`sends_settled`, and that no later send of the poll asked the address again), the observation (only a clock read adds acts),
+the run's induction, and the timer's unit itself (the path's `validated`, `carried_full` and `mtu_ok` against the acts). None
+of these lemmas has a caller yet, so nothing has left the premise.
+
+In `chal_still` a `hide` cost more than it saved (6% of the cap without, over it with), and the open form of `roads::open_slot`
+in a `requires` ran it out: the lemmas take the opaque name.
+
+Checked: `quick.sh quic` whole, seed 0, for the conjunct's first form; `quick.sh` seeds 0-4 on `quic/api_spec::{conn_fed,path_run}`,
+`quictls/qsg::rans` and `shell/{chal_live,chal_dgram,chal_time,chal_still,paths_valid,amps}`; `cargo test --workspace`. Whole
+`shell` not run. `dev.sh` passed `chal_time` on the seeds where `quick.sh` failed it: the module's shared process is what counts.

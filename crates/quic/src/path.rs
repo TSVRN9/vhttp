@@ -589,21 +589,17 @@ pub open spec fn sent_elsewhere(o: Paths, q: PathId, data: [u8; 8]) -> bool {
     exists|r: PathId| r != q && #[trigger] o.has(r) && recent(o.path(r), data)
 }
 
-/// A path other than `q` takes `data`.
-pub open spec fn taken_elsewhere(o: Paths, q: PathId, data: [u8; 8]) -> bool {
-    exists|r: PathId| r != q && #[trigger] o.has(r) && takes(o.path(r), data)
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
 //# frame so that it can associate the peer's response with the
 //# corresponding PATH_CHALLENGE.
-/// An answer `data` can be associated with a challenge of `q`'s: `q` takes it, no other path sent it among its newest,
-/// and none but `q` takes it, unless `q` itself sent it among its newest (another's is then older than any that counts).
+/// An answer `data` can be associated with a challenge of `q`'s: `q` takes it, sent it among its newest (a kept one that
+/// is older is of a validation abandoned long since, §8.2.4; docs/rca/2026-12-30-a-kept-challenge-older-than-the-newest.md),
+/// and no other path did.
 pub open spec fn sole_taker(o: Paths, q: PathId, data: [u8; 8]) -> bool {
     &&& takes(o.path(q), data)
+    &&& recent(o.path(q), data)
     &&& !sent_elsewhere(o, q, data)
-    &&& recent(o.path(q), data) || !taken_elsewhere(o, q, data)
 }
 
 /// No two paths are the sole taker of the same data.
@@ -617,7 +613,6 @@ pub proof fn lemma_sole_one(o: Paths, p: PathId, q: PathId, data: [u8; 8])
         p == q,
 {
     if p != q {
-        assert(taken_elsewhere(o, p, data));
         assert(sent_elsewhere(o, q, data));
     }
 }
@@ -825,6 +820,21 @@ pub proof fn lemma_recent_sent(p: SpecPath, d: [u8; 8])
         assert(r.contains(r[j]));
         assert(r[j] == (d, r[j].1));
     }
+}
+
+/// What a path sent among its newest is among the newest of its history.
+pub proof fn lemma_recent_newest(p: SpecPath, d: [u8; 8])
+    requires
+        sent_told(p),
+        recent(p, d),
+    ensures
+        newest(asked_data(p.amp_trace)).contains(d@),
+{
+    reveal(sent_told);
+    let r = p.sent;
+    let e = if r.contains((d, true)) { (d, true) } else { (d, false) };
+    let j = choose|j: int| 0 <= j < r.len() && r[j] == e;
+    assert(ring_data(r)[j] == d@);
 }
 
 /// The challenge out and sent is the newest sent.
@@ -2823,8 +2833,8 @@ impl Paths {
             r is None ==> (forall|q: PathId| #[trigger] old(self).has(q) ==> !sole_taker(*old(self), q, data))
                 && *final(self) == *old(self),
     {
-        // The first two that sent it among their newest, and the first two that take it.
-        let (mut s1, mut s2, mut t1, mut t2): (Option<usize>, bool, Option<(usize, bool)>, bool) = (None, false, None, false);
+        // The first two that sent it among their newest.
+        let (mut s1, mut s2): (Option<usize>, bool) = (None, false);
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
@@ -2835,14 +2845,9 @@ impl Paths {
                 s1 is None ==> !s2 && forall|k: int| 0 <= k < i ==> !recent(#[trigger] self.paths@[k]@, data),
                 !s2 ==> forall|k: int| 0 <= k < i && s1 != Some(k as usize) ==> !recent(#[trigger] self.paths@[k]@, data),
                 s2 ==> exists|k: int| 0 <= k < i && s1 != Some(k as usize) && recent(#[trigger] self.paths@[k]@, data),
-                t1 matches Some(a) ==> a.0 < i && takes(self.paths@[a.0 as int]@, data) && (!answers(self.paths@[a.0 as int]@, data)
-                    ==> a.1 == past_wide(self.paths@[a.0 as int]@.past, data)),
-                t1 is None ==> !t2 && forall|k: int| 0 <= k < i ==> !takes(#[trigger] self.paths@[k]@, data),
-                !t2 ==> forall|k: int| 0 <= k < i && (t1 matches Some(a) ==> a.0 != k) ==> !takes(#[trigger] self.paths@[k]@, data),
-                t2 ==> t1 is Some && exists|k: int| 0 <= k < i && t1.unwrap().0 != k && takes(#[trigger] self.paths@[k]@, data),
             decreases self.paths@.len() - i,
         {
-            let (sent, take) = self.claim(i, data);
+            let (sent, _) = self.claim(i, data);
             if sent {
                 if s1.is_none() {
                     s1 = Some(i);
@@ -2851,34 +2856,21 @@ impl Paths {
                     assert(recent(self.paths@[i as int]@, data));
                 }
             }
-            if let Some(wide) = take {
-                if t1.is_none() {
-                    t1 = Some((i, wide));
-                } else {
-                    t2 = true;
-                    assert(takes(self.paths@[i as int]@, data));
-                }
-            }
             i += 1;
         }
         let pick = if s2 {
             None
         } else {
-            match (s1, t1) {
-                (Some(a), _) => match self.claim(a, data).1 {
+            match s1 {
+                Some(a) => match self.claim(a, data).1 {
                     Some(wide) => Some((a, wide)),
                     None => None,
                 },
-                (None, Some(b)) => if t2 {
-                    None
-                } else {
-                    Some(b)
-                },
-                (None, None) => None,
+                None => None,
             }
         };
         proof {
-            self.lemma_pick(data, s1, s2, t1, t2, pick);
+            self.lemma_pick(data, s1, s2, pick);
         }
         match pick {
             Some((a, wide)) => {
@@ -2944,32 +2936,26 @@ impl Paths {
     }
 
     /// `on_response`'s choice is the sole taker, if there is one (split from it for the rlimit).
-    proof fn lemma_pick(&self, data: [u8; 8], s1: Option<usize>, s2: bool, t1: Option<(usize, bool)>, t2: bool, pick: Option<(usize, bool)>)
+    proof fn lemma_pick(&self, data: [u8; 8], s1: Option<usize>, s2: bool, pick: Option<(usize, bool)>)
         requires
             self.wf(),
             s1 matches Some(a) ==> a < self.paths@.len() && recent(self.paths@[a as int]@, data),
             s1 is None ==> !s2 && forall|k: int| 0 <= k < self.paths@.len() ==> !recent(#[trigger] self.paths@[k]@, data),
             !s2 ==> forall|k: int| 0 <= k < self.paths@.len() && s1 != Some(k as usize) ==> !recent(#[trigger] self.paths@[k]@, data),
             s2 ==> exists|k: int| 0 <= k < self.paths@.len() && s1 != Some(k as usize) && recent(#[trigger] self.paths@[k]@, data),
-            t1 matches Some(a) ==> a.0 < self.paths@.len() && takes(self.paths@[a.0 as int]@, data) && (!answers(self.paths@[a.0 as int]@, data)
-                ==> a.1 == past_wide(self.paths@[a.0 as int]@.past, data)),
-            t1 is None ==> !t2 && forall|k: int| 0 <= k < self.paths@.len() ==> !takes(#[trigger] self.paths@[k]@, data),
-            !t2 ==> forall|k: int| 0 <= k < self.paths@.len() && (t1 matches Some(a) ==> a.0 != k) ==> !takes(#[trigger] self.paths@[k]@, data),
-            t2 ==> t1 is Some && exists|k: int| 0 <= k < self.paths@.len() && t1.unwrap().0 != k && takes(#[trigger] self.paths@[k]@, data),
-            s2 ==> pick is None,
+            s2 || s1 is None ==> pick is None,
             !s2 && s1 is Some ==> (pick is Some <==> takes(self.paths@[s1.unwrap() as int]@, data)),
             !s2 && s1 is Some && pick is Some ==> pick.unwrap().0 == s1.unwrap() && (!answers(self.paths@[s1.unwrap() as int]@, data)
                 ==> pick.unwrap().1 == past_wide(self.paths@[s1.unwrap() as int]@.past, data)),
-            !s2 && s1 is None ==> pick == if t2 { None } else { t1 },
         ensures
-            pick matches Some(a) ==> a.0 < self.paths@.len() && takes(self.paths@[a.0 as int]@, data) && sole_taker(*self, self.paths@[a.0 as int].id, data)
+            pick matches Some(a) ==> a.0 < self.paths@.len() && takes(self.paths@[a.0 as int]@, data) && recent(self.paths@[a.0 as int]@, data)
+                && sole_taker(*self, self.paths@[a.0 as int].id, data)
                 && (!answers(self.paths@[a.0 as int]@, data) ==> a.1 == past_wide(self.paths@[a.0 as int]@.past, data)),
             pick is None ==> forall|q: PathId| #[trigger] self.has(q) ==> !sole_taker(*self, q, data),
     {
         if let Some(a) = pick {
             let k = a.0 as int;
-            assert(s1 is Some ==> a.0 == s1.unwrap());
-            assert(s1 is None ==> pick == t1 && !t2);
+            assert(s1 is Some && a.0 == s1.unwrap() && !s2);
             let q = self.paths@[k].id;
             self.lemma_index(k);
             assert(!sent_elsewhere(*self, q, data)) by {
@@ -2979,38 +2965,21 @@ impl Paths {
                     assert(recent(self.paths@[j]@, data));
                 }
             }
-            assert(recent(self.path(q), data) || !taken_elsewhere(*self, q, data)) by {
-                if s1 is None && taken_elsewhere(*self, q, data) {
-                    let r = choose|r: PathId| r != q && #[trigger] self.has(r) && takes(self.path(r), data);
-                    let j = self.lemma_has(r);
-                    assert(takes(self.paths@[j]@, data));
-                }
-            }
         } else {
             assert forall|q: PathId| #[trigger] self.has(q) implies !sole_taker(*self, q, data) by {
                 let k = self.lemma_has(q);
                 if sole_taker(*self, q, data) {
-                    assert(takes(self.paths@[k]@, data));
-                    if s1 is Some {
-                        let w = if s2 {
-                            choose|w: int| 0 <= w < self.paths@.len() && s1 != Some(w as usize) && recent(#[trigger] self.paths@[w]@, data)
-                        } else {
-                            s1.unwrap() as int
-                        };
-                        let w2 = if w != k { w } else { s1.unwrap() as int };
-                        if w2 != k {
-                            self.lemma_index(w2);
-                            assert(self.has(self.paths@[w2].id));
-                            assert(sent_elsewhere(*self, q, data));
-                        }
+                    assert(takes(self.paths@[k]@, data) && recent(self.paths@[k]@, data));
+                    let w = if s2 {
+                        choose|w: int| 0 <= w < self.paths@.len() && s1 != Some(w as usize) && recent(#[trigger] self.paths@[w]@, data)
                     } else {
-                        assert(t2);
-                        let w = choose|w: int| 0 <= w < self.paths@.len() && t1.unwrap().0 != w && takes(#[trigger] self.paths@[w]@, data);
-                        let w2 = if w != k { w } else { t1.unwrap().0 as int };
+                        s1.unwrap() as int
+                    };
+                    let w2 = if w != k { w } else { s1.unwrap() as int };
+                    if w2 != k {
                         self.lemma_index(w2);
                         assert(self.has(self.paths@[w2].id));
-                        assert(taken_elsewhere(*self, q, data));
-                        assert(!recent(self.paths@[k]@, data));
+                        assert(sent_elsewhere(*self, q, data));
                     }
                 }
             }
@@ -3025,6 +2994,7 @@ impl Paths {
             i < old(self).paths@.len(),
             path_wf(old(self).paths@[i as int]),
             takes(old(self).paths@[i as int]@, data),
+            recent(old(self).paths@[i as int]@, data),
             cur == answers(old(self).paths@[i as int]@, data),
             wide == (old(self).paths@[i as int]@.mtu_ok || if cur { old(self).paths@[i as int]@.challenge.unwrap().2 } else {
                 past_wide(old(self).paths@[i as int]@.past, data)
@@ -3070,6 +3040,7 @@ impl Paths {
         proof {
             let t = old(self).paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
+            lemma_recent_newest(old(self).paths@[i as int]@, data);
             lemma_ran_step(old(self).paths@[i as int]@, self.paths@[i as int]@, AmpEv::Answered(data));
         }
     }
@@ -3081,6 +3052,7 @@ impl Paths {
             old(self).wf(),
             i < old(self).paths@.len(),
             takes(old(self).paths@[i as int]@, data),
+            recent(old(self).paths@[i as int]@, data),
             !answers(old(self).paths@[i as int]@, data) ==> wide == past_wide(old(self).paths@[i as int]@.past, data),
         ensures
             final(self).wf(),

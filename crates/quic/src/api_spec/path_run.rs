@@ -14,6 +14,8 @@ use crate::lifecycle::{spec_sat3, spec_sat_add};
 use crate::path::MAX_RESPONSES;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
+use crate::path::newest;
+#[cfg(verus_keep_ghost)]
 use crate::path::{past_has, past_push, past_trim, past_wide, PAST_CAP};
 
 verus! {
@@ -144,6 +146,35 @@ pub open spec fn val_run(t: Seq<AmpEv>) -> PathVal
     }
 }
 
+/// Only a send times a challenge (RFC 9000 §8.2.1): one that waits after events none of which sent one waited before them.
+pub proof fn lemma_timed_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        super::path_heard::tr_grew(a, b),
+        forall|m: int| a.len() <= m < b.len() ==> !(#[trigger] b[m] is Asked),
+        !val_run(b).owed,
+        val_run(b).challenge is Some,
+    ensures
+        !val_run(a).owed,
+        val_run(a).challenge == val_run(b).challenge,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        assert(super::path_heard::tr_grew(a, c)) by {
+            assert(a =~= c.take(a.len() as int)) by {
+                assert(a =~= b.take(a.len() as int));
+            }
+        }
+        assert forall|m: int| a.len() <= m < c.len() implies !(#[trigger] c[m] is Asked) by {
+            assert(c[m] == b[m]);
+        }
+        assert(!(b[b.len() - 1] is Asked));
+        lemma_timed_before(a, c);
+    }
+}
+
 /// Each event was allowed when it happened.
 pub open spec fn run_may(t: Seq<AmpEv>) -> bool
     decreases t.len(),
@@ -165,6 +196,14 @@ pub proof fn lemma_may_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
     } else {
         lemma_may_before(a, b.drop_last());
     }
+}
+
+/// Each answer a path took was to one of the newest `PAST_CAP` challenges it had sent by then
+/// (`master::answer_counts`, RFC 9000 §8.2.4).
+pub open spec fn answers_new(t: Seq<AmpEv>) -> bool
+    decreases t.len(),
+{
+    t.len() > 0 ==> answers_new(t.drop_last()) && (t.last() matches AmpEv::Answered(x) ==> newest(asked_data(t.drop_last())).contains(x@))
 }
 
 /// How many challenges with the data `y` the history `t` started.
@@ -231,7 +270,7 @@ pub proof fn lemma_used_at(t: Seq<AmpEv>, x: Seq<u8>) -> (n: int)
 /// The path's state is its history's, and its history is allowed.
 #[verifier::opaque]
 pub open spec fn path_ran(p: SpecPath) -> bool {
-    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
+    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && answers_new(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
 }
 
 pub proof fn lemma_ran_new(p: SpecPath)
@@ -288,6 +327,7 @@ pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
     requires
         path_ran(a),
         val_may(val_of(a), e),
+        e matches AmpEv::Answered(x) ==> newest(asked_data(a.amp_trace)).contains(x@),
         b.amp_trace == a.amp_trace.push(e),
         val_of(b) == val_step(val_of(a), e),
         if let AmpEv::Started { data, .. } = e {

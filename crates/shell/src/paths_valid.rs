@@ -1131,7 +1131,7 @@ proof fn lemma_asks_unsent(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, z: int, to: Add
 /// What the table before a unit says of an answer that counts for `to` then: a path for `to` sent the data among its newest, and
 /// no other path did (`counted::claims_told`).
 #[verifier::spinoff_prover]
-proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>, to: Addr, d: [u8; 8]) -> (p: PathId)
+pub(crate) proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>, to: Addr, d: [u8; 8]) -> (p: PathId)
     requires
         crate::counted::takes_counted(h, a, pa, m),
         no_drop(a),
@@ -1164,7 +1164,7 @@ proof fn lemma_answer_table(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, A
 }
 
 /// A packet of the log that has the data `d` in a PATH_RESPONSE.
-proof fn lemma_logged_resp(a: SpecConn, b: SpecConn, o: Act, path: PathId, d: Seq<u8>)
+pub(crate) proof fn lemma_logged_resp(a: SpecConn, b: SpecConn, o: Act, path: PathId, d: Seq<u8>)
     requires
         o is Opened,
         answered_by(o, d),
@@ -1244,7 +1244,7 @@ proof fn lemma_held_answer(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: Conn
 }
 
 /// The packet that act `z` of the unit opened, as the connection logged it.
-proof fn lemma_opened_at(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: SpecConn, b: SpecConn, m: Map<PathId, Addr>, path: PathId, z: int)
+pub(crate) proof fn lemma_opened_at(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: SpecConn, b: SpecConn, m: Map<PathId, Addr>, path: PathId, z: int)
     requires
         opened_on(h, x, y, a, b, m, path),
         x.len() <= z < y.len(),
@@ -1256,7 +1256,7 @@ proof fn lemma_opened_at(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, a: SpecConn, b: S
 
 /// What unit `i`'s step did to the connection of slot `c`, and its addresses.
 #[verifier::spinoff_prover]
-proof fn lemma_step_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_step_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

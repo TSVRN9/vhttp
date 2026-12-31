@@ -103,12 +103,8 @@ pub proof fn lemma_sole_stays(a: crate::path::Paths, b: crate::path::Paths, q: P
         assert(crate::path::recent(known_path(a, r), d));
         assert(a.has(r));
     }
-    if !crate::path::recent(b.path(q), d) && crate::path::taken_elsewhere(b, q, d) {
-        let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::takes(b.path(r), d);
-        assert(chal_same(known_path(a, r), b.path(r)));
-        assert(crate::path::takes(known_path(a, r), d));
-        assert(a.has(r));
-    }
+    assert(chal_same(known_path(a, q), b.path(q)));
+    assert(crate::path::recent(b.path(q), d));
 }
 
 /// The table `o` took the frames `fs`, received on `path`, and became `c`; `hs` is the handshake's path.
