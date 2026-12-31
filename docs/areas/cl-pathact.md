@@ -244,11 +244,9 @@ continue to use the current connection ID with the new remote address"). No pack
 the RFC does not ask for what the statement asks, and arguably forbids it ("MUST NOT reuse a connection ID when sending to more
 than one destination address"). The server is left as it is.
 
-**Ruled (coordinator).** The statement is not changed, and the server does not share over chains: §9.5's MAY covers only
-keeping the current ID for a packet with the same Destination Connection ID from a new address.
-
-**Open for the owner.** In `set_aside` alone (not `cid_for`, `id_goes`, `same_id` or `without_id`, so what may be sent is
-unchanged), an ID `c` with `cid_for(h, a, c, x)` has to be accounted for by `m` only if it went to no address yet, or to `x`, or
-it is empty, or `twice_given`, or it went to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's IDs
-then counts for D, and `no_id_for(D)` holds. It loosens an excuse, so it waits for the owner as a patch,
-`docs/areas/cl-pathact-wip/`; the statement in the tree is unchanged and `path_ok` is false of this run.
+**Ruled (coordinator), and made.** The server does not share over chains: §9.5's MAY covers only keeping the current ID for a packet
+with the same Destination Connection ID from a new address. The statement is loosened in `set_aside` alone (`counts_for`): an ID with
+`cid_for(h, a, c, x)` has to be accounted for only if it went to no address yet, or to `x`, or it is empty, or `twice_given`, or it went
+to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's IDs then counts for D, and `no_id_for(D)` holds.
+`cid_for`, `id_goes`, `same_id` and `without_id` are as they were, so what may be sent is unchanged
+(docs/rca/2026-12-31-an-id-asked-for-over-a-chain.md).
