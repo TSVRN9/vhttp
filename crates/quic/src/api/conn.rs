@@ -124,6 +124,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // held by one (but for the current one).
     &&& v.v_phase_spec() !is Closed ==> crate::api_spec::p10a::held_but_current(v.paths.paths, v.cids.peer_cids.entries(),
         v.cids.peer_cids.current_spec(), v.cids.peer_cids.received_cids())
+    // ... each packet sent went under one its path was given, and the paths that held one are joined by the client's reuse of ours.
+    &&& crate::api_spec::p10a::ids_logged(v.paths.paths, v.cids.peer_cids.received_cids(), v.v_phase_spec() is Closed, v.out_log)
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's

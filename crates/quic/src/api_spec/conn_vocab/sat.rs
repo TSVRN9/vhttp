@@ -957,6 +957,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         crate::api_spec::ids_held::lemma_allowed_new(zc.cids.local_cids, zc.hs.peer_tp);
         lemma_sat_held(z);
         lemma_sat_held(zc);
+        crate::api_spec::p10a::lemma_ids_logged_new(z.paths.paths, z.cids.peer_cids.received_cids(), z.v_phase_spec() is Closed, z.out_log);
+        crate::api_spec::p10a::lemma_ids_logged_new(zc.paths.paths, zc.cids.peer_cids.received_cids(), zc.v_phase_spec() is Closed, zc.out_log);
         z.crypto.ctx_i.lemma_wf();
         z.crypto.ctx_h.lemma_wf();
         crate::api_spec::conn_flown::lemma_flown_none(z);
@@ -1680,6 +1682,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     }
     lemma_sat_held(z);
     lemma_sat_quiet(z);
+    crate::api_spec::p10a::lemma_ids_logged_new(z.paths.paths, z.cids.peer_cids.received_cids(), z.v_phase_spec() is Closed, z.out_log);
     super::unfold::lemma_unfold_v_closes(z);
     super::unfold::lemma_unfold_v_close_spec(z);
     lemma_sat_trs(z);

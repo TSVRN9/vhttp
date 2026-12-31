@@ -349,6 +349,54 @@ pub open spec fn held_but_current(ps: Paths, e: Seq<crate::cid::PeerEntry>, cur:
         ==> exists|r: PathId| #[trigger] ps.has(r) && ps.path(r).dcid == Some(e[i].1@)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
+//# more than one destination address.
+/// What the record of the paths has of the client's IDs: each packet sent under one with octets went under one its path was given; while anything may be
+/// sent (`!closed`), a path's record has the ID it has now; and the paths that held one, issued once and not empty, are joined by the
+/// client's reuse of ours.
+#[verifier::opaque]
+pub open spec fn ids_logged(ps: Paths, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, closed: bool, log: Seq<crate::datagram::SpecOutDatagram>) -> bool {
+    &&& forall|k: int, i: int| 0 <= k < log.len() && 0 <= i < log[k].packets.len() && log[k].packets[i].dcid.len() > 0
+        ==> crate::api_spec::cid_hist::cid_held(
+        ps,
+        log[k].path,
+        (#[trigger] log[k].packets[i]).dcid,
+    )
+    &&& !closed ==> forall|p: PathId| #[trigger] ps.has(p) && ps.path(p).dcid is Some ==> crate::api_spec::cid_hist::cid_held(ps, p, ps.path(p).dcid->0)
+    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_tied(rc, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(ps, c)
+}
+
+/// `ids_logged` of a connection with one path, which has no ID, and nothing sent under one with octets.
+pub proof fn lemma_ids_logged_new(ps: Paths, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, closed: bool, log: Seq<crate::datagram::SpecOutDatagram>)
+    requires
+        ps.ids() == seq![0u64],
+        ps.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
+        ps.path(0).dcid is None,
+        forall|k: int, i: int| 0 <= k < log.len() && 0 <= i < log[k].packets.len() ==> (#[trigger] log[k].packets[i]).dcid.len() == 0,
+    ensures
+        ids_logged(ps, rc, closed, log),
+{
+    reveal(ids_logged);
+    assert forall|p: PathId| #[trigger] ps.ever(p) implies p == 0 by {
+        if ps.has(p) {
+            assert(ps.ids().contains(p));
+        }
+    }
+    assert forall|p: PathId| #[trigger] ps.has(p) implies ps.path(p).dcid is None by {
+        assert(ps.ever(p));
+    }
+    assert forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_tied(rc, c) implies #[trigger] crate::api_spec::cid_hist::cid_joined(ps, c) by {
+        reveal(crate::api_spec::cid_hist::cid_joined);
+        assert forall|s: spec_fn(PathId) -> bool, p: PathId, q: PathId| !#[trigger] crate::api_spec::cid_hist::cid_parted(ps, c, s, p, q) by {
+            if crate::api_spec::cid_hist::cid_parted(ps, c, s, p, q) {
+                assert(ps.ever(p) && ps.ever(q));
+                assert(p == 0 && q == 0);
+            }
+        }
+    }
+}
+
 /// `fallback_target` among the paths that had a connection ID to send under in `o`, the table before the step.
 pub open spec fn homed_target(hist: Seq<PathId>, ps: Paths, o: Paths) -> Option<PathId>
     decreases hist.len(),

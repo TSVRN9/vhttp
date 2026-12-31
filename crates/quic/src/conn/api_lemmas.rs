@@ -93,6 +93,11 @@ pub proof fn lemma_conn_inv(c: Connection)
         lemma_bridge_phase_spec();
         c.lemma_view_held();
     }
+    assert(crate::api_spec::p10a::ids_logged(c.view_spec().paths.paths, c.view_spec().cids.peer_cids.received_cids(),
+        c.view_spec().v_phase_spec() is Closed, c.view_spec().out_log)) by {
+        lemma_bridge_phase_spec();
+        c.lemma_view_logged();
+    }
     c.lemma_road();
     crate::api_spec::conn_fed::lemma_hs_validated(c.view_spec());
     assert(crate::api_spec::held::one_path(c.view_spec())) by {
