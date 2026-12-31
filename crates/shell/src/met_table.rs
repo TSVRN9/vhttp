@@ -282,7 +282,7 @@ proof fn lemma_home_join(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>
 }
 
 /// A history that sent no challenge has none that went: it took no answer and gave none up.
-proof fn lemma_never_asked(t: Seq<AmpEv>, n: int)
+pub proof fn lemma_never_asked(t: Seq<AmpEv>, n: int)
     requires
         run_may(t),
         forall|i: int| 0 <= i < t.len() ==> !((#[trigger] t[i]) is Asked),

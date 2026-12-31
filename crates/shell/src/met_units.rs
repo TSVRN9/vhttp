@@ -638,7 +638,11 @@ proof fn lemma_unit_carried(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         lemma_wide_new(t, t2);
         let e = choose|e: int| t.len() <= e < t2.len() && #[trigger] widens(t2, e);
         if t2[e] is Validated {
+            assert(tr(run[i].slots[c].q.h3s.conn.paths.paths, p) == t) by {
+                lemma_held(run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths, false, p);
+            }
             lemma_unit_hs(h, cfg, run, units, i, c, p, e);
+            let _ = lemma_addr_kept(h, cfg, run, units, i, c, p);
         } else {
             lemma_unit_full(h, cfg, run, units, i, c, p, e);
         }
@@ -728,14 +732,12 @@ proof fn lemma_unit_hs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         open_slot(run[i], c),
         open_slot(run[i + 1], c),
         tables_wf(run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths),
-        run[i].slots[c].q.h3s.conn.paths.paths.has(p),
         run[i + 1].slots[c].q.h3s.conn.paths.paths.has(p),
-        run[i].slots[c].addrs.contains_key(p),
-        run[i].slots[c].q.h3s.conn.paths.paths.path(p).amp_trace.len() <= e
+        tr(run[i].slots[c].q.h3s.conn.paths.paths, p).len() <= e
             < run[i + 1].slots[c].q.h3s.conn.paths.paths.path(p).amp_trace.len(),
         run[i + 1].slots[c].q.h3s.conn.paths.paths.path(p).amp_trace[e] is Validated,
     ensures
-        carried_full(h, acts_of(run, units, i, c, i + 1), run[i].slots[c].addrs[p]),
+        carried_full(h, acts_of(run, units, i, c, i + 1), run[i + 1].slots[c].addrs[p]),
 {
     let (sa, sb) = (run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn);
     let (path, len) = crate::chal_still::lemma_fed_so(h, cfg, run, units, i, c);
@@ -754,21 +756,18 @@ proof fn lemma_unit_logged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[i + 1].slots.contains_key(c),
         open_slot(run[i], c),
         open_slot(run[i + 1], c),
-        run[i].slots[c].addrs.contains_key(p),
         run[i].slots[c].q.h3s.conn.rx_log.len() <= v < run[i + 1].slots[c].q.h3s.conn.rx_log.len(),
         run[i + 1].slots[c].q.h3s.conn.rx_log[v].path == p,
         run[i + 1].slots[c].q.h3s.conn.rx_log[v].p.kind is Handshake,
     ensures
-        carried_full(h, acts_of(run, units, i, c, i + 1), run[i].slots[c].addrs[p]),
+        carried_full(h, acts_of(run, units, i, c, i + 1), run[i + 1].slots[c].addrs[p]),
 {
     let (a, b) = (acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1));
     let (sa, sb) = (run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn);
-    let x = run[i].slots[c].addrs[p];
+    let x = run[i + 1].slots[c].addrs[p];
     let (path, len) = crate::chal_still::lemma_fed_so(h, cfg, run, units, i, c);
     let (on, z) = lemma_opened_from(h, cfg, run, units, i, c, v);
     lemma_same_path(sa, sb, path, len, v, on, z, b);
-    assert(crate::recs::addrs_grew(run[i].slots[c].addrs, run[i + 1].slots[c].addrs));
-    assert(run[i + 1].slots[c].addrs[p] == x);
     assert(b[z] matches Act::Opened { at, p: q, .. } && q.kind is Handshake && ev_peer(h[at]) == x);
 }
 
@@ -806,13 +805,89 @@ proof fn lemma_opened_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     (on, z)
 }
 
+/// A path the unit added: it sent no challenge there, and 1200 bytes its history says it carries came by a Handshake packet
+/// that an act opened from its address.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, p: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i], c),
+        open_slot(run[i + 1], c),
+        tables_wf(run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths),
+        !run[i].slots[c].q.h3s.conn.paths.paths.ever(p),
+        run[i + 1].slots[c].q.h3s.conn.paths.paths.has(p),
+    ensures
+        ({
+            let t2 = run[i + 1].slots[c].q.h3s.conn.paths.paths.path(p).amp_trace;
+            &&& run_may(t2)
+            &&& forall|e: int| 0 <= e < t2.len() ==> !of_send(#[trigger] t2[e])
+            &&& val_run(t2).mtu_ok ==> carried_full(h, acts_of(run, units, i, c, i + 1), run[i + 1].slots[c].addrs[p])
+        }),
+{
+    let (sa, sb) = (run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn);
+    let (pa, pb) = (sa.paths.paths, sb.paths.paths);
+    let t2 = pb.path(p).amp_trace;
+    let (path, len) = crate::chal_still::lemma_fed_so(h, cfg, run, units, i, c);
+    lemma_held(pa, pb, true, p);
+    let t = tr(pa, p);
+    assert(t =~= Seq::<AmpEv>::empty());
+    assert(tr_grew(t, t2) && forall|e: int| 0 <= e < t2.len() ==> !of_send(#[trigger] t2[e])) by {
+        reveal(conn_fed);
+        assert(tr_grew(tr(pa, p), tr(pb, p)));
+        assert forall|e: int| 0 <= e < t2.len() implies !of_send(#[trigger] t2[e]) by {
+            assert(!of_send(tr(pb, p)[e]));
+        }
+    }
+    assert(run_may(t2)) by {
+        reveal(quic::api_spec::path_run::path_ran);
+    }
+    if val_run(t2).mtu_ok {
+        assert(!val_run(t).mtu_ok) by {
+            reveal_with_fuel(val_run, 1);
+        }
+        lemma_wide_new(t, t2);
+        let e = choose|e: int| t.len() <= e < t2.len() && #[trigger] widens(t2, e);
+        assert forall|j: int| 0 <= j < t2.len() implies !((#[trigger] t2[j]) is Asked) by {
+            assert(!of_send(t2[j]));
+        }
+        crate::met_table::lemma_never_asked(t2, e);
+        lemma_unit_hs(h, cfg, run, units, i, c, p, e);
+    }
+}
+
+/// A path keeps its address over a unit.
+proof fn lemma_addr_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, p: PathId) -> (x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i], c),
+        open_slot(run[i + 1], c),
+        run[i].slots[c].addrs.contains_key(p),
+    ensures
+        x == run[i].slots[c].addrs[p],
+        run[i + 1].slots[c].addrs[p] == x,
+{
+    let _ = crate::chal_still::lemma_fed_so(h, cfg, run, units, i, c);
+    assert(crate::recs::addrs_grew(run[i].slots[c].addrs, run[i + 1].slots[c].addrs));
+    run[i].slots[c].addrs[p]
+}
+
 /// A validation the history gained is by a Handshake packet that the connection logged.
 proof fn lemma_fed_hs(sa: SpecConn, sb: SpecConn, path: Option<PathId>, len: nat, p: PathId, e: int) -> (v: int)
     requires
         conn_fed(sa, sb, path, len),
-        sa.paths.paths.has(p),
+        sb.paths.paths.has(p),
         tables_wf(sa.paths.paths, sb.paths.paths),
-        sa.paths.paths.path(p).amp_trace.len() <= e < sb.paths.paths.path(p).amp_trace.len(),
+        tr(sa.paths.paths, p).len() <= e < sb.paths.paths.path(p).amp_trace.len(),
         sb.paths.paths.path(p).amp_trace[e] is Validated,
     ensures
         sa.rx_log.len() <= v < sb.rx_log.len(),
@@ -820,8 +895,6 @@ proof fn lemma_fed_hs(sa: SpecConn, sb: SpecConn, path: Option<PathId>, len: nat
         sb.rx_log[v].p.kind is Handshake,
 {
     reveal(conn_fed);
-    assert(sb.paths.paths.has(p));
-    lemma_held(sa.paths.paths, sb.paths.paths, false, p);
     lemma_held(sa.paths.paths, sb.paths.paths, true, p);
     assert(backed(sb.rx_log.skip(sa.rx_log.len() as int), p, tr(sb.paths.paths, p)[e]));
     let news = sb.rx_log.skip(sa.rx_log.len() as int);
