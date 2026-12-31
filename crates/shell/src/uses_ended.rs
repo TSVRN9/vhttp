@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 
 use crate::blind_rest::alike;
+use crate::ended_arms::{lemma_unended, unended_left};
 use crate::blind_timely::{lemma_must_shut, lemma_strip_shut};
 use crate::cut_run::{cut, lemma_cut_lives};
 use crate::exact::*;
@@ -42,11 +43,11 @@ use quic::route::ConnId;
 
 verus! {
 
-/// By the acts until the clock read `h[n]` the client stayed at one address, we sent no CONNECTION_CLOSE, and nothing had ended the
-/// connection by the last datagram of an open connection that no packet was taken after.
+/// By the acts until the clock read `h[n]` the client stayed at one address, we sent no CONNECTION_CLOSE, and none of `arms_left` had
+/// ended the connection by the last datagram of an open connection that no packet was taken after.
 pub open spec fn spoke_and_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     until_tick(l, n) matches Some(a) && closed_by_us(h.take(n), a) is None && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x))
-        && exists|s: int| #[trigger] spoke_last(a, s) && unended_upto(h.take(n), cfg, l, a, s)
+        && exists|s: int| #[trigger] spoke_last(a, s) && unended_left(h.take(n), cfg, l, a, s)
 }
 
 /// Nothing was heard after act `s`, and nothing that an open connection does was done.
@@ -702,8 +703,16 @@ pub proof fn lemma_ended_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     lemma_ended_facts(t, h, cfg, ls, ms, j, c, k);
     let b = led_of(run, units, i).0.ls[j].acts;
     let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x);
-    let s = choose|s: int| #[trigger] spoke_last(a, s) && unended_upto(g, cfg, z, a, s);
+    let s = choose|s: int| #[trigger] spoke_last(a, s) && unended_left(g, cfg, z, a, s);
     if close_wanted(g, cfg, z, a, pk) {
+        assert(errors_end(h, cfg, z)) by {
+            assert(run_ok(h, cfg, run, units)) by {
+                reveal(server_ok_run);
+            }
+            crate::ends_on::lemma_lift_ends(h, cfg, run, units, ls, j);
+            crate::blind_rest::lemma_rest_errors(h, cfg, ls[j], z);
+        }
+        lemma_unended(h, g, cfg, z, a, s);
         lemma_ended_case(h, cfg, run, units, ls, ms, i, c, j, x, s);
     }
     reveal(owing);
