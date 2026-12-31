@@ -67,20 +67,6 @@ pub open spec fn out_later(t: Seq<AmpEv>, s: int) -> bool {
     !v.owed && v.challenge is Some ==> asked_from(t, s, (v.challenge->0).0)
 }
 
-proof fn lemma_has_push(s: Seq<([u8; 8], bool)>, e: ([u8; 8], bool), x: [u8; 8])
-    requires
-        past_has(s.push(e), x),
-    ensures
-        x == e.0 || past_has(s, x),
-{
-    let b = choose|b: bool| #[trigger] s.push(e).contains((x, b));
-    let i = choose|i: int| 0 <= i < s.push(e).len() && s.push(e)[i] == (x, b);
-    if i < s.len() {
-        assert(s[i] == (x, b));
-        assert(s.contains((x, b)));
-    }
-}
-
 proof fn lemma_has_at(s: Seq<([u8; 8], bool)>, i: int)
     requires
         0 <= i < s.len(),

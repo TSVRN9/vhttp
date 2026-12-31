@@ -85,3 +85,4 @@ shell::lemma_open_findings	the findings against server_ok still open (docs/areas
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
 shell::lemma_wait_over	open work (row mm-rec-paths): the converse of chal_told, for the failed arms of dg_left; no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_reverts_past_a_small_path_allowed	non-vacuity witness: path_ok allows a revert past a path too small for 1200 bytes (RFC 9000 §14.2); no caller by design

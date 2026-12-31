@@ -1037,3 +1037,10 @@ only as a challenge expires (`path.rs`, `expire_one`) and the timer then falls b
 from that address can move the connection back to it while the mark stands. The acts do not hold it failed then, since a packet
 came from there after the probe's wait (`came_from`). So the fact to carry is: an active path that is marked was followed by
 such a packet.
+
+State at the end of this session. Item 2 is done for the table (`met_views::lemma_table_upto`); its two facts of the active
+unvalidated path, and all of item 3, are not. No premise of the theorem has gone. `proof-callers` is red for seven lemmas that
+wait for `sends_settled` (`lemma_table_upto`, `lemma_usable_unfailed`, `lemma_told_failed`, `lemma_lives_upto`,
+`lemma_road_strayed`, `lemma_address_came`, `lemma_came_stayed`), and `tools/proof-uncalled.txt` is over `MAX_UNCALLED`.
+Seeds 0-4 pass on `met_table`, `met_born`, `met_views`, `chal_live_run` (`chal_poll` seeds 1-4); `cargo test --workspace`
+passed. Not run: seeds 1-4 of the other `met_*` modules and of the quic modules the timer clause changed; whole `shell`.

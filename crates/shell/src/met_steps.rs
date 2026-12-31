@@ -53,25 +53,6 @@ pub proof fn lemma_asked_split(t: Seq<AmpEv>, t2: Seq<AmpEv>)
     }
 }
 
-/// The acts that go on have the sends of their front first.
-pub proof fn lemma_sends_prefix(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
-    requires
-        a.is_prefix_of(b),
-    ensures
-        asks_sent_to(h, a, x).is_prefix_of(asks_sent_to(h, b, x)),
-    decreases b.len(),
-{
-    if a.len() == b.len() {
-        assert(a =~= b);
-    } else {
-        let c = b.drop_last();
-        assert(a.is_prefix_of(c)) by {
-            assert(c.take(a.len() as int) =~= b.take(a.len() as int));
-        }
-        lemma_sends_prefix(h, a, c, x);
-    }
-}
-
 /// What the path had of the answers, it has of the longer acts.
 proof fn lemma_answers_kept(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, t: Seq<AmpEv>, t2: Seq<AmpEv>, x: Addr)
     requires
