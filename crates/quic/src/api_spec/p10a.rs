@@ -327,6 +327,16 @@ pub open spec fn all_used(e: Seq<crate::cid::PeerEntry>) -> bool {
     forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
 }
 
+/// Some path was given `c`, at some time.
+pub open spec fn given_once(ps: Paths, c: Seq<u8>) -> bool {
+    exists|q: PathId| #[trigger] crate::api_spec::cid_hist::cid_held(ps, q, c)
+}
+
+/// Every connection ID of `e` was given to some path.
+pub open spec fn all_given(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
+    forall|i: int| 0 <= i < e.len() ==> given_once(ps, (#[trigger] e[i]).1@)
+}
+
 /// `fallback_target` among the paths that had a connection ID to send under in `o`, the table before the step.
 pub open spec fn homed_target(hist: Seq<PathId>, ps: Paths, o: Paths) -> Option<PathId>
     decreases hist.len(),

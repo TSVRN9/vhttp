@@ -269,6 +269,7 @@ impl Connection {
             assert(c.wf_went()) by { crate::cid_went::lemma_unsent(); reveal(parts::wf_went); reveal(crate::conn::log_spun); }
             assert(c.wf_hist()) by {
                 super::hist::lemma_hist_first(c.paths, e, c.peer_cids.received_cids(), path, first.scid@);
+                reveal(parts::used_all);
             }
             assert(c.wf_pieces());
             assert(rs.view().cc.dom() =~= set![path_slot(path)]);
