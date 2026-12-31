@@ -374,6 +374,8 @@ pub mod chal_kept;
 #[cfg(verus_keep_ghost)]
 pub mod chal_live;
 #[cfg(verus_keep_ghost)]
+pub mod chal_time;
+#[cfg(verus_keep_ghost)]
 pub mod chal_poll;
 #[cfg(verus_keep_ghost)]
 pub mod chal_run;

@@ -1643,6 +1643,7 @@ mod crates/shell/src/lib.rs pub chal_due ;
 mod crates/shell/src/lib.rs pub chal_dgram ;
 mod crates/shell/src/lib.rs pub chal_kept ;
 mod crates/shell/src/lib.rs pub chal_live ;
+mod crates/shell/src/lib.rs pub chal_time ;
 mod crates/shell/src/lib.rs pub chal_poll ;
 mod crates/shell/src/lib.rs pub chal_run ;
 mod crates/shell/src/lib.rs pub chal_unit ;
