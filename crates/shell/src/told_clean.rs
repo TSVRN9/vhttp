@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 use crate::client_reset::{apart, life_like, lemma_said_of, lemma_said_reset, none_kept, others_leave};
-use crate::told_token::{all_follow, tell_due, told_follows, told_follows_at, told_pair, took_none};
+use crate::told_token::{all_follow, entry_new, tell_due, told_follows, told_follows_at, told_pair, took_none};
 use crate::wrote::lemma_led_step;
 use crate::exact::*;
 use crate::reset_drain::conns_fine;
@@ -485,7 +485,7 @@ proof fn lemma_log_none(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
     requires
         0 <= n,
         k <= log.len(),
-        none_taken(log.take(n), log),
+        !entry_new(log.take(n), log),
     ensures
         forall|i: int, b: int| 0 <= i < log_acts(log, n, k, at, r, m).len() ==> !#[trigger] takes(log_acts(log, n, k, at, r, m)[i], b),
     decreases k,
@@ -523,8 +523,8 @@ proof fn lemma_due_marks(old: SpecServer, u: Unit, new: SpecServer) -> (b: ConnI
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (p, q) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> p == q
-            &&& got ==> none_taken(p.log, q.log) && q.log.take(p.log.len() as int) == p.log && (q.h3s.conn.v_phase_spec() is Draining
-                ==> p.h3s.conn.v_phase_spec() is Draining)
+            &&& got ==> !entry_new(p.log, q.log) && q.log.take(p.log.len() as int) == p.log && !(q.h3s.conn.v_phase_spec() is Draining
+                && p.h3s.conn.v_phase_spec() is Open)
         }),
 {
     let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
@@ -566,8 +566,8 @@ proof fn lemma_clean_said(old: SpecServer, u: Unit, new: SpecServer, p: (int, in
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (a, c) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> a == c
-            &&& got ==> none_taken(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && (c.h3s.conn.v_phase_spec() is Draining
-                ==> a.h3s.conn.v_phase_spec() is Draining)
+            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
+                && a.h3s.conn.v_phase_spec() is Open)
         }),
         shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
         0 <= y < led_next(old, u, new, p, r).0.ls.len(),
@@ -625,8 +625,8 @@ proof fn lemma_clean_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, 
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (a, c) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> a == c
-            &&& got ==> none_taken(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && (c.h3s.conn.v_phase_spec() is Draining
-                ==> a.h3s.conn.v_phase_spec() is Draining)
+            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
+                && a.h3s.conn.v_phase_spec() is Open)
         }),
         shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
         0 <= y < moved_next(old, u, new, w).ls.len(),
@@ -695,8 +695,8 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (a, c) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> a == c
-            &&& got ==> none_taken(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && (c.h3s.conn.v_phase_spec() is Draining
-                ==> a.h3s.conn.v_phase_spec() is Draining)
+            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
+                && a.h3s.conn.v_phase_spec() is Open)
         }),
         shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
         0 <= y < led_next(old, u, new, p, r).0.ls.len(),

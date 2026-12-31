@@ -953,17 +953,17 @@ proof fn lemma_told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, e
 }
 
 /// Whether the datagram left `b`'s marks as they tell it took none of it: the same packets counted, no draining begun, and
-/// no connection ended by the datagram itself (`shut`, `QuicServerG::receive`).
+/// no connection ended by the datagram itself (`shut`, `QuicServerG::receive`), a key update that came too early aside.
 fn stood(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark, shut: bool) -> (r: bool)
     ensures
         r == took_gate(a, b, shut),
 {
-    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && !shut
+    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && (!shut || b.update)
 }
 
 /// `stood`.
 pub open spec fn took_gate(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark, shut: bool) -> bool {
-    quictls::told_marks::counts_same(a, b) && (b.draining ==> a.draining) && !shut
+    quictls::told_marks::counts_same(a, b) && (b.draining ==> a.draining) && (!shut || b.update)
 }
 
 /// `passed_by` of the connection `q` that a datagram `x` left, from its mark before (`m0`) and what `receive` returned.
@@ -1012,6 +1012,13 @@ proof fn lemma_gate(p: quictls::api_spec::qs_view::SpecQuicServer, x: Seq<u8>, p
     quictls::told_marks::lemma_receive_marks(p, x, path, now, rnd, q, ev);
     reveal(quictls::told_marks::shut_said);
     assert(p.v_conn_spec() == p.h3s.conn && q.v_conn_spec() == q.h3s.conn);
+    let (a, b) = (quic::taken_mark::taken_mark_of(p.v_conn_spec()), quic::taken_mark::taken_mark_of(q.v_conn_spec()));
+    let none = forall|i: int| p.log.len() <= i < q.log.len() ==> !(#[trigger] q.log[i] is Got) && (q.log[i] matches quictls::glue::TlsCall::Bad {
+        code, .. } ==> code == quic::codes::KEY_UPDATE_ERROR);
+    assert(none == !crate::told_token::entry_new(p.log, q.log));
+    if none {
+        quictls::told_marks::lemma_receive_no_entry(p, x, path, now, rnd, q, ev);
+    }
 }
 
 /// What the scan for a path that takes the token costs at most (`taking_path`).
@@ -2016,6 +2023,24 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     }
                 },
                 _ => {},
+            }
+            // the table's IDs name slots there are (`routes_ok`), so no ID sends a datagram here
+            if let quic::route::SpecRoute::Existing(c) = route_spec(v0.route, d) {
+                let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+                assert(quic::route::header_owner(h, v0.route) == Some(c));
+                let k = match h {
+                    Some(quic::header::SpecHeader::Long { dcid, .. }) => dcid,
+                    Some(quic::header::SpecHeader::Short { dcid, .. }) => dcid,
+                    _ => arbitrary(),
+                };
+                assert(find_key(v0.route.cids, k) == Some(c));
+                assert(v0.slots.contains_key(c)) by {
+                    assert(super::routes::routes_ok::<S>(v0.slots, v0.route));
+                    reveal(super::routes::routes_ok);
+                    let v = SpecServer { slots: v0.slots, route: v0.route, ..arbitrary() };
+                    assert(find_key(v.route.cids, k) == Some(c));
+                }
+                assert(false);
             }
         }
         self.no_slot(Ghost(recv))

@@ -12,6 +12,8 @@ use quic::route::{ConnId, SpecRoute};
 use quictls::api::{accept_kept, key_carried, qs_inv, qs_reset_step};
 use quic::api::conn::conn_inv;
 use quictls::api_spec::qs_view::SpecQuicServer;
+#[cfg(verus_keep_ghost)]
+use crate::heard::kept;
 
 use crate::compose::{ran, ran_part};
 use crate::exact::reset_now;
@@ -37,10 +39,18 @@ pub open spec fn told_pair(s: SpecServer, d: Seq<u8>, from: Addr) -> Option<(Con
     }
 }
 
-/// `b` took no packet of the datagram and refused none, and the datagram did not make it drain (RFC 9000 §10.3.1 lets the check
-/// be skipped where a packet was processed). A close of `b`'s own that no packet caused hides nothing from the others.
+/// The log gained a packet that the connection's life has as an act: one opened, or one refused (a refusal for a key update
+/// that came too early is none, `heard::kept`).
+pub open spec fn entry_new(a: Seq<quictls::glue::TlsCall>, b: Seq<quictls::glue::TlsCall>) -> bool {
+    exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i] is Got || b[i] is Bad) && kept(b[i])
+}
+
+/// `b` took no packet of the datagram (`entry_new`), and the datagram did not make it drain (RFC 9000 §10.3.1 lets the check
+/// be skipped where a packet was processed). A close of `b`'s own that no packet caused hides nothing from the others, and
+/// neither does a key update that came too early: the packet that shows it authenticates and is
+/// refused, its number not counted (RFC 9001 §6), so it was not successfully processed.
 pub open spec fn took_none(before: SpecQuicServer, after: SpecQuicServer) -> bool {
-    &&& quictls::told_marks::none_taken(before.log, after.log)
+    &&& !entry_new(before.log, after.log)
     &&& after.v_conn_spec().v_phase_spec() is Draining ==> before.v_conn_spec().v_phase_spec() is Draining
 }
 
