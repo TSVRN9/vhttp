@@ -270,10 +270,10 @@ proof fn lemma_sat_pns(z: SpecConn)
     }
 }
 
-/// Of one packet received none is before the last, and the handshake's path is held.
+/// With no Handshake packet received none is to be recorded, and the handshake's path is held.
 proof fn lemma_sat_held(z: SpecConn)
     requires
-        z.rx_log.len() <= 1,
+        forall|j: int| 0 <= j < z.rx_log.len() ==> !((#[trigger] z.rx_log[j]).p.kind is Handshake),
         z.paths.paths.ids() == seq![0u64],
         z.hs.hs_path == 0,
     ensures
@@ -1554,6 +1554,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
         z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z),
         z.hs.peer_tp matches Some(q) ==> q@.initial_max_data == 0,
+        forall|j: int| 0 <= j < z.rx_log.len() ==> !((#[trigger] z.rx_log[j]).p.kind is Handshake),
     ensures
         conn_inv(z),
 {
@@ -1626,6 +1627,7 @@ spec fn sat_half_a(z: SpecConn, tp: TransportParams) -> bool {
 /// ... and the rest: the logs, the packet numbers, the paths and recovery.
 #[verifier::opaque]
 spec fn sat_half_b(z: SpecConn) -> bool {
+    &&& forall|j: int| 0 <= j < z.rx_log.len() ==> !((#[trigger] z.rx_log[j]).p.kind is Handshake)
     // QS-G (G10).
     &&& z.streams.dead is None
     &&& sat_ctx(z.crypto.ctx_i)
