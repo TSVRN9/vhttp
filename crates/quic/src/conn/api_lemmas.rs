@@ -89,6 +89,10 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(super::parts::wf_pn);
     }
     lemma_conn_ld_ok(c);
+    if c.view_spec().v_phase_spec() !is Closed {
+        lemma_bridge_phase_spec();
+        c.lemma_view_held();
+    }
     c.lemma_road();
     crate::api_spec::conn_fed::lemma_hs_validated(c.view_spec());
     assert(crate::api_spec::held::one_path(c.view_spec())) by {

@@ -252,3 +252,22 @@ unchanged), an ID `c` with `cid_for(h, a, c, x)` has to be accounted for by `m` 
 it is empty, or `twice_given`, or it went to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's IDs
 then counts for D, and `no_id_for(D)` holds. It loosens an excuse, so it waits for the owner as a patch,
 `docs/areas/cl-pathact-wip/`; the statement in the tree is unchanged and `path_ok` is false of this run.
+
+## Item (1), step C (2026-12-31): the parts that hold with the statement as it is
+
+- `Connection::lemma_view_held`, in `conn_inv` (`p10a::held_but_current`): while anything may be sent, an ID given to a path,
+  issued once and not the current one, is still some path's. `assign_dcid` also ensures `p10a::all_held` where it leaves a path
+  with none.
+- `shell/src/cid_table.rs`, `lemma_given_known`: an ID of a NEW_CONNECTION_ID by the acts that is not `we_retired` is recorded
+  under that number, or the connection has given it up. Number 0 (`first_scid`) is not covered: no lemma says it stays recorded.
+
+**Left, and the same with or without the patch.**
+1. The `Opened`/`Path` unit: the path left with none has `p10a::all_used`, `all_given`, `all_held` (they are ensured by
+   `assign_dcid` and are not invariants: a path may have none before it is assigned).
+2. Each holding path's address is in `addrs(h, a)`, and `without_id` of it: every ID ever sent there is retired or may not go
+   there. This is a fact of a life's whole history that no invariant carries yet.
+3. An ID given up whose RETIRE_CONNECTION_ID has not gone out is still `cid_for` by the acts, so `m` has to account for it.
+4. Number 0, as above.
+
+**Left, and needs the patch:** building `m` for `set_aside` (without it `no_id_for` is false of the run of item (D)), and so
+the no-ID arm of `act_ok::path_left` and `path_ok` there.
