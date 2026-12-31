@@ -241,6 +241,22 @@ proof fn lemma_unproved(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
     }
 }
 
+/// ... and where no packet it took is a Handshake packet, none that the acts opened is.
+proof fn lemma_unshaken(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
+    requires
+        took(h, a, rx),
+        forall|n: int| 0 <= n < rx.len() ==> !((#[trigger] rx[n]).p.kind is Handshake),
+    ensures
+        crate::gone_fits::unshaken(a),
+{
+    reveal(crate::gone_fits::unshaken);
+    assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake) by {
+        if a[i] is Opened {
+            let n = lemma_took_act(h, a, rx, i, i);
+        }
+    }
+}
+
 /// The acts `a` have the packets and the datagrams that connection `c` logged.
 #[verifier::opaque]
 pub open spec fn logs_as(h: Seq<Ev>, a: Seq<Act>, c: SpecConn) -> bool {
@@ -1299,7 +1315,7 @@ pub(crate) proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     ensures
         ({
             let j = led_of(run, units, i).0.who[c];
-            unproved(led_of(run, units, i).0.ls[j].acts) || moved_about(h, ls[j])
+            (unproved(led_of(run, units, i).0.ls[j].acts) && crate::gone_fits::unshaken(led_of(run, units, i).0.ls[j].acts)) || moved_about(h, ls[j])
         }),
 {
     hide(server_ok_run);
@@ -1315,12 +1331,13 @@ pub(crate) proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     }
     let g = v.paths.paths;
     if forall|p: PathId, q: PathId| #[trigger] g.has(p) && #[trigger] g.has(q) ==> p == q {
-        assert forall|n: int| 0 <= n < v.rx_log.len() - 1 implies !((#[trigger] v.rx_log[n]).p.kind is Handshake) by {
+        assert forall|n: int| 0 <= n < v.rx_log.len() implies !((#[trigger] v.rx_log[n]).p.kind is Handshake) by {
             quic::api_spec::held::lemma_held_back(v, n);
         }
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], s.slots[c].q);
         reveal(logs_as);
+        lemma_unshaken(h, w.ls[j].acts, v.rx_log);
         lemma_unproved(h, w.ls[j].acts, v.rx_log);
     } else {
         let (p, q) = choose|p: PathId, q: PathId| #[trigger] g.has(p) && #[trigger] g.has(q) && p != q;

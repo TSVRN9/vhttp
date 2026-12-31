@@ -360,7 +360,7 @@ impl ConnApi for Connection {
             assert(o.paths.wf() && o.paths.has(o.hs_path) && self.paths.wf() && self.paths.has(self.hs_path)) by {
                 reveal(super::parts::wf_parts);
             }
-            crate::api_spec::held::lemma_valid_sent(o.view_spec(), self.view_spec(), match r { Some(d) => Some(d@), None => None });
+            crate::api_spec::held::lemma_valid_sent(o.view_spec(), self.view_spec(), match &r { Some(d) => Some(d@), None => None });
             if r is Some {
                 crate::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(o.view_spec(), self.view_spec(), (r->0)@);
                 lemma_numbered_sent(o.view_spec(), self.view_spec(), (r->0)@); lemma_hs_kept(o.view_spec(), self.view_spec());
