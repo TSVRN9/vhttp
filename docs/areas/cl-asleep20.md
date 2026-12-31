@@ -25,4 +25,15 @@ The deadline is therefore at most `time_of(P) + 3 PTO <= end_at`.
 - An end before the last live datagram.
 
 ## Checked
-(filled in at Ready)
+`scripts/quick.sh`, seeds 0-4, one module per run: `shell/` gone_early, gone_kept, gone_wake, uses_wake, uses_ended, uses_rest,
+assembly, gone_first, gone_lead, gone_lone, uses_close, uses_hs, uses_took. `cargo test -p shell`, textgate (pins regenerated for the
+three new modules), proof-callers, stub-gate, check-quotes, duvet, comment gate, doclint pass. No crate run whole.
+
+On this machine (15 GB) two `shell` checks at once are killed for lack of memory; run them one at a time.
+
+## Left of the task
+The TLS failure's `max_ack_delay`; ends that a later `Read` or TLS act of the packet's unit shows; ends before the last datagram; `Close`
+with no packet number left (`phase-cl-joinlives` holds 6277de602 now, so it can be merged).
+
+Read for the first of these: `quictls::qsg::keychg` has `mad_of` of the refused batch up to `key_changes`; its caller
+`qsg::events::apply_checked` / `apply` and the call relations in `call_at` do not carry it, so `gone_tls::ended_call` cannot read it.
