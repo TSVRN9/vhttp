@@ -37,7 +37,7 @@ Rows of `cl-goneshut.md`'s table not proved here:
 - **The pump's kept 1-RTT packet after bytes for TLS** (`fed_kept`), **a shutdown's close that had no room** with its reason already standing,
   **a failed handshake outside `closed_by_tls` and `closed_tls_born`** and `quiet_end`: not started.
 
-**Checked**: `quick.sh` on `quic/{api_spec::held,conn::rx,conn::rx_gone,conn::moved,conn::api_impl}` and
-`shell/{gone_told,gone_fits,gone_idle,act_ok}` (row 1) and `shell/{dgram_order,gone_fits,gone_idle,gone_told,gone_later,gone_lift,home_end}`
-(rows 2 and 3), seeds 0 to 4; `cargo test --workspace`, `cargo check --all-targets`; the text gates of `prepush.sh` but `carryovers` (fails on
-docs/roadmap.md in this shallow clone) and `requirements`' history walk (shallow). Not run: a whole crate, ct-check, `mutants`.
+**Checked**: `quick.sh` on `quic/{api_spec::held,conn::rx,conn::rx_gone,conn::moved,conn::api_impl,conn::accept,conn::api_lemmas,api::conn,
+api_spec::conn_vocab::sat}` and `shell/{uses_held,gone_told,gone_fits,gone_idle,act_ok,dgram_order,gone_later,gone_lift,home_end}`, seeds 0 to
+4; `cargo test --workspace`, `cargo check --all-targets`; the text gates of `prepush.sh` but `carryovers` (fails on docs/roadmap.md in this
+shallow clone) and `requirements`' history walk (shallow). Not run: a whole crate, ct-check, `mutants`.
