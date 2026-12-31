@@ -658,6 +658,101 @@ pub(crate) proof fn lemma_due_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
     lemma_due_intro(h, cfg, ls, run, units, m + 1, c);
 }
 
+/// Acts that add no send to settled ones keep them settled, while the path's time is not over.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, x: Addr, v: SpecPath, now: u64, now2: u64)
+    requires
+        path_seen(h, cfg, l, a, v, x, now),
+        !path_failed(h, cfg, l, a, x),
+        a.is_prefix_of(b),
+        crate::amps::no_drop(b),
+        forall|k: int| a.len() <= k < b.len() ==> !((#[trigger] b[k]) is Sent),
+        time_of(h, b) == now2,
+        now <= now2,
+        now2 < u64::MAX,
+        !expired(v, now2),
+    ensures
+        !path_failed(h, cfg, l, b, x),
+{
+    assert forall|n: int| a.len() <= n < b.len() && #[trigger] ask_met(h, b, n, x, false) implies wait_of(h, cfg, l, b, x, n) > now2 by {
+        assert(!(b[n] is Sent));
+    }
+    reveal(path_seen);
+    lemma_due_waited(h, cfg, l, a, b, x, v, now, now2);
+}
+
+/// The clock of a view's acts, and what a unit that is no transmit adds to them.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_added(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !(units[m] is Transmit),
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        waits_at(h, cfg, ls, run, units, m + 1, c),
+    ensures
+        ({
+            let j = led_of(run, units, m).0.who[c];
+            let (a, b) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+            &&& led_of(run, units, m + 1).0.who[c] == j
+            &&& a == acts_of(run, units, m, c, m)
+            &&& a.is_prefix_of(b)
+            &&& crate::amps::no_drop(b)
+            &&& forall|k: int| a.len() <= k < b.len() ==> !((#[trigger] b[k]) is Sent)
+            &&& time_of(h, b) == run[m + 1].last_now
+            &&& run[m].last_now <= run[m + 1].last_now < u64::MAX
+        }),
+{
+    hide(server_ok_run);
+    crate::chal_live_run::lemma_both(h, cfg, run, units, m, c);
+    lemma_path_seen(h, cfg, ls, run, units, m + 1, c);
+    crate::met_units::lemma_unit_sends(h, cfg, run, units, m, c);
+    let j = led_of(run, units, m).0.who[c];
+    assert(acts_of(run, units, m + 1, c, m + 1) == acts_of(run, units, m, c, m + 1)) by {
+        reveal(acts_of);
+    }
+    assert(acts_of(run, units, m, c, m) == whole_of(run, units, m)[j] && acts_of(run, units, m + 1, c, m + 1) == whole_of(run, units, m + 1)[j]) by {
+        reveal(acts_of);
+    }
+    crate::chal_live_run::lemma_unit_is(h, cfg, run, units, m);
+    crate::recs::lemma_now_on(run[m], units[m], run[m + 1]);
+    reveal(path_seen);
+}
+
+/// No transmit, the path kept and its time not over: what was settled stays so.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !(units[m] is Transmit),
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        waits_at(h, cfg, ls, run, units, m, c),
+        waits_at(h, cfg, ls, run, units, m + 1, c),
+        due_at(h, cfg, ls, run, units, m, c),
+        road(run[m + 1], c) == road(run[m], c),
+        !expired(on_path(run, m, c), run[m + 1].last_now),
+    ensures
+        due_at(h, cfg, ls, run, units, m + 1, c),
+{
+    hide(server_ok_run);
+    lemma_unit_added(h, cfg, ls, run, units, m, c);
+    lemma_path_seen(h, cfg, ls, run, units, m, c);
+    let j = led_of(run, units, m).0.who[c];
+    let (a, b) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+    let x = road(run[m], c);
+    let v = on_path(run, m, c);
+    assert(!path_failed(h, cfg, ls[j], a, x)) by {
+        reveal(due_at);
+    }
+    lemma_kept_acts(h, cfg, ls[j], a, b, x, v, run[m].last_now, run[m + 1].last_now);
+    lemma_due_intro(h, cfg, ls, run, units, m + 1, c);
+}
+
 /// A transmit of the connection's own puts its sends and recovery's steps after acts that were settled on its path.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_due_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, now: u64)
