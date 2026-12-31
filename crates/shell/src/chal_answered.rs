@@ -116,7 +116,7 @@ proof fn lemma_newest_recent(ps: Paths, p: PathId, d: [u8; 8])
 }
 
 /// A packet that `b` opened and `a`, which `b` goes on from, had not: an act past `a`'s.
-proof fn lemma_plain_act(a: Seq<Act>, b: Seq<Act>, x: int) -> (z: int)
+pub(crate) proof fn lemma_plain_act(a: Seq<Act>, b: Seq<Act>, x: int) -> (z: int)
     requires
         a.is_prefix_of(b),
         plains(a).len() <= x < plains(b).len(),
@@ -169,7 +169,7 @@ proof fn lemma_view_plains(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// ... at the views a unit starts and ends with.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_plains(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_unit_plains(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -580,7 +580,7 @@ proof fn lemma_wf_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 
 /// The unit's acts go on, forget no path, and send nothing where they open a packet.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_unit_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

@@ -178,7 +178,7 @@ pub proof fn lemma_told_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spec
 
 /// A unit that opened nothing sent nothing either.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_silent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_unit_silent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -310,7 +310,7 @@ proof fn lemma_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 
 /// A unit that is no transmit feeds the connection, and keeps its paths' addresses.
 #[verifier::spinoff_prover]
-proof fn lemma_fed_so(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (r: (Option<PathId>, nat))
+pub(crate) proof fn lemma_fed_so(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (r: (Option<PathId>, nat))
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

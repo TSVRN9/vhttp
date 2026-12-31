@@ -1651,6 +1651,7 @@ mod crates/shell/src/lib.rs pub chal_live_run ;
 mod crates/shell/src/lib.rs pub chal_due ;
 mod crates/shell/src/lib.rs pub met_paths ;
 mod crates/shell/src/lib.rs pub met_steps ;
+mod crates/shell/src/lib.rs pub met_units ;
 mod crates/shell/src/lib.rs pub chal_dgram ;
 mod crates/shell/src/lib.rs pub chal_kept ;
 mod crates/shell/src/lib.rs pub chal_live ;
