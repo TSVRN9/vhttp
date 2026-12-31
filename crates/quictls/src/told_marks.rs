@@ -29,7 +29,7 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rx_of_kp};
 use quic::api_spec::passes::{lemma_passes_ended, lemma_passes_keep, pass_at, pass_due, passes, PassCx};
 use quic::api_spec::pipe_step::{pass_cx, pipe_mid};
-use quic::api_spec::refusals::{got_pns, lemma_got_pns, lemma_tied_of, pns_tied, rec_of, rec_tied};
+use quic::api_spec::refusals::{got_pns, lemma_got_pns, lemma_tied_of, pns_tied, rec_of, rec_tied, recs_plain};
 use quic::codes::{AEAD_LIMIT_REACHED, KEY_UPDATE_ERROR};
 use quic::conn::{conn_counted, packet_runs, packet_stops, packet_taken};
 use quic::datagram::{PathId, SpecOutDatagram, SpecPlain};
@@ -620,6 +620,7 @@ spec fn passed(a: SpecConn, b: SpecConn) -> bool {
     &&& a.v_phase_spec() is Open && b.v_phase_spec() is Closed ==> b.v_close_spec() is None && a.rx_log.len() < b.rx_log.len()
     // a packet refused unopened takes no number (RFC 9001 §6)
     &&& a.v_phase_spec() is Open && b.rx_log == a.rx_log ==> pns_eq(a, b)
+    &&& a.v_phase_spec() is Open && b.v_phase_spec() is Closing && closed_for_update(b.v_close_spec()) ==> pns_tied(b)
 }
 
 #[verifier::spinoff_prover]
@@ -639,16 +640,62 @@ proof fn lemma_passed_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     }
 }
 
+/// A pass that ended with KEY_UPDATE_ERROR did so at a packet's opening, behind the packets processed: the numbers on
+/// record are theirs.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_tied(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool)
+    requires
+        conn_step_pass(a, b, path, len, ps, e, now, rand, first),
+        rec_tied(a),
+        recs_plain(a),
+        a.v_phase_spec() is Open,
+        !(b.v_phase_spec() is Open),
+        closed_for_update(b.v_close_spec()),
+    ensures
+        pns_tied(b),
+{
+    if ps.len() == 0 {
+        lemma_tied_of(a);
+        assert(b.rx_log == a.rx_log) by {
+            reveal(conn_rx_logged);
+        }
+        assert(b.v_pns_same(a)) by {
+            reveal(quic::conn::conn_frames_judged);
+        }
+        assert forall|k: PacketKind| (#[trigger] b.v_recv(k)).received_pns() == got_pns(b.rx_log, k) by {
+            lemma_unfold_v_pns_same(b, a);
+            lemma_unfold_v_recv(a, k);
+            lemma_unfold_v_recv(b, k);
+            assert(a.v_recv(k).received_pns() == got_pns(a.rx_log, k));
+        }
+    } else {
+        reveal(conn_rx_logged);
+        let (v0, n, v, add) = choose|v0: SpecConn, n: int, v: SpecConn, add: Seq<RxPkt>| #[trigger] rx_logged_by(a, b, path, len,
+            now, ps, e, v0, n, v, add);
+        if n < ps.len() {
+            quic::conn::lemma_stops_no_update(v, path, len, ps[0].dcid, ps[n], b);
+        }
+        quic::api_spec::refusals::lemma_tied_dgram(a, v0, v, b, path, len, quic::rfc_conn::rx_time(a, now), a.out_log.len(),
+            ps[0].dcid, ps.take(n), add);
+    }
+}
+
 /// A pass over a datagram of an open connection.
 #[verifier::spinoff_prover]
 proof fn lemma_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
     now: u64, rand: Seq<u8>, first: bool)
     requires
         conn_step_pass(a, b, path, len, ps, e, now, rand, first),
+        rec_tied(a),
+        recs_plain(a),
         a.v_phase_spec() is Open,
     ensures
         passed(a, b),
 {
+    if b.v_phase_spec() is Closing && closed_for_update(b.v_close_spec()) {
+        lemma_pass_tied(a, b, path, len, ps, e, now, rand, first);
+    }
     assert(a.rx_log.len() <= b.rx_log.len() && b.rx_log.take(a.rx_log.len() as int) == a.rx_log) by {
         reveal(quic::rfc_conn::conn_ends_last);
     }
@@ -722,6 +769,7 @@ proof fn lemma_pipe(o: SpecH3Server, keys: Seq<Option<quic::aead::SpecKeyPair>>,
     f1: nat)
     requires
         h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
+        o.conn.v_phase_spec() is Open ==> rec_tied(o.conn) && recs_plain(o.conn),
     ensures
         passed(o.conn, n.conn),
         !(o.conn.v_phase_spec() is Open) ==> pns_eq(o.conn, n.conn),
@@ -735,12 +783,18 @@ proof fn lemma_pipe(o: SpecH3Server, keys: Seq<Option<quic::aead::SpecKeyPair>>,
     let len = d.len() as usize;
     if a.v_phase_spec() is Open {
         lemma_pass(a, m, path, len, rx.packets, rx.error, now, rand, true);
-        let inv = |y: SpecConn| passed(a, y);
+        assert(m.v_phase_spec() is Open ==> rec_tied(m) && recs_plain(m)) by {
+            reveal(conn_inv);
+        }
+        let inv = |y: SpecConn| passed(a, y) && (y.v_phase_spec() is Open ==> rec_tied(y) && recs_plain(y));
         assert forall|p: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, q: SpecConn| inv(p) && #[trigger] pass_at(w, p, z, k,
             g, q) implies inv(q) by {
             let r = quic::api_spec::passes::open_next_kp(w, z, k, g);
             lemma_pass(p, q, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
             lemma_passed_trans(a, p, q);
+            assert(q.v_phase_spec() is Open ==> rec_tied(q) && recs_plain(q)) by {
+                reveal(conn_inv);
+            }
         }
         lemma_passes_keep(w, m, rx.end, x.1, x.2, c1, kp1, f1, inv);
     } else {
@@ -769,6 +823,13 @@ proof fn lemma_candidate(a: SpecConn, b: SpecConn, c: SpecConn, t: Seq<u8>, now:
         lemma_unfold_v_recv(c, k);
     }
     assert(c.rx_log == b.rx_log && c.crypto == b.crypto);
+    if c.v_phase_spec() is Closing && closed_for_update(c.v_close_spec()) && a.v_phase_spec() is Open {
+        assert(pns_tied(b));
+        assert forall|k: PacketKind| (#[trigger] c.v_recv(k)).received_pns() == got_pns(c.rx_log, k) by {
+            assert(c.v_recv(k) == b.v_recv(k));
+            assert(b.v_recv(k).received_pns() == got_pns(b.rx_log, k));
+        }
+    }
 }
 
 /// The refeed's pipeline, of an open connection; of one that had ended it is nothing.
@@ -776,6 +837,7 @@ proof fn lemma_candidate(a: SpecConn, b: SpecConn, c: SpecConn, t: Seq<u8>, now:
 proof fn lemma_refed_pipe(s: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, b: SpecQuicServer)
     requires
         h3s_step_refeed_kp(s.h3s, s.keys, s.kp, s.failed_lh, qs_nn(s), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
+        s.h3s.conn.v_phase_spec() is Open ==> rec_tied(s.h3s.conn) && recs_plain(s.h3s.conn),
     ensures
         !(s.h3s.conn.v_phase_spec() is Open) ==> b.h3s.conn == s.h3s.conn,
         s.h3s.conn.v_phase_spec() is Open ==> passed(s.h3s.conn, b.h3s.conn),
@@ -1059,6 +1121,10 @@ proof fn lemma_behind(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r
     reveal(stood);
     let refed = !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt);
     let max = feed_max(d);
+    assert(old.h3s.conn.v_phase_spec() is Open ==> rec_tied(old.h3s.conn) && recs_plain(old.h3s.conn)) by {
+        reveal(rx_logged);
+        reveal(recs_told);
+    }
     lemma_pipe(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh);
     assert(log_ext(old.log, s1.log) && (!(old.h3s.conn.v_phase_spec() is Open) ==> s1.log == old.log)) by {
         reveal(rx_logged);
@@ -1080,6 +1146,10 @@ proof fn lemma_behind(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r
     crate::resets::lemma_drained_more(s1.h3s.conn, new.h3s.conn, crate::resets::tail_of(d));
     crate::resets::lemma_drained_trans(old.h3s.conn, s1.h3s.conn, new.h3s.conn, crate::resets::tail_of(d));
     if refed {
+        assert(s2.h3s.conn.v_phase_spec() is Open ==> rec_tied(s2.h3s.conn) && recs_plain(s2.h3s.conn)) by {
+            reveal(rx_logged);
+            reveal(recs_told);
+        }
         lemma_refed_pipe(s2, d, path, now, r.refeed, s2b);
         lemma_stood_glue(s2b, s3);
         lemma_stood_trans(s2b, s3, new);
@@ -2053,52 +2123,6 @@ pub proof fn lemma_receive_shut_said(old: SpecQuicServer, d: Seq<u8>, path: Path
         } else {
             lemma_ended_counts(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
         }
-    }
-}
-
-/// A datagram of which the log takes no packet, and refuses none but for a key update that came too early (KEY_UPDATE_ERROR,
-/// RFC 9001 §6): the log took none, or the connection is closed with that code and no packet number was counted.
-#[verifier::spinoff_prover]
-pub proof fn lemma_receive_no_act(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
-    ev: Seq<AppEvent>)
-    requires
-        receive_step(old, d, path, now, r, new, ev),
-        qs_inv(old),
-        conn_inv(old.v_conn_spec()),
-        qs_inv(new),
-        conn_inv(new.v_conn_spec()),
-        forall|i: int| old.log.len() <= i < new.log.len() ==> !(#[trigger] new.log[i] is Got) && (new.log[i] matches TlsCall::Bad {
-            code, .. } ==> code == KEY_UPDATE_ERROR),
-    ensures
-        new.v_conn_spec().rx_log.len() <= old.v_conn_spec().rx_log.len(),
-        none_taken(old.log, new.log) || (closed_for_update(new.v_conn_spec().v_close_spec()) && counts_same(taken_mark_of(
-            old.v_conn_spec()), taken_mark_of(new.v_conn_spec()))),
-{
-    lemma_receive_marks(old, d, path, now, r, new, ev);
-    reveal(receive_step);
-    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
-        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_behind(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    if !(old.h3s.conn.v_phase_spec() is Open) {
-        lemma_ended_counts(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-        return;
-    }
-    assert(rx_pkts(old.h3s.conn) == got_pkts(old.log)) by {
-        reveal(rx_logged);
-        reveal(recs_told);
-    }
-    assert(rx_pkts(new.h3s.conn) == got_pkts(new.log));
-    assert(refused_said(new.h3s.conn, new.log));
-    assert(old.v_conn_spec() == old.h3s.conn && new.v_conn_spec() == new.h3s.conn);
-    lemma_got_ext(old.log, new.log);
-    lemma_rx_len(old.h3s.conn, new.h3s.conn);
-    if !none_taken(old.log, new.log) {
-        let i = choose|i: int| old.log.len() <= i < new.log.len() && (#[trigger] new.log[i] is Got || new.log[i] is Bad);
-        assert(new.log[i] is Bad);
-        assert(closed_for_update(new.h3s.conn.v_close_spec())) by {
-            reveal(refused_said);
-        }
-        lemma_receive_uncounted(old, d, path, now, r, new, ev);
     }
 }
 

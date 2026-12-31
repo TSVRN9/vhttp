@@ -953,17 +953,17 @@ proof fn lemma_told_note(v: SpecServer, d: Seq<u8>, from: Addr, m: SpecServer, e
 }
 
 /// Whether the datagram left `b`'s marks as they tell it took none of it: the same packets counted, no draining begun, and
-/// no connection ended by the datagram itself (`shut`, `QuicServerG::receive`).
+/// no connection ended by the datagram itself (`shut`, `QuicServerG::receive`), a key update that came too early aside.
 fn stood(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark, shut: bool) -> (r: bool)
     ensures
         r == took_gate(a, b, shut),
 {
-    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && !shut
+    a.initial == b.initial && a.handshake == b.handshake && a.one_rtt == b.one_rtt && (!b.draining || a.draining) && (!shut || b.update)
 }
 
 /// `stood`.
 pub open spec fn took_gate(a: quic::taken_mark::TakenMark, b: quic::taken_mark::TakenMark, shut: bool) -> bool {
-    quictls::told_marks::counts_same(a, b) && (b.draining ==> a.draining) && !shut
+    quictls::told_marks::counts_same(a, b) && (b.draining ==> a.draining) && (!shut || b.update)
 }
 
 /// `passed_by` of the connection `q` that a datagram `x` left, from its mark before (`m0`) and what `receive` returned.
