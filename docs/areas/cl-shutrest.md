@@ -45,3 +45,16 @@ The row "a datagram of ours after the packet" is not touched by this predicate.
 
 **Checked**: `quick.sh` on `shell/{gone_fits,gone_idle,gone_told,act_ok,gone_fed,gone_pn}`, seeds 0 to 4; `cargo test --workspace`,
 `cargo check --all-targets`; the text gates as above. Not run: a whole crate, ct-check, `mutants`.
+
+## Two ACK frames of one packet number space in the closing datagram (carryover `goneshut-acks`)
+
+`gone_spaced::acks_apart` is gone: `gone_lead::led_last` and `led_blind` ask nothing of the ACK frames of the closing datagram. Nothing
+read it since `cut_left::lemma_closing_left` gave the acts woven with recovery's, so only its two carrying lemmas went with it, and
+`closed_led` holds of more lives. `gone_lone` has no condition of that name.
+
+Left: the failed handshake's rows. `gone_tls::quiet_end` (a part of `closed_by_tls`) still asks that all packets of the failing datagram,
+or all but one, have no ACK. Where TLS failed in a datagram's unit that cut the acts, `gone_lone::lemma_full_est` gives the round trip
+whatever the ACKs; the units that fail TLS otherwise (the pump's) have no such lemma, and the clause is one predicate of the acts for both.
+
+**Checked**: `quick.sh` on `shell/{gone_spaced,gone_lead,gone_lone,gone_idle}`, seeds 0 to 4; `cargo test --workspace`, `cargo check
+--all-targets`, the text gates. Not run: a whole crate, ct-check, `mutants`.
