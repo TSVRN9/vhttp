@@ -7056,6 +7056,22 @@ fn after_half<'a, U: Units<'a>, I: Io>(
     )
 }
 
+/// No update of any connection's IDs waits: each was polled after its last transmit (split from `second_half` for the rlimit).
+proof fn lemma_second_seen(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>)
+    requires
+        explained(v, run, units),
+        at_draw(v.hist, run, units, 1, p, m),
+    ensures
+        run.len() == units.len() + 1,
+        run.last() == v,
+        clock_read(v.hist),
+        pool_drawn(v.hist, m) && work_pool(v.hist, m) && m.len() == crate::io::RAND_POOL,
+        p.len() == crate::io::RAND_POOL,
+{
+    lemma_explained_len(v, run, units);
+    lemma_draw_seen(v.hist, run, units, 1, p, m);
+}
+
 /// The turn's work, on the draw's second pool (`more`): one unit (`one_unit`), its connection's timer once more if the first
 /// half served it and it is due again, then the transmit. Nothing if the draw's pools have an ID in common (`clash`).
 #[verifier::spinoff_prover]
@@ -7136,12 +7152,9 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     }
     proof {
         if !clash {
-            // no update of any connection's IDs waits: each was polled after its last transmit
-            lemma_explained_len(vt, run@, units@);
-            lemma_draw_seen(vt.hist, run@, units@, 1, pool@, more@);
+            lemma_second_seen(vt, run@, units@, pool@, more@);
         }
     }
-    let ghost backlogged = vt.backlog.len() > 0 && !(dgrams_next && held is Some);
     let (off, ran_ahead, Ghost(aimed), Ghost(ahead_vs)) = if clash {
         (true, None, Ghost(None), Ghost(Seq::empty()))
     } else {
