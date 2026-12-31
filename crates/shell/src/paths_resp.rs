@@ -2,7 +2,7 @@
 //! server's side is `quic::api_spec::ld_resp::moved_chain`: recovery's history and the path table before and after each frame. Here
 //! the table says of each path what the acts do of its address, before each frame (`frame_agree`), so that a PATH_RESPONSE starts a
 //! path again iff it confirms that path's address; but where the acts first validate an address by an answer whose challenge the
-//! path for it did not hold, or another path held too (`frame_kept`, row mm-past-full).
+//! path for it did not hold, or another path held too (`frame_kept`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -108,7 +108,7 @@ pub proof fn lemma_frame_is_kept(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, m: Map
     }
 }
 
-/// A path not validated takes each data it sent among its newest (row mm-past-full).
+/// A path not validated takes each data it sent among its newest.
 pub proof fn lemma_recent_taken(pa: Paths, p: PathId, a: [u8; 8])
     requires
         pa.wf(),

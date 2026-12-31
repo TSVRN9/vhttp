@@ -104,7 +104,7 @@ proof fn lemma_bits_apart(a: u32, b: u32, k: u32)
     ;
 }
 
-/// The answer to a sent challenge is taken until this many later ones went out (RFC 9000 §8.2.3; row mm-past-full,
+/// The answer to a sent challenge is taken until this many later ones went out (RFC 9000 §8.2.3;
 /// `master::answer_counts`): the one out and `MAX_PAST` kept, or, with none out sent, one more kept (`PAST_CAP`).
 pub const MAX_PAST: usize = 8;
 

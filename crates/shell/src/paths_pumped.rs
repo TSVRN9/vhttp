@@ -631,7 +631,7 @@ pub proof fn lemma_pg_runs(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer
     ensures
         ({
             let g = pg_at(h, cfg, l, old, new, c, b, n, at);
-            &&& g.runs()
+            &&& g.unit_runs()
             &&& g.state(g.n0 as int).1 == old.slots[c].q.h3s.conn.paths.paths
         }),
 {
@@ -805,7 +805,7 @@ proof fn lemma_pg_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_ledger_at(h, cfg, run, units, i, c);
 }
 
-/// The entries of a pump have `Dg::runs` and `Dg::begun`, from what held of the slot and the life before it.
+/// The entries of a pump have `Dg::unit_runs` and `Dg::begun`, from what held of the slot and the life before it.
 #[verifier::spinoff_prover]
 proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, n: nat, at: int)
     requires
@@ -843,7 +843,7 @@ proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
     ensures
         ({
             let g = pg_at(h, cfg, l, old, new, c, b, n, at);
-            &&& g.runs()
+            &&& g.unit_runs()
             &&& g.begun()
             &&& g.state(old.slots[c].q.log.len() as int).1 == old.slots[c].q.h3s.conn.paths.paths
             &&& queued(h, g.first(), g.c.now_state(), g.m)
@@ -901,7 +901,7 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }),
     ensures
         run[i + 1].slots[c].addrs == run[i].slots[c].addrs,
-        pg_of(cfg, ls, run, units, h, i, c).runs(),
+        pg_of(cfg, ls, run, units, h, i, c).unit_runs(),
         pg_of(cfg, ls, run, units, h, i, c).begun(),
         pg_of(cfg, ls, run, units, h, i, c).state(run[i].slots[c].q.log.len() as int).1 == run[i].slots[c].q.h3s.conn.paths.paths,
         ({

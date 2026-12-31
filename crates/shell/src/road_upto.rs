@@ -187,6 +187,8 @@ pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 
 pub(crate) use failed_to::lemma_failed_to;
 
+} // verus!
+
 /// Alone in its module: in `road_upto`'s the unfolding of `path_failed` runs out of the limit.
 pub mod failed_to {
     use vstd::prelude::*;
@@ -197,7 +199,7 @@ pub mod failed_to {
     use crate::theorem::*;
     use quic::codes::MIN_INITIAL_DATAGRAM;
 
-    verus! {
+verus! {
 
     #[verifier::spinoff_prover]
     pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
@@ -219,8 +221,10 @@ pub mod failed_to {
         assert(ask_met(h, a, n, x, false));
     }
 
-    } // verus!
+} // verus!
 }
+
+verus! {
 
 /// ... and goes by it a tick later.
 proof fn lemma_failed_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr, n: int)
