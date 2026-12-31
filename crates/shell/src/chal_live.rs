@@ -164,7 +164,7 @@ pub proof fn lemma_answer_clears(h: Seq<Ev>, a: Seq<Act>, sa: SpecConn, sb: Spec
 }
 
 /// Past acts that sent nothing and forgot no path, the answers that count are those of before.
-proof fn lemma_counts_same(h: Seq<Ev>, a: Seq<Act>, c: Seq<Act>, x: Addr, d: Seq<u8>)
+pub(crate) proof fn lemma_counts_same(h: Seq<Ev>, a: Seq<Act>, c: Seq<Act>, x: Addr, d: Seq<u8>)
     requires
         a.is_prefix_of(c),
         no_drop(a),

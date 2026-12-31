@@ -730,3 +730,20 @@ in a `requires` ran it out: the lemmas take the opaque name.
 Checked: `quick.sh quic` whole, seed 0, for the conjunct's first form; `quick.sh` seeds 0-4 on `quic/api_spec::{conn_fed,path_run}`,
 `quictls/qsg::rans` and `shell/{chal_live,chal_dgram,chal_time,chal_still,paths_valid,amps}`; `cargo test --workspace`. Whole
 `shell` not run. `dev.sh` passed `chal_time` on the seeds where `quick.sh` failed it: the module's shared process is what counts.
+
+## cl-recpaths13: what needs no other branch
+
+The branch starts from phase-cl-recpaths11, and phase-srv-int is **not merged** into it. The merge conflicts in
+`rfc_tokens.rs`, `critic/clauses.rs` and `units_g/dgram.rs`, and the last is one of meaning, for the integrator: phase-srv-int
+lets a datagram routed to Version Negotiation that ends in a reset token be a reset (`by_owner`), so recpaths11's ensures
+`route_spec is VersionNegotiation ==> r.0.0 is None` (`datagram/routed` in `units.rs`, with the `m_vn` bounds of `server.rs`)
+are false of that code. Keeping them would take weakening an ensures.
+
+- Sending starts no new path validation: `quic`'s `api_spec::path_sent::{lemma_sent_no_validation, lemma_sent_timed}`. A path
+  keeps its state and its challenge over every call but a datagram on it, and a challenge newly timed rode a datagram sent on it.
+  No caller yet (the transmit step of `chal_live::live_at`).
+- No other address was sent the data where the history's answer is used: `chal_answered::lemma_history_counted`. An
+  `Answered(d)` that a path's history takes in a unit that is no transmit is brought by an act of that unit, and that act's
+  answer is counted (`counted_here`: `answer_counts` of the path's address, so also not `counted_elsewhere`). No caller yet.
+
+In `lemma_history_counted` a `hide` cost more than it saved (over the cap with, 14% without).
