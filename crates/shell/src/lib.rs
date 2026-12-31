@@ -161,6 +161,9 @@ pub mod home_wait;
 pub mod home_near;
 #[cfg(verus_keep_ghost)]
 pub mod late;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod late_room;
 #[cfg(verus_keep_ghost)]
 pub mod late_reply;
 #[cfg(verus_keep_ghost)]

@@ -786,7 +786,7 @@ pub(crate) proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, 
 
 /// Where the client was not waited out, a period as long as the whole packet's was over, from the packet on.
 #[verifier::spinoff_prover]
-proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
+pub(crate) proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
@@ -842,7 +842,7 @@ proof fn lemma_held_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int,
 
 /// The wait for the client ran out, after the packet.
 #[verifier::spinoff_prover]
-proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int, x: Addr)
+pub(crate) proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int, x: Addr)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
@@ -867,6 +867,7 @@ proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr
         one_address(h, l, x),
         homebody(h, l.acts.drop_last(), x),
         l.acts.drop_last()[0] is Opened || l.acts.drop_last()[0] is Refused,
+        crate::gone_idle::clocked(h, l),
         0 < s < l.acts.drop_last().len(),
         exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, l.acts.drop_last().take(s + 1), app, c),
         forall|v: int| s + 1 <= v < l.acts.len() - 1 ==> !((#[trigger] l.acts.drop_last()[v]) is Opened) && !(l.acts.drop_last()[v] is Sent),
@@ -879,6 +880,8 @@ proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr
     assert(current_path(h, cfg, l, a) == x) by {
         crate::home::lemma_home_path(h, cfg, l, a, x);
     }
+    crate::late_room::lemma_clocked_ordered(h, l);
+    crate::late_room::lemma_room_at_read(h, cfg, l, a, time_of(h, a.take(s + 1)) + kept_for(h, cfg, l, a.take(s + 1), false), x);
     assert(shut_unsaid(h, cfg, l, a, s + 1)) by {
         reveal(shut_unsaid);
     }

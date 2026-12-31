@@ -975,16 +975,38 @@ pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
 //# Prior to validating the client address, servers MUST NOT send more
 //# than three times as many bytes as the number of bytes they have
 //# received.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# Once its closing or draining state ends, an endpoint SHOULD discard
+//# all connection state.
 /// Once it had done `n` of the acts `a` the server could close for an error that it need not close for, or because it was asked to stop
-/// (`may_close`); it opened and sent nothing since, for three PTOs (§10.2); and by the last reading of the clock the limit of §8.1 had no room for its
-/// CONNECTION_CLOSE where the client is. Of an error that must end the connection `end_at` tells the time, said or not.
+/// (`may_close`); it opened and sent nothing since, for three PTOs (§10.2); and when those were over, at the first clock read at or past their
+/// end, the limit of §8.1 had no room for its CONNECTION_CLOSE where the client is. The closing period has ended then, and the state SHOULD be
+/// discarded (§10.2): bytes that come later oblige nothing. Of an error that must end the connection `end_at` tells the time, said or not.
 #[verifier::opaque]
 pub open spec fn shut_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
     let to = current_path(h, cfg, l, a);
     &&& 0 < n <= a.len() && exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(n), app, c)
     &&& forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)
     &&& time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
-    &&& last_tick(a) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, to)
+    &&& first_read_past(h, a, time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false)) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, to)
+}
+
+/// The first clock read among the acts `a` at time `d` or later.
+pub open spec fn first_read_past(h: Seq<Ev>, a: Seq<Act>, d: int) -> Option<int>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        None
+    } else {
+        match first_read_past(h, a.drop_last(), d) {
+            Some(t) => Some(t),
+            None => match a.last() {
+                Act::Tick { at } if ev_now(h[at]) >= d => Some(at),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// As of the first `n` events a CONNECTION_CLOSE may go to `to`: 292 bytes hold one in an Initial and a Handshake packet, with the longest IDs.

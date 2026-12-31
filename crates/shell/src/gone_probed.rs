@@ -273,6 +273,8 @@ proof fn lemma_probed_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, n: i
     assert(current_path(h, cfg, l, a) == x) by {
         crate::home::lemma_home_path(h, cfg, l, a, x);
     }
+    crate::late_room::lemma_clocked_ordered(h, l);
+    crate::late_room::lemma_room_at_read(h, cfg, l, a, time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false), x);
     assert(shut_unsaid(h, cfg, l, a, n)) by {
         reveal(may_end);
         reveal(shut_unsaid);
