@@ -2,7 +2,7 @@
 
 RFC 9000 §10.3.1; docs/rca/2026-12-28-reset-token-behind-another-connections-id.md ("Without diverting"). The statement does not change.
 
-**State: specs and signatures only.** `crates/shell/src/told_token.rs` type-checks; nothing is wired in and nothing is proved of it.
+**State: wired and proved ("Step 4" below). Open: the completeness conjunct and narrowing `reset_corner`.**
 
 ## Design
 
@@ -96,7 +96,7 @@ Left: the exec, the completeness conjunct and `reset_corner`.
 
 ## Step 3, wiring the server: what the budgets say (2026-12-29)
 
-Done since step 2: the connection told drains and sends nothing after it (`told_token::silent`, `lemma_silent_sends_none`), so the
+Done since step 2: the connection told drains and sends nothing after it (`told_token::silent`), so the
 turn can poll it once more for `flushed` and no byte goes. Not done: `server::datagram_step` does not call `on_told` yet.
 
 The turn must, beside the datagram's own unit: tell `j`, poll `j`'s transmit (else `flushed` is false at the turn's end), and keep
@@ -112,3 +112,15 @@ The turn must, beside the datagram's own unit: tell `j`, poll `j`'s transmit (el
 
 `docs/wip/told-wiring-budgets.patch` holds the unfinished first try (does not verify): `x_datagram` with room for `j`, and the
 transmit of a silent connection for a small budget (`x_silent`), which either way can use.
+
+## Step 4, state (2026-12-30): wired
+
+The server calls `on_told` (`server::datagram_step`, `told_half`) and `a_reset_behind_another_connections_id_is_heard` runs. It took the
+second way of "Step 3": `TURN_MEM` and `x_turn` are as they were, and `j` has a path of its own (`on_reset_quiet`, no HTTP/3 pump; then a
+silent transmit), within the 707,344 (`mem_ask::lemma_m_told_room`). `docs/wip/told-wiring-budgets.patch` is superseded. The server tells
+`j` only if it also holds no stream events and nothing waits in its queue (`units_g::dgram`, `owner_to_tell`).
+
+Open: the run says that each `Told` follows its datagram (`told_token::all_follow`), not that each due datagram is followed by one. So
+`resets_left::reset_corner` is as wide as before and `assembly::resets_answered` stays a premise. The missing proof has to meet each
+condition of `tell_due` and of `owner_to_tell` or name it in `reset_corner`; `j`'s empty events and queue need an invariant between
+turns. A datagram that `b` keeps and opens later has no act to say so yet. `Act::Refused` stays in the corner by name.

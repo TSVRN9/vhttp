@@ -74,7 +74,7 @@ shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.
 shell::theorem_every_step_gated	theorem for review (catalog C10): over every run, what a stranger can make the server keep grows only on a packet that opened; the statement itself, so no caller
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
-shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
+shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow (and token_lives::lemma_tokens_given, closed row aud-s5); no caller by design
 tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
 tls::sat_TlsApi	spec sanity witness: TlsApi is satisfiable from every view and input (design s7.3), no caller by design
 tls::theorem_ch_fields_canonical	the only statement that a parsed ClientHello body is the canonical encoding of its fields (the parse drops nothing); a theorem about rfc_ch_fields, no caller

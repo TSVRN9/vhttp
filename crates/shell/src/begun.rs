@@ -459,6 +459,8 @@ proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             if let SpecRoute::Reset(c) = route_spec(run[k].route, ev_data(h[at])) {
                 lemma_sound_at(h, cfg, run, units, k);
                 lemma_begun_reset(h, cfg, run, units, ls, k, at, c);
+            } else if shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset {
+                let _ = crate::answers::lemma_owner_taken(h, cfg, run, units, ls, k, at);
             }
             lemma_begun_taken(h, cfg, run, units, ls, k, at);
             lemma_begun_is(h, cfg, ls, at);
@@ -496,6 +498,10 @@ pub proof fn lemma_begun_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             if let SpecRoute::Reset(c) = route_spec(run[k].route, ev_data(h[at])) {
                 lemma_sound_at(h, cfg, run, units, k);
                 lemma_begun_moved_reset(h, cfg, run, units, ls, ms, k, at, c);
+                assert(false);
+            } else if shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset {
+                let (j, e) = crate::answers::lemma_owner_taken(h, cfg, run, units, ls, k, at);
+                crate::blind_recv::lemma_moved_token(h, cfg, ls, ms, at, j, e);
                 assert(false);
             }
             lemma_begun_taken(h, cfg, run, units, ls, k, at);
@@ -578,6 +584,7 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         units[k] is Datagram,
         opens_conn(h, cfg, ls, at),
         !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        !(shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset),
     ensures
         client_met(h, cfg, ls, at),
 {

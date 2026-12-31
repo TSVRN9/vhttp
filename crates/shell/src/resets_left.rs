@@ -25,10 +25,11 @@ use quic::rfc_cids::contradicts;
 verus! {
 
 /// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone
-/// (`names_no_other`), or another life was given the token too (the client's fault, §10.3.1). A connection that was over is no corner
-/// (`over_by`), and neither is a token that was retired or contradicted: then `reset_seen` asks nothing (`lemma_token_then`).
+/// (`names_no_other`). A connection that was over is no corner (`over_by`), and neither is a token that was retired or contradicted: then
+/// `reset_seen` asks nothing (`lemma_token_then`); nor is a token the client gave another connection for that address too (`given_to_another`,
+/// the statement's own excuse).
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !(names_nobody(h, ls, at) || names_no_other(h, ls, at, j)) || given_elsewhere(h, ls, at, j)
+    !(names_nobody(h, ls, at) || names_no_other(h, ls, at, j))
 }
 
 /// `reset_seen` asks something of the datagram: by all that the connection had done when it came, it ends in a token it must take.
@@ -440,6 +441,32 @@ proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     });
 }
 
+/// What one connection was given stays so with loss recovery's acts among its own.
+#[verifier::spinoff_prover]
+proof fn lemma_same_given(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
+    requires
+        same_lives(ls, ms),
+        given_to_another(h, ls, at, j),
+    ensures
+        given_to_another(h, ms, at, j),
+{
+    let (i, n, f) = choose|i: int, n: int, f: int| 0 <= i < ls.len() && i != j && #[trigger] token_given_at(h, ls[i], at, n, f);
+    assert(ls.len() == ms.len() && same_life(ls[i], ms[i])) by {
+        reveal(same_lives);
+    }
+    let (a, b) = (ls[i].acts, ms[i].acts);
+    assert(strip(a) == strip(b)) by {
+        reveal(same_life);
+    }
+    let cid = a[n]->Opened_p.frames[f]->NewConnectionId_cid;
+    let m = choose|m: int| 0 <= m < a.len() && before(a[m], at) && #[trigger] sent_with(h, a[m], cid, ev_peer(h[at]));
+    let n2 = lemma_act_in(a, b, n);
+    let m2 = lemma_act_in(a, b, m);
+    assert(before(blank(b[m2]), at) == before(b[m2], at) && before(blank(a[m]), at) == before(a[m], at));
+    assert(sent_with(h, b[m2], cid, ev_peer(h[at])));
+    assert(token_given_at(h, ms[i], at, n2, f));
+}
+
 /// **`reset_seen` of every life but in the corners**: `ms` are the lives `ls` with loss recovery's acts among them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
@@ -457,7 +484,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         ticks_ok(h, ls[j]),
         !reset_corner(h, cfg, ls, at, j),
     ensures
-        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at),
+        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j),
 {
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);
@@ -467,17 +494,23 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         lemma_same_unlucky(h, ls, ms, r);
     }
     if names_nobody(h, ls, at) {
-        assert(reset_heard(h, cfg, ls[j], ms[j], at)) by {
+        assert(reset_heard(h, cfg, ls[j], ms[j], at) || given_to_another(h, ls, at, j)) by {
             reveal(all_resets_heard);
             assert(h[at] is Recv && ls[j] == ls[j]);
         }
-        lemma_one_heard(h, cfg, ls, ms[j], at, j);
+        if given_to_another(h, ls, at, j) {
+            lemma_same_given(h, ls, ms, at, j);
+        } else {
+            lemma_one_heard(h, cfg, ls, ms[j], at, j);
+        }
     } else {
-        assert(own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)) by {
+        assert(own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)) by {
             reveal(all_own_resets_heard);
             assert(h[at] is Recv && ls[j] == ls[j]);
         }
-        if own_heard(h, cfg, ls[j], ms[j], at) {
+        if given_to_another(h, ls, at, j) {
+            lemma_same_given(h, ls, ms, at, j);
+        } else if own_heard(h, cfg, ls[j], ms[j], at) {
             lemma_own_met(h, cfg, ls, ms[j], at, j);
         } else {
             lemma_same_opened(ls, ms, at);

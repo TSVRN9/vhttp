@@ -25,6 +25,10 @@ use crate::rfc_conn::{conn_rx_logged, log_frames, packet_got, packets_got, rx_lo
 use crate::cid_went::gone_under;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_resets::used_sent;
+#[cfg(verus_keep_ghost)]
+use crate::cid::sent_on;
+#[cfg(verus_keep_ghost)]
+use crate::cid_went::gone_on;
 
 verus! {
 
@@ -300,6 +304,37 @@ pub proof fn lemma_matched_told(v: SpecConn, t: Seq<u8>)
     assert(q.received_cids().dom().contains(e[i].0));
     assert(q.received_cids()[e[i].0] == (e[i].1@, e[i].2));
     lemma_id_token(v.rx_log, e[i].0, e[i].1@, t);
+}
+
+/// The token that a connection looks for on a path, open or not (RFC 9000 §10.3.1): the client gave it with an ID that a datagram went under on that
+/// path.
+pub proof fn lemma_held_given_on(v: SpecConn, t: Seq<u8>, p: u64) -> (r: (int, int, u64, Seq<u8>))
+    requires
+        tokens_given(v),
+        v.cids.peer_cids.wf(),
+        used_sent(v),
+        v.v_reset_matches_on(t, p),
+    ensures
+        0 <= r.0 < v.rx_log.len(),
+        0 <= r.1 < v.rx_log[r.0].p.frames.len(),
+        v.rx_log[r.0].p.frames[r.1] matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && seq == r.2 && cid == r.3 && reset_token == t,
+        gone_on(v.out_log, r.3, p),
+{
+    let q = v.cids.peer_cids;
+    let e = q.entries();
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(v, t, p);
+    let k = choose|k: int| 0 <= k < e.len() && sent_on((#[trigger] e[k]).4, p) && crate::cid::tok_is(e[k].2, t);
+    let (s, x) = (e[k].0, (e[k].1@, e[k].2));
+    q.lemma_wf();
+    assert(q.received_cids().dom().contains(s));
+    assert(q.received_cids()[s] == x);
+    reveal(recorded_told);
+    assert(id_told(v.rx_log, s, x.0, t));
+    let (i, j) = choose|i: int, j: int| #[trigger] id_at(v.rx_log, i, j, s, x.0, t);
+    assert(gone_on(v.out_log, e[k].1@, p)) by {
+        reveal(used_sent);
+    }
+    (i, j, s, e[k].1@)
 }
 
 /// A connection that has ended and still looks for the token `t` (RFC 9000 §10.3.1): the client gave it with an ID that

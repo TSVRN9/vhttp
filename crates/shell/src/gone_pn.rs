@@ -1164,6 +1164,20 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// Acts that only grew by closes work on nothing.
+proof fn lemma_nothing_works(a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        forall|n: int| a.len() <= n < b.len() ==> !live_act(#[trigger] b[n]),
+    ensures
+        !works_on(b, a.len() as int),
+{
+    if works_on(b, a.len() as int) {
+        let n = choose|n: int| a.len() <= n < b.len() && #[trigger] live_act(b[n]);
+        assert(!live_act(b[n]));
+    }
+}
+
 /// The acts at a later view of a life that was not open take nothing in and send only closes.
 #[verifier::spinoff_prover]
 proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
@@ -1189,12 +1203,7 @@ proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     let j = led_of(run, units, i).0.who[c];
     let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
     lemma_shut_deaf(h, cfg, run, units, ls, i, c, j);
-    assert(!works_on(b, a.len() as int)) by {
-        if works_on(b, a.len() as int) {
-            let n = choose|n: int| a.len() <= n < b.len() && #[trigger] live_act(b[n]);
-            assert(!live_act(b[n]));
-        }
-    }
+    lemma_nothing_works(a, b);
 }
 
 /// Its life is the same, and only grows.
