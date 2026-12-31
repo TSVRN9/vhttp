@@ -335,7 +335,7 @@ proof fn lemma_rx_post_ok(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, pat
 /// (`v3c`) and the stash (`v4`).
 #[verifier::opaque]
 spec fn rx_kept(v0: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
-    mid: (SpecQuicServer, SpecQuicServer, SpecQuicServer), v3: SpecQuicServer, v3c: SpecQuicServer) -> bool {
+    mid: (SpecQuicServer, SpecQuicServer, SpecQuicServer), v3: SpecQuicServer, v3c: SpecQuicServer, spare: bool) -> bool {
     &&& rx_post(v0, v3, d, path, now, r, mid.0, mid.1, mid.2)
     &&& v3c == (SpecQuicServer { h3s: v3c.h3s, ..v3 })
     &&& qs_aead_close(v3, v3c, now)
@@ -343,7 +343,7 @@ spec fn rx_kept(v0: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId
     &&& v3c.h3s.conn.v_crypto_kept(v3.h3s.conn)
     &&& kp_ok(v3c)
     &&& v4 == (SpecQuicServer { stash: v4.stash, ..v3c })
-    &&& v4.stash == stash_after(v0, v3c, d, path) || v4.stash is None
+    &&& v4.stash == if spare { None } else { stash_after(v0, v3c, d, path) }
     &&& unopened_stood(v0, v3c, d, now)
 }
 
@@ -371,7 +371,7 @@ proof fn lemma_rx_unopened(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuic
 /// `receive_kept`'s end: what holds after the AEAD limit's close (`v3c`) holds after the stash (`v4`), too.
 #[verifier::spinoff_prover]
 proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId,
-    now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
+    now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, spare: bool)
     requires
         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
         v0.keys.len() == 3,
@@ -386,7 +386,7 @@ proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicSer
         kp_step(v3, v3c),
         kp_pre(v3c),
         v4 == (SpecQuicServer { stash: v4.stash, ..v3c }),
-        v4.stash == stash_after(v0, v3c, d, path) || v4.stash is None,
+        v4.stash == if spare { None } else { stash_after(v0, v3c, d, path) },
     ensures
         qsg_core_ok(v4),
         ended_ok(v4),
@@ -395,7 +395,7 @@ proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicSer
         v4.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v4.h3s.conn),
         v_loads_ok(v4.h3s.conn),
         qs_events(v4) <= qs_events(v0) + 2 * d.len(),
-        rx_kept(v0, v4, d, path, now, r, (s1, s2, s2b), v3, v3c),
+        rx_kept(v0, v4, d, path, now, r, (s1, s2, s2b), v3, v3c, spare),
 {
     lemma_rx_post_ok(v0, v3, d, path, now, r, s1, s2, s2b);
     lemma_rx_unopened(v0, v3, v3c, d, path, now, r, s1, s2, s2b);
@@ -439,9 +439,9 @@ proof fn lemma_stash_glue(v3c: SpecQuicServer, v4: SpecQuicServer, v: SpecQuicSe
 #[verifier::spinoff_prover]
 proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, v: SpecQuicServer,
     ev: Seq<AppEvent>, mid: (SpecQuicServer, SpecQuicServer, SpecQuicServer), v3: SpecQuicServer, v3c: SpecQuicServer,
-    v4: SpecQuicServer)
+    v4: SpecQuicServer, spare: bool)
     requires
-        rx_kept(v0, v4, d, path, now, r, mid, v3, v3c),
+        rx_kept(v0, v4, d, path, now, r, mid, v3, v3c, spare),
         qs_ensures_settle(v4, v, Seq::empty(), ev),
         kp_step(v4, v),
         v == (SpecQuicServer { h3s: v.h3s, keys: v.keys, kp: v.kp, sec: v.sec, ..v4 }),
@@ -461,8 +461,8 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
-        v.stash == v4.stash,
-        v4.stash == stash_after(v0, v3c, d, path) ==> crate::api_spec::qs_step::stash_kept(v0, d, path, now, r, v, ev),
+        !spare ==> crate::api_spec::qs_step::stash_kept(v0, d, path, now, r, v, ev),
+        spare ==> v.stash is None,
 {
     reveal(rx_kept);
     reveal(rx_post);
@@ -1500,7 +1500,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     /// completes. `ends`: how far the client's handshake bytes reached before it, by level; one that brought none further leaves the
     /// datagram kept before it (`stash_after`).
     #[verifier::spinoff_prover]
-    fn stash_keep(&mut self, d: &[u8], path: PathId, ends: (u64, u64), Ghost(v0): Ghost<SpecQuicServer>, Tracked(b): Tracked<&mut Budget>)
+    fn stash_keep(&mut self, d: &[u8], path: PathId, ends: (u64, u64), spare: bool, Ghost(v0): Ghost<SpecQuicServer>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
             stash_wf(old(self).stash),
@@ -1514,7 +1514,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).keys == old(self).keys,
             final(self).kp == old(self).kp,
             stash_wf(final(self).stash),
-            final(self).view() == (SpecQuicServer { stash: stash_after(v0, old(self).view(), d@, path), ..old(self).view() }),
+            final(self).view() == (SpecQuicServer { stash: final(self).view().stash, ..old(self).view() }),
+            !spare ==> final(self).view().stash == stash_after(v0, old(self).view(), d@, path),
+            spare ==> final(self).view().stash is None,
             old(b).n() - final(b).n() <= x_stash(d@.len() as nat) - 2 * k_h3s(),
             final(b).asked() <= old(b).asked() + d@.len(),
     {
@@ -1522,6 +1524,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             tls::ask::lemma_octets(d@.len());
+        }
+        if spare {
+            // The datagram kept before drops here: one allocation (ruling QSG-R7).
+            tick(Tracked(b), 1);
+            self.stash = None;
+            return ;
         }
         let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         let ph = self.s.phase(Tracked(b));
@@ -1567,9 +1575,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             qs_events(final(self).view()) <= qs_events(old(self).view()) + 2 * d@.len(),
-            rx_kept(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2),
-            !spare ==> final(self).view().stash == stash_after(old(self).view(), res@.2, d@, path),
-            spare ==> final(self).view().stash is None,
+            rx_kept(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2, spare),
             old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)) + x_aead() + x_stash(d@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_h3s_receive(d@.len() as nat) + 3 * m_feed() + 2 * m_h3s_close(0) + d@.len(),
     {
@@ -1588,13 +1594,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
         }
-        if spare {
-            self.stash = None;
-        } else {
-            self.stash_keep(d, path, ends, Ghost(v0), Tracked(b));
-        }
+        self.stash_keep(d, path, ends, spare, Ghost(v0), Tracked(b));
         proof {
-            lemma_kept_end(v0, v3, v3c, self.view(), d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2);
+            lemma_kept_end(v0, v3, v3c, self.view(), d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2, spare);
         }
         Ghost((mid, v3, v3c))
     }
@@ -1633,7 +1635,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             self.lemma_unbroken();
             self.lemma_credit();
-            lemma_received(v0, d@, path, now, qs_rand(*r), self.view(), ev@, g.0, g.1, g.2, v4);
+            lemma_received(v0, d@, path, now, qs_rand(*r), self.view(), ev@, g.0, g.1, g.2, v4, spare);
         }
         ev
     }
