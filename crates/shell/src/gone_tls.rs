@@ -2013,17 +2013,71 @@ pub(crate) proof fn lemma_born_mad(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
     lemma_failed_same(h, cfg, l, f1, e);
-    if !(their_mad(tls(h, cfg, l, f1).1) <= 25_000) {
-        let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
-        let w1 = led_of(run, units, m + 1).0.ls[j].acts;
+    let (w1, ys, ss) = lemma_born_prep(h, cfg, run, units, ls, m, c, j);
+    lemma_born_read(h, cfg, l, f1, w1, ys, ss, e);
+}
+
+/// What a first datagram's connection did: its packets' acts, of which none sends, and then what HTTP/3 said.
+#[verifier::opaque]
+spec fn born_said(f1: Seq<Act>, w1: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>) -> bool {
+    &&& strip(f1) == strip(w1)
+    &&& w1 == ys + ss
+    &&& forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Sent) && !is_rec(ys[v])
+    &&& forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_born_prep(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int)
+    -> (res: (Seq<Act>, Seq<Act>, Seq<Act>))
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+    ensures
+        born_said(whole_of(run, units, m + 1)[j], res.0, res.1, res.2),
+        whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
+{
+    hide(server_ok_run);
+    let (ys, ss) = lemma_born_log(h, cfg, run, units, m, c, j);
+    let w1 = led_of(run, units, m + 1).0.ls[j].acts;
+    lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
+    reveal(born_said);
+    (w1, ys, ss)
+}
+
+/// A connection's first datagram had no datagram of ours before its packets, so the parameters that TLS read by its failure were not there
+/// before one (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_born_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, f1: Seq<Act>, w1: Seq<Act>, ys: Seq<Act>, ss: Seq<Act>, e: int)
+    requires
+        tls_failed_at(h, cfg, l, l.acts.drop_last(), e),
+        tls(h, cfg, l, f1) == tls(h, cfg, l, l.acts.drop_last().take(e)),
+        l.acts.len() > 0,
+        f1.is_prefix_of(l.acts),
+        e <= f1.len(),
+        born_said(f1, w1, ys, ss),
+    ensures
+        their_mad(tls(h, cfg, l, f1).1) <= 25_000,
+{
+    hide(crate::master::tls);
+    reveal(born_said);
+    if !(their_mad(tls(h, cfg, l, l.acts.drop_last().take(e)).1) <= 25_000) {
         let none = Seq::<Act>::empty();
-        lemma_view_strip(h, cfg, run, units, ls, m + 1, c, j);
         assert(w1 =~= none + (ys + ss));
         lemma_read_there(h, cfg, l, none, f1, none, w1, ys, ss, e);
-        assert(their_mad(tls(h, cfg, l, none).1) == 25_000) by {
-            reveal_with_fuel(crate::master::handshake::peer_params, 1);
-        }
+        lemma_mad_of_none(h, cfg, l);
     }
+}
+
+/// Before any act TLS has no parameters of the client's, so its max_ack_delay is the default (split for the rlimit).
+proof fn lemma_mad_of_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    ensures
+        their_mad(tls(h, cfg, l, Seq::<Act>::empty()).1) == 25_000,
+{
+    reveal_with_fuel(crate::master::handshake::peer_params, 1);
 }
 
 /// The call's packets leave the client's max_ack_delay as it was, or make it the default at most.
