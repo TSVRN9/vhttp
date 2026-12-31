@@ -44,3 +44,6 @@ Rows of `cl-goneshut.md`'s table not proved here:
 api_spec::conn_vocab::sat}` and `shell/{uses_held,gone_told,gone_fits,gone_idle,act_ok,dgram_order,gone_later,gone_lift,home_end}`, seeds 0 to
 4; `cargo test --workspace`, `cargo check --all-targets`; the text gates of `prepush.sh` but `carryovers` (fails on docs/roadmap.md in this
 shallow clone) and `requirements`' history walk (shallow). Not run: a whole crate, ct-check, `mutants`.
+
+The first-datagram part: `quick.sh` on `quictls/qsg::born_rtt` and `shell/{gone_tls,born_shut,gone_tls_born,gone_idle,act_ok}`, seeds 0 to 4;
+`cargo test --workspace`; the text gates.
