@@ -658,6 +658,11 @@ pub proof fn lemma_moved_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life)
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    if spent(h, cfg, m, m.acts.drop_last()) {
+        // its numbers are used up: the clause's own ground
+        return;
+    }
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
     lemma_took_it(h, cfg, m, s);
@@ -677,6 +682,11 @@ pub proof fn lemma_moved_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life)
     ensures
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
+    hide(spent);
+    if spent(h, cfg, m, m.acts.drop_last()) {
+        // its numbers are used up: the clause's own ground
+        return;
+    }
     let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
     let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
     assert(spoke_last(a, s));

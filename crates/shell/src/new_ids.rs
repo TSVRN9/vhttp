@@ -135,6 +135,29 @@ proof fn lemma_timer_of_pool(h: Seq<Ev>, g: Seq<Ev>, u: Unit, q: int, x: Seq<u8>
     assert(0 <= b < n_cands());
 }
 
+/// A turn's draw in the history that the opening datagram left was made before that unit.
+#[verifier::spinoff_prover]
+proof fn lemma_born_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer, g: Seq<Ev>, q: int)
+    requires
+        crate::theorem::dispatch_ok(old, d, from, now, rnd, new),
+        turn_draw(g, q),
+        q < new.hist.len(),
+        new.hist[q] == g[q],
+        new.hist[q - 1] == g[q - 1],
+    ensures
+        q < old.hist.len(),
+{
+    hide(crate::theorem::dispatch_ok);
+    crate::master_proof::lemma_datagram_hist(old, d, from, now, rnd, new);
+    if q >= old.hist.len() {
+        let base = old.hist.push(Ev::Recv { now, from, bytes: d });
+        if q == old.hist.len() && new.hist != base {
+            assert(new.hist.take(base.len() as int)[q] == base[q]);
+        }
+        assert(false);
+    }
+}
+
 /// The unit that opened the slot: the turn's datagram, where the history before it has the turn's draw.
 #[verifier::spinoff_prover]
 proof fn lemma_ids_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, q: int, top: int)
@@ -162,22 +185,13 @@ proof fn lemma_ids_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     quictls::qsg::born_unkeyed::lemma_born_incomplete(d, 0, now, r, tp, new.slots[c].q, ev);
     crate::taken::lemma_prefix(h, cfg, run, units, m - 1);
     crate::taken::lemma_prefix(h, cfg, run, units, m);
-    assert(q < old.hist.len()) by {
-        match u {
-            Unit::Datagram { d: d2, from, now: n2, rnd } => {
-                assert(crate::theorem::dispatch_ok(old, d2, from, n2, rnd, new));
-                crate::master_proof::lemma_datagram_hist(old, d2, from, n2, rnd, new);
-                if q >= old.hist.len() {
-                    let base = old.hist.push(Ev::Recv { now: n2, from, bytes: d2 });
-                    assert(new.hist[q] == h[q]);
-                    if q == old.hist.len() && new.hist != base {
-                        assert(new.hist.take(base.len() as int)[q] == base[q]);
-                    }
-                    assert(false);
-                }
-            },
-            _ => {},
-        }
+    assert(u is Datagram);
+    match u {
+        Unit::Datagram { d: d2, from, now: n2, rnd } => {
+            assert(crate::theorem::dispatch_ok(old, d2, from, n2, rnd, new));
+            lemma_born_drawn(old, d2, from, n2, rnd, new, g, q);
+        },
+        _ => {},
     }
     reveal(born_now);
     assert(units[m - 1] is Datagram && run[m - 1].hist.len() > q);

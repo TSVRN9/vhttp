@@ -371,6 +371,51 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
+/// `lemma_timely` of one step.
+#[verifier::spinoff_prover]
+proof fn lemma_timely_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, fs: Seq<Flown>, addrs: Map<PathId, Addr>, t: u64, v: int)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        tied(sents(r.steps), fs, addrs),
+        flights(h, a).is_prefix_of(fs),
+        t <= time_of(h, a),
+        given_too(h, cfg, l, a, r.at(i)),
+        forall|v: int| i <= v < j ==> ((#[trigger] r.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t),
+        forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Evicted ==> spare(h, cfg, l, a),
+        delays_as(h, cfg, l, a, r, i, j),
+        i <= v < j,
+    ensures
+        in_time(h, cfg, l, a, r.at(v), r.steps[v].act),
+{
+    reveal(delays_as);
+    let ss = sents(r.steps);
+    let act = r.steps[v].act;
+    if act is Pump && r.at(v).v.teardown == 0 {
+        lemma_given_on(h, cfg, l, a, r, i, v);
+        lemma_front_live(h, cfg, l, a, r, v);
+    }
+    if act is Lost || act is Evicted {
+        let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
+        let fl = r.at(v).fl[sp(k)];
+        if fl.len() > 0 {
+            lemma_flight_live(r, v, k);
+            lemma_given_on(h, cfg, l, a, r, i, v);
+            reveal(given_too);
+        }
+        if act is Lost {
+            assert forall|y: int, z: int| 0 <= y < fl.len() && #[trigger] known(h, a, k, fl[y].pn, z) implies pkts(h, a)[z].time == fl[y].time by {
+                let n = quic::api_spec::ld_rtt::lemma_aloft_sent(r, v, k, y);
+                let m = lemma_pkt_flown(h, a, z);
+                reveal(tied);
+                assert(flights(h, a)[m] == fs[m]);
+                assert(recorded(ss[m], fs[m], addrs));
+                lemma_sent_apart(r, n, m);
+            }
+        }
+    }
+}
+
 /// From what the connection's history has of the packets in flight `fs`, `a`'s the first of them.
 pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, fs: Seq<Flown>, addrs: Map<PathId, Addr>, t: u64)
     requires
@@ -390,30 +435,7 @@ pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     reveal(delays_as);
     let ss = sents(r.steps);
     assert forall|v: int| i <= v < j implies in_time(h, cfg, l, a, r.at(v), (#[trigger] r.steps[v]).act) by {
-        let act = r.steps[v].act;
-        if act is Pump && r.at(v).v.teardown == 0 {
-            lemma_given_on(h, cfg, l, a, r, i, v);
-            lemma_front_live(h, cfg, l, a, r, v);
-        }
-        if act is Lost || act is Evicted {
-            let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
-            let fl = r.at(v).fl[sp(k)];
-            if fl.len() > 0 {
-                lemma_flight_live(r, v, k);
-                lemma_given_on(h, cfg, l, a, r, i, v);
-                reveal(given_too);
-            }
-            if act is Lost {
-                assert forall|y: int, z: int| 0 <= y < fl.len() && #[trigger] known(h, a, k, fl[y].pn, z) implies pkts(h, a)[z].time == fl[y].time by {
-                    let n = quic::api_spec::ld_rtt::lemma_aloft_sent(r, v, k, y);
-                    let m = lemma_pkt_flown(h, a, z);
-                    reveal(tied);
-                    assert(flights(h, a)[m] == fs[m]);
-                    assert(recorded(ss[m], fs[m], addrs));
-                    lemma_sent_apart(r, n, m);
-                }
-            }
-        }
+        lemma_timely_at(h, cfg, l, a, r, i, j, fs, addrs, t, v);
     }
 }
 
