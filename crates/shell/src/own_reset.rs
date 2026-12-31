@@ -60,15 +60,13 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
 
 /// Unit `k` took up a datagram whose first bytes name connection `b`, its token is that of another, `c`, and `c` is not told of it: `b` did not
 /// get away with nothing of it (it processed a packet or closed for one, is gone, or keeps a datagram from before and was shut out from this one,
-/// which came to another address of the server's), or `c` has events of streams that
-/// its HTTP/3 has not heard, for it has not started (RFC 9000 §10.3.1 lets the first be; docs/design/told-token.md). A datagram that no
+/// which came to another address of the server's) (RFC 9000 §10.3.1 lets the first two be; docs/design/told-token.md). A datagram that no
 /// connection is to take for a reset is not one.
 pub open spec fn left_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
     let (d, from, s, t) = (units[k]->Datagram_d, units[k]->Datagram_from, run[k], run[k + 1]);
     route_spec(s.route, d) matches SpecRoute::Existing(b) && token_owner(s, d, from) matches Some(c) && c != b && (!(s.slots.contains_key(b)
         && t.slots.contains_key(b) && took_none(s.slots[b].q, t.slots[b].q)) || (s.slots.contains_key(b) && t.slots.contains_key(b)
-        && shut_out(s.slots[b], from) && t.slots[b].q.stash is Some) || (s.slots.contains_key(c)
-        && !s.slots[c].q.h3s.started && s.slots[c].q.h3s.conn.v_events_spec().len() > 0))
+        && shut_out(s.slots[b], from) && t.slots[b].q.stash is Some))
 }
 
 /// So did the unit that took up `h[at]`.
@@ -978,6 +976,51 @@ proof fn lemma_counts(s: SpecSlot, d: Seq<u8>, from: Addr)
     assert(s.q.h3s.conn.v_reset_matches_on(d.subrange(d.len() - 16, d.len() as int), p));
 }
 
+/// Every slot is sound where a datagram is taken up.
+proof fn lemma_sound_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+    ensures
+        slots_sound(run[k]),
+{
+    assert(unit_ok(run[k], units[k], run[k + 1]));
+    assert(unit_turn(run[k], units[k]));
+}
+
+/// A connection that looks for a token has a complete handshake, so it has its streams and its HTTP/3 has started: no event of theirs waits.
+#[verifier::spinoff_prover]
+proof fn lemma_token_heard(s: SpecServer, c: ConnId, d: Seq<u8>, from: Addr)
+    requires
+        slots_sound(s),
+        crate::used::all_pumped(s),
+        s.slots.contains_key(c),
+        conn_open(s.slots[c].q),
+        d.len() >= 21,
+        held_at(s.slots[c], d.subrange(d.len() - 16, d.len() as int), from),
+    ensures
+        s.slots[c].q.h3s.conn.v_events_spec().len() == 0,
+{
+    let q = s.slots[c].q;
+    let t = d.subrange(d.len() - 16, d.len() as int);
+    assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+        reveal(slots_sound);
+        reveal(slot_sound);
+    }
+    assert(quictls::rested::pumped(q.h3s)) by {
+        reveal(crate::used::all_pumped);
+    }
+    assert(takes_token(s.slots[c], d, from)) by {
+        assert(d.skip(d.len() - 16) =~= t);
+        crate::reset_out::lemma_held_takes(s.slots[c], d, from);
+    }
+    reveal(takes_token);
+    let p = choose|p: PathId| #[trigger] s.slots[c].addrs.contains_key(p) && s.slots[c].addrs[p] == from && q.h3s.conn.v_reset_matches_on(t, p);
+    assert(quic::rfc_tokens::tokens_given(q.h3s.conn) && q.h3s.conn.cids.peer_cids.wf() && quic::rfc_resets::used_sent(q.h3s.conn));
+    quic::rfc_tokens::lemma_held_complete(q.h3s.conn, t, p);
+}
+
 /// `b` keeps no datagram after it: it took this one and gave up keeping (`theorem::kept_unless_told`), or was shut out from it
 /// and kept none.
 #[verifier::spinoff_prover]
@@ -1036,12 +1079,12 @@ proof fn lemma_behind_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(!left_at(run, units, k));
     assert(token_owner(s, d, from) == Some(c));
     assert(s.slots.contains_key(b) && run[k + 1].slots.contains_key(b) && took_none(s.slots[b].q, run[k + 1].slots[b].q));
+    assert(slots_sound(s)) by {
+        lemma_sound_at(h, cfg, run, units, k);
+    }
     assert(s.slots[c].q.h3s.conn.v_events_spec().len() == 0) by {
         crate::used::lemma_all_pumped(h, cfg, run, units, k);
-        assert(crate::used::all_pumped(s));
-        assert(quictls::rested::pumped(s.slots[c].q.h3s)) by {
-            reveal(crate::used::all_pumped);
-        }
+        lemma_token_heard(s, c, d, from);
     }
     assert(told_pair(s, d, from) == Some((b, c))) by {
         assert(holds_addr(s.slots[c], from));

@@ -337,6 +337,27 @@ pub proof fn lemma_held_given_on(v: SpecConn, t: Seq<u8>, p: u64) -> (r: (int, i
     (i, j, s, e[k].1@)
 }
 
+/// So the handshake of such a connection is complete: the frame that gave it the token is of a 1-RTT packet, and none is
+/// processed before (RFC 9001 §5.7).
+pub proof fn lemma_held_complete(v: SpecConn, t: Seq<u8>, p: u64)
+    requires
+        tokens_given(v),
+        v.cids.peer_cids.wf(),
+        used_sent(v),
+        v.v_reset_matches_on(t, p),
+    ensures
+        v.v_live(crate::payload::PacketKind::OneRtt),
+{
+    let (i, j, s, c) = lemma_held_given_on(v, t, p);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, crate::payload::PacketKind::OneRtt);
+    if !v.live.complete {
+        reveal(rtt_heard);
+        let x = v.rx_log[i].p;
+        assert(!(x.kind is OneRtt) && frames_received(x.frames, x.kind));
+        assert(x.frames[j] is NewConnectionId);
+    }
+}
+
 /// A connection that has ended and still looks for the token `t` (RFC 9000 §10.3.1): the client gave it with an ID that
 /// a datagram went under, we sent no RETIRE_CONNECTION_ID for that, and no frame acted on for certain (`whole_log`)
 /// told us to.
