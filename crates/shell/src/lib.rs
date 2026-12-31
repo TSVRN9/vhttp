@@ -313,6 +313,9 @@ pub mod gone_first;
 #[cfg(verus_keep_ghost)]
 pub mod gone_halt;
 pub mod gone_probed;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gone_past;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
