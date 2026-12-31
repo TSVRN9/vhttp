@@ -1031,3 +1031,9 @@ the limit; `met_table::ran` keeps them opaque. A predicate that binds the table 
 its own quantifier: the trigger does not match.
 
 Still to prove: the active unvalidated path; then `chal_run::sends_settled`.
+
+The active unvalidated path, read and not proved. The fact cannot be "an active validated path carries no mark": the mark is set
+only as a challenge expires (`path.rs`, `expire_one`) and the timer then falls back from a marked active path, but a later packet
+from that address can move the connection back to it while the mark stands. The acts do not hold it failed then, since a packet
+came from there after the probe's wait (`came_from`). So the fact to carry is: an active path that is marked was followed by
+such a packet.

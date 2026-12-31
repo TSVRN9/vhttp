@@ -511,6 +511,46 @@ proof fn lemma_ran_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(acts_of);
 }
 
+/// One path the unit added: nothing was sent to its address, and it starts told.
+#[verifier::spinoff_prover]
+proof fn lemma_fed_added(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, q: PathId)
+    requires
+        ran(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i], c),
+        open_slot(run[i + 1], c),
+        fed_clocks(run, i, c),
+        !run[i].slots[c].q.h3s.conn.paths.paths.ever(q),
+        run[i + 1].slots[c].q.h3s.conn.paths.paths.has(q),
+        !run[i].slots[c].addrs.contains_key(q),
+        run[i + 1].slots[c].addrs.contains_key(q),
+        crate::slot_paths::addrs_apart(run[i + 1].slots[c].addrs),
+        crate::recs::addrs_grew(run[i].slots[c].addrs, run[i + 1].slots[c].addrs),
+        sends_home(h, acts_of(run, units, i, c, i + 1), run[i].slots[c].addrs),
+    ensures
+        met_told(h, acts_of(run, units, i, c, i + 1), run[i + 1].slots[c].q.h3s.conn.paths.paths.path(q), run[i + 1].slots[c].addrs[q]),
+{
+    lemma_ran_added(h, cfg, run, units, i, c, q);
+    let b = acts_of(run, units, i, c, i + 1);
+    let pb = run[i + 1].slots[c].q.h3s.conn.paths.paths;
+    let (m, m2) = (run[i].slots[c].addrs, run[i + 1].slots[c].addrs);
+    let x = m2[q];
+    assert(!m.contains_value(x)) by {
+        if m.contains_value(x) {
+            let q2 = choose|q2: PathId| #[trigger] m.contains_key(q2) && m[q2] == x;
+            assert(m2.contains_key(q2) && m2[q2] == x);
+        }
+    }
+    let t2 = pb.path(q).amp_trace;
+    assert forall|j: int| 0 <= j < t2.len() implies !((#[trigger] t2[j]) is Asked) by {
+        assert(!of_send(t2[j]));
+    }
+    lemma_met_fresh(h, b, m, pb.path(q), x);
+}
+
 /// One path of the table after a unit that is no transmit: one the table held by `met_units::lemma_met_unit`, one it added
 /// by `met_units::lemma_unit_new`.
 #[verifier::spinoff_prover]
@@ -551,19 +591,7 @@ proof fn lemma_fed_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     } else {
         assert(!pa.has(q));
         assert(!pa.ever(q));
-        lemma_ran_added(h, cfg, run, units, i, c, q);
-        let x = m2[q];
-        assert(!m.contains_value(x)) by {
-            if m.contains_value(x) {
-                let q2 = choose|q2: PathId| #[trigger] m.contains_key(q2) && m[q2] == x;
-                assert(m2.contains_key(q2) && m2[q2] == x);
-            }
-        }
-        let t2 = pb.path(q).amp_trace;
-        assert forall|j: int| 0 <= j < t2.len() implies !((#[trigger] t2[j]) is Asked) by {
-            assert(!of_send(t2[j]));
-        }
-        lemma_met_fresh(h, b, m, pb.path(q), x);
+        lemma_fed_added(h, cfg, run, units, i, c, q);
     }
 }
 
