@@ -463,7 +463,7 @@ proof fn lemma_no_road(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: Sp
 }
 
 /// All that a transmit puts after `b` is its sends and recovery's steps.
-proof fn lemma_woven_sendish(h: Seq<Ev>, r: quic::api_spec::ld_run::LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, now: u64)
+pub(crate) proof fn lemma_woven_sendish(h: Seq<Ev>, r: quic::api_spec::ld_run::LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, now: u64)
     requires
         b.len() > 0,
         forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent && sendish(h, xs[v], now),

@@ -285,7 +285,7 @@ proof fn lemma_own_pack(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, old: 
 
 /// ... and of its sends.
 #[verifier::spinoff_prover]
-proof fn lemma_own_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64) -> (r: (
+pub(crate) proof fn lemma_own_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64) -> (r: (
     Seq<SpecQuicServer>, Seq<PathId>, Seq<Act>))
     requires
         server_ok_run(h, cfg, run, units),

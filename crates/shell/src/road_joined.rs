@@ -492,7 +492,7 @@ proof fn lemma_quiet_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// A datagram or a pump that is none of the slot's own leaves its paths.
 #[verifier::spinoff_prover]
-proof fn lemma_unheard_paths(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_unheard_paths(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         u is Datagram || u is Pump,
         unit_ok(old, u, new),

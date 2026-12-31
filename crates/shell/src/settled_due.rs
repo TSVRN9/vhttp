@@ -17,6 +17,12 @@ use quic::api_spec::path_run::run_may;
 use quic::frame::SpecFrame;
 use crate::pathed::road;
 use crate::settled_run::{due_at, waits_at};
+use crate::chal_run::{chals_at, sends_settled_at};
+use crate::gone_paths::rtts_at;
+use crate::home_rtt::tps_as;
+use crate::home_unit::hears;
+use crate::road_upto::road_view;
+use crate::chal_went::sendish;
 use crate::theorem::*;
 use crate::woven::*;
 use crate::ConnId;
@@ -572,6 +578,167 @@ proof fn lemma_told_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: 
         reveal(send_live);
     }
     reveal(live_of);
+}
+
+// =====================================================================================================================
+// At the next view, by the kind of unit
+// =====================================================================================================================
+
+/// A history that asked nothing sent no challenge.
+proof fn lemma_none_asked(t: Seq<AmpEv>)
+    requires
+        forall|i: int| 0 <= i < t.len() ==> !((#[trigger] t[i]) is Asked),
+    ensures
+        asked_pairs(t) == Seq::<(Seq<u8>, bool)>::empty(),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let u = t.drop_last();
+        assert forall|i: int| 0 <= i < u.len() implies !((#[trigger] u[i]) is Asked) by {
+            assert(u[i] == t[i]);
+        }
+        lemma_none_asked(u);
+        assert(t.last() == t[t.len() - 1]);
+        assert(asked_pairs(t) =~= asked_pairs(u));
+    }
+}
+
+/// So of the path it is the history of, the acts hold none failed.
+proof fn lemma_unasked_unfailed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecPath, x: Addr)
+    requires
+        met_told(h, a, v, x),
+        forall|i: int| 0 <= i < v.amp_trace.len() ==> !((#[trigger] v.amp_trace[i]) is Asked),
+    ensures
+        !path_failed(h, cfg, l, a, x),
+{
+    if path_failed(h, cfg, l, a, x) {
+        let n = lemma_failed_gives(h, cfg, l, a, x);
+        let d = lemma_ask_front(h, a, a, x, n);
+        assert(one_an_act(h, a, x) && asks_sent_to(h, a, x) == asked_pairs(v.amp_trace)) by {
+            reveal(met_told);
+        }
+        lemma_none_asked(v.amp_trace);
+        let k = crate::met_paths::lemma_place(h, a, x, n, d);
+        crate::met_paths::lemma_sends_order(h, a, x, n + 1, a.len() as int);
+        assert(a.take(a.len() as int) =~= a);
+    }
+}
+
+/// A connection born in the unit has sent no challenge.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        !led_of(run, units, m).0.who.contains_key(c),
+        open_one(run, units, m + 1, c),
+    ensures
+        due_at(h, cfg, ls, run, units, m + 1, c),
+{
+    assert(led_of(run, units, m + 1).0.who.contains_key(c)) by {
+        reveal(open_one);
+    }
+    crate::chal_run::lemma_chal_born(h, cfg, run, units, m, c);
+    lemma_slot_path(h, cfg, run, units, m + 1, c);
+    let ps = run[m + 1].slots[c].q.h3s.conn.paths.paths;
+    let p = ps.active_spec();
+    let v = on_path(run, m + 1, c);
+    assert forall|i: int| 0 <= i < v.amp_trace.len() implies !((#[trigger] v.amp_trace[i]) is Asked) by {
+        ps.lemma_wf();
+        assert(ps.ever(p));
+        assert(tr(ps, p)[i] == v.amp_trace[i]);
+    }
+    let j = led_of(run, units, m + 1).0.who[c];
+    let a = acts_of(run, units, m + 1, c, m + 1);
+    lemma_unasked_unfailed(h, cfg, ls[j], a, v, road(run[m + 1], c));
+    assert(a == whole_of(run, units, m + 1)[j]) by {
+        reveal(acts_of);
+    }
+    lemma_due_intro(h, cfg, ls, run, units, m + 1, c);
+}
+
+/// A transmit of the connection's own puts its sends and recovery's steps after acts that were settled on its path.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_due_own(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, now: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= m < units.len(),
+        units[m] == (Unit::Transmit { slot: c, now }),
+        open_one(run, units, m, c),
+        open_one(run, units, m + 1, c),
+        sends_settled_at(h, cfg, ls, run, units, m),
+        rtts_at(h, cfg, ls, run, units, m, c),
+        road_view(h, cfg, ls, run, units, m, c),
+        chals_at(h, cfg, ls, run, units, m, c),
+        lives_at(h, cfg, ls, run, units, m, c),
+    ensures
+        due_at(h, cfg, ls, run, units, m + 1, c),
+{
+    hide(server_ok_run);
+    crate::chal_live_run::lemma_both(h, cfg, run, units, m, c);
+    let j = led_of(run, units, m).0.who[c];
+    let (old, new) = (run[m], run[m + 1]);
+    let (chain, paths, xs) = crate::settled_waits::lemma_own_sent(h, cfg, ls, run, units, m, c, now);
+    let b = whole_of(run, units, m)[j];
+    let z = acts_of(run, units, m + 1, c, m + 1);
+    lemma_own_went(h, cfg, ls[j], b, old, c, now, new, chain, paths, xs);
+    lemma_own_road(h, cfg, ls, run, units, m, c, now);
+    assert(sent_ok(old, c, now, new)) by {
+        lemma_own_unit(h, cfg, run, units, m, c, now);
+    }
+    crate::road_units::lemma_transmit_path(old, c, now, new);
+    assert(road(new, c) == road(old, c));
+    assert(z == woven(new.slots[c].q.h3s.conn.ld, old.slots[c].addrs, true, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs));
+    assert(z == whole_of(run, units, m + 1)[led_of(run, units, m + 1).0.who[c]]) by {
+        reveal(acts_of);
+    }
+    lemma_due_intro(h, cfg, ls, run, units, m + 1, c);
+}
+
+proof fn lemma_own_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, now: u64)
+    requires
+        units[m] == (Unit::Transmit { slot: c, now }),
+        open_one(run, units, m, c),
+        sends_settled_at(h, cfg, ls, run, units, m),
+    ensures
+        road(run[m], c) == current_path(h, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m)[led_of(run, units, m).0.who[c]]),
+{
+    reveal(sends_settled_at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, now: u64)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] == (Unit::Transmit { slot: c, now }),
+    ensures
+        sent_ok(run[m], c, now, run[m + 1]),
+{
+    crate::gone::lemma_unit_of(h, cfg, run, units, m);
+}
+
+/// The sends are at `now`, on a path settled then: it stays so.
+#[verifier::spinoff_prover]
+proof fn lemma_own_went(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, old: SpecServer, c: ConnId, now: u64, new: SpecServer,
+    chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<PathId>, xs: Seq<Act>)
+    requires
+        crate::settled_waits::own_sends(h, cfg, l, b, old, c, now, new, chain, paths, xs),
+    ensures
+        !path_failed(h, cfg, l, woven(new.slots[c].q.h3s.conn.ld, old.slots[c].addrs, true, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs),
+            current_path(h, cfg, l, b)),
+{
+    reveal(crate::settled_waits::own_sends);
+    let (r, o) = (new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int);
+    crate::chal_unit::lemma_unit_sent(h, old, c, now, new, chain, paths, xs);
+    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent && sendish(h, xs[v], now) by {
+        assert(sent_at(h, old.hist.len() as int, old.slots[c], now, paths, chain, v));
+    }
+    crate::met_views::lemma_woven_sendish(h, r, old.slots[c].addrs, o, b, xs, now);
+    crate::chal_went::lemma_went_settled(h, cfg, l, b, woven(r, old.slots[c].addrs, true, o, b, xs), now, current_path(h, cfg, l, b));
 }
 
 } // verus!

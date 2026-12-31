@@ -961,7 +961,7 @@ proof fn lemma_chain_active(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: 
 
 /// A transmit leaves the slot's path, and the address of it.
 #[verifier::spinoff_prover]
-proof fn lemma_transmit_path(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+pub(crate) proof fn lemma_transmit_path(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
     ensures

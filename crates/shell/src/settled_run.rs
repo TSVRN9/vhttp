@@ -66,7 +66,7 @@ pub open spec fn joined_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 }
 
 /// A connection whose timers were served has no path left whose validation's time is over.
-proof fn lemma_later_unexpired(q: quictls::api_spec::qs_view::SpecQuicServer, now: u64)
+pub(crate) proof fn lemma_later_unexpired(q: quictls::api_spec::qs_view::SpecQuicServer, now: u64)
     requires
         trs_lawful(q.h3s.conn),
         q.v_conn_spec().v_phase_spec() is Open,
@@ -88,7 +88,7 @@ pub open spec fn works_for(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Co
 
 /// A transmit's unit says so of the view it begins at.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_served(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_sent_served(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
