@@ -6,7 +6,7 @@
 use vstd::prelude::*;
 
 use crate::chal_dgram::acts_of;
-use crate::exact::{acts_next, led_of};
+use crate::exact::{acts_next, led_of, moved_next};
 use crate::home_unit::acts_as;
 use crate::idled::{idled_at, lemma_active_more, lemma_idled, lemma_unit_unmoved, unmoved};
 use crate::judged_run::{lemma_unit_at, unit_at};
@@ -261,6 +261,162 @@ proof fn lemma_world_stamped(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
     }
     assert(starts(w.ls[j].acts));
     lemma_unit_unmoved(h, old, u, new, w, w2, c);
+}
+
+/// The acts of `y` are no datagram sent and no packet opened.
+pub open spec fn mute(y: Seq<Act>) -> bool {
+    forall|v: int| 0 <= v < y.len() ==> !(#[trigger] y[v] is Sent) && !(y[v] is Opened)
+}
+
+proof fn lemma_stripped_mute(y: Seq<Act>)
+    requires
+        mute(y),
+    ensures
+        mute(strip(y)),
+    decreases y.len(),
+{
+    if y.len() > 0 {
+        let c = y.drop_last();
+        assert(mute(c)) by {
+            assert forall|v: int| 0 <= v < c.len() implies !(#[trigger] c[v] is Sent) && !(c[v] is Opened) by {
+                assert(c[v] == y[v]);
+            }
+        }
+        lemma_stripped_mute(c);
+        assert(y.last() == y[y.len() - 1]);
+        let s = strip(y);
+        assert forall|v: int| 0 <= v < s.len() implies !(#[trigger] s[v] is Sent) && !(s[v] is Opened) by {
+            if v < strip(c).len() {
+                assert(s[v] == strip(c)[v]);
+            } else {
+                assert(s[v] == blank(y.last()));
+            }
+        }
+    }
+}
+
+/// `lemma_between`, of acts that send and open nothing without recovery's.
+#[verifier::spinoff_prover]
+proof fn lemma_between_mute(x: Seq<Act>, y: Seq<Act>, a: Seq<Act>, b: Seq<Act>, k: int)
+    requires
+        strip(a) == strip(x),
+        strip(b) == strip(y),
+        x.is_prefix_of(y),
+        a.is_prefix_of(b),
+        mute(y.skip(x.len() as int)),
+        a.len() <= k < b.len(),
+    ensures
+        !(b[k] is Sent) && !(b[k] is Opened),
+{
+    if b[k] is Sent || b[k] is Opened {
+        let t = b.take(k + 1);
+        let z = t.skip(a.len() as int);
+        let rest = b.skip(k + 1);
+        let new = y.skip(x.len() as int);
+        assert(t =~= a + z);
+        assert(b =~= t + rest);
+        assert(y =~= x + new);
+        lemma_strip_concat(a, z);
+        lemma_strip_concat(t, rest);
+        lemma_strip_concat(x, new);
+        lemma_stripped_mute(new);
+        assert(z.last() == b[k]);
+        assert(strip(z) == strip(z.drop_last()).push(blank(b[k])));
+        let n = strip(a).len() + strip(z).len() - 1;
+        let v = n - strip(x).len();
+        assert(strip(t).len() == strip(a).len() + strip(z).len());
+        assert(strip(b).len() == strip(t).len() + strip(rest).len());
+        assert(strip(y).len() == strip(x).len() + strip(new).len());
+        assert(0 <= v < strip(new).len());
+        assert(strip(t)[n] == blank(b[k]));
+        assert(strip(b)[n] == strip(t)[n]);
+        assert(strip(y)[n] == strip(new)[v]);
+    }
+}
+
+/// An observation sends and opens nothing.
+#[verifier::spinoff_prover]
+pub proof fn lemma_observed_mute(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Observe,
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i + 1], c),
+    ensures
+        forall|k: int| acts_of(run, units, i, c, i).len() <= k < acts_of(run, units, i, c, i + 1).len() ==> !((#[trigger] acts_of(run, units, i, c,
+            i + 1)[k]) is Sent) && !(acts_of(run, units, i, c, i + 1)[k] is Opened),
+{
+    hide(server_ok_run);
+    lemma_new_from(h, cfg, run, units, i, c);
+    let (x, y) = lemma_lives_observed(h, cfg, run, units, i, c);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i + 1);
+    let (a, b) = (acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1));
+    assert(strip(a) == strip(x) && strip(b) == strip(y) && a.is_prefix_of(b)) by {
+        reveal(acts_of);
+        reveal(wholes);
+    }
+    assert forall|k: int| a.len() <= k < b.len() implies !((#[trigger] b[k]) is Sent) && !(b[k] is Opened) by {
+        lemma_between_mute(x, y, a, b, k);
+    }
+}
+
+/// The lives without recovery's acts gain a clock read at most.
+#[verifier::spinoff_prover]
+proof fn lemma_lives_observed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (r: (Seq<Act>, Seq<Act>))
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Observe,
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            &&& r.0 == led_of(run, units, i).0.ls[j].acts && r.1 == led_of(run, units, i + 1).0.ls[j].acts
+            &&& 0 <= j < led_of(run, units, i).0.ls.len() && j < led_of(run, units, i + 1).0.ls.len()
+            &&& r.0.is_prefix_of(r.1)
+            &&& mute(r.1.skip(r.0.len() as int))
+        }),
+{
+    hide(server_ok_run);
+    lemma_unit_at(h, cfg, run, units, i);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(crate::exact::led_next);
+        reveal(unit_at);
+    }
+    let j = w.who[c];
+    assert(world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    assert(0 <= j < w.ls.len()) by {
+        reveal(world_ok);
+    }
+    let v = moved_next(old, u, new, w);
+    assert(acts_next(old, u, new, w) == v) by {
+        reveal(acts_next);
+    }
+    assert(v.ls.len() == w.ls.len() && (v.ls[j].acts == w.ls[j].acts || v.ls[j].acts == w.ls[j].acts.push(Act::Tick {
+        at: old.hist.len() as int,
+    }))) by {
+        reveal(moved_next);
+    }
+    let (x, y) = (w.ls[j].acts, w2.ls[j].acts);
+    assert(y == v.ls[j].acts);
+    assert(x.is_prefix_of(y));
+    assert(mute(y.skip(x.len() as int))) by {
+        let z = y.skip(x.len() as int);
+        assert forall|m: int| 0 <= m < z.len() implies !(#[trigger] z[m] is Sent) && !(z[m] is Opened) by {
+            assert(z[m] == y[x.len() + m]);
+        }
+    }
+    (x, y)
 }
 
 /// A connection whose due timers were served at `now` holds no sent challenge whose deadline is not past `now`.
