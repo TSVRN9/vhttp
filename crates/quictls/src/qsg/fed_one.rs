@@ -528,8 +528,6 @@ proof fn lemma_pump_taken(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         new.h3s.conn.v_phase_spec() is Closing && (new.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> res.0
             == new.log[k]->Got_p.frames.len(),
 {
-    hide(pump_mid);
-    hide(pump_refed);
     let t = clamped(now, old.h3s.conn.now);
     lemma_pump_cut(v1, v2, v3, new, now, r, ev);
     let m = v1.h3s.conn.ld;

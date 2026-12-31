@@ -30,8 +30,6 @@ docs/rca/2026-12-28-reset-moved-the-end.md. It replaced this branch's "later of 
   - a packet of the life carried an ACK or a PATH_RESPONSE, or a NEW_CONNECTION_ID that retires (`mild_acts`): so a failure in the client's
     second flight, which comes with acknowledgements. Needed: the round trip the server sampled, from the acts, for a life whose last call
     ran TLS (`born_rtt::lemma_end_rtt` asks `calm`).
-  - the client's max_ack_delay, as TLS had read it, is over 25 ms (`tls_failed_at`). The server's probe timeout in the Initial and Handshake
-    spaces has no max_ack_delay, `kept_for` of the statement does.
   - the server was asked, or a space's numbers were used up (the excuses `closed_by_packet` sets aside too).
 - **A close of ours after a packet that did not end it** (a shutdown): `took_last`, `closed_by_us`, not `ending(take s + 1)`. `lasted_at` proves it;
   `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the

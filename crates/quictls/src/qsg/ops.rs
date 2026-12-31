@@ -455,6 +455,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.tls.lemma_wf();
             reveal(super::inv::qsg_known_ok);
         }
+        assert(crate::api_spec::qs_view::failed_heard(v.h3s.conn, v.tls)) by {
+            reveal(super::inv::qsg_done_ok);
+        }
         crate::api_spec::qs_gone::lemma_gone(v);
         reveal(crate::api_spec::qs_link::taken_same);
     }

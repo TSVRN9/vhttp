@@ -240,7 +240,7 @@ proof fn lemma_readless_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// From a view where the connection is over, none is read.
-proof fn lemma_readless_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId)
+pub(crate) proof fn lemma_readless_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m <= k <= units.len(),

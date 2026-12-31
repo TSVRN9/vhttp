@@ -415,6 +415,12 @@ pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
 pub mod gone_spaced;
 #[cfg(verus_keep_ghost)]
+pub mod gone_exact;
+#[cfg(verus_keep_ghost)]
+mod gone_wake;
+#[cfg(verus_keep_ghost)]
+pub mod uses_wake;
+#[cfg(verus_keep_ghost)]
 pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_paths;
@@ -506,6 +512,8 @@ pub mod gone_still;
 pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls_born;
+#[cfg(verus_keep_ghost)]
+pub mod mad_heard;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls_lone;
 #[cfg(verus_keep_ghost)]
@@ -609,6 +617,8 @@ mod took_path;
 mod took_run;
 #[cfg(verus_keep_ghost)]
 mod took_over;
+#[cfg(verus_keep_ghost)]
+mod took_read;
 #[cfg(verus_keep_ghost)]
 mod uses_silent;
 #[cfg(verus_keep_ghost)]

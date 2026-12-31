@@ -151,6 +151,9 @@ pub(crate) proof fn lemma_unfit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         last_tick(ls[j].acts.drop_last()) matches Some(t) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t as nat, x),
 {
     lemma_unfit_read(h, cfg, run, units, ts, ls, q, i, c, j, x, n);
+    crate::amps_named::lemma_view_hist(h, cfg, run, units, q);
+    let t = last_tick(ls[j].acts.drop_last())->0;
+    crate::later_room::lemma_unfit_before(h, cfg, ls[j], ls[j].acts.drop_last(), t as nat, n as nat, x);
 }
 
 /// ... at the read `h[..n]` itself.

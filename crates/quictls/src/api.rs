@@ -1209,6 +1209,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     reveal(qs_left_kept);
     let q = sat_qs_inv(c, t);
+    lemma_sat_unfinished(q);
     assert(crate::api_spec::qs_credit::few_told(q)) by {
         crate::api_spec::qs_credit::lemma_few_told(q);
     }
@@ -1959,6 +1960,7 @@ pub proof fn sat_QuicServerApi(
     assert(crate::api_spec::tls_broke::unbroken(qs_around(h3s_around(cr), t))) by {
         reveal(crate::api_spec::qs_link::taken_same);
     }
+    lemma_sat_unfinished(qs_around(h3s_around(cr), t));
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);
     let _ = sat_qs_on_timeout(c, ct, t, now, rnd.conn);

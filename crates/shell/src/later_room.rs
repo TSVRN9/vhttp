@@ -63,7 +63,7 @@ proof fn lemma_sum_wider(h: Seq<Ev>, o: Map<int, int>, j: int, f: int, q: int, n
 }
 
 /// What `first_opened` finds, from `k` on.
-proof fn lemma_first_found(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: nat, n: nat)
+pub(crate) proof fn lemma_first_found(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: nat, n: nat)
     requires
         k <= n,
     ensures
@@ -142,6 +142,71 @@ proof fn lemma_names_whole(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, at: in
     } else {
         crate::blind::lemma_blind_names(h, t, z, at, d);
     }
+}
+
+/// The first datagram counted from, over more events: the same if there was one, else the first of those after.
+proof fn lemma_first_on(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: nat, n: nat, m: nat)
+    requires
+        k <= n <= m,
+    ensures
+        first_opened(h, a, from, k, m) == if first_opened(h, a, from, k, n) < n {
+            first_opened(h, a, from, k, n)
+        } else {
+            first_opened(h, a, from, n, m)
+        },
+    decreases n - k,
+{
+    if k < n && !opened_from(h, a, from, k as int) {
+        lemma_first_on(h, a, from, k + 1, n, m);
+    }
+}
+
+/// `close_fits` counts no more at a clock read before which no more came.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_close_no_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: nat, n: nat, x: Addr)
+    requires
+        n <= h.len(),
+        bytes_from(h, cfg, l, t, x) <= bytes_from(h, cfg, l, n, x),
+    ensures
+        bytes_close(h, cfg, l, a, t, x) <= bytes_close(h, cfg, l, a, n, x),
+{
+    if t <= h.len() {
+        let k = forgot_at(a, x);
+        let (kt, kn) = (if k < t { k } else { t }, if k < n { k } else { n });
+        if t <= n {
+            crate::late_room::lemma_from_mono(h, cfg, l, t, n, x);
+            lemma_first_found(h, a, x, kt, t);
+            if k <= t {
+                lemma_first_on(h, a, x, k, t, n);
+                lemma_first_found(h, a, x, t, n);
+                lemma_first_found(h, a, x, k, n);
+            }
+        } else {
+            crate::late_room::lemma_from_mono(h, cfg, l, n, t, x);
+            crate::late_room::lemma_from_mono(h, cfg, l, kn, kt, x);
+            lemma_first_found(h, a, x, kt, t);
+            lemma_first_found(h, a, x, kn, n);
+            if k <= n {
+                lemma_first_on(h, a, x, k, n, t);
+                lemma_first_found(h, a, x, n, t);
+            }
+            let (qt, qn) = (first_opened(h, a, x, kt, t), first_opened(h, a, x, kn, n));
+            crate::late_room::lemma_from_mono(h, cfg, l, qn, qt, x);
+        }
+    }
+}
+
+/// A close that does not fit at a clock read does not fit at one before which no more came.
+pub(crate) proof fn lemma_unfit_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: nat, n: nat, x: Addr)
+    requires
+        n <= h.len(),
+        bytes_from(h, cfg, l, t, x) <= bytes_from(h, cfg, l, n, x),
+        !close_fits(h, cfg, l, a, n, x),
+    ensures
+        !close_fits(h, cfg, l, a, t, x),
+{
+    hide(validated);
+    lemma_close_no_more(h, cfg, l, a, t, n, x);
 }
 
 /// What `bytes_close` is at an address other than the life's first: from the datagram `q` on.

@@ -58,6 +58,11 @@ pub open spec fn no_complete(evs: Seq<SpecTlsEvent>, a: int) -> bool {
     forall|i: int| a <= i < evs.len() ==> !(#[trigger] evs[i] is Complete)
 }
 
+/// `evs` from index `a` on gives no parameters.
+pub open spec fn no_params(evs: Seq<SpecTlsEvent>, a: int) -> bool {
+    forall|i: int| a <= i < evs.len() ==> !(#[trigger] evs[i] is PeerParams)
+}
+
 /// The server's flight begins with the parameters and holds no `Complete`.
 #[verifier::spinoff_prover]
 proof fn lemma_flight_hello(
@@ -97,7 +102,7 @@ proof fn lemma_step_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
         s.phase is Start || s.phase is HrrSent,
     ensures
         spec_step(cfg, tp, s, m, rand) matches Ok((s2, evs)) ==> no_complete(evs, 0) && (past_hello(s2.phase)
-            ==> gives_params(evs, 0) && gives_keys(evs, 0) && gives_app(evs, 0)),
+            ==> gives_params(evs, 0) && gives_keys(evs, 0) && gives_app(evs, 0)) && (!past_hello(s2.phase) ==> no_params(evs, 0)),
 {
     if let Ok((s2, evs)) = spec_step(cfg, tp, s, m, rand) {
         let ch = rfc_client_hello(m.skip(4))->Ok_0;
@@ -134,6 +139,7 @@ proof fn lemma_drain_hello(
             &&& !(s2.phase is Complete)
             &&& no_complete(evs, acc.len() as int)
             &&& past_hello(s2.phase) ==> gives_params(evs, acc.len() as int) && gives_keys(evs, acc.len() as int) && gives_app(evs, acc.len() as int)
+            &&& !past_hello(s2.phase) ==> no_params(evs, acc.len() as int)
         },
     decreases tls::server::spec_rank(s.phase),
 {
@@ -167,6 +173,14 @@ proof fn lemma_drain_hello(
                             assert forall|i: int| acc.len() <= i < all.len() implies !(#[trigger] all[i] is Complete) by {
                                 if i < acc2.len() {
                                     assert(all[i] == acc2[i]);
+                                }
+                            }
+                            if !past_hello(s3.phase) {
+                                assert(!past_hello(s2.phase));
+                                assert forall|i: int| acc.len() <= i < all.len() implies !(#[trigger] all[i] is PeerParams) by {
+                                    if i < acc2.len() {
+                                        assert(all[i] == acc2[i] && acc2[i] == evs[i - acc.len()]);
+                                    }
                                 }
                             }
                         }
@@ -261,6 +275,7 @@ proof fn lemma_drain_past(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
                 &&& s.phase is WaitFinished && s2.phase is Complete ==> exists|i: int| #![trigger evs[i]]
                     0 <= i < evs.len() && evs[i] is Complete
                 &&& s.phase is Complete ==> s2.handshake == s.handshake
+                &&& past_hello(s2.phase)
             }
         }),
 {
@@ -319,6 +334,8 @@ pub proof fn lemma_hello_order(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServ
                     0 <= i < evs.len() && evs[i] is Complete
                 &&& s.phase is Complete ==> s2.handshake == s.handshake
                 &&& s2.phase is Complete <==> s.phase is Complete || !no_complete(evs, 0)
+                &&& past_hello(s.phase) ==> past_hello(s2.phase)
+                &&& !past_hello(s.phase) && !past_hello(s2.phase) ==> no_params(evs, 0)
             }
         }),
 {

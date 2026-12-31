@@ -288,7 +288,7 @@ proof fn lemma_within_take(a: Seq<Act>, n: int, k: int)
 
 /// Unit `m` of the run ended the connection, by the run cut at view `i`: what `gone_kept::lemma_end_late` asks of it.
 #[verifier::opaque]
-spec fn ended_cut(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, r2: Seq<SpecServer>, u2: Seq<Unit>, ms: Seq<Life>, i: int, m: int,
+pub(crate) open spec fn ended_cut(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, r2: Seq<SpecServer>, u2: Seq<Unit>, ms: Seq<Life>, i: int, m: int,
     c: ConnId, v: int, j: int, x: Addr) -> bool {
     &&& server_ok_run(g, cfg, r2, u2) && run_ok(g, cfg, r2, u2) && i == u2.len() && ends_unit(r2, m, i, c)
     &&& r2[m] == run[m] && r2[m + 1] == run[m + 1] && r2[m].slots.contains_key(c) && u2[m] == units[m]
@@ -355,7 +355,7 @@ proof fn lemma_stayed_twice(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_cut_ready(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int, x: Addr)
+pub(crate) proof fn lemma_cut_ready(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -509,7 +509,7 @@ proof fn lemma_must_there(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, b: 
 
 /// The view's acts are of one address, and the life's are timed.
 #[verifier::spinoff_prover]
-proof fn lemma_home_clocked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, z: Life, a: Seq<Act>, x: Addr)
+pub(crate) proof fn lemma_home_clocked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, z: Life, a: Seq<Act>, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -752,7 +752,6 @@ pub(crate) proof fn lemma_ended_facts(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: 
         reads_at(t.r, k),
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
-        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         until_tick(ms[j], pos(t.r, k)) is Some,
         exists|x: Addr| #[trigger] stayed_till(h, ms[j], until_tick(ms[j], pos(t.r, k))->0, pos(t.r, k), x),
     ensures

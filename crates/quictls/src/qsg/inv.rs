@@ -74,6 +74,8 @@ pub open spec fn qsg_done_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_live(PacketKind::OneRtt) ==> t.hs.phase is Complete || t.hs.phase is Failed
     // Nor does TLS go on once HTTP/3, or the server, has closed the connection.
     &&& crate::api_spec::qs_credit::app_done(c, t)
+    // And one that TLS failed holds what TLS read of the client (`failed_heard`).
+    &&& crate::api_spec::qs_view::failed_heard(c, t)
 }
 
 /// 1-RTT's space is live once the connection's `complete` is set, and only then.

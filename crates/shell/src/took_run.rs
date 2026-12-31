@@ -94,6 +94,13 @@ pub(crate) proof fn lemma_packet_first(g: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     crate::took_path::lemma_packet_path(g, cfg, r2, u2, i, m, c, j, x);
 }
 
+/// HTTP/3 closed the connection `n` for what the packet that ends `a` brought: the PTO it left is that of all of it (`gone_first::first_ended`).
+#[verifier::opaque]
+pub(crate) open spec fn app_kept(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: quic::api_spec::conn_view::SpecConn) -> bool {
+    let p = n.v_pto_spec();
+    crate::gone_first::app_closing(n) ==> p == u64::MAX || 3 * p >= kept_for(g, cfg, l, a, false)
+}
+
 /// The unit that ended the connection took the packet `y`: what `gone_first::ended_first` says of it, of the run itself.
 #[verifier::opaque]
 pub(crate) open spec fn took_in(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, y: Act) -> bool {
@@ -103,6 +110,7 @@ pub(crate) open spec fn took_in(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     &&& crate::gone_kept::after_first(whole_of(run, units, m + 1)[j], q, o)
     &&& !(units[m] is Observe)
     &&& p == u64::MAX || 3 * p >= ended_for(g, cfg, l, q.push(o), false)
+    &&& app_kept(g, cfg, l, q.push(o), run[m + 1].slots[c].q.h3s.conn)
     &&& quictls::ends::ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, false)
 }
 
@@ -121,6 +129,7 @@ pub(crate) proof fn lemma_took_in(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     reveal(cut_at);
     reveal(ended_first);
     reveal(first_ended);
+    reveal(app_kept);
     reveal(took_in);
 }
 

@@ -349,6 +349,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 alert_closed(old(self).view().h3s.conn, old(self).view().tls.wire) && crate::api_spec::qs_credit::app_done(
                     old(self).view().h3s.conn, old(self).view().tls)
             },
+            // Once TLS has failed, the parameters it read are the connection's too.
+            crate::api_spec::qs_view::failed_heard(old(self).view().h3s.conn, old(self).view().tls),
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.

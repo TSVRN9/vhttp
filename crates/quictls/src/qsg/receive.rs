@@ -1720,7 +1720,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_settle_mono(qs_events(v4), qs_events(v0) + 2 * d@.len());
         }
+        let ghost asked_mid = b.asked();
         let ev = self.settle(Tracked(b));
+        // the bound, said before the proofs below add their facts (the rlimit)
+        assert(sized() && S::capped() ==> b.asked() <= old(b).asked() + m_receive(d@.len() as nat)) by {
+            if sized() && S::capped() {
+                assert(b.asked() <= asked_mid + m_h3s_pump() + m_h3s_small());
+            }
+        }
         proof {
             self.s.lemma_wf();
             self.lemma_unbroken();
