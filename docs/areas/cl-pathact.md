@@ -313,7 +313,14 @@ validated(to) && ..`, which is not of this item; and `too_small` (above, "Item (
 
 ### `conn_stranded` and `master::no_path` (for row cl-gonemoved-stranded): not proved
 
-Read, not proved. `no_path` (with `counts_for`, as on phase-cl-gonemoved6) asks: every validated `x` is given up, or no ID has `cid_for` and
+**On this branch it is false of the server**, so it has to be proved over phase-cl-gonemoved6. Run: that branch's
+`crates/quic/tests/stranded.rs` against this branch's quic has 4 of 8 failing, each `Closed` where `Open` is expected
+(`takes_back_an_id_that_nothing_went_under`, `takes_back_an_id_that_two_paths_share_unused`, `takes_the_id_of_a_path_the_client_linked`,
+`gives_the_linked_id_to_another_validated_path`): the server strands although another path has, or could take, an ID. The fixes and their
+RCAs are there (cl-gonemoved2, 4, 5, 6). A trial merge of it into this branch conflicts in two docs only (`docs/master-theorem.md`,
+`docs/rca/README.md`); not made or checked here.
+
+What is left to prove after that, read and not proved. `no_path` (with `counts_for`, as on phase-cl-gonemoved6) asks: every validated `x` is given up, or no ID has `cid_for` and
 `counts_for` for it. For a client with the manners of `for_want` no two paths share an ID, so an ID with both for `x` must be shown
 retired, or sent under only to another address (then `cid_for` fails), or `x` given up. What the connection's `conn_stranded` does not give:
 
