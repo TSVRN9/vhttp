@@ -41,8 +41,7 @@ for a close that never went still ask `!end_told`, which any datagram ending in 
 
 ## Left
 
-Of `closed_fits`: `bytes_to + 292 <= u64::MAX` and a clock short of `u64::MAX`. Nothing bounds the length of a history, so these need either a
-bound from quic's own counters or a ruling.
+The `u64` bounds, listed by arm below. Nothing bounds the length of a history, so they need a ruling.
 
 Rows of `cl-goneshut.md`'s table not proved here:
 - **A token of the client's that reset nothing, of a close that never went.** `closed_held`, `closed_woken`, `closed_early`, `closed_probed`,
@@ -61,6 +60,21 @@ The first-datagram part: `quick.sh` on `quictls/qsg::born_rtt` and `shell/{gone_
 The token part: `shell/{gone_still,gone_brought,gone_lead,gone_idle,act_ok,gone_later,gone_spaced,gone_first}`, seeds 0 to 4. `gone_brought`'s
 `lemma_from_packet` ran out on seeds 1 and 4 once the conjunct was gone, until it left `ending` and `spent` folded.
 
-The `u64` bounds are not derivable from `quic`'s counters: an unvalidated path sends at most three times what it received, both counts fit 64 bits
-(`amp::AmpBudget`), and `lacks_room` itself counts `sent + n > u64::MAX` as no room. Nothing bounds a history below that, so `initial_room` keeps
-`bytes_to + 292 <= u64::MAX` and `closed_fits` its clock short of `u64::MAX`.
+## The arms that rest on a `u64` bound
+
+The bounds are not derivable from `quic`'s counters: an unvalidated path sends at most three times what it received, both counts fit 64 bits
+(`amp::AmpBudget`), and `lacks_room` itself counts `sent + n > u64::MAX` as no room. Nothing bounds a history below that. No premise was
+added; each is a conjunct of an excuse, so a history past the bound is excused less.
+
+| Arm of `gone_excused` | Clock: `time_of(h, a) < u64::MAX` | Bytes from the client: `bytes_from(..) <= u64::MAX / 4` | Bytes to the client: `bytes_to(h, a, x) + 292 <= u64::MAX` |
+|---|---|---|---|
+| `closed_held` | yes (`unsent_at`) | yes (`silent_after`) | no |
+| `closed_woken` | yes (`unsent_at`) | yes (`slept_since`) | no |
+| `closed_early` | yes (`unsent_at`) | yes (`timely_since`) | no |
+| `closed_past` | yes (`unsent_at`) | yes | no |
+| `closed_halted` | yes (`halted_at`) | yes (`silent_after` or `slept_since`) | no |
+| `closed_probed` | yes (`probed_at`) | only where the reason may end the connection (`may_end`); not where it had to (`ends_at`) | no |
+| `closed_fits` | yes (`fits_close_at`) | no | only where the handshake was not under way (`initial_room`, not `shaken_before`) |
+
+The other arms rest on none. (`p == u64::MAX || ..` in `gone_kept`, `gone_first`, `gone_late` and `gone_lead` is the saturated PTO, a case the
+proofs close, not a bound on the history.)
