@@ -909,3 +909,18 @@ Checked: `quick.sh shell/{chal_live_run,chal_run,road_upto,paths_valid,chal_answ
 `cargo test --workspace`, textgate. proof-callers is red: six lemmas of this line still have no caller
 (`lemma_lives_upto`, `lemma_told_failed`, `lemma_history_counted`, `lemma_road_strayed`, `lemma_address_came`,
 `lemma_came_stayed`), each waiting for item 1 or 3 above. Whole `shell` not run.
+
+### Notes for the next two proofs (read, not proved)
+
+For item 1, "answered in the history, counted by the acts" is already proved for a unit that is no transmit:
+`chal_answered::lemma_history_counted` gives a `counted_here` at or after the acts the view before had, so it is after
+every send to that address made by then. What is missing is the induction that keeps it over views (a transmit adds no
+`Answered`), and the link from a send act to its `Asked` in the history without assuming that the data went in one act
+only (`chal_due::lemma_act_asked` assumes it).
+
+For item 2, the `quic` half: let `s` be `past`, followed by the current challenge when one is out and not owed. Over
+`run_may` histories, the path is `mtu_ok`, or each `Asked` in 1200 bytes with `r <= MAX_PAST` asks after it has an entry
+`(data, true)` in `s` with at most `r` entries after it. `val_may` lets `Asked` come only while a challenge is owed and
+`Expired` only while none is, so no entry of `s` is one that was never sent; `past_push` and `past_trim` drop only an
+entry with more than `MAX_PAST` after it; an answer that takes the current challenge out of `s` makes the path `mtu_ok`
+if that one went in 1200 bytes. So `Answered(x)` of such an ask's data leaves `mtu_ok`.
