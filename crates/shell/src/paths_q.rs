@@ -537,6 +537,26 @@ pub proof fn lemma_loss_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<P
     }
 }
 
+/// The acts of a step that detects: a verdict for each packet, none of which opens, forgets or sends.
+#[verifier::spinoff_prover]
+proof fn lemma_detect_acts(s: LdState, act: LdAct, t: LdState, ys: Seq<Act>, m: Map<PathId, Addr>)
+    requires
+        ld_step(s, act, t),
+        detects(s, act).len() > 0,
+        ys == step_acts(s, act, t, m),
+    ensures
+        ys == Seq::new(detects(s, act).len(), |n: int| verdict(detects(s, act)[n], s.v.rtt)),
+        forall|j: int| 0 <= j < ys.len() ==> silent_act(#[trigger] ys[j]),
+{
+    let d = detects(s, act);
+    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt))) by {
+        assert forall|k: quic::payload::PacketKind| #[trigger] space_kind(sp(k) as nat) == k by {}
+    }
+    assert forall|j: int| 0 <= j < ys.len() implies silent_act(#[trigger] ys[j]) by {
+        assert(ys[j] == verdict(d[j], s.v.rtt));
+    }
+}
+
 /// ... and through any step that detects, an acknowledgement's too: what it detects waits as the acts' record of it. Its acts
 /// confirm no path, so no record changes its age, and it renews no epoch.
 pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
@@ -563,12 +583,8 @@ pub proof fn lemma_detect_queue(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun,
     lemma_fate_step(r, i);
     lemma_fit(r, i);
     quic::api_spec::ld_after::lemma_step_at(r, i);
-    assert(ys =~= Seq::new(d.len(), |n: int| verdict(d[n], s.v.rtt))) by {
-        assert forall|k: quic::payload::PacketKind| #[trigger] space_kind(sp(k) as nat) == k by {}
-    }
-    assert forall|j: int| 0 <= j < ys.len() implies silent_act(#[trigger] ys[j]) by {
-        assert(ys[j] == verdict(d[j], s.v.rtt));
-    }
+    assert(r.steps[i].to == t);
+    lemma_detect_acts(s, act, t, ys, m);
     lemma_quiet_add(h, a, ys);
     assert forall|n: int| 0 <= n < d.len() implies m.contains_key(#[trigger] d[n].r.path) by {
         assert(of_queue(h, a, s, m, d[n]));
