@@ -1348,7 +1348,7 @@ impl Connection {
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             crate::rfc_conn::conn_rx_logged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
-            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).view_spec().redraw_at == crate::api_spec::conn_paths::v_at_once(final(self).view_spec().now),
     {
         hide(Connection::on_datagram_ensures_b);
         let ghost o_rk = *self;
@@ -1709,7 +1709,7 @@ impl Connection {
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             // RFC 9000 §5.1.1: an ID still short is drawn again at once (`arm_redraw`).
-            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).redraw_at == final(self).now,
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).redraw_at == crate::api_spec::conn_paths::v_at_once(final(self).now),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1735,7 +1735,7 @@ impl Connection {
         self.on_arrived_b(path, datagram_len, packets, error, now, rand, first, Tracked(bud));
         let ghost m = *self;
         let now = self.now;
-        self.arm_redraw(now);
+        self.arm_due();
         proof {
             let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), at: old(self).paths.active_spec(), len: datagram_len as nat, rand: rand@ };
             Connection::lemma_armed(*old(self), m, *self, cx, crate::protect::error_view(e0), packets_frames(pv), first, e0, now0);
@@ -1891,6 +1891,20 @@ impl Connection {
         assert forall|q: PathId| #[trigger] o.paths.has(q) implies c.paths.has(q) by {
             assert(sc.paths.has(q));
         }
+    }
+
+    /// An ID still short is drawn again at once (`v_at_once`).
+    pub(super) fn arm_due(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            *final(self) == (Connection { redraw_at: final(self).redraw_at, ..*old(self) }),
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
+                ==> final(self).redraw_at == crate::api_spec::conn_paths::v_at_once(old(self).now),
+            final(self).redraw_at == crate::api_spec::conn_paths::v_at_once(old(self).now) || final(self).redraw_at == old(self).redraw_at,
+    {
+        let at = if self.now < u64::MAX { self.now } else { u64::MAX - 1 };
+        self.arm_redraw(at);
     }
 
     /// `on_arrived_b` on a connection that takes no datagram (split from it for the rlimit): only the clock moved.

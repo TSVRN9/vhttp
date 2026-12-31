@@ -1020,7 +1020,7 @@ impl Connection {
             !(old(self).phase_spec() is Open) ==> final(self).view_spec().live.complete == old(self).view_spec().live.complete,
             !old(self).view_spec().live.complete ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
-                ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
+                ==> final(self).view_spec().redraw_at == crate::api_spec::conn_paths::v_at_once(final(self).view_spec().now),
             crate::api_spec::conn_paths::v_armed_kept(old(self).view_spec(), final(self).view_spec()),
             crate::api_spec::conn_paths::v_due_kept(old(self).view_spec(), final(self).view_spec()),
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
@@ -2129,7 +2129,7 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
             if final(self).complete && !old(self).complete { ld_emptied(old(self).rs.ld(), final(self).rs.ld(), old(self).live_i, old(self).live_h) } else { final(self).rs == old(self).rs },
             !old(self).complete ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             !old(self).complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
-                ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
+                ==> final(self).view_spec().redraw_at == crate::api_spec::conn_paths::v_at_once(final(self).view_spec().now),
             crate::api_spec::conn_paths::v_armed_kept(old(self).view_spec(), final(self).view_spec()),
             crate::api_spec::conn_paths::v_due_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
@@ -2162,7 +2162,7 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         let ghost k = *self;
         // an ID still short is drawn again at once, as after a datagram
         let now = self.now;
-        self.arm_redraw(now);
+        self.arm_due();
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             reveal(crate::api_spec::conn_paths::v_due);
@@ -2361,7 +2361,7 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         self.hs_done = HsDone::Pending;
         // the IDs are drawn by the timer alone (`issue_cids`), due at once
         let now = self.now;
-        self.arm_redraw(now);
+        self.arm_due();
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             reveal(Connection::moved_discard);

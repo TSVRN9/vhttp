@@ -227,3 +227,33 @@ seed 0 also ran on the 124 shell modules that import a changed one; not rerun si
 ct-check, ct-binary, interop, gate-demos. doclint, carryovers and the requirements ratchet were red before the merge and not of this
 branch; not rerun.
 
+
+### Session newid5 (2026-12-30): two of the three cases
+
+- **A moved client that holds the IDs it wants** (`full_duty`): quic already held that every ID issued is carried or acknowledged once
+  (`ld_set::set_held`, `conn_out`), so no new invariant. The shell's use of it was read on one path only; it is now said on any path
+  (`moved_ids::lemma_marked_kept`, `lemma_theirs_any`, `lemma_unwanted_at`; `home_owed::lemma_tied_any`, `home_held::lemma_record_tied`,
+  `home_unit::lemma_told_log`). A connection with no NEW_CONNECTION_ID waiting and wanting none owes none wherever its client went.
+- **The last clock value**: the server armed `u64::MAX`, which is none armed, for a redraw due at once
+  (docs/rca/2026-12-30-redraw-armed-at-the-last-clock-value.md). `arm_due` arms `u64::MAX - 1` there, `v_due` and `redue::wait_over` say
+  armed and due, `redue::marked` and `turn_left` hold at every clock read, and `short_duty` names no clock. Decided: a draw refused at the
+  last value waits for no timer (`REDRAW_WAIT` later is none), as no later moment exists; the excuse is `unheard_since`.
+  A timer unit leaves no redraw due at any clock (`quictls::redraw::lemma_short_timeout`: the connection's `on_timeout` leaves its timers
+  later, and h3's pump keeps `redraw_at`), which is what `wake::redraw_calm` carries through the turn.
+
+Still asked of `NewId`, each a gap (open):
+
+- **A moved client's connection with a NEW_CONNECTION_ID waiting to be sent**: needs the path side, that the acts' room to send on the
+  path followed means quic has nothing unsent (`uses_rest::fit_tied` has it as antecedent only; recpaths8's and asleep11's).
+- **A connection no longer open** (asleep12's and asleep13's).
+
+Checked for the first case (`e5663c30e`): quick.sh on `moved_ids`, `id_quiet`, `home_owed`, `home_held`, `home_unit`, `home_new`,
+`uses_rest`, `rest_held`, `rest_echo`, `assembly`, `home_retires`, seeds 0-4.
+
+Split for the rlimit (`server`): `datagram_unit` (99.3% of the limit) hands its reasoning after the datagram to `lemma_datagram_done`,
+`tell_sweep` (98.1%) to `lemma_sweep_done` with a narrower tally lemma (`wire::lemma_tally_quiet`), and `part_work` (8.79M on the base) wraps its
+two calls (`unit_atom`, `sent_atom`, each returning one opaque predicate) with the rest in `lemma_part_whole`.
+
+Checked for the second case and the splits (`6c3428cc5`): quick.sh, seeds 0-4, on `quic/api_spec::conn_paths`,
+`conn_vocab::sat`, `conn::{api_impl,bridge,rx,tls}`, `quictls/{redraw,cids}`, `quictls/qsg::{apply,feed,keychg,kp,ops,pump}`,
+`shell/{dropped,fair,marks,moves,new_ids,redue,server,units,units_g::impl_units,uses_rest,wake,wire}`.

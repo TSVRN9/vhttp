@@ -620,7 +620,7 @@ pub open spec fn conn_step_pass(
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
     // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
-    &&& new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)
+    &&& new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == crate::api_spec::conn_paths::v_at_once(new.now) || packets.len() == 0 && new.redraw_at == old.redraw_at && new.cids == old.cids && crate::api_spec::conn_paths::v_wants_id(old)
     &&& new.cids.issued_g == old.cids.issued_g
 }
 
@@ -720,7 +720,7 @@ pub open spec fn conn_step_on_handshake_complete(
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
     // RFC 9000 §5.1.1: an ID still short is drawn again at once, or a draw for it was a repeat.
-    &&& !old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.now
+    &&& !old.live.complete && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == crate::api_spec::conn_paths::v_at_once(new.now)
     &&& crate::api_spec::conn_paths::v_armed_kept(old, new)
     &&& crate::api_spec::conn_paths::v_due_kept(old, new)
 }

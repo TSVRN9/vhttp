@@ -1819,6 +1819,7 @@ mod crates/shell/src/lib.rs pub new_ids ;
 mod crates/shell/src/lib.rs pub left_id ;
 mod crates/shell/src/lib.rs pub marks ;
 mod crates/shell/src/lib.rs pub id_quiet ;
+mod crates/shell/src/lib.rs pub moved_ids ;
 mod crates/shell/src/lib.rs pub unreplied ;
 mod crates/shell/src/lib.rs pub woven ;
 mod crates/shell/src/lib.rs pub worn ;

@@ -1149,7 +1149,7 @@ pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Se
     &&& forall|k: int| 0 <= k < r.ts.len() ==> clock_first(#[trigger] r.ts[k], units, at[k], at[k + 1])
     // RFC 9000 §5.1.1: at each of them a connection short of a connection ID has its ground (`redue::marked`); at the last
     // clock value no timer says a wait is over
-    &&& forall|k: int| 0 <= k < at.len() && r.views[k].last_now < u64::MAX ==> marked(run, units, #[trigger] at[k])
+    &&& forall|k: int| 0 <= k < at.len() ==> marked(run, units, #[trigger] at[k])
 }
 
 /// A step of the units `m` to `n` begins with its clock read, but for an aside that records the operator's stop, or does nothing.
@@ -1346,15 +1346,15 @@ proof fn lemma_woven_marked(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<U
         woven_at(r, run0, units0, at0),
         crate::marks::goes(run0, units0, run, units),
         q.views == r.views.push(v),
-        v.last_now < u64::MAX ==> marked(run, units, run.len() - 1),
+        marked(run, units, run.len() - 1),
     ensures
         ({
             let at = at0.push(run.len() - 1);
-            forall|k: int| 0 <= k < at.len() && q.views[k].last_now < u64::MAX ==> marked(run, units, #[trigger] at[k])
+            forall|k: int| 0 <= k < at.len() ==> marked(run, units, #[trigger] at[k])
         }),
 {
     let at = at0.push(run.len() - 1);
-    assert forall|k: int| 0 <= k < at.len() && q.views[k].last_now < u64::MAX implies marked(run, units, #[trigger] at[k]) by {
+    assert forall|k: int| 0 <= k < at.len() implies marked(run, units, #[trigger] at[k]) by {
         if k < at0.len() {
             assert(at[k] == at0[k] && q.views[k] == r.views[k]);
             crate::marks::lemma_marked_longer(run0, units0, run, units, at0[k]);
@@ -1368,7 +1368,7 @@ pub proof fn lemma_woven_last(r: Run, run: Seq<SpecServer>, units: Seq<Unit>)
         woven(r, run, units),
     ensures
         run.len() > 0 && r.views.len() > 0 && run.last() == r.views.last(),
-        run.last().last_now < u64::MAX ==> marked(run, units, run.len() - 1),
+        marked(run, units, run.len() - 1),
 {
     reveal(woven);
     let at = choose|at: Seq<int>| #[trigger] woven_at(r, run, units, at);
@@ -1398,7 +1398,7 @@ pub proof fn lemma_woven_push(
         view_sound(v),
         flushed(run, units, run.len() - 1),
         clock_first(t, units, units0.len() as int, units.len() as int),
-        v.last_now < u64::MAX ==> marked(run, units, run.len() - 1),
+        marked(run, units, run.len() - 1),
     ensures
         woven(q, run, units),
         sched_real(q, v),
@@ -1421,7 +1421,7 @@ proof fn lemma_woven_longer(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<U
         view_sound(v),
         flushed(run, units, run.len() - 1),
         clock_first(t, units, units0.len() as int, units.len() as int),
-        v.last_now < u64::MAX ==> marked(run, units, run.len() - 1),
+        marked(run, units, run.len() - 1),
     ensures
         woven(q, run, units),
 {
@@ -1716,7 +1716,7 @@ pub proof fn lemma_sched_turn(
         t.late || slot_looked(v0, v4, slot_at(r.ts)),
         t.late ==> starved(p, v2.route, None),
         run2.len() == run0.len() + 2 && run2.last() == v2,
-        v4.last_now < u64::MAX ==> crate::redue::turn_left(run4, units4, run0.len() - 1, units4.len() as int, v4.last_now),
+        crate::redue::turn_left(run4, units4, run0.len() - 1, units4.len() as int, v4.last_now),
     ensures
         run_at(q, v4, zn),
         run_step(r, q, timer_due(v0, now)),
@@ -1752,7 +1752,7 @@ pub proof fn lemma_sched_turn(
             reveal(explained);
         }
     }
-    assert(v4.last_now < u64::MAX ==> marked(run4, units4, run4.len() - 1)) by {
+    assert(marked(run4, units4, run4.len() - 1)) by {
         lemma_woven_last(r, run0, units0);
         assert(r.views.last() == v0) by {
             reveal(run_at);
@@ -1863,7 +1863,7 @@ pub proof fn lemma_sched_part(
     }
     lemma_ran_trans(run0, units0, run3, units3, run4, units4, Some(aside()), None);
     lemma_ran_aside(run0, units0, run4, units4, aside(), q.ts.last());
-    assert(v1.last_now < u64::MAX ==> marked(run4, units4, run4.len() - 1)) by {
+    assert(marked(run4, units4, run4.len() - 1)) by {
         lemma_woven_last(r, run0, units0);
         assert(run0.last() == v0) by {
             reveal(run_at);

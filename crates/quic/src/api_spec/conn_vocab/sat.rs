@@ -2799,7 +2799,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     // `sat_rand`'s first draw is the handshake's ID again: a short connection has been refused one.
     &&& crate::cid::draw_refused(z.cids.local_cids, sat_rand(), 4)
     // none armed, or one since the completing call
-    &&& z.redraw_at == u64::MAX || z.redraw_at == z.now
+    &&& z.redraw_at == u64::MAX || z.redraw_at == crate::api_spec::conn_paths::v_at_once(z.now)
 }
 
 /// No timer on a ready view but that of the one ACK owed, `max_ack_delay` after its packet came at time 0: no idle timeout

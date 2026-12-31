@@ -616,7 +616,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             // the due slot's timers are then later than `now` (or the unit is deferred)
-            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || r.0 is None && starved(
+            timer_ran(old(self).view(), now, r.0, final(self).view()) || r.0 is None && starved(
                 old(rnd)@,
                 old(self).view().route,
                 None,
@@ -651,7 +651,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             units_frame(old(self).view(), final(self).view(), Some(c)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
-            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
+            timer_ran(old(self).view(), now, r.0, final(self).view()),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;

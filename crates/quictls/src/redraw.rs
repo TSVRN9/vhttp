@@ -35,6 +35,8 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
         // Nor does it complete a handshake, and the IDs issued stay those recorded.
         new.h3s.conn.live == old.h3s.conn.live,
         new.h3s.conn.cids.local_cids.issued() == new.h3s.conn.cids.issued_g,
+        // No redraw is left due, at any clock: none armed, or armed later than `now`.
+        new.h3s.conn.v_phase_spec() is Open ==> new.h3s.conn.redraw_at == u64::MAX || new.h3s.conn.redraw_at > now,
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -49,6 +51,8 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(m.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(n.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.conn, m.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timers_later(m.conn, now);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_redraw_term(m.conn);
 }
 
 pub proof fn lemma_armed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
@@ -142,6 +146,7 @@ pub proof fn lemma_armed_retire(old: SpecQuicServer, new: SpecQuicServer)
     requires
         qs_retire_step(old, new),
     ensures
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.redraw_at == old.h3s.conn.redraw_at,
         new.h3s.conn.rx_log == old.h3s.conn.rx_log,
         new.h3s.conn.v_phase_spec() is Open && v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
@@ -161,6 +166,8 @@ pub proof fn lemma_armed_count(old: SpecQuicServer, new: SpecQuicServer)
     requires
         qs_count_step(old, new),
     ensures
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.redraw_at == old.h3s.conn.redraw_at,
         new.h3s.conn.rx_log == old.h3s.conn.rx_log,
         v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
@@ -173,6 +180,8 @@ pub proof fn lemma_armed_poll(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     requires
         qs_poll_cids_step(old, new, out),
     ensures
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.redraw_at == old.h3s.conn.redraw_at,
         new.h3s.conn.rx_log == old.h3s.conn.rx_log,
         v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
@@ -188,6 +197,8 @@ pub proof fn lemma_armed_respond(old: SpecQuicServer, id: u64, resp: h3::message
     requires
         respond_step(old, id, resp, fin, new, ev, r),
     ensures
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
+        new.h3s.conn.redraw_at == old.h3s.conn.redraw_at,
         new.h3s.conn.rx_log == old.h3s.conn.rx_log,
         v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
         v_armed_kept(old.h3s.conn, new.h3s.conn),
@@ -204,6 +215,7 @@ pub proof fn lemma_armed_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: Se
     requires
         qs_goaway_step(old, new, ev),
     ensures
+        new.h3s.conn.redraw_at == old.h3s.conn.redraw_at,
         new.h3s.conn.rx_log == old.h3s.conn.rx_log,
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
@@ -220,6 +232,7 @@ pub proof fn lemma_armed_end(old: SpecQuicServer, new: SpecQuicServer, now: u64)
     requires
         qs_end_step(old, new, now),
     ensures
+        new.h3s.conn.redraw_at == old.h3s.conn.redraw_at,
         v_armed_kept(old.h3s.conn, new.h3s.conn),
         v_due_kept(old.h3s.conn, new.h3s.conn),
 {

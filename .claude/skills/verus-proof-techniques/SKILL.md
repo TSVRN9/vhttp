@@ -842,3 +842,16 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - An `ensures` under a `let` block cost three times the same clauses written out (102% against 47%). When asserts of each clause pass and the
   postcondition does not, write the clauses out.
 - Items added to a module can push an unrelated, stable lemma of it over on two seeds. Put the new family in a module of its own.
+## A lemma call with history hypotheses in an exec fn (cl-newid5)
+- **Find the dear statement by cutting the body**: `assume(false)` after each statement in turn, `dev.sh CRATE/MOD/FN` each time (in a second
+  worktree, never committed). `server::tell_sweep` stood at 87% and one call, `wire::lemma_tally_sent`, was 77 points of it: its
+  `h1.take(..) == h0` and `forall|i| h1[i] is Sent` were proved in the exec fn's context. A lemma of the case at hand with no such
+  hypothesis (`lemma_tally_quiet`, the history the same) took it to 64%.
+- **An exec fn with many postconditions over a big callee contract**: one proof fn that requires the callee's ensures and ensures the
+  fn's (`lemma_datagram_done`: 89% to 48% and 46%; `lemma_sweep_done`: 56% and 32%). `hide`s in the exec body made it worse (over 150%).
+- **A wrapper predicate over many conjuncts** can run out where each conjunct proves (`moved_ids`): state the requires directly.
+
+When the fn is dear after the calls' facts are all in hand, move the reasoning to a proof fn first. If proving that lemma's `requires`
+is then the dear part, wrap each call in an exec fn whose `ensures` is one opaque predicate of what the lemma needs, and have the lemma
+take and reveal the predicates (`server::part_work`, cl-newid5: over 8M to 2.4M). One wrapper around both calls does not do it: their facts
+meet again in its own context (15M).
