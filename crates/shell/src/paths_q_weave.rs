@@ -384,6 +384,54 @@ pub open spec fn unit_at_o(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool,
     &&& forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Opened || xs[v] is Dropped)
 }
 
+/// `lemma_weave_ok`'s step: the act `n` over the acts before it.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_ok_step(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        unit_at_o(h, r, m, tx, o, b, xs),
+        0 < n <= xs.len(),
+        0 <= o <= stop(r, tx, o, xs, n - 1) <= r.steps.len(),
+        ok_at(h, weave(r, m, tx, o, b, xs, n - 1), r.at(stop(r, tx, o, xs, n - 1)), m),
+    ensures
+        0 <= o <= stop(r, tx, o, xs, n) <= r.steps.len(),
+        ok_at(h, weave(r, m, tx, o, b, xs, n), r.at(stop(r, tx, o, xs, n)), m),
+{
+    hide(ok_at);
+    hide(frame);
+    hide(run_acts);
+    let f = woven(r, m, tx, o, b, xs);
+    let fs = flights(h, b) + flights(h, xs);
+    let j = stop(r, tx, o, xs, n);
+    lemma_starts_flights(h, r, tx, o, b, xs, m, n);
+    lemma_far(h, r, tx, o, b, xs, m, n);
+    lemma_clocked(h, r, tx, o, b, xs, m, n);
+    lemma_judged_weave(h, r, m, tx, o, b, xs, m, n);
+    lemma_weave_grows(r, m, tx, o, b, xs, n);
+    let a = weave(r, m, tx, o, b, xs, n - 1);
+    let y = xs[n - 1];
+    let i = stop(r, tx, o, xs, n - 1);
+    let d = put(a, y);
+    lemma_judged_weave(h, r, m, tx, o, b, xs, m, n - 1);
+    lemma_far(h, r, tx, o, b, xs, m, n - 1);
+    lemma_flights_marks(h, xs, n - 1);
+    lemma_judged_put(h, a, y);
+    lemma_flights_put(h, a, y);
+    lemma_weave_holds(r, m, tx, o, b, xs, n - 1);
+    assert(flights(h, d) =~= flights(h, b) + flights(h, xs.take(n))) by {
+        lemma_flights_marks(h, xs, n);
+        assert(xs.take(n) =~= xs.take(n - 1) + seq![y]);
+        crate::judged_run::lemma_flights_cat(h, xs.take(n - 1), seq![y]);
+    }
+    assert(agrees(d, r, i));
+    assert(d.len() > 0);
+    assert(weave(r, m, tx, o, b, xs, n) =~= d + run_acts(r, m, i, j));
+    lemma_put_ok(h, a, y, r.at(i), m);
+    assert(b.is_prefix_of(d)) by {
+        assert(d.take(b.len() as int) =~= a.take(b.len() as int));
+    }
+    lemma_range(h, d, r, i, j, m, o, b, f, fs);
+}
+
 /// The first `n` acts of the unit, each with recovery's steps.
 #[verifier::spinoff_prover]
 pub proof fn lemma_weave_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
@@ -398,15 +446,15 @@ pub proof fn lemma_weave_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool
     hide(ok_at);
     hide(frame);
     hide(run_acts);
-    let f = woven(r, m, tx, o, b, xs);
-    let fs = flights(h, b) + flights(h, xs);
-    let j = stop(r, tx, o, xs, n);
-    lemma_starts_flights(h, r, tx, o, b, xs, m, n);
-    lemma_far(h, r, tx, o, b, xs, m, n);
-    lemma_clocked(h, r, tx, o, b, xs, m, n);
-    lemma_judged_weave(h, r, m, tx, o, b, xs, m, n);
-    lemma_weave_grows(r, m, tx, o, b, xs, n);
     if n == 0 {
+        let f = woven(r, m, tx, o, b, xs);
+        let fs = flights(h, b) + flights(h, xs);
+        let j = stop(r, tx, o, xs, n);
+        lemma_starts_flights(h, r, tx, o, b, xs, m, n);
+        lemma_far(h, r, tx, o, b, xs, m, n);
+        lemma_clocked(h, r, tx, o, b, xs, m, n);
+        lemma_judged_weave(h, r, m, tx, o, b, xs, m, n);
+        lemma_weave_grows(r, m, tx, o, b, xs, n);
         assert(xs.take(0) =~= Seq::<Act>::empty());
         assert(flights(h, b) + flights(h, xs.take(0)) =~= flights(h, b));
         assert(all_judged(h, b) && agrees(b, r, o)) by {
@@ -417,30 +465,8 @@ pub proof fn lemma_weave_ok(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool
         assert(b.take(b.len() as int) =~= b);
         lemma_range(h, b, r, o, j, m, o, b, f, fs);
     } else {
-        let a = weave(r, m, tx, o, b, xs, n - 1);
-        let y = xs[n - 1];
-        let i = stop(r, tx, o, xs, n - 1);
-        let d = put(a, y);
         lemma_weave_ok(h, r, m, tx, o, b, xs, n - 1);
-        lemma_judged_weave(h, r, m, tx, o, b, xs, m, n - 1);
-        lemma_far(h, r, tx, o, b, xs, m, n - 1);
-        lemma_flights_marks(h, xs, n - 1);
-        lemma_judged_put(h, a, y);
-        lemma_flights_put(h, a, y);
-        lemma_weave_holds(r, m, tx, o, b, xs, n - 1);
-        assert(flights(h, d) =~= flights(h, b) + flights(h, xs.take(n))) by {
-            lemma_flights_marks(h, xs, n);
-            assert(xs.take(n) =~= xs.take(n - 1) + seq![y]);
-            crate::judged_run::lemma_flights_cat(h, xs.take(n - 1), seq![y]);
-        }
-        assert(agrees(d, r, i));
-        assert(d.len() > 0);
-        assert(weave(r, m, tx, o, b, xs, n) =~= d + run_acts(r, m, i, j));
-        lemma_put_ok(h, a, y, r.at(i), m);
-        assert(b.is_prefix_of(d)) by {
-            assert(d.take(b.len() as int) =~= a.take(b.len() as int));
-        }
-        lemma_range(h, d, r, i, j, m, o, b, f, fs);
+        lemma_weave_ok_step(h, r, m, tx, o, b, xs, n);
     }
 }
 
