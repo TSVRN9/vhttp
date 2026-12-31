@@ -412,6 +412,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::assign_dcid Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::assign_owed Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::best_rival Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::cur_taken Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::current_dcid Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::feed_home Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::fresh_dcid Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::home_first Unsupported
@@ -428,9 +429,11 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unsup
 none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::other_dcid Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::part_from Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::part_paths Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rebound_dcid Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rebound_holder Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
@@ -441,6 +444,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_walk Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::take_back Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::take_current Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::close Unsupported
@@ -732,6 +736,7 @@ none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::
 none quic::recovery::spaces::RecSpaces::burst_reset_b Unsupported
 none quic::recovery::spaces::RecSpaces::discard_b Unsupported
 none quic::recovery::spaces::RecSpaces::evict_b Unsupported
+none quic::recovery::spaces::RecSpaces::lapse_b Unsupported
 none quic::recovery::spaces::RecSpaces::loss_time_b Unsupported
 none quic::recovery::spaces::RecSpaces::loss_time_peek_b Unsupported
 none quic::recovery::spaces::RecSpaces::mark_limited_b Unsupported
@@ -767,6 +772,8 @@ none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::ack_onl
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::add_path Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::burst_reset Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::drop_probe Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::lapse Unsupported
+none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::limit_slot Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_ack_newly Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_ack_sample Unsupported
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::on_path_validated Unsupported
@@ -955,6 +962,7 @@ none quic::tp_ids::Words::new Unsupported
 none quic::tp_ids::Words::push Unresolved
 none quic::tp_ids::Words::set Unsupported
 none quictls::keys::initial_keys_b UnpaidCycle
+none shell::backlog::IdRing::front Unresolved
 none shell::backlog::IdRing::pop Unresolved
 none shell::backlog::IdRing::push Unresolved
 none shell::handler::answer Unresolved
