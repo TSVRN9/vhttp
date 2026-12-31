@@ -382,6 +382,8 @@ pub mod chal_due;
 #[cfg(verus_keep_ghost)]
 pub mod met_paths;
 #[cfg(verus_keep_ghost)]
+pub mod met_steps;
+#[cfg(verus_keep_ghost)]
 pub mod chal_dgram;
 #[cfg(verus_keep_ghost)]
 pub mod chal_kept;
