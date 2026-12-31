@@ -12,3 +12,7 @@ later one without a packet (`gone_kept::lemma_born_mute`). For the client that s
 period is taken (`gone_past::read_of`): the connection was not Closed there, so it was held back at that view or an earlier one.
 
 Left of the row: a client of more than `u64::MAX / 4` bytes, which `closed_past` also leaves.
+
+**Checked**: `quick.sh` on `shell/{gone_probed,gone_probed_room,gone_idle,gone_brought,gone_past}`, seeds 0 to 4; `cargo test --workspace`,
+`cargo check --all-targets`; the text gates of `prepush.sh` but `carryovers` (fails on docs/roadmap.md, the merge's) and `requirements`' history
+walk (the clone is shallow). Not run: a whole crate, ct-check, `mutants`.
