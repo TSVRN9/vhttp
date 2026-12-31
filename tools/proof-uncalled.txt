@@ -85,4 +85,3 @@ shell::lemma_open_findings	the findings against server_ok still open (docs/areas
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
 shell::lemma_chal_transmit	open work (row mm-rec-paths): the road step of chal_told over a transmit; the joint induction that calls it is not written yet (docs/areas/cl-recpaths.md), so no caller
-shell::lemma_no_id	open work (row mm-path-act): its premises (no_id::ids_kept, never_rebound) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md, cl-pathact2)

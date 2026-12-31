@@ -294,15 +294,19 @@ Connection ID as the current one).
 RFC 9000 §9.5 forbids it from two local addresses) and gives none of its own twice (`one_number`), a path left with no ID has
 `no_id_for`: no two paths ever share or are parted, and `m` keeps each unsent ID for the address of the path that holds it.
 
-**The premise is as it was.** The lemma has no caller.
+**Wired into the premise.** `act_ok::path_left` asks `unusable` of the packet's address only where `act_ok::for_want` does not hold.
+`for_want`: a run has a datagram's unit leave the path to that address with no ID and not the one sent on (`noid_run::noid_unit`), and the
+client has sent no ID of ours from two addresses (`never_rebound`), given none of its own twice (`one_number`), and none as number 0 or
+empty (`noid_run::gives_well`; RFC 9000 §5.1.1, §19.15). `noid_run::lemma_noid_shown` then has `no_id_for` of the acts until that packet.
 
 **Wired so far (quic first).** `conn_inv` has `p10a::ids_logged` of every view: a datagram's IDs were held by its path; while open a path's
 ID is on its record; the holders of an ID issued once are joined. `lemma_no_id` takes the connection's `conn_tied`, from which it has that
-no ID is evicted above Retire Prior To and that number 0 is on record while Retire Prior To is 0. `no_id::ids_kept` is left with: number 0
-is the first packet's ID, no ID of the client's is empty, `all_held`, and a path with an ID is at an address of the acts.
+no ID is evicted above Retire Prior To and that number 0 is on record while Retire Prior To is 0. `path_followed` has `p10a::all_held` of a
+path left with no ID that is not the active one.
 
-**What is left to wire, in order:**
-1. quic to shell: `all_held` of the state after the unit, when its datagram's path was left with no ID (`assign_dcid` ensures it; it is no
-   invariant). The unit end also has to be related to the acts before the `Path` act, not all of the unit's.
-2. A run clause as `roads_told`, so that `accounted_by` has `no_id_for` where the act was written for want of an ID; then `path_left` asks
-   `unusable(x)` only of a client that reuses an ID, or of a path too small. `to == was || validated(to) && ..` is not of this item and stays.
+**The acts until the packet, and the unit's end.** `set_aside` reads the packets opened, the datagrams sent and the addresses forgotten, in
+their order (`skel`): the unit writes none after the packet, and recovery's records are none, so `no_id_for` of the life at the unit's end is
+`no_id_for` of the acts until the packet (`skel::lemma_no_id_skel`).
+
+**Still in the premise, of this arm:** a client that reuses an ID; a path of a `Pump` unit, or one the unit did not hear; `to == was ||
+validated(to) && ..`, which is not of this item; and `too_small` (above, "Item (3)").
