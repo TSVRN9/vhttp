@@ -74,7 +74,7 @@ of `h[at]` name no connection there (`names_nobody`), each life that was there, 
    sent with. Beside it `log_given`: every datagram went under an ID that the client gave. `rfc_resets::lemma_told_matches` reads it off the logs: an open connection looks for each token of `told_alone`.
 2. quictls. `resets::lemma_reset_quiet`: an open connection given such a tail by the route table drains with no close, which is when its life gets the act. `qs_poll_cids_step` says that each token registered was told (`registered_told`).
 3. shell. The table has each token looked for (`theorem::tokens_synced`, at every datagram: docs/rca/2026-12-25-token-before-use.md). The table refuses a token only if another connection has it (`tokens_room::tokens_led`, one
-   unit; row aud-s5), and over the run, by the lives: a token registered was given in a frame of an opened packet, and leads to its connection or was given to another life too (`token_lives::tokens_given`).
+   unit; row aud-s5). Which connection a reset is for rests on no account of the table: `theorem::shell_route` asks every owner.
 
 The ways out, each with its reason:
 

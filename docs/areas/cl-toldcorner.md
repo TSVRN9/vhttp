@@ -28,7 +28,7 @@ G1 and G2 are one in the proofs: `given_elsewhere` without `given_to_another`. T
    `resets_left::reset_corner` is now `!(names_nobody || names_no_other(j))`.
 3. `answers` takes a datagram that a later owner takes to `ends_in_given` (`tokens_here::lemma_taken_here`), so no answer is owed for it.
 
-The route table's own account at every view (`token_lives::lemma_tokens_given`) has no caller now; `tools/proof-uncalled.txt` says why it stays.
+The route table's own account at every view is gone with its caller: `theorem::shell_route` asks every owner itself (row aud-s5).
 
 ## Lessons
 

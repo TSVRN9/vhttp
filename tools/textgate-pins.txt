@@ -1707,7 +1707,6 @@ mod crates/shell/src/lib.rs pub first_met ;
 mod crates/shell/src/lib.rs pub second_pass ;
 mod crates/shell/src/lib.rs pub second_out ;
 mod crates/shell/src/lib.rs pub tokens_here ;
-mod crates/shell/src/lib.rs pub token_lives ;
 mod crates/shell/src/lib.rs pub reset_out ;
 mod crates/shell/src/lib.rs pub packets_left ;
 mod crates/shell/src/lib.rs pub resets_left ;
