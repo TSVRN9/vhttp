@@ -311,27 +311,28 @@ their order (`skel`): the unit writes none after the packet, and recovery's reco
 **Still in the premise, of this arm:** a client that reuses an ID; a path of a `Pump` unit, or one the unit did not hear; `to == was ||
 validated(to) && ..`, which is not of this item; and `too_small` (above, "Item (3)").
 
-### `conn_stranded` and `master::no_path` (for row cl-gonemoved-stranded): not proved
+### `conn_stranded` and `master::no_path` (row cl-gonemoved-stranded)
 
-**On this branch it is false of the server**, so it has to be proved over phase-cl-gonemoved6. Run: that branch's
-`crates/quic/tests/stranded.rs` against this branch's quic has 4 of 8 failing, each `Closed` where `Open` is expected
-(`takes_back_an_id_that_nothing_went_under`, `takes_back_an_id_that_two_paths_share_unused`, `takes_the_id_of_a_path_the_client_linked`,
-`gives_the_linked_id_to_another_validated_path`): the server strands although another path has, or could take, an ID. The fixes and their
-RCAs are there (cl-gonemoved2, 4, 5, 6). A trial merge of it into this branch conflicts in two docs only (`docs/master-theorem.md`,
-`docs/rca/README.md`); not made or checked here.
+phase-cl-gonemoved6 (9c6e789d2) is merged here: without its server fixes the fact was false of runs (4 of its 8 `tests/stranded.rs` failed).
 
-What is left to prove after that, read and not proved. `no_path` (with `counts_for`, as on phase-cl-gonemoved6) asks: every validated `x` is given up, or no ID has `cid_for` and
-`counts_for` for it. For a client with the manners of `for_want` no two paths share an ID, so an ID with both for `x` must be shown
-retired, or sent under only to another address (then `cid_for` fails), or `x` given up. What the connection's `conn_stranded` does not give:
+**Proved: held.** `conn_stranded` of a Closed connection has `p10a::all_held`: every ID still on record that was issued once is some
+path's (`Connection::strand_active`; `lemma_held_but_cid`). So it reaches the shell with `conn_stranded`, with no new ensures.
 
-1. **The IDs are held.** `conn_stranded` has every ID marked used, not that each is some path's. `conn_inv` has `held_but_current` only
-   while the connection is not Closed, and the state that strands is Closed. quic would have to ensure, of the close for stranding,
-   `p10a::all_held` of the state it closes in (the paths and IDs do not change there), through `conn_tail_ended`.
-2. **The active path's ID is retired.** `conn_stranded` is not by itself that; `shell::gone::last_retires` with the close is.
-3. **A holder that cannot be used sent under its ID.** A non-active holder is unusable (MTU failed, or not validated). If it sent under the
-   ID to `y`, `cid_for` fails for every `x != y`. If it never sent (`lone`), the ID has `cid_for` and `counts_for` of every `x`, and
-   `no_path` is false unless `x` is given up. Whether a run gives an unusable path an ID that it never sends under was not checked.
-4. **An unusable path's address is `given_up`** by the acts: nothing ties quic's `mtu_failed` or path state to `validated`/`given_up` here.
+**False as the statement is** (`crates/quic/tests/stranded.rs` `closes_with_a_retired_id_whose_retire_has_not_gone_out`, run for the
+server's side; the statement's side by reading). The packet that strands also retires, by Retire Prior To, an ID nothing went under. The
+server closes silently, so no RETIRE_CONNECTION_ID goes out. `master::cid_for` drops an ID only on a RETIRE_CONNECTION_ID sent
+(`we_retired`), and an ID never sent `counts_for` every address: `no_path` is false. The server is lawful: RFC 9000 §5.1.2 "Upon receipt
+of an increased Retire Prior To field, the peer MUST stop using the corresponding connection IDs". **For a ruling:** in `no_path` alone,
+drop an ID whose sequence number is below a Retire Prior To received; refused still: an ID at or above it that nothing went under.
+`cid_for` itself is not to change (it is also the permission to send).
+
+**A second case, by reading, no run:** a validated path that failed its MTU check holds the only ID. `no_path` has no `too_small`.
+
+**Left after the rulings, not proved:**
+1. Each ID of the acts' NEW_CONNECTION_ID frames is on quic's record at the stranded state (`noid_run::lemma_ids` has it for a datagram's
+   unit), and one that left the entries is below Retire Prior To or retired.
+2. A path that cannot be used and holds an ID has sent under it: `lone` is off for some that did not (row cl-gonemoved-stranded).
+3. The address of a path that cannot be used is `given_up`, or never `validated`, by the acts.
 
 Checked (cl-pathact2, 2026-12-31): `quick.sh` on seeds 0-4 for the six `quic` modules of step 1 and for `shell` `noid_run`, `skel`,
 `act_ok`, `roads`, `early_home`, `born_shut`, `excused_run`, `paths_heard`, `assembly`, `paths_join`, `stay_sent`, `sent_known`,

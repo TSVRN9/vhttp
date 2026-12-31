@@ -276,3 +276,27 @@ fn gives_the_linked_id_to_another_validated_path() {
     assert_eq!(t.c.active_path(), 1);
     assert_eq!(t.c.path_dcid(1), Some(D3.to_vec()));
 }
+
+/// RFC 9000 §5.1.2: "Upon receipt of an increased Retire Prior To field, the peer MUST stop using the corresponding connection IDs". The repeat that
+/// strands also retires sequence number 1, under which nothing ever went: the connection closes without a word, so no RETIRE_CONNECTION_ID for it goes out.
+#[test]
+fn closes_with_a_retired_id_whose_retire_has_not_gone_out() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 4;
+    let mut t = open_with(&tp, &ptp());
+    t.send(0, L0.to_vec(), vec![new_cid(2, 0, D2)], 1_000);
+    let other = t.ids[0].clone();
+    t.send(1, other, vec![Frame::Ping], 3_000);
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()), "path 1 takes sequence number 2");
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 3_500);
+    // Sequence number 1 comes late, and nothing is sent under it.
+    t.send(0, L0.to_vec(), vec![new_cid(1, 0, D1)], 4_000);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_ne!(t.c.path_dcid(0), Some(D1.to_vec()));
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 2, D2)] };
+    t.c.on_datagram_b(0, 1200, vec![p], None, 5_000, &rnd(40), true, Tracked::assume_new());
+    assert_eq!(t.c.phase(), Phase::Closed);
+    assert!(t.c.poll_transmit_b(6_000, Tracked::assume_new()).is_none());
+}
