@@ -1130,6 +1130,27 @@ fn a_validation_over_is_acted_on_before_the_datagram() {
 }
 
 /// The same for `Server::part`: what it sends a connection whose validation is over goes where the connection is.
+/// And on a draw with no connection IDs for the timer unit: the timer is served all the same, so nothing goes where the
+/// validation failed (docs/rca/2026-12-31-starved-timer-sent-late.md).
+#[test]
+fn a_validation_over_is_acted_on_before_a_part_on_a_draw_without_ids() {
+    let (mut r, mut c, [a, b, _], its_probe, _) = challenged_elsewhere();
+    r.io.now = its_probe + 5_000_000;
+    r.io.stop = true;
+    let s = shell::server::Server::stop(r.s.take().unwrap());
+    r.io.out.clear();
+    r.io.flat_first = Some(0xaa);
+    let _s = shell::server::Server::part(s, 0, false, &mut r.io);
+    let mut told = false;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        for (_, fs) in c.absorb(&d) {
+            assert!(to.b != b.b, "sent on the failed path: {fs:?}");
+            told |= to.b == a.b && fs.iter().any(|f| matches!(f, Frame::Stream { .. }));
+        }
+    }
+    assert!(told, "no GOAWAY at the address the connection is on");
+}
+
 #[test]
 fn a_validation_over_is_acted_on_before_a_part() {
     let (mut r, mut c, [a, b, _], its_probe, _) = challenged_elsewhere();

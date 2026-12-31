@@ -29,8 +29,7 @@
   is put off only when the third part has no four new IDs, which `waits::bad_draw` already counts (`starved` on the draw's first
   bytes), so no run is excused that was not. `pump_half` allows the one extra timer unit, on a due slot.
 - **Left open**:
-  - `Server::part` on a pool without four new IDs (two draws met) acts for the connection without its timer served. What it
-    tells the connection cannot be put off.
+  - Closed by `2026-12-31-starved-timer-sent-late.md`: `Server::part`, and the put-off turn, on a pool without four new IDs.
   - `rtts_step::dg_left` needs, beside this, the server's deadline no later than `master::waits_until` over a run.
 - **Catch**: the tests above. `dg_left`'s third part is the obligation for the whole class, and it is open.
 - **Statement**: `master::sent_allowed`, the clause on where a datagram goes.

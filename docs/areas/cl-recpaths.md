@@ -771,3 +771,10 @@ while the connection was served earlier in the same turn. It is not proved: `rec
 
 What closes it is a change outside the step: quic's `poll_transmit` sending nothing on a path whose validation is over
 (this closes the turn's starved case too), or a wider `part_step`. Neither was made here.
+
+### After it: the timer is served without IDs
+
+The two cases above came from one cause: the timer unit was put off when its draw held no four new IDs
+(rca/2026-12-31-starved-timer-sent-late.md). `Connection::on_timeout` now takes `ids`, and without it issues none. No turn
+or part step leaves a due timer unserved, so neither quic's `poll_transmit` nor `part_step` changes, and the transmit arm
+needs no excuse.
