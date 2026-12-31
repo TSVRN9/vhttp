@@ -129,7 +129,7 @@ proof fn lemma_no_asks(h: Seq<Ev>, b: Seq<Act>, x: Addr)
     }
 }
 
-/// Where no Handshake packet was opened and no challenge went, the address was not proved.
+/// Where no Handshake packet was opened and no challenge went, the address was not validated.
 proof fn lemma_not_valid(h: Seq<Ev>, b: Seq<Act>, x: Addr)
     requires
         !asked_ever(h, b),
