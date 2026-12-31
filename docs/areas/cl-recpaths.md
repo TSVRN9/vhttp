@@ -952,3 +952,27 @@ Read, not proved:
   back once a packet came from there after the probe's wait (`path_failed` is then false), and `reverts_past` excuses only a lack of
   an ID, not `too_small`. So a later revert may differ. Either `last_valid` leaves out `too_small` addresses or quic's history keeps
   them; settle it with a run before the timer's road step.
+
+## cl-recpaths15: row mm-revert-too-small: the run, and why only the statement can be at fault
+
+Run: `shell/tests/respond_g.rs`, `a_revert_passes_over_a_path_that_carries_no_1200_bytes`. The client moves from `a` to `b` in
+small datagrams; `b` is validated, the probe of 1200 bytes there is lost (the server marks `b` and reverts to `a`). The client
+moves on to `n`; a packet it sent from `b` before comes after that and after the probe's time. The validation of `n` fails and
+the server reverts to `a`.
+
+`master` has it at `b`: the late packet is a `came_from` after the probe's wait, so `path_failed(b)` is false (until a
+later probe of `b` is given up), and `last_valid` takes the newest `heard_at`, the packet at `b` that carried the answer. No
+`Act::Path` to `a` passes there: `path_ok` asks an `Opened` last act, or `reverts_past`, which excuses `no_id_for` alone. So
+`acts_allowed` is false of this run.
+
+The server is not at fault. `b` carries no 1200 bytes (`master::too_small` still says so of it), and RFC 9000 §14.2: "it MUST
+immediately cease sending QUIC packets, except for those in PMTU probes or those containing CONNECTION_CLOSE frames, on the
+affected path". A server that reverts to `b` can send its data nowhere. Putting `b` back into quic's history would also need
+`fall_back`'s ensures that the path it takes is usable (`usable(active) || Closed`) to be weakened. No change was made to
+quic or master.
+
+For the statement (not done here, no change to master was asked): the revert should pass over `too_small` as it passes over a
+lack of an ID, that is, `last_homed` asks `!unusable` and `reverts_past` asks `unusable(x)` in place of `no_id_for(x)`.
+
+What it means for the induction: the road after a revert cannot be proved equal to `current_path` while a marked path is one
+the statement still names. That case stays in `road_left`, named: the last validated address is `too_small`.
