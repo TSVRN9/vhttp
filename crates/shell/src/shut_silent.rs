@@ -391,7 +391,7 @@ pub open spec fn ticks_in(h: Seq<Ev>, a: Seq<Act>) -> bool {
 
 /// The time does not go back over the acts.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_time_up(h: Seq<Ev>, a: Seq<Act>, n: int)
+proof fn lemma_time_up(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         one_clock(h),
         ticks_in(h, a),

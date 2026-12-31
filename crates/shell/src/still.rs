@@ -247,7 +247,7 @@ proof fn lemma_must_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     lemma_must_join(h, cfg, l, b);
 }
 
-pub(crate) proof fn lemma_packet_one(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, x: Act)
+proof fn lemma_packet_one(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, x: Act)
     requires
         packet_must(h, cfg, a),
     ensures

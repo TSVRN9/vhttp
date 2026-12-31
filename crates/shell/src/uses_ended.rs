@@ -461,8 +461,6 @@ proof fn lemma_must_there(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, b: 
     ensures
         must_close(g, cfg, z, f),
 {
-    hide(must_close);
-    hide(closed_by_us);
     let y = Life { acts: b, ..z };
     assert(alike(z, y, a, b));
     lemma_must_shut(g, cfg, z, y, a, b);
@@ -813,6 +811,34 @@ proof fn lemma_never_asked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(b.take(b.len() as int) =~= b);
 }
 
+/// Neither of `gone_lift::lemma_kept_why`'s first two ways out is open to it: the client did not move, and numbers are left.
+#[verifier::spinoff_prover]
+proof fn lemma_not_these(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, g: Seq<Ev>, b: Seq<Act>, a: Seq<Act>)
+    requires
+        same_life(l, z),
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(a, g.len() as int) && all_within(b, g.len() as int),
+        strip(a) == strip(b) && starts(a) && starts(b),
+        !asked_ever(g, b),
+        !spent(g, cfg, z, a),
+    ensures
+        !asked_ever(h, b),
+        !(spent(h, cfg, l, b) && exists|q: PacketKind| #[trigger] count_of(pkts(h, b), q) >= spent_count(q)),
+{
+    hide(spent);
+    assert(!asked_ever(h, b)) by {
+        lemma_folds_then(h, g, cfg, z, b);
+    }
+    if spent(h, cfg, l, b) && exists|q: PacketKind| #[trigger] count_of(pkts(h, b), q) >= spent_count(q) {
+        assert(alike(l, z, b, a)) by {
+            reveal(same_life);
+        }
+        crate::gone_pn::lemma_rest_is_spent(h, cfg, l, z, b, a);
+        lemma_spent_then(h, g, cfg, z, a);
+    }
+}
+
 /// A close wanted at view `i`, of a connection Closed there, is one that the acts make too late or not needed.
 #[verifier::spinoff_prover]
 proof fn lemma_ended_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr,
@@ -867,18 +893,7 @@ proof fn lemma_ended_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(last_word(b, v, led_of(run, units, m).0.ls[j].acts.len()));
     lemma_kept_why(h, cfg, run, units, ls, m, i, c, v, b);
     lemma_never_asked(h, cfg, run, units, i, c, j, x);
-    assert(!asked_ever(h, b)) by {
-        lemma_folds_then(h, g, cfg, z, b);
-    }
-    assert(!(spent(h, cfg, ls[j], b) && exists|q: PacketKind| #[trigger] count_of(pkts(h, b), q) >= spent_count(q))) by {
-        if spent(h, cfg, ls[j], b) {
-            assert(alike(ls[j], z, b, a)) by {
-                reveal(same_life);
-            }
-            crate::gone_pn::lemma_rest_is_spent(h, cfg, ls[j], z, b, a);
-            lemma_spent_then(h, g, cfg, z, a);
-        }
-    }
+    lemma_not_these(h, cfg, ls[j], z, g, b, a);
     if exists|q: int| #[trigger] timed_slot(run, units, q, i, c) {
         let q = choose|q: int| #[trigger] timed_slot(run, units, q, i, c);
         assert(ls[j].out == z.out && ls[j].tp == z.tp && ls[j].odcid == z.odcid) by {

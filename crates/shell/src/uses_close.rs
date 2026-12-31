@@ -116,7 +116,7 @@ proof fn lemma_cut_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 /// What the open connection of view `i`, led by the life `l`, has: nothing that must end it by the history of that view, and a first
 /// datagram.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_no_end_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+proof fn lemma_no_end_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
