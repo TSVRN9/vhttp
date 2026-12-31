@@ -139,6 +139,30 @@ pub open spec fn past_wide(s: Seq<([u8; 8], bool)>, d: [u8; 8]) -> bool {
     s.contains((d, true))
 }
 
+/// `Paths`'s count of the kept challenges older than a lost probe (`SpecPath::lost`) once one more is kept: a full `past`
+/// drops its oldest.
+pub open spec fn lost_push(s: Seq<([u8; 8], bool)>, lost: u8) -> u8 {
+    if s.len() >= PAST_CAP && lost > 0 {
+        (lost - 1) as u8
+    } else {
+        lost
+    }
+}
+
+/// ... and once a later one went out (`past_trim`).
+pub open spec fn lost_trim(s: Seq<([u8; 8], bool)>, lost: u8) -> u8 {
+    if s.len() > MAX_PAST && lost > 0 {
+        (lost - 1) as u8
+    } else {
+        lost
+    }
+}
+
+/// The newest kept challenge with the data `x` is one of the oldest `lost`.
+pub open spec fn past_older(s: Seq<([u8; 8], bool)>, x: [u8; 8], lost: u8) -> bool {
+    lost <= s.len() && past_has(s.take(lost as int), x) && !past_has(s.skip(lost as int), x)
+}
+
 /// The kept challenges, inline: a path's slot holds them (`PATH_BYTES`), nothing is allocated.
 #[derive(Clone, Copy)]
 pub struct Past {
@@ -169,6 +193,37 @@ impl Past {
             assert(r.view() =~= Seq::<([u8; 8], bool)>::empty());
         }
         r
+    }
+
+    /// The next one kept drops the oldest.
+    fn full(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().len() >= PAST_CAP),
+    {
+        self.n as usize >= PAST_CAP
+    }
+
+    /// `trim` drops the oldest.
+    fn over(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().len() > MAX_PAST),
+    {
+        self.n as usize > MAX_PAST
+    }
+
+    /// How many are older than the newest.
+    fn older_count(&self) -> (r: u8)
+        requires
+            self.wf(),
+            self.view().len() > 0,
+        ensures
+            r == self.view().len() - 1,
+    {
+        self.n - 1
     }
 
     fn push(&mut self, x: ([u8; 8], bool))
@@ -234,6 +289,68 @@ impl Past {
         proof {
             assert(self.view() =~= past_trim(old(self).view()));
         }
+    }
+
+    /// `past_older`.
+    fn older(&self, x: [u8; 8], lost: u8) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == past_older(self.view(), x, lost),
+    {
+        let ghost s = self.view();
+        proof {
+            assert(s =~= self.e@.take(self.n as int));
+        }
+        if lost > self.n {
+            return false;
+        }
+        let mut i: usize = self.n as usize;
+        while i > 0
+            invariant
+                self.n <= PAST_CAP,
+                lost <= self.n,
+                s == self.e@.take(self.n as int),
+                s == self.view(),
+                i <= self.n,
+                forall|k: int| i <= k < s.len() ==> (#[trigger] s[k]).0 != x,
+            decreases i,
+        {
+            let (y, w) = self.e[i - 1];
+            if y == x {
+                proof {
+                    assert(y =~= x);
+                    assert(s[i - 1] == (x, w));
+                    if i - 1 < lost {
+                        assert(s.take(lost as int)[i - 1] == (x, w));
+                        assert(s.take(lost as int).contains((x, w)));
+                        assert forall|b: bool| !#[trigger] s.skip(lost as int).contains((x, b)) by {
+                            if s.skip(lost as int).contains((x, b)) {
+                                let k = choose|k: int| 0 <= k < s.skip(lost as int).len() && s.skip(lost as int)[k] == (x, b);
+                                assert(s[lost + k].0 == x);
+                            }
+                        }
+                    } else {
+                        assert(s.skip(lost as int)[i - 1 - lost] == (x, w));
+                        assert(s.skip(lost as int).contains((x, w)));
+                    }
+                }
+                return i - 1 < lost as usize;
+            }
+            proof {
+                assert(s[i - 1].0 != x);
+            }
+            i -= 1;
+        }
+        proof {
+            assert forall|b: bool| !#[trigger] s.take(lost as int).contains((x, b)) by {
+                if s.take(lost as int).contains((x, b)) {
+                    let k = choose|k: int| 0 <= k < s.take(lost as int).len() && s.take(lost as int)[k] == (x, b);
+                    assert(s[k].0 == x);
+                }
+            }
+        }
+        false
     }
 
     /// Whether a kept challenge has the data `d`, and if one of them went in 1200 bytes.
@@ -328,6 +445,10 @@ pub struct Path {
     chals: Ghost<Seq<(int, Seq<u8>)>>,
     /// Challenges sent and no longer waited for (RFC 9000 §8.2.3: an answer to any validates).
     past: Past,
+    /// How many of the oldest `past` are older than the last challenge sent in 1200 bytes and given up while the path was
+    /// not confirmed to carry them: an answer to one of those, however late, does not undo that
+    /// (docs/rca/2026-12-31-a-late-answer-past-a-lost-probe.md). Zero once a later one is answered.
+    lost: u8,
     /// The IDs of ours the peer used on the path, as bits over `Paths::names`.
     heard: u32,
     /// The data of the newest `PAST_CAP` challenges sent, answered or not, each with whether its datagram reached 1200
@@ -355,6 +476,7 @@ impl Path {
             peer_dcids: _,
             chals: _,
             past: _,
+            lost: _,
             heard: _,
             sent: _,
         } = *self;
@@ -406,6 +528,8 @@ pub struct SpecPath {
     pub heard: u32,
     /// The newest `PAST_CAP` challenges sent, answered or not, oldest first (`past`'s shape).
     pub sent: Seq<([u8; 8], bool)>,
+    /// How many of the oldest `past` are older than a challenge of 1200 bytes given up while `mtu_ok` was not set.
+    pub lost: u8,
 }
 
 pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
@@ -446,6 +570,7 @@ impl View for Path {
             past: self.past.view(),
             heard: self.heard,
             sent: self.sent.view(),
+            lost: self.lost,
         }
     }
 }
@@ -524,6 +649,7 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
         past: Seq::empty(),
         heard: 0,
         sent: Seq::empty(),
+        lost: 0,
     }
 }
 
@@ -617,7 +743,24 @@ pub proof fn lemma_sole_one(o: Paths, p: PathId, q: PathId, data: [u8; 8])
     }
 }
 
-/// The path once `data`, which it `takes`, came back (`budget` aside). A kept challenge's answer does what one in time does;
+/// `data` answers, on a path not validated, a kept challenge older than the one of 1200 bytes that was given up (`lost`).
+/// (A validated one either has no such probe or is marked already.)
+pub open spec fn shadowed(p: SpecPath, data: [u8; 8]) -> bool {
+    !(p.state is Validated) && !answers(p, data) && past_older(p.past, data, p.lost)
+}
+
+/// `lost` after the path's challenge is given up: all that was kept is older than a probe.
+pub open spec fn lost_after(p: SpecPath) -> u8 {
+    if p.challenge.unwrap().2 && !p.mtu_ok {
+        (past_push(p.past, (p.challenge.unwrap().0, true)).len() - 1) as u8
+    } else {
+        lost_push(p.past, p.lost)
+    }
+}
+
+/// The path once `data`, which it `takes`, came back (`budget` aside). A kept challenge's answer does what one in time does,
+/// but that an answer to one older than a probe of 1200 bytes since given up leaves the path marked (`mtu_failed`), as it
+/// would have been had the answer come first;
 /// the challenge out stays, except one sent in less than 1200 bytes on a path whose MTU is then unconfirmed: it is kept
 /// too, so that a padded probe can go (§8.2.3) and the small one's end says nothing of the MTU.
 pub open spec fn answered_path(p: SpecPath, data: [u8; 8]) -> SpecPath {
@@ -629,7 +772,8 @@ pub open spec fn answered_path(p: SpecPath, data: [u8; 8]) -> SpecPath {
         amp_trace: p.amp_trace.push(AmpEv::Answered(data)),
         challenge: if cur || retire { None } else { p.challenge },
         mtu_ok: wide,
-        mtu_failed: !cur && p.mtu_failed && !wide,
+        mtu_failed: !cur && !wide && (p.mtu_failed || shadowed(p, data)),
+        lost: if !shadowed(p, data) { 0 } else if retire { lost_push(p.past, p.lost) } else { p.lost },
         past: if retire { past_push(p.past, (p.challenge.unwrap().0, false)) } else { p.past },
         ..p
     }
@@ -1849,6 +1993,7 @@ impl Paths {
             peer_dcids: Ghost(Seq::empty()),
             chals: Ghost(Seq::empty()),
             past: Past::new(),
+            lost: 0,
             heard: 0,
             sent: Past::new(),
         };
@@ -2691,6 +2836,10 @@ impl Paths {
                 },
                 chals: old(self).path(id).chals.push((slice, data@)),
                 amp_trace: old(self).path(id).amp_trace.push(AmpEv::Started { data, now }),
+                lost: match old(self).path(id).challenge {
+                    Some(c) if !old(self).path(id).owed => lost_push(old(self).path(id).past, old(self).path(id).lost),
+                    _ => old(self).path(id).lost,
+                },
                 // a sent one that this replaces is still answered for
                 past: match old(self).path(id).challenge {
                     Some(c) if !old(self).path(id).owed => past_push(old(self).path(id).past, (c.0, c.2)),
@@ -2718,6 +2867,9 @@ impl Paths {
         self.paths.at_mut(i).chals = Ghost(a.path(id).chals.push((slice, data@)));
         if !self.paths.index(i).challenge_owed {
             if let Some((d, _, padded)) = self.paths.index(i).challenge {
+                if self.paths.index(i).past.full() && self.paths.index(i).lost > 0 {
+                    self.paths.at_mut(i).lost = self.paths.index(i).lost - 1;
+                }
                 self.paths.at_mut(i).past.push((d, padded));
             }
         }
@@ -2769,6 +2921,7 @@ impl Paths {
                     owed: false,
                     challenge: Some((d, spec_sat_add(now, spec_sat3(pto_us)), padded)),
                     past: past_trim(old(self).path(id).past),
+                    lost: lost_trim(old(self).path(id).past, old(self).path(id).lost),
                     sent: past_push(old(self).path(id).sent, (d, padded)),
                     amp_trace: old(self).path(id).amp_trace.push(AmpEv::Asked { data: d, padded, now, pto_us }),
                     ..old(self).path(id)
@@ -2789,6 +2942,9 @@ impl Paths {
             Some((d, _, _)) => {
                 self.paths.at_mut(i).challenge = Some((d, sat_add(now, sat3(pto_us)), padded));
                 self.paths.at_mut(i).challenge_owed = false;
+                if self.paths.index(i).past.over() && self.paths.index(i).lost > 0 {
+                    self.paths.at_mut(i).lost = self.paths.index(i).lost - 1;
+                }
                 self.paths.at_mut(i).past.trim();
                 self.paths.at_mut(i).sent.push((d, padded));
                 proof {
@@ -2988,7 +3144,7 @@ impl Paths {
 
     /// `answer_at`'s writes to entry `i` (split for the rlimit): `answered_path`, the history aside.
     #[verifier::spinoff_prover]
-    fn set_answered(&mut self, i: usize, data: [u8; 8], cur: bool, wide: bool, failed: bool)
+    fn set_answered(&mut self, i: usize, data: [u8; 8], cur: bool, wide: bool, failed: bool, older: bool)
         requires
             old(self).paths.wf(),
             i < old(self).paths@.len(),
@@ -2998,7 +3154,8 @@ impl Paths {
             cur == answers(old(self).paths@[i as int]@, data),
             wide == (old(self).paths@[i as int]@.mtu_ok || (cur && old(self).paths@[i as int]@.challenge.unwrap().2)
                 || past_wide(old(self).paths@[i as int]@.past, data)),
-            failed == (!cur && old(self).paths@[i as int]@.mtu_failed && !wide),
+            older == shadowed(old(self).paths@[i as int]@, data),
+            failed == (!cur && !wide && (old(self).paths@[i as int]@.mtu_failed || older)),
         ensures
             final(self).paths.wf(),
             final(self).paths@.len() == old(self).paths@.len(),
@@ -3027,6 +3184,9 @@ impl Paths {
         } else if !wide && !self.paths.index(i).challenge_owed {
             if let Some((d, _, padded)) = self.paths.index(i).challenge {
                 if !padded {
+                    if self.paths.index(i).past.full() && self.paths.index(i).lost > 0 {
+                        self.paths.at_mut(i).lost = self.paths.index(i).lost - 1;
+                    }
                     self.paths.at_mut(i).past.push((d, false));
                     self.paths.at_mut(i).challenge = None;
                 }
@@ -3036,6 +3196,9 @@ impl Paths {
         self.paths.at_mut(i).state = PathState::Validated;
         self.paths.at_mut(i).mtu_ok = wide;
         self.paths.at_mut(i).mtu_failed = failed;
+        if !older {
+            self.paths.at_mut(i).lost = 0;
+        }
         proof {
             let t = old(self).paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
@@ -3101,12 +3264,16 @@ impl Paths {
         } else {
             wide
         };
-        let failed = !cur && self.paths.index(i).mtu_failed && !wide;
+        let older = !cur && !matches!(self.paths.index(i).state, PathState::Validated) && self.paths.index(i).past.older(
+            data,
+            self.paths.index(i).lost,
+        );
+        let failed = !cur && !wide && (self.paths.index(i).mtu_failed || older);
         // A failed one is not in the history.
         if !failed {
             self.note_validated(id);
         }
-        self.set_answered(i, data, cur, wide, failed);
+        self.set_answered(i, data, cur, wide, failed, older);
         proof {
             Paths::lemma_set(a, *self, i as int);
         }
@@ -3151,6 +3318,7 @@ impl Paths {
             b.paths@[i].id == a.paths@[i].id,
             b.paths@[i]@ == (SpecPath {
                 challenge: None,
+                lost: lost_after(a.paths@[i]@),
                 past: past_push(a.paths@[i]@.past, (a.paths@[i]@.challenge.unwrap().0, a.paths@[i]@.challenge.unwrap().2)),
                 state: if a.paths@[i]@.state is Validated {
                     PathState::Validated
@@ -3189,6 +3357,7 @@ impl Paths {
             },
             b.path(a.paths@[i].id) == (SpecPath {
                 challenge: None,
+                lost: lost_after(a.path(a.paths@[i].id)),
                 past: past_push(a.path(a.paths@[i].id).past, (a.path(a.paths@[i].id).challenge.unwrap().0, a.path(a.paths@[i].id).challenge.unwrap().2)),
                 state: if a.path(a.paths@[i].id).state is Validated {
                     PathState::Validated
@@ -3238,6 +3407,7 @@ impl Paths {
             },
             final(self).path(q) == (SpecPath {
                 challenge: None,
+                lost: lost_after(old(self).path(q)),
                 past: past_push(old(self).path(q).past, (old(self).path(q).challenge.unwrap().0, old(self).path(q).challenge.unwrap().2)),
                 state: if old(self).path(q).state is Validated {
                     PathState::Validated
@@ -3258,7 +3428,13 @@ impl Paths {
             Paths::lemma_lowest_expired(a, i as int, now, pto_us);
         }
         if let Some((d, _, padded)) = self.paths.index(i).challenge {
+            let full = self.paths.index(i).past.full();
             self.paths.at_mut(i).past.push((d, padded));
+            if padded && !self.paths.index(i).mtu_ok {
+                self.paths.at_mut(i).lost = self.paths.index(i).past.older_count();
+            } else if full && self.paths.index(i).lost > 0 {
+                self.paths.at_mut(i).lost = self.paths.index(i).lost - 1;
+            }
         }
         self.paths.at_mut(i).challenge = None;
         match self.paths.index(i).state {
@@ -3339,6 +3515,7 @@ impl Paths {
                 }
                 &&& final(self).path(q) == (SpecPath {
                     challenge: None,
+                    lost: lost_after(old(self).path(q)),
                     past: past_push(old(self).path(q).past, (old(self).path(q).challenge.unwrap().0, old(self).path(q).challenge.unwrap().2)),
                     state: if old(self).path(q).state is Validated {
                         PathState::Validated

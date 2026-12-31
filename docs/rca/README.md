@@ -240,3 +240,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-30-a-path-act-to-where-the-acts-are.md`: on the join, the run's writer could put a path act naming the address the acts were already at; it leaves it out now (C11).
 - `2026-12-31-the-current-id-that-no-path-took.md`: an ID made current when the last current one was retired was marked used with no path to hold it, so a new address got no ID though one had never been sent; given to it now (C6).
 - `2026-12-31-a-witness-left-unchecked.md`: a conjunct added to `sat_base` broke its witness in `api::conn`, which was not checked (C11).
+- `2026-12-31-a-late-answer-past-a-lost-probe.md`: an answer to a short challenge that came after a later probe of 1200 bytes was given up validated the path unmarked, and the server could go back to it (C9). Fixed: a path counts what is older than a lost probe.
