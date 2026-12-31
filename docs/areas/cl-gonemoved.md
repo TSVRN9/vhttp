@@ -49,6 +49,11 @@ Joined over `phase-cl-pathact`. **`lives_asleep_rest` is unchanged: no arm was t
 - **TLS arm: `tls_road` is false as written** (row cl-gonemoved-tls-road), so it is not to be proved from a run; it has to be narrowed.
 - **`cuts_told` for the closing datagram: not started.** What "(3) and (4), not done" below says of it stands.
 
+Checked: `quick.sh` on seeds 0-4 for `quic` `path`, `conn::{cids, rx, hist, tx_commit}`, `api_spec::{conn_counted, conn_fed}` and `shell`
+`gone_{paths_took, first, road, tls, closed}`, `later_room`; their direct users on seed 0; `cargo test --workspace`, `textgate`, `ask-sites`.
+Red: `proof-callers` (`MAX_UNCALLED`, as before), `rfc-quantity` and `acceptance` (as on `phase-cl-pathact`), `mutants check` (patch offsets, one
+patch of `cids.rs` no longer applies). `carryovers` and `requirements` need the full history, which this clone lacks.
+
 ## cl-gonemoved3: a close held back on a later path (done)
 
 Ruled: in `master::close_fits` and nowhere else, an address other than the one the life began at counts from the first datagram of it in
