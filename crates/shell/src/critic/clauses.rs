@@ -321,14 +321,25 @@ pub proof fn lemma_gone_unjoined_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     assert(no_path(h, cfg, l, a));
 }
 
-/// The breach: one ID that may go to a validated address still waited for counts for it (unused, sent there, or sent to an address
+/// Each validated address still waited for carries no 1200 bytes (RFC 9000 §14.2): whatever ID it holds, the state may go.
+pub proof fn lemma_gone_small_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+    requires
+        hs_complete(h, cfg, l, a),
+        forall|x: Addr| #[trigger] validated(h, a, x) && !given_up(h, cfg, l, a, x) ==> too_small(h, cfg, l, a, x),
+    ensures
+        gone_ok(h, cfg, l, a),
+{
+    assert(no_path(h, cfg, l, a));
+}
+
+/// The breach: one ID that may go to a validated address still waited for, and not found too small, counts for it (unused, sent there, or sent to an address
 /// joined to it directly), and nothing else lets the state go.
 pub proof fn lemma_gone_behind_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, x: Addr, c: Seq<u8>)
     requires
         end_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         !spent(h, cfg, l, a) && hs_complete(h, cfg, l, a),
-        validated(h, a, x) && !given_up(h, cfg, l, a, x),
+        validated(h, a, x) && !given_up(h, cfg, l, a, x) && !too_small(h, cfg, l, a, x),
         cid_for(h, a, c, x) && counts_for(h, a, c, x),
         forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures

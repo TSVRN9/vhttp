@@ -401,7 +401,6 @@ pub(crate) proof fn lemma_unfit_either(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     ensures
         !close_fits(h, cfg, z, a, t, x),
 {
-    hide(server_ok_run);
     lemma_slot_home(h, cfg, run, units, ts, p, j, c);
     let home = ev_peer(h[born(ts[j])]);
     crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, p);

@@ -1090,11 +1090,18 @@ pub open spec fn one_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10
 //# An endpoint MAY discard connection state if it does not have a
 //# validated path on which it can send packets; see Section 8.2.
-/// Every validated address was given up, or the client left us no connection ID to send to it with: of those that may go there none
-/// counts for it (`counts_for`, as in `set_aside`).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// Every validated address was given up or carries no 1200 bytes (`too_small`), or the client left us no connection ID to send to it
+/// with: of those that may go there none counts for it (`counts_for`, as in `set_aside`). An ID that carried to a small address
+/// stays that address's (§9.5).
 pub open spec fn no_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    hs_complete(h, cfg, l, a) && forall|x: Addr| #[trigger] validated(h, a, x) ==> given_up(h, cfg, l, a, x) || forall|c: Seq<u8>|
-        #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x)
+    hs_complete(h, cfg, l, a) && forall|x: Addr| #[trigger] validated(h, a, x) ==> given_up(h, cfg, l, a, x) || too_small(h, cfg, l, a, x)
+        || forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> !counts_for(h, a, c, x)
 }
 
 /// The state is dropped only once the connection's end is over, it has been idle too long, or it can send nothing.

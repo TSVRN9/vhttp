@@ -47,9 +47,13 @@ impl Client {
     }
 
     fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
+        self.send_len(path, dcid, frames, now, 1200);
+    }
+
+    fn send_len(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64, len: usize) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
+        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
         self.drain(now);
     }
 }
@@ -299,4 +303,35 @@ fn closes_with_a_retired_id_whose_retire_has_not_gone_out() {
     t.c.on_datagram_b(0, 1200, vec![p], None, 5_000, &rnd(40), true, Tracked::assume_new());
     assert_eq!(t.c.phase(), Phase::Closed);
     assert!(t.c.poll_transmit_b(6_000, Tracked::assume_new()).is_none());
+}
+
+/// RFC 9000 §14.2: path 1 was validated by a small datagram, and the challenge in 1200 bytes that followed had no answer, so it
+/// carries nothing more. The client is there once again and back, and then path 0's ID is retired: the only one left is path 1's,
+/// which may not go to another address (§9.5). Nothing can be sent (§10).
+#[test]
+fn an_id_held_by_a_path_that_failed_its_mtu_check_is_no_path() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 4;
+    let mut t = open_with(&tp, &ptp());
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    // A small datagram: the amplification limit keeps the challenge small.
+    t.send_len(1, other.clone(), vec![Frame::Ping], 3_000, 100);
+    let x = t.challenge[1].take().expect("the new path is challenged");
+    t.send_len(1, other.clone(), vec![Frame::PathResponse(x)], 4_000, 100);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+    assert!(t.challenge[1].is_some(), "and challenged again, in 1200 bytes");
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 5_000);
+    assert_eq!(t.c.active_path(), 0);
+    let late = 4_000_000;
+    t.c.on_timeout_b(late, &rnd(33), Tracked::assume_new());
+    t.drain(late);
+    t.send(1, other, vec![Frame::Ping], late + 1_000);
+    t.send(0, L0.to_vec(), vec![Frame::Ping], late + 2_000);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.phase(), Phase::Open);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], late + 3_000);
+    assert_eq!(t.c.phase(), Phase::Closed);
+    assert!(t.c.close_info().is_none());
 }

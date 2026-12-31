@@ -318,17 +318,15 @@ phase-cl-gonemoved6 (9c6e789d2) is merged here: without its server fixes the fac
 **Proved: held.** `conn_stranded` of a Closed connection has `p10a::all_held`: every ID still on record that was issued once is some
 path's (`Connection::strand_active`; `lemma_held_but_cid`). So it reaches the shell with `conn_stranded`, with no new ensures.
 
-**False as the statement is** (`crates/quic/tests/stranded.rs` `closes_with_a_retired_id_whose_retire_has_not_gone_out`, run for the
-server's side; the statement's side by reading). The packet that strands also retires, by Retire Prior To, an ID nothing went under. The
-server closes silently, so no RETIRE_CONNECTION_ID goes out. `master::cid_for` drops an ID only on a RETIRE_CONNECTION_ID sent
-(`we_retired`), and an ID never sent `counts_for` every address: `no_path` is false. The server is lawful: RFC 9000 §5.1.2 "Upon receipt
-of an increased Retire Prior To field, the peer MUST stop using the corresponding connection IDs". **For a ruling:** in `no_path` alone,
-drop an ID whose sequence number is below a Retire Prior To received; refused still: an ID at or above it that nothing went under.
-`cid_for` itself is not to change (it is also the permission to send).
+**Retire Prior To: no gap.** An earlier version of this section said `no_path` still counted an ID retired by Retire Prior To before
+its RETIRE_CONNECTION_ID went out. That was a misreading: `master::we_retired` counts a Retire Prior To received, so `cid_for` is false of
+such an ID and the ruling ("`no_path` drops them") asks for no change. Witness of the server's side: `crates/quic/tests/stranded.rs`
+`closes_with_a_retired_id_whose_retire_has_not_gone_out` (RFC 9000 §5.1.2).
 
-**A second case, by reading, no run:** a validated path that failed its MTU check holds the only ID. `no_path` has no `too_small`.
+**The path that failed its MTU check: real, and fixed in `no_path`** (ruled; `an_id_held_by_a_path_that_failed_its_mtu_check_is_no_path`,
+docs/rca/2026-12-31-a-small-paths-id-counted-for-its-address.md). `no_path` also excuses a `too_small` address (RFC 9000 §14.2, §9.5).
 
-**Left after the rulings, not proved:**
+**Left, not proved:**
 1. Each ID of the acts' NEW_CONNECTION_ID frames is on quic's record at the stranded state (`noid_run::lemma_ids` has it for a datagram's
    unit), and one that left the entries is below Retire Prior To or retired.
 2. A path that cannot be used and holds an ID has sent under it: `lone` is off for some that did not (row cl-gonemoved-stranded).
@@ -345,8 +343,15 @@ Seed 0: every `quic`, `quictls` and `shell` module that the merge or the step ab
 quictls -p shell` and `textgate` pass. Seeds 0-4: `quic` `lifecycle`, `conn::{cids, stream_count, rx, rx_frames, hist, tx_commit}`, `path`,
 `api_spec::{conn_counted, conn_fed, conn_vocab::sat}`.
 
-**What is known of the red lemma.** It passes at 9c6e789d2 (1.9M), and here with `shell/noid_run` left out of `lib.rs`; with it declared,
-used or not, it fails on seeds 0 and 1. `counts_for` and the `quic` changes are not it (tried one by one). Each of its two calls alone
-passes if the lemma ensures `true`; with `!close_fits` to ensure even one call fails. Tried and failed: `hide` of fourteen specs, the goal
+**The red lemma: fixed.** Its one `hide(server_ok_run)` was the cost: without it `lemma_unfit_either` passes (verus-proof-techniques 24
+and 46). Every try below kept that `hide`.
+
+**What was known of it.** It passes at 9c6e789d2 (1.9M), and here with `shell/noid_run` left out of `lib.rs`; with it declared,
+used or not, it failed on seeds 0 and 1. `counts_for` and the `quic` changes are not it (tried one by one). Each of its two calls alone
+passed if the lemma ensured `true`; with `!close_fits` to ensure even one call failed. Tried and failed: `hide` of fourteen specs, the goal
 made an opaque atom, a wrapper for each branch, the branches in `lemma_unfit`, a module of its own, `noid_run` renamed or made a child of
-`no_id`, `later_room` declared first. The profile shows few quantifier instantiations (459), so the cost is not found.
+`no_id`, `later_room` declared first.
+
+**A second red lemma that no check had run.** `critic::fixed::lemma_rebound_unreached_rejects` was red since `counts_for` came to ask where
+an ID went last (8e31b3f41 here): its premise was `same_id`, a chain, which no longer counts. It now takes the direct join (`one_id`), as
+the statement does, and `!too_small`. The `critic` modules were not all run at that step; they are now.
