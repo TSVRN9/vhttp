@@ -51,3 +51,9 @@ shallow clone) and `requirements`' history walk (shallow). Not run: a whole crat
 
 The first-datagram part: `quick.sh` on `quictls/qsg::born_rtt` and `shell/{gone_tls,born_shut,gone_tls_born,gone_idle,act_ok}`, seeds 0 to 4;
 `cargo test --workspace`; the text gates.
+The token part: `shell/{gone_still,gone_brought,gone_lead,gone_idle,act_ok,gone_later,gone_spaced,gone_first}`, seeds 0 to 4. `gone_brought`'s
+`lemma_from_packet` ran out on seeds 1 and 4 once the conjunct was gone, until it left `ending` and `spent` folded.
+
+The `u64` bounds are not derivable from `quic`'s counters: an unvalidated path sends at most three times what it received, both counts fit 64 bits
+(`amp::AmpBudget`), and `lacks_room` itself counts `sent + n > u64::MAX` as no room. Nothing bounds a history below that, so `initial_room` keeps
+`bytes_to + 292 <= u64::MAX` and `closed_fits` its clock short of `u64::MAX`.
