@@ -1044,3 +1044,14 @@ wait for `sends_settled` (`lemma_table_upto`, `lemma_usable_unfailed`, `lemma_to
 `lemma_road_strayed`, `lemma_address_came`, `lemma_came_stayed`), and `tools/proof-uncalled.txt` is over `MAX_UNCALLED`.
 Seeds 0-4 pass on `met_table`, `met_born`, `met_views`, `chal_live_run` (`chal_poll` seeds 1-4); `cargo test --workspace`
 passed. Not run: seeds 1-4 of the other `met_*` modules and of the quic modules the timer clause changed; whole `shell`.
+
+The fact of the road, in the acts' words, is that the address the connection is on has not failed (`sends_settled`'s second
+half). Two of its steps are proved (`met_road`): a packet the connection follows clears the address it came from, marked or not
+yet validated (`lemma_followed_unfailed`), so a move back to such a path is covered; and at a standing clock the address does not
+fail unless a new send's wait is over already (`lemma_unfailed_kept`). Both wait for a caller, which makes `proof-callers` red for nine lemmas.
+
+The step left is the clock moving on. It needs a fact of every path of the table that no invariant holds yet: each unanswered
+send to it is either the challenge out, with the deadline the send's wait ends at (`chal_wait::chal_told` gives that of a
+history entry), or one whose wait was over when the challenge was given up. With served timers that leaves the road no send
+whose wait has just ended. It is one more joint induction with `lives_upto`, a step for each kind of unit; after it the timer's
+fall back takes `met_paths::lemma_usable_unfailed`, and `chal_live_run::lemma_live_upto` gives `sends_settled`.
