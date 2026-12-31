@@ -337,3 +337,16 @@ drop an ID whose sequence number is below a Retire Prior To received; refused st
 Checked (cl-pathact2, 2026-12-31): `quick.sh` on seeds 0-4 for the six `quic` modules of step 1 and for `shell` `noid_run`, `skel`,
 `act_ok`, `roads`, `early_home`, `born_shut`, `excused_run`, `paths_heard`, `assembly`, `paths_join`, `stay_sent`, `sent_known`,
 `settling`, `critic::{premises, fits}`; `cargo test -p quic -p quictls -p shell`; `textgate`. Red: `proof-callers` (`MAX_UNCALLED`, 85).
+
+## The merge of phase-cl-gonemoved6: checks, and one red lemma
+
+Seed 0: every `quic`, `quictls` and `shell` module that the merge or the step above changed passes, except **`shell::later_room`:
+`lemma_unfit_either` is over rlimit** (row cl-pathact2-unfit-either). `quic::conn::parts` has nothing to verify. `cargo test -p quic -p
+quictls -p shell` and `textgate` pass. Seeds 0-4: `quic` `lifecycle`, `conn::{cids, stream_count, rx, rx_frames, hist, tx_commit}`, `path`,
+`api_spec::{conn_counted, conn_fed, conn_vocab::sat}`.
+
+**What is known of the red lemma.** It passes at 9c6e789d2 (1.9M), and here with `shell/noid_run` left out of `lib.rs`; with it declared,
+used or not, it fails on seeds 0 and 1. `counts_for` and the `quic` changes are not it (tried one by one). Each of its two calls alone
+passes if the lemma ensures `true`; with `!close_fits` to ensure even one call fails. Tried and failed: `hide` of fourteen specs, the goal
+made an opaque atom, a wrapper for each branch, the branches in `lemma_unfit`, a module of its own, `noid_run` renamed or made a child of
+`no_id`, `later_room` declared first. The profile shows few quantifier instantiations (459), so the cost is not found.
