@@ -58,3 +58,14 @@ whatever the ACKs; the units that fail TLS otherwise (the pump's) have no such l
 
 **Checked**: `quick.sh` on `shell/{gone_spaced,gone_lead,gone_lone,gone_idle}`, seeds 0 to 4; `cargo test --workspace`, `cargo check
 --all-targets`, the text gates. Not run: a whole crate, ct-check, `mutants`.
+
+## A transport close of a later call, the packet's ACK having raised the probe timeout
+
+`gone_still::after_close_at` asked, of every such close, that no cut of the packet's frames gave a shorter period than the whole packet
+(`whole_period`). Only the arm of `took_whole` that names the period from the packet needs that: `waited_at` and `lasted_at` count the whole
+period from a later time. `closed_after` now holds also where one of the two is there, whatever the ACK did. It is the arm that
+`gone_lift::lemma_lasts` gives where the packet was taken before the unit that ended the connection, so the row's histories are no longer in
+`gone_excused`. No server code changed.
+
+**Checked**: `quick.sh` on `shell/{gone_still,gone_idle}`, seeds 0 to 4; `cargo test --workspace`, `cargo check --all-targets`, the text
+gates. Not run: a whole crate, ct-check, `mutants`.
