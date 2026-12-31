@@ -226,6 +226,7 @@ proof fn lemma_first_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
         lemma_home_path(h, cfg, l, b, x);
     }
     crate::gone_waited::lemma_three(h, cfg, l, b, x);
+    crate::closing_period::lemma_closed_bound(h, cfg, l, b, false);
     if b.last() is Opened {
         crate::gone_tls::lemma_upto_low(h, cfg, l, b, b.last()->Opened_p.frames.len());
     }

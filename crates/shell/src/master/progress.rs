@@ -779,12 +779,40 @@ pub open spec fn kept_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     if long && r < p || !long && p < r { p } else { r }
 }
 
-/// How long a connection that ended with the last act of `a` is kept. A packet that ends it does so at one of its frames, and what a server
-/// makes of the frames behind that one, or before it, is its own: the PTO is current as any number of them left it.
+/// Act `s` of `a` opened the last packet of those, and that packet brought the reason of our first CONNECTION_CLOSE, one that the server may
+/// close for and need not: a transport error found in what it read (`may_close_read`). The AEAD's limits are none: those close once the packets
+/// are through.
+#[verifier::opaque]
+pub open spec fn brought_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    &&& 0 <= s < a.len() && a[s] is Opened
+    &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Opened)
+    &&& !must_close(h, cfg, l, a)
+    &&& closed_by_us(h, a) matches Some((app, c)) && !app && c != AEAD_LIMIT_REACHED && may_close_read(h, cfg, l, a.take(s + 1), false, c)
+        && !may_close_read(h, cfg, l, a.take(s), false, c)
+}
+
+/// How long a connection that ended with the last act of `a` is kept. A packet that ends it, or brings the reason it is closed for
+/// (`brought_close`), does so at one of its frames, and what a server makes of the frames behind that one, or before it, is its own: the PTO is
+/// current as any number of them left it. A server that refuses a frame processes nothing behind it, so an ACK frame there gives its round trip
+/// no sample (`critic::ended`).
 pub open spec fn ended_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
     match a.last() {
         Act::Opened { p, .. } => kept_upto(h, cfg, l, a, p.frames.len(), long),
-        _ => kept_for(h, cfg, l, a, long),
+        _ => ended_closed(h, cfg, l, a, long),
+    }
+}
+
+/// `ended_for` where the last act of `a` opened no packet: `kept_for`; but where a packet brought the reason of our close (`brought_close`), the
+/// least time (without `long`) is the least over that packet's cuts too.
+#[verifier::opaque]
+pub open spec fn ended_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
+    let k = kept_for(h, cfg, l, a, long);
+    if !long && exists|s: int| #[trigger] brought_close(h, cfg, l, a, s) {
+        let s = choose|s: int| #[trigger] brought_close(h, cfg, l, a, s);
+        let p = kept_upto(h, cfg, l, a.take(s + 1), a[s]->Opened_p.frames.len(), false);
+        if k < p { k } else { p }
+    } else {
+        k
     }
 }
 
@@ -975,16 +1003,38 @@ pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
 //# Prior to validating the client address, servers MUST NOT send more
 //# than three times as many bytes as the number of bytes they have
 //# received.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# Once its closing or draining state ends, an endpoint SHOULD discard
+//# all connection state.
 /// Once it had done `n` of the acts `a` the server could close for an error that it need not close for, or because it was asked to stop
-/// (`may_close`); it opened and sent nothing since, for three PTOs (§10.2); and by the last reading of the clock the limit of §8.1 had no room for its
-/// CONNECTION_CLOSE where the client is. Of an error that must end the connection `end_at` tells the time, said or not.
+/// (`may_close`); it opened and sent nothing since, for three PTOs (§10.2); and when those were over, at the first clock read at or past their
+/// end, the limit of §8.1 had no room for its CONNECTION_CLOSE where the client is. The closing period has ended then, and the state SHOULD be
+/// discarded (§10.2): bytes that come later oblige nothing. Of an error that must end the connection `end_at` tells the time, said or not.
 #[verifier::opaque]
 pub open spec fn shut_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
     let to = current_path(h, cfg, l, a);
     &&& 0 < n <= a.len() && exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(n), app, c)
     &&& forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)
     &&& time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
-    &&& last_tick(a) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, to)
+    &&& first_read_past(h, a, time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false)) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, to)
+}
+
+/// The first clock read among the acts `a` at time `d` or later.
+pub open spec fn first_read_past(h: Seq<Ev>, a: Seq<Act>, d: int) -> Option<int>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        None
+    } else {
+        match first_read_past(h, a.drop_last(), d) {
+            Some(t) => Some(t),
+            None => match a.last() {
+                Act::Tick { at } if ev_now(h[at]) >= d => Some(at),
+                _ => None,
+            },
+        }
+    }
 }
 
 /// As of the first `n` events a CONNECTION_CLOSE may go to `to`: 292 bytes hold one in an Initial and a Handshake packet, with the longest IDs.

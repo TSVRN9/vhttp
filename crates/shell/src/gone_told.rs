@@ -1290,7 +1290,7 @@ pub(crate) proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 
 /// The close held back at the clock read `i`: two paths, or an address not validated before the last packet.
 #[verifier::spinoff_prover]
-proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+pub(crate) proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= i < units.len(),
