@@ -13,6 +13,7 @@ use crate::master::*;
 use crate::roads::{lemma_new_from, open_slot};
 use crate::recs::addrs_grew;
 use crate::theorem::*;
+use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_fed::conn_fed;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::path_heard::{tr, tr_grew};
@@ -20,6 +21,7 @@ use quic::api_spec::path_run::{lemma_timed_before, path_ran};
 use quic::datagram::PathId;
 use quic::path::{expiry, timed, Paths};
 use quic::route::ConnId;
+use quictls::api_spec::qs_view::SpecRand;
 
 verus! {
 
@@ -312,6 +314,52 @@ proof fn lemma_table_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(server_ok_run);
     }
     crate::paths_agree::lemma_view_keys(h, cfg, run, units, i, c);
+}
+
+/// A datagram's unit served the due timers of the connection its route names, at the server's clock.
+#[verifier::spinoff_prover]
+pub proof fn lemma_served_datagram(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, d: Seq<u8>, from: Addr,
+    now: u64, rnd: SpecRand)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] == (Unit::Datagram { d, from, now, rnd }),
+        route_spec(run[i].route, d) == quic::route::SpecRoute::Existing(c),
+    ensures
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+{
+    assert(crate::wake::worked_run(run[i], units[i], run[i + 1])) by {
+        reveal(server_ok_run);
+    }
+    assert(crate::wake::timers_run(run[i], c, now)) by {
+        reveal(crate::wake::routed_run);
+    }
+    crate::gone::lemma_unit_of(h, cfg, run, units, i);
+}
+
+/// ... and a backlog's unit those of the connection it moved.
+#[verifier::spinoff_prover]
+pub proof fn lemma_served_pump(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Pump,
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        run[i + 1].slots[c] != run[i].slots[c],
+    ensures
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+{
+    assert(crate::wake::worked_run(run[i], units[i], run[i + 1])) by {
+        reveal(server_ok_run);
+    }
+    crate::gone::lemma_unit_of(h, cfg, run, units, i);
+    let now = units[i]->Pump_now;
+    assert(crate::wake::timers_run(run[i], c, now)) by {
+        reveal(crate::wake::moved_run);
+    }
 }
 
 } // verus!
