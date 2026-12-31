@@ -114,7 +114,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
-            let wide = v.mtu_ok || if cur { (v.challenge->0).2 } else { past_wide(v.past, x) };
+            let wide = v.mtu_ok || (cur && (v.challenge->0).2) || past_wide(v.past, x);
             let retire = !cur && !wide && !v.owed && (v.challenge matches Some(c) && !c.2);
             PathVal {
                 state: PathState::Validated,

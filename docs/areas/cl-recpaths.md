@@ -747,3 +747,19 @@ are false of that code. Keeping them would take weakening an ensures.
   answer is counted (`counted_here`: `answer_counts` of the path's address, so also not `counted_elsewhere`). No caller yet.
 
 In `lemma_history_counted` a `hide` cost more than it saved (over the cap with, 14% without).
+
+### The validated path's case of the timer (1(b)): one fix, the lemma not proved
+
+What `chal_still::lemma_told_failed` lacks for a validated path: the server marks such a path (`mtu_failed`) only where
+`!mtu_ok`, so there the acts must say `!carried_full`. Read, not proved:
+
+- Fixed: an answer to the challenge out took that one's size alone, though a kept one with the same data had gone in 1200
+  bytes (docs/rca/2026-12-31-the-1200-bytes-a-drawn-twice-challenge-carried.md). Without it the statement below is false.
+- Owed in `quic` (a lemma of `val_run`): the current challenge and `past` together hold every one of the newest
+  `MAX_PAST + 1` asked in 1200 bytes, or `mtu_ok`. So an answer to data sent padded among those newest makes the path
+  `mtu_ok` (`mtu_ok` is never taken back).
+- Owed in the shell: an act's datagram of 1200 bytes carrying `d` is an `Asked { data: d, padded: true }` of the history (the
+  converse of `mtu_acts::lemma_full_sent`), then over the run `carried_full(h, a, x) ==>` every path of `x` is `mtu_ok`.
+- **Open, not settled:** that last line also needs `carried_full`'s Handshake disjunct, which is not `since_drop`, to hold
+  of a path the server forgot and made again. Whether a run can forget the handshake's path was not looked into. If it can,
+  the new path is not `mtu_ok` while the acts say 1200 bytes go there.

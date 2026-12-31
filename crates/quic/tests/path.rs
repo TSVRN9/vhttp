@@ -448,3 +448,15 @@ fn an_answer_older_than_the_newest_sends_is_not_taken() {
     assert_eq!(answer_first_after(8), Some(1));
     assert_eq!(answer_first_after(9), None);
 }
+
+/// The data of a challenge given up can be drawn again: its answer confirms the 1200 bytes the first one went in, though the
+/// one now out went short (docs/rca/2026-12-31-the-1200-bytes-a-drawn-twice-challenge-carried.md).
+#[test]
+fn an_answer_counts_the_1200_bytes_of_a_kept_challenge_with_the_same_data() {
+    let mut p = challenged(100, true);
+    let t = 10_000_000;
+    p.start_challenge(1, D(9), t, vstd::prelude::Ghost::assume_new());
+    assert_eq!(p.take_challenge(1, false, t, 999_000), Some(D(9)));
+    assert_eq!(p.on_response(D(9)), Some(1));
+    assert!(!p.needs_mtu_probe(1));
+}

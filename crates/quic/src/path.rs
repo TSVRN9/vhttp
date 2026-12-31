@@ -622,7 +622,7 @@ pub proof fn lemma_sole_one(o: Paths, p: PathId, q: PathId, data: [u8; 8])
 /// too, so that a padded probe can go (§8.2.3) and the small one's end says nothing of the MTU.
 pub open spec fn answered_path(p: SpecPath, data: [u8; 8]) -> SpecPath {
     let cur = answers(p, data);
-    let wide = p.mtu_ok || if cur { p.challenge.unwrap().2 } else { past_wide(p.past, data) };
+    let wide = p.mtu_ok || (cur && p.challenge.unwrap().2) || past_wide(p.past, data);
     let retire = !cur && !wide && !p.owed && (p.challenge matches Some(c) && !c.2);
     SpecPath {
         state: PathState::Validated,
@@ -2996,9 +2996,8 @@ impl Paths {
             takes(old(self).paths@[i as int]@, data),
             recent(old(self).paths@[i as int]@, data),
             cur == answers(old(self).paths@[i as int]@, data),
-            wide == (old(self).paths@[i as int]@.mtu_ok || if cur { old(self).paths@[i as int]@.challenge.unwrap().2 } else {
-                past_wide(old(self).paths@[i as int]@.past, data)
-            }),
+            wide == (old(self).paths@[i as int]@.mtu_ok || (cur && old(self).paths@[i as int]@.challenge.unwrap().2)
+                || past_wide(old(self).paths@[i as int]@.past, data)),
             failed == (!cur && old(self).paths@[i as int]@.mtu_failed && !wide),
         ensures
             final(self).paths.wf(),
@@ -3085,10 +3084,19 @@ impl Paths {
             },
             None => false,
         };
+        // A kept challenge may have the data of the one out: either going in 1200 bytes says the path carries them.
         let wide = self.paths.index(i).mtu_ok || if cur {
-            match self.paths.index(i).challenge {
+            (match self.paths.index(i).challenge {
                 Some((_, _, padded)) => padded,
                 None => false,
+            }) || match self.paths.index(i).past.find(data) {
+                Some(w) => w,
+                None => {
+                    proof {
+                        assert(!past_wide(self.paths@[i as int]@.past, data));
+                    }
+                    false
+                },
             }
         } else {
             wide
