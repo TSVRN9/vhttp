@@ -29,6 +29,7 @@ use crate::wake::timer_of;
 use crate::woven::*;
 use crate::still::all_within;
 use crate::wrote::lemma_led_heard;
+use crate::uses_took::reads_on;
 use quic::api_spec::numbered::spent_count;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
@@ -38,7 +39,7 @@ verus! {
 /// A close wanted at view `i`, of a connection that a packet ended, is one that the acts make too late.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr,
-    s: int)
+    s: int, e: int)
     requires
         one_clock(h),
         server_ok_run(h, cfg, run, units),
@@ -61,7 +62,7 @@ pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             &&& a.is_prefix_of(ms[j].acts)
             &&& closed_by_us(g, a) is None
             &&& stayed_till(h, ms[j], a, g.len() as int, x)
-            &&& took_far(a, s) && unended_upto(g, cfg, ms[j], a, s) && ending(g, cfg, ms[j], a.take(s + 1))
+            &&& reads_on(a, s, e) && took_far(a, s) && unended_upto(g, cfg, ms[j], a, e) && ending(g, cfg, ms[j], a.take(e + 1))
             &&& must_close(g, cfg, ms[j], a)
             &&& !spent(g, cfg, ms[j], a)
         }),
@@ -91,9 +92,21 @@ pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             assert(live_act(b[v]));
         }
         assert(quiet_after(a, s));
+        assert(unended_upto(g, cfg, z, a, s));
         lemma_earlier_over(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
     } else {
-        lemma_packet_over(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
+        assert(a[0] is Opened || a[0] is Refused) by {
+            let n = crate::strip::lemma_place(a, b, 0);
+            crate::strip::lemma_strip_len(a.take(n));
+            assert(b.take(0) =~= Seq::<Act>::empty());
+            assert(n == 0 ==> true);
+            if n > 0 {
+                assert(a.take(n)[0] == a[0]);
+            }
+        }
+        crate::took_read::lemma_read_far(h, z, a, g, s, e, x);
+        crate::took_read::lemma_ends_at(g, cfg, z, a, e);
+        lemma_packet_over(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s, e);
     }
 }
 

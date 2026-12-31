@@ -37,10 +37,16 @@ use quic::route::ConnId;
 verus! {
 
 /// By the acts until the clock read `h[n]` the client stayed at one address, we sent no CONNECTION_CLOSE, and the last thing heard was
-/// a packet, its datagram's first, that must end the connection, which nothing had before it.
+/// a packet, its datagram's first, that must end the connection by itself or with a stream read after it, which nothing had before.
 pub open spec fn took_and_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     until_tick(l, n) matches Some(a) && closed_by_us(h.take(n), a) is None && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x))
-        && exists|s: int| #[trigger] took_far(a, s) && unended_upto(h.take(n), cfg, l, a, s) && ending(h.take(n), cfg, l, a.take(s + 1))
+        && exists|s: int, t: int| #[trigger] reads_on(a, s, t) && took_far(a, s) && unended_upto(h.take(n), cfg, l, a, t) && ending(h.take(n), cfg, l, a.take(t + 1))
+}
+
+/// Act `t` of `a` is the packet `s` itself, or a `Read` after it with no clock read between: one that its unit's HTTP/3 made.
+pub open spec fn reads_on(a: Seq<Act>, s: int, t: int) -> bool {
+    &&& 0 <= s <= t < a.len() && (t == s || a[t] is Read)
+    &&& forall|k: int| s < k <= t ==> !((#[trigger] a[k]) is Tick)
 }
 
 /// **A Closed connection that a packet ended owes no close.**
@@ -65,9 +71,9 @@ pub proof fn lemma_took_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     let a = until_tick(z, n)->0;
     lemma_ended_facts(t, h, cfg, ls, ms, j, c, k);
     let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x);
-    let s = choose|s: int| #[trigger] took_far(a, s) && unended_upto(g, cfg, z, a, s) && ending(g, cfg, z, a.take(s + 1));
+    let (s, e) = choose|s: int, e: int| #[trigger] reads_on(a, s, e) && took_far(a, s) && unended_upto(g, cfg, z, a, e) && ending(g, cfg, z, a.take(e + 1));
     if close_wanted(g, cfg, z, a, pk) {
-        lemma_took_case(h, cfg, run, units, ls, ms, i, c, j, x, s);
+        lemma_took_case(h, cfg, run, units, ls, ms, i, c, j, x, s, e);
     }
     reveal(owing);
 }

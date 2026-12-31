@@ -412,6 +412,8 @@ mod took_run;
 #[cfg(verus_keep_ghost)]
 mod took_over;
 #[cfg(verus_keep_ghost)]
+mod took_read;
+#[cfg(verus_keep_ghost)]
 mod uses_silent;
 #[cfg(verus_keep_ghost)]
 mod took_case;

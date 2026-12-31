@@ -27,6 +27,8 @@ use crate::wake::timer_of;
 use crate::woven::*;
 use crate::still::all_within;
 use crate::wrote::lemma_led_heard;
+use crate::took_read::{ends_at, lemma_packet_end, read_far};
+use crate::took_run::app_kept;
 use quic::api_spec::numbered::spent_count;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
@@ -36,7 +38,7 @@ verus! {
 /// The unit that ended the connection by the packet `a[s]` it took: its period has passed at view `i`, so what must end it has had it out.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_packet_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId,
-    v: int, j: int, x: Addr, s: int)
+    v: int, j: int, x: Addr, s: int, e: int)
     requires
         one_clock(h),
         server_ok_run(h, cfg, run, units),
@@ -63,7 +65,7 @@ pub(crate) proof fn lemma_packet_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
             &&& a.is_prefix_of(ms[j].acts)
             &&& closed_by_us(g, a) is None
             &&& took_far(a, s) && strip(b.take(v)) == strip(a.take(s))
-            &&& unended_upto(g, cfg, ms[j], a, s) && ending(g, cfg, ms[j], a.take(s + 1))
+            &&& read_far(g, a, s, e, x) && ends_at(g, cfg, ms[j], a, e)
             &&& must_close(g, cfg, ms[j], a)
             &&& !spent(g, cfg, ms[j], a)
         }),
@@ -102,8 +104,11 @@ pub(crate) proof fn lemma_packet_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     assert(q.push(y).drop_last() =~= q);
     assert(time_of(g, a.take(s + 1)) == time_of(g, q));
     assert(3 * p >= ended_for(g, cfg, z, q.push(y), false));
-    assert forall|k: int| 0 <= k < s + 1 implies !ending(g, cfg, z, #[trigger] a.take(k)) by {}
-    lemma_end_first(g, cfg, z, a, s + 1);
+    assert(0 <= s <= e < a.len()) by {
+        reveal(crate::took_read::read_far);
+    }
+    crate::took_read::lemma_life_there(h, cfg, run, units, m, i, c, j);
+    lemma_packet_end(h, cfg, run, units, ms[j], i, m, c, v, j, x, s, e, p, q.push(y));
 }
 
 } // verus!
