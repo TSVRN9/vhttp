@@ -763,3 +763,14 @@ What `chal_still::lemma_told_failed` lacks for a validated path: the server mark
 - **Open, not settled:** that last line also needs `carried_full`'s Handshake disjunct, which is not `since_drop`, to hold
   of a path the server forgot and made again. Whether a run can forget the handshake's path was not looked into. If it can,
   the new path is not `mtu_ok` while the acts say 1200 bytes go there.
+
+### The transmit step of `live_told` (item 2), with the wait's premise as a hypothesis
+
+`chal_sends::lemma_told_transmit`: from the view a `Transmit` unit starts at (`chal_unit::starts`), on the path the acts are
+on and not failed (`chal_went::settled_on`, which is `sends_settled`'s fact), the unit keeps `live_told`. A datagram with a
+PATH_CHALLENGE is the live send of its path (`lemma_live_start`, by `chal_unit`'s equality of the two waits); any other leaves
+what each path times. By `quic`'s `api_spec::path_sent::{lemma_sent_timed, lemma_sent_asked}`. No caller yet: the run's
+induction (item 3), which also owes `trs_lawful`, `addrs_apart` and the table's keys at the unit's start.
+
+`chal_still::send_live` now takes the statement's time and the server's clock apart (`clock`: a deadline past the clock's
+largest value is that value), so `lemma_told_failed` asks `last_now < u64::MAX`, as `lemma_told_unit` already does.

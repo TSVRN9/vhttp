@@ -33,7 +33,16 @@ verus! {
 /// The acts `a` have a live send for the challenge that path `q`, at `x`, times.
 #[verifier::opaque]
 pub open spec fn send_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Paths, q: PathId, x: Addr) -> bool {
-    exists|n: int| #[trigger] live_at(h, cfg, l, a, n, x, (ps.path(q).challenge->0).0@, expiry(ps.path(q)) as int)
+    exists|n: int, t: int| #[trigger] live_at(h, cfg, l, a, n, x, (ps.path(q).challenge->0).0@, t) && expiry(ps.path(q)) == clock(t)
+}
+
+/// The time `t` on the server's clock, which stops at its largest value.
+pub open spec fn clock(t: int) -> int {
+    if t <= u64::MAX {
+        t
+    } else {
+        u64::MAX as int
+    }
 }
 
 /// The acts `b` past `a` opened a packet.
@@ -108,13 +117,13 @@ pub proof fn lemma_told_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         assert(m.contains_key(q) && m2[q] == m[q]);
         assert(send_live(h, cfg, l, a, ps, q, m[q]));
         reveal(send_live);
-        let (d, t) = ((ps.path(q).challenge->0).0@, expiry(ps.path(q)) as int);
-        let n = choose|n: int| #[trigger] live_at(h, cfg, l, a, n, m[q], d, t);
+        let d = (ps.path(q).challenge->0).0@;
+        let (n, t) = choose|n: int, t: int| #[trigger] live_at(h, cfg, l, a, n, m[q], d, t) && expiry(ps.path(q)) == clock(t);
         assert forall|i: int| a.len() <= i < b.len() implies !#[trigger] meets(h, b, i, m[q], d, t) by {
             assert(!(b[i] is Sent) && !(b[i] is Opened));
         }
         lemma_live_grown(h, cfg, l, a, b, n, m[q], d, t);
-        assert(live_at(h, cfg, l, b, n, m2[q], (ps2.path(q).challenge->0).0@, expiry(ps2.path(q)) as int));
+        assert(live_at(h, cfg, l, b, n, m2[q], (ps2.path(q).challenge->0).0@, t) && expiry(ps2.path(q)) == clock(t));
     }
 }
 
@@ -262,19 +271,23 @@ proof fn lemma_path_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     let x = run[i].slots[c].addrs[q];
     let (ps, ps2) = (run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths);
     let e = (ps.path(q).challenge->0).0;
-    let t = expiry(ps.path(q)) as int;
-    let n = choose|n: int| #[trigger] live_at(h, cfg, l, a, n, x, e@, t);
+    let (n, t) = choose|n: int, t: int| #[trigger] live_at(h, cfg, l, a, n, x, e@, t) && expiry(ps.path(q)) == clock(t);
     assert(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open) by {
         reveal(open_slot);
     }
-    lemma_heard_early(h, cfg, run, units, i, c, q, x, t);
+    let due = expiry(ps.path(q)) as int;
+    lemma_heard_early(h, cfg, run, units, i, c, q, x, due);
+    // A packet from `x` at the challenge's own time or later is one at the clock's reading of it or later.
+    assert forall|k: int| a.len() <= k < b.len() implies !#[trigger] came_from(h, b, k, x, t) by {
+        assert(!came_from(h, b, k, x, due));
+    }
     assert(heard_before(h, a, b, x, t)) by {
         reveal(heard_some);
         reveal(heard_before);
     }
     assert(quic::path::answers(ps2.path(q), e));
     lemma_live_unit(h, cfg, l, run, units, i, c, q, n, x, e, t);
-    assert(live_at(h, cfg, l, b, n, x, (ps2.path(q).challenge->0).0@, expiry(ps2.path(q)) as int));
+    assert(live_at(h, cfg, l, b, n, x, (ps2.path(q).challenge->0).0@, t) && expiry(ps2.path(q)) == clock(t));
 }
 
 /// The acts go on.
@@ -392,6 +405,7 @@ pub proof fn lemma_told_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Sp
         run[k].slots[c].addrs.contains_key(q),
         timed(run[k].slots[c].q.h3s.conn.paths.paths.path(q)),
         expiry(run[k].slots[c].q.h3s.conn.paths.paths.path(q)) <= run[k].last_now,
+        run[k].last_now < u64::MAX,
         !crate::paths_valid::path_told(run[k], c, run[k].slots[c].addrs[q]),
     ensures
         path_failed(h, cfg, l, acts_of(run, units, k, c, k), run[k].slots[c].addrs[q]),
@@ -410,8 +424,7 @@ pub proof fn lemma_told_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Sp
     }
     reveal(send_live);
     let d = (ps.path(q).challenge->0).0@;
-    let t = expiry(ps.path(q)) as int;
-    let n = choose|n: int| #[trigger] live_at(h, cfg, l, a, n, x, d, t);
+    let (n, t) = choose|n: int, t: int| #[trigger] live_at(h, cfg, l, a, n, x, d, t) && expiry(ps.path(q)) == clock(t);
     lemma_live_failed(h, cfg, l, a, n, x, d, t);
 }
 

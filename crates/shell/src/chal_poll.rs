@@ -57,6 +57,7 @@ pub proof fn lemma_send_open(c: SpecQuicServer, now: u64, d: SpecQuicServer, p: 
             &&& dg.path == p
             &&& d.h3s.conn.v_out_log().last() == dg
             &&& s.paths.paths == c.h3s.conn.paths.paths
+            &&& forall|q: PathId| #[trigger] d.h3s.conn.paths.paths.has(q) == s.paths.paths.has(q)
             &&& asks_one(dg) ==> s == c.h3s.conn && c.h3s.conn.v_phase_spec() is Open
             &&& d.h3s.conn.v_phase_spec() is Open ==> c.h3s.conn.v_phase_spec() is Open && s == c.h3s.conn
             &&& s == c.h3s.conn ==> d.h3s.conn.now == quic::api_spec::ld_run::clamped(now, c.h3s.conn.now)

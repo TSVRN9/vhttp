@@ -5,9 +5,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::conn_on::of_send;
 #[cfg(verus_keep_ghost)]
-use super::path_heard::{frame_out, path_frames, paths_sent, tr, tr_grew};
+use super::path_heard::{asked_pto, frame_out, path_frames, paths_sent, tr, tr_grew};
 #[cfg(verus_keep_ghost)]
-use super::path_run::{path_ran, run_may, val_run};
+use super::path_run::{lemma_may_before, path_ran, run_may, val_may, val_run};
+#[cfg(verus_keep_ghost)]
+use crate::lifecycle::{spec_sat3, spec_sat_add};
 #[cfg(verus_keep_ghost)]
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
@@ -179,6 +181,84 @@ pub proof fn lemma_sent_timed(a: Paths, b: Paths, r: Option<SpecOutDatagram>, no
             }
         },
     }
+}
+
+/// Once a challenge went, nothing a send does times it again.
+proof fn lemma_no_ask(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        tr_grew(a, b),
+        forall|i: int| a.len() <= i < b.len() ==> of_send(#[trigger] b[i]),
+        run_may(b),
+        val_run(a).challenge is Some,
+        !val_run(a).owed,
+    ensures
+        val_run(b).challenge == val_run(a).challenge,
+        !val_run(b).owed,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        assert(tr_grew(a, c)) by {
+            assert forall|i: int| 0 <= i < a.len() implies #[trigger] c[i] == a[i] by {
+                assert(b[i] == a[i]);
+            }
+        }
+        assert forall|i: int| a.len() <= i < c.len() implies of_send(#[trigger] c[i]) by {
+            assert(c[i] == b[i]);
+        }
+        lemma_may_before(c, b);
+        lemma_no_ask(a, c);
+        assert(of_send(b[b.len() - 1]));
+        assert(b.take(c.len() as int) =~= c);
+        assert(val_may(val_run(b.take(c.len() as int)), b[c.len() as int]));
+    }
+}
+
+/// A datagram that carries a PATH_CHALLENGE leaves its path timing that data, three times its PTO from the send (RFC 9000
+/// §8.2.4).
+pub proof fn lemma_sent_asked(a: Paths, b: Paths, d: SpecOutDatagram, now: u64, pto: u64, i: int)
+    requires
+        paths_sent(a, b, Some(d), now),
+        asked_pto(a, b, d.path, pto),
+        b.wf(),
+        b.has(d.path),
+        0 <= i < path_frames(d).len(),
+        path_frames(d)[i] is PathChallenge,
+    ensures
+        b.path(d.path).challenge is Some,
+        (b.path(d.path).challenge->0).0@ == path_frames(d)[i]->PathChallenge_0,
+        (b.path(d.path).challenge->0).1 == spec_sat_add(now, spec_sat3(pto)),
+        !b.path(d.path).owed,
+{
+    let q = d.path;
+    let (t, u, fs) = (tr(a, q), tr(b, q), path_frames(d));
+    lemma_held_ran(b, q);
+    lemma_poll_events(a, b, d, now, q);
+    let m = t.len() + i;
+    let x = fs[i]->PathChallenge_0;
+    assert(fs[i] == SpecFrame::PathChallenge(x));
+    reveal(paths_sent);
+    assert(frame_out(u[t.len() + i], fs[i], now, crate::datagram::out_datagram_len(d)));
+    assert(u[m] is Asked && u[m]->Asked_data@ == x);
+    assert(u[m]->Asked_pto_us == pto) by {
+        reveal(asked_pto);
+    }
+    let v = u.take(m + 1);
+    assert(run_may(v)) by {
+        lemma_may_before(v, u);
+    }
+    assert(v.drop_last() =~= u.take(m));
+    assert(v.last() == u[m]);
+    assert(val_run(v).challenge is Some && !val_run(v).owed);
+    assert(tr_grew(v, u)) by {
+        assert forall|k: int| 0 <= k < v.len() implies #[trigger] u[k] == v[k] by {}
+    }
+    assert forall|k: int| v.len() <= k < u.len() implies of_send(#[trigger] u[k]) by {
+        assert(t.len() <= k < u.len());
+    }
+    lemma_no_ask(v, u);
 }
 
 /// A challenge sent among the events of a send has the data that waits after them.

@@ -368,6 +368,8 @@ pub mod chal_wait;
 #[cfg(verus_keep_ghost)]
 pub mod chal_answered;
 #[cfg(verus_keep_ghost)]
+pub mod chal_sends;
+#[cfg(verus_keep_ghost)]
 pub mod chal_due;
 #[cfg(verus_keep_ghost)]
 pub mod chal_dgram;
