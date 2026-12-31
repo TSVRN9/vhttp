@@ -81,11 +81,11 @@ proof fn lemma_counted(fs: Seq<Fr>, i: int)
 }
 
 /// Nothing forgot the path: the acts since it was last forgotten are all of them.
-proof fn lemma_not_dropped(a: Seq<Act>, to: Addr)
+proof fn lemma_not_dropped(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     requires
         forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] is Dropped),
     ensures
-        since_drop(a, to) == a,
+        since_drop(h, a, to) == a,
     decreases a.len(),
 {
     if a.len() > 0 {
@@ -93,7 +93,7 @@ proof fn lemma_not_dropped(a: Seq<Act>, to: Addr)
         assert forall|i: int| 0 <= i < a.drop_last().len() implies !(#[trigger] a.drop_last()[i] is Dropped) by {
             assert(a.drop_last()[i] == a[i]);
         }
-        lemma_not_dropped(a.drop_last(), to);
+        lemma_not_dropped(h, a.drop_last(), to);
         assert(a.drop_last().push(a.last()) =~= a);
     }
 }
@@ -171,10 +171,10 @@ proof fn lemma_unanswered(g: Seq<Ev>, h: Seq<Ev>, z: Life, a: Seq<Act>, n: int, 
     requires
         stayed_till(h, z, a, n, x),
     ensures
-        !answered_in(g, since_drop(a, x), x, false),
+        !answered_in(g, since_drop(g, a, x), x, false),
 {
     assert forall|e: int| 0 <= e < a.len() implies !(#[trigger] a[e] is Dropped) by {}
-    lemma_not_dropped(a, x);
+    lemma_not_dropped(g, a, x);
     reveal(answered_in);
     if answered_in(g, a, x, false) {
         let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(

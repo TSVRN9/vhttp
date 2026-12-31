@@ -2,6 +2,7 @@
 //! every packet sent as outstanding, so its table of packets may be "full" where the whole life's is not (`master::errors::full_table`): then a
 //! reason that exists of the one says nothing of the other. `shut_silent::lemma_over_still` reads it off the run, for both; here it is in the
 //! master's own predicates, and carried.
+use quic::frame::SpecFrame;
 use crate::exact::*;
 use vstd::prelude::*;
 

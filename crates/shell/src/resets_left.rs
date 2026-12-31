@@ -525,7 +525,7 @@ pub proof fn lemma_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         all_behind_heard(h, cfg, run, units, ls, ms),
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
-        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, ms[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, cfg, ms[j]),
         1 <= at < h.len() && h[at] is Recv,
         0 <= j < ms.len(),
         !unlucky_turn(h, ms, at),

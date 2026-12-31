@@ -233,7 +233,7 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         if reset_corner(h, cfg, ys, at, j) && told_left(run, units, at) {
             reveal(resets_answered);
         } else if reset_corner(h, cfg, ys, at, j) {
-            lemma_not_first(h, ys, ms, at, j);
+            lemma_not_first(h, cfg, ys, ms, at, j);
             reveal(both_lives);
             lemma_behind_heard(h, cfg, run, units, ys, ms, at, j);
             assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j));
