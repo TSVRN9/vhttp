@@ -3287,6 +3287,7 @@ fn datagram_unit<'a, U: Units<'a>, I: Io>(
             &&& U::capped() ==> final(b).asked() + m_told_all() <= old(b).asked() + m_datagram(len as nat)
         },
 {
+    hide(crate::told_token::left_due);
     let ghost v2 = u.view();
     let d = slice_subrange(array_as_slice(rx), 0, len);
     proof {
