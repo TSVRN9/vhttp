@@ -37,3 +37,11 @@ with no packet number left (`phase-cl-joinlives` holds 6277de602 now, so it can 
 
 Read for the first of these: `quictls::qsg::keychg` has `mad_of` of the refused batch up to `key_changes`; its caller
 `qsg::events::apply_checked` / `apply` and the call relations in `call_at` do not carry it, so `gone_tls::ended_call` cannot read it.
+
+## The merge of `phase-cl-joinlives`, tried and backed out (not verified, nothing of it is committed)
+At f9b307cda it is 552 commits ahead of the merge base. It conflicts in `uses_rest`, `client_reset`, `uses_held`, the theorem-clauses skill,
+`tools/proof-uncalled.txt` and `tools/mutants/U2-M1.patch`.
+- `uses_rest::lives_asleep_rest`: each side excludes what the other does not. The merged premise takes both sides' exclusions (ours: the
+  `Close` of a Closed slot that spoke or took, the two `Wake` cases; theirs: `full_duty`, `short_duty`, `free_held`, `left_held`).
+- The last hunk of `uses_rest`: ours calls `lemma_in_hand`, theirs `lemma_owed_in_hand` with `keeps || may_leave`.
+- `client_reset`: the two sides split the same over-limit lemma differently.
