@@ -1003,7 +1003,7 @@ impl Connection {
         lemma_pto_max_same(o.rs.view(), self.rs.view(), slots(o.paths.ids()), o.peer_mad_spec());
     }
 
-    /// A step of the backlog leaves the PTO no higher (RFC 9002 §6.2.1).
+    /// A step of the backlog leaves the PTO as it was (RFC 9002 §6.2.1): it keeps the estimate of every path.
     pub(super) proof fn lemma_pumped_pto_spec(&self, o: Connection)
         requires
             o.wf(),
@@ -1012,7 +1012,7 @@ impl Connection {
             self.peer_tp == o.peer_tp,
             crate::api_spec::ld_heard::pumped(o.rs.ld(), self.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed),
         ensures
-            self.pto_spec() <= o.pto_spec(),
+            self.pto_spec() == o.pto_spec(),
     {
         reveal(parts::wf_pn);
         assert(o.wf_pn() && self.wf_pn());
