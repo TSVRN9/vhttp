@@ -397,9 +397,6 @@ proof fn lemma_flown_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         slot_shown(run[k + 1], c),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
     if !run[k].slots.contains_key(c) {
         lemma_new_conn(h, cfg, run, units, k, c, n);
     } else if n < life_at(run, units, k, c).acts.len() {

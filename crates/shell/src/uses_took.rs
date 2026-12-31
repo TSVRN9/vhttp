@@ -68,7 +68,26 @@ pub proof fn lemma_took_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     let s = choose|s: int| #[trigger] took_far(a, s) && unended_upto(g, cfg, z, a, s) && ending(g, cfg, z, a.take(s + 1));
     if close_wanted(g, cfg, z, a, pk) {
         lemma_took_case(h, cfg, run, units, ls, ms, i, c, j, x, s);
+        lemma_over_unwanted(g, cfg, z, a, pk);
     }
+    lemma_unwanted_unowed(h, cfg, z, n, timer_of(t.r.views[k], c), pk);
+}
+
+/// An end that is over asks no close.
+proof fn lemma_over_unwanted(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, pk: PacketKind)
+    requires
+        end_at(g, cfg, z, a, false) matches Some(t) && t <= time_of(g, a),
+    ensures
+        !close_wanted(g, cfg, z, a, pk),
+{
+}
+
+proof fn lemma_unwanted_unowed(h: Seq<Ev>, cfg: SpecConfig, z: Life, n: int, until: Option<u64>, pk: PacketKind)
+    requires
+        !close_wanted(h.take(n), cfg, z, until_tick(z, n)->0, pk),
+    ensures
+        !owing(h, cfg, z, n, until, Duty::Close(pk)),
+{
     reveal(owing);
 }
 

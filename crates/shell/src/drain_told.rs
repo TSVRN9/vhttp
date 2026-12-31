@@ -389,6 +389,43 @@ pub proof fn lemma_reset_at_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     assert(w3.ls[w3.who[c]].acts == w2.ls[w2.who[c]].acts);
 }
 
+/// ... for the datagram of the turn is a reset of it: split from `lemma_reset_said` for the rlimit.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_heard(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        u is Datagram || u is Told,
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open || old.slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        !peer_closed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
+    ensures
+        taken_up(old, u, new) is Some,
+        reset_now(conn_in(old, c), new.slots[c].q, taken_up(old, u, new)->Some_0.1),
+{
+    let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new));
+    if u is Datagram {
+        let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+        assert(dispatch_ok(old, dg, from, now, rnd, new));
+        assert(at is Some && at->Some_0.1 == dg);
+        lemma_datagram_drained(old, dg, from, now, rnd, new, c);
+    } else {
+        let (e, dg, from, now) = (u->Told_c, u->Told_d, u->Told_from, u->Told_now);
+        assert(crate::told_token::told_step(old, e, dg, from, now, new));
+        assert(e == c) by {
+            if e != c {
+                assert(new.slots[c] == old.slots[c]);
+            }
+        }
+        let t = dg.subrange(dg.len() - 16, dg.len() as int);
+        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, t, now, new.slots[c].q, ev);
+        lemma_reset_drained(old.slots[c].q, t, now, new.slots[c].q, ev);
+        assert(at is Some && at->Some_0.1 == dg);
+    }
+}
+
 /// A datagram that left an open or closing connection draining, with no CONNECTION_CLOSE of the client's: the life says it was reset.
 #[verifier::spinoff_prover]
 proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
@@ -422,25 +459,7 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
     assert(m.who.contains_key(d) && m.who[d] == j);
     assert(d == c);
     let (p, q, at) = (conn_in(old, c), new.slots[c].q, taken_up(old, u, new));
-    if u is Datagram {
-        let (dg, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-        assert(dispatch_ok(old, dg, from, now, rnd, new));
-        assert(at is Some && at->Some_0.1 == dg);
-        lemma_datagram_drained(old, dg, from, now, rnd, new, c);
-    } else {
-        let (e, dg, from, now) = (u->Told_c, u->Told_d, u->Told_from, u->Told_now);
-        assert(crate::told_token::told_step(old, e, dg, from, now, new));
-        assert(e == c) by {
-            if e != c {
-                assert(new.slots[c] == old.slots[c]);
-            }
-        }
-        let t = dg.subrange(dg.len() - 16, dg.len() as int);
-        let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, t, now, new.slots[c].q, ev);
-        lemma_reset_drained(old.slots[c].q, t, now, new.slots[c].q, ev);
-        assert(at is Some && at->Some_0.1 == dg);
-    }
-    assert(reset_now(p, q, at->Some_0.1));
+    lemma_reset_heard(old, u, new, c);
     assert(said_acts(p, q, m.ls[j].acts, at) == seq![Act::Reset { at: at->Some_0.0 }]);
     let y = w2.ls[j].acts;
     assert(y == m.ls[j].acts + seq![Act::Reset { at: at->Some_0.0 }]);
