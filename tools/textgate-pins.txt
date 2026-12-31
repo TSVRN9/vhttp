@@ -1663,6 +1663,7 @@ mod crates/shell/src/lib.rs pub uses_rest ;
 mod crates/shell/src/lib.rs pub uses_close ;
 mod crates/shell/src/lib.rs pub uses_held ;
 mod crates/shell/src/lib.rs uses_initial ;
+mod crates/shell/src/lib.rs ended_arms ;
 mod crates/shell/src/lib.rs uses_ended ;
 mod crates/shell/src/lib.rs uses_took ;
 mod crates/shell/src/lib.rs uses_tls ;
