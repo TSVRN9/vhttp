@@ -717,12 +717,10 @@ place of `chal_expired::unmet`, which had no user. Over a unit:
 - no packet at or after the deadline: the connection had its due timers served, and every act of the unit says its clock read
   (`chal_time::lemma_heard_early`).
 
-That every path timing a challenge has such a send is `chal_still::live_told`; a unit that is no transmit and no observation
-keeps it (`lemma_told_unit`, the served timers by `lemma_served_datagram`, `lemma_served_pump`).
+That every path timing a challenge has such a send is `chal_still::live_told`; a unit that is no transmit keeps it (`lemma_told_unit`, the served timers by `lemma_served_datagram`, `lemma_served_pump`).
 
 Not yet: the transmit (the send that times a challenge is `lemma_live_start`'s; which send it is needs `chals_upto`'s wait, so
-`sends_settled`, and that no later send of the poll asked the address again), the observation (only a clock read adds acts),
-the run's induction, and the timer's unit itself (the path's `validated`, `carried_full` and `mtu_ok` against the acts). None
+`sends_settled`, and that no later send of the poll asked the address again), the run's induction, and the timer's unit itself (the path's `validated`, `carried_full` and `mtu_ok` against the acts). None
 of these lemmas has a caller yet, so nothing has left the premise.
 
 In `chal_still` a `hide` cost more than it saved (6% of the cap without, over it with), and the open form of `roads::open_slot`
