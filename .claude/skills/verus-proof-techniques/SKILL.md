@@ -813,3 +813,7 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - **`as nat` of a difference that may be negative says nothing**: a cost passed to a lemma goes as `int`.
 - **A pinned fn near the cap, or a file mutant patches touch.** `rfc-quantity` hashes a pinned fn with its attributes and callees. `#[verifier::spinoff_prover]` on an unpinned neighbour verified before it in the module changes its shared solver:
   `quic` `recv_stream::lemma_recv_anchor` 8.2M to 4.7M by it on `lemma_polled_split`. Try two or three neighbours and keep one `scripts/rfc-quantity.sh` accepts. Written on the fn's own line, it moves no line (else `scripts/mutants.sh rekey`).
+
+## From cl-asleep22
+- **A lemma spins when a plain fact it needs is inside an `opaque` predicate.** A bound like `0 <= s <= e` held by an opaque relation makes a later `d == z` over `take`s
+  unprovable, and z3 runs out rather than saying which fact is missing (`took_read::lemma_packet_end`). Make the bounds plain `requires` beside the opaque name.
