@@ -9,6 +9,7 @@ use crate::dropped::{slot_sound, slots_sound};
 use crate::exact::*;
 use crate::excused_run::*;
 use crate::heard::*;
+use crate::heard_step::act_of;
 use crate::heard_out::*;
 use crate::lives::*;
 use crate::master::*;
@@ -65,9 +66,221 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
 pub open spec fn left_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
     let (d, from, s, t) = (units[k]->Datagram_d, units[k]->Datagram_from, run[k], run[k + 1]);
     route_spec(s.route, d) matches SpecRoute::Existing(b) && token_owner(s, d, from) matches Some(c) && c != b && (!(s.slots.contains_key(b)
-        && t.slots.contains_key(b) && took_none(s.slots[b].q, t.slots[b].q)) || (s.slots.contains_key(b) && t.slots.contains_key(b)
-        && shut_out(s.slots[b], from) && t.slots[b].q.stash is Some))
+        && t.slots.contains_key(b) && (took_none(s.slots[b].q, t.slots[b].q) || entry_new(s.slots[b].q.log, t.slots[b].q.log)))
+        || (s.slots.contains_key(b) && t.slots.contains_key(b) && shut_out(s.slots[b], from) && t.slots[b].q.stash is Some))
 }
+
+/// The log gained a packet that the connection's life has as an act: one opened, or one refused.
+pub open spec fn entry_new(a: Seq<quictls::glue::TlsCall>, b: Seq<quictls::glue::TlsCall>) -> bool {
+    exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i] is Got || b[i] is Bad) && kept(b[i])
+}
+
+/// Entry `i` is one the step added, a packet's, that the life keeps (`entry_new`'s witness, closed where it is only handed on).
+#[verifier::opaque]
+spec fn entry_at(a: Seq<quictls::glue::TlsCall>, b: Seq<quictls::glue::TlsCall>, i: int) -> bool {
+    &&& a.len() <= i < b.len()
+    &&& b[i] is Got || b[i] is Bad
+    &&& kept(b[i])
+}
+
+/// The unit's datagram, which names connection `b`, and whose token is another's: `b` took nothing of it.
+pub open spec fn behind_quiet(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
+    let (d, s, t) = (units[k]->Datagram_d, run[k], run[k + 1]);
+    route_spec(s.route, d) matches SpecRoute::Existing(b) && s.slots.contains_key(b) && t.slots.contains_key(b) && took_none(s.slots[b].q,
+        t.slots[b].q)
+}
+
+/// An entry the log keeps is one of its acts.
+proof fn lemma_entry_listed(log: Seq<quictls::glue::TlsCall>, n: int, k: int, at: int, r: int, m: nat, i: int) -> (j: int)
+    requires
+        0 <= n <= i < k <= log.len(),
+        kept(log[i]),
+    ensures
+        0 <= j < log_acts(log, n, k, at, r, m).len(),
+        log_acts(log, n, k, at, r, m)[j] == act_of(log[i], at, r, seen_acts(log, n, log[i], m)),
+    decreases k,
+{
+    reveal_with_fuel(log_acts, 2);
+    if i == k - 1 {
+        log_acts(log, n, k - 1, at, r, m).len() as int
+    } else {
+        lemma_entry_listed(log, n, k - 1, at, r, m, i)
+    }
+}
+
+/// A packet's entry that the step added is an act of the life after it, of the datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_entry_in(l: Life, m: Life, p: Seq<quictls::glue::TlsCall>, q: Seq<quictls::glue::TlsCall>, at: int, r: int, i: int)
+    requires
+        (l.acts + heard_more(l, p, q, at, r)).is_prefix_of(m.acts),
+        entry_at(p, q, i),
+    ensures
+        answered_in_life(m, at),
+{
+    reveal(entry_at);
+    let x = lemma_entry_listed(q, p.len() as int, q.len() as int, at, r, l.acts.len(), i);
+    let e = l.acts.len() + x;
+    let xs = heard_more(l, p, q, at, r);
+    assert((l.acts + xs)[e] == xs[x]);
+    assert(m.acts[e] == act_of(q[i], at, r, seen_acts(q, p.len() as int, q[i], l.acts.len())));
+}
+
+/// Life `z` opened or refused a packet of `h[at]`.
+spec fn answered_in_life(z: Life, at: int) -> bool {
+    exists|e: int| 0 <= e < z.acts.len() && (((#[trigger] z.acts[e]) matches Act::Opened { at: n, .. } && n == at) || (z.acts[e] matches Act::Refused { at: n, .. }
+        && n == at))
+}
+
+/// Some life of the run's first `k` units opened or refused a packet of `h[at]`.
+#[verifier::opaque]
+spec fn answered_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int) -> bool {
+    exists|j: int| 0 <= j < led_of(run, units, k).0.ls.len() && answered_in_life(#[trigger] led_of(run, units, k).0.ls[j], at)
+}
+
+/// ... so some life of the run did.
+#[verifier::spinoff_prover]
+proof fn lemma_answered_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_kept(run, units, ls),
+        0 <= k <= units.len(),
+        answered_at(run, units, k, at),
+    ensures
+        opened_by_one(ls, at),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    reveal(answered_at);
+    reveal(lives_kept);
+    let j = choose|j: int| 0 <= j < led_of(run, units, k).0.ls.len() && answered_in_life(#[trigger] led_of(run, units, k).0.ls[j], at);
+    let m = led_of(run, units, k).0.ls[j];
+    lemma_lives_then(h, cfg, run, units, ls, k, j);
+    let e = choose|e: int| 0 <= e < m.acts.len() && (((#[trigger] m.acts[e]) matches Act::Opened { at: n, .. } && n == at) || (m.acts[e] matches Act::Refused { at: n, .. }
+        && n == at));
+    assert(ls[j].acts.take(m.acts.len() as int)[e] == ls[j].acts[e]);
+    assert(ls[j].acts[e] == m.acts[e]);
+}
+
+/// The entry is an act of the life after the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_entry_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, at: int, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        at == run[k].hist.len(),
+        met_run::gave_to(run[k], units[k], c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        entry_at(run[k].slots[c].q.log, run[k + 1].slots[c].q.log, i),
+    ensures
+        j < led_of(run, units, k + 1).0.ls.len(),
+        answered_in_life(led_of(run, units, k + 1).0.ls[j], at),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let (l, m) = (led_of(run, units, k).0.ls[j], led_of(run, units, k + 1).0.ls[j]);
+    lemma_own_acts(h, cfg, run, units, k, c, j);
+    lemma_entry_in(l, m, run[k].slots[c].q.log, run[k + 1].slots[c].q.log, at, draw_ix(run[k].hist), i);
+}
+
+/// `b` took or refused a packet of the datagram: its life has the act (RFC 9000 §10.3.1 lets the check be skipped).
+#[verifier::spinoff_prover]
+proof fn lemma_behind_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, b: ConnId, i: int, at: int) 
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_kept(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        at == run[k].hist.len(),
+        left_in(run, units, k, b, i),
+    ensures
+        opened_by_one(ls, at),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(opened_by_one);
+    assert({
+        &&& route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Existing(b)
+        &&& run[k].slots.contains_key(b)
+        &&& run[k + 1].slots.contains_key(b)
+        &&& entry_at(run[k].slots[b].q.log, run[k + 1].slots[b].q.log, i)
+    }) by {
+        reveal(left_in);
+    }
+    lemma_behind_given(h, cfg, run, units, k, b, i);
+    let j = lemma_behind_life(h, cfg, run, units, k, b);
+    lemma_entry_then(h, cfg, run, units, k, b, j, at, i);
+    assert(answered_at(run, units, k + 1, at)) by {
+        reveal(answered_at);
+    }
+    lemma_answered_later(h, cfg, run, units, ls, k + 1, at);
+}
+
+/// The life of a slot's connection.
+#[verifier::spinoff_prover]
+proof fn lemma_behind_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, b: ConnId) -> (j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(b),
+    ensures
+        led_of(run, units, k).0.who.contains_key(b) && led_of(run, units, k).0.who[b] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+{
+    hide(server_ok_run);
+    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    assert(world_ok(s, w));
+    assert(w.who.contains_key(b));
+    w.who[b]
+}
+
+/// A datagram that left an entry went to an open connection, which took it.
+#[verifier::spinoff_prover]
+proof fn lemma_behind_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, b: ConnId, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Existing(b),
+        run[k].slots.contains_key(b),
+        run[k + 1].slots.contains_key(b),
+        entry_at(run[k].slots[b].q.log, run[k + 1].slots[b].q.log, i),
+    ensures
+        met_run::gave_to(run[k], units[k], b),
+{
+    hide(server_ok_run);
+    reveal(entry_at);
+    let (s, t, d, from, now, rnd) = (run[k], run[k + 1], units[k]->Datagram_d, units[k]->Datagram_from, units[k]->Datagram_now,
+        units[k]->Datagram_rnd);
+    assert(unit_ok(s, units[k], t)) by {
+        crate::amps_named::lemma_run_step(h, cfg, run, units, k);
+    }
+    lemma_shell_existing(s, d, from, b);
+    assert(dispatch_ok(s, d, from, now, rnd, t));
+    let (p, q) = (s.slots[b].q, t.slots[b].q);
+    assert(delivered(s, b, d, from, now, rnd, t) && !shut_out(s.slots[b], from));
+    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(s.slots[b], from, path, t.slots[b]) && #[trigger] receive_step(p, d, path,
+        now, rnd, q, ev);
+    assert(slots_sound(s)) by {
+        lemma_sound_at(h, cfg, run, units, k);
+    }
+    assert(crate::dropped::slot_sound(p)) by {
+        reveal(crate::dropped::slots_sound);
+    }
+    assert(quictls::api::qs_inv(p) && quic::api::conn::conn_inv(p.v_conn_spec())) by {
+        reveal(crate::dropped::slot_sound);
+    }
+    if !(p.h3s.conn.v_phase_spec() is Open) {
+        quictls::told_marks::lemma_receive_ended(p, d, path, now, rnd, q, ev);
+        assert(p.log.len() <= i < q.log.len() && (q.log[i] is Got || q.log[i] is Bad));
+        assert(false);
+    }
+}
+
 
 /// So did the unit that took up `h[at]`.
 pub open spec fn told_left(run: Seq<SpecServer>, units: Seq<Unit>, at: int) -> bool {
@@ -1031,6 +1244,7 @@ proof fn lemma_behind_kept_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         0 <= k < units.len(),
         units[k] is Datagram,
         told_pair(run[k], units[k]->Datagram_d, units[k]->Datagram_from) is Some,
+        behind_quiet(run, units, k),
     ensures
         ({
             let b = route_spec(run[k].route, units[k]->Datagram_d)->Existing_0;
@@ -1067,6 +1281,7 @@ proof fn lemma_behind_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         at == run[k].hist.len(),
         run[k].slots.contains_key(c),
         behind_token(run[k], c, h[at]),
+        behind_quiet(run, units, k),
     ensures
         k < i < units.len(),
         told_follows_at(run, units, i, k),
@@ -1240,6 +1455,7 @@ spec fn behind_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Se
     &&& (lives_are(run, units, ls))
     &&& (crate::told_token::all_told(run, units))
     &&& (!told_left(run, units, at))
+    &&& (behind_quiet(run, units, k))
     &&& (0 <= k < units.len())
     &&& (units[k] is Datagram)
     &&& (units[k]->Datagram_d == ev_data(h[at]))
@@ -1296,6 +1512,7 @@ proof fn lemma_behind_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
         0 <= j < led_of(run, units, k).0.ls.len(),
         behind_token(run[k], c, h[at]),
+        behind_quiet(run, units, k),
     ensures
         reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
 {
@@ -1582,6 +1799,140 @@ proof fn lemma_token_behind_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
+/// The unit's datagram names `b`, and entry `i` of its log is the step's.
+#[verifier::opaque]
+spec fn left_in(run: Seq<SpecServer>, units: Seq<Unit>, k: int, b: ConnId, i: int) -> bool {
+    &&& route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Existing(b)
+    &&& run[k].slots.contains_key(b)
+    &&& run[k + 1].slots.contains_key(b)
+    &&& entry_at(run[k].slots[b].q.log, run[k + 1].slots[b].q.log, i)
+}
+
+/// A unit that is not left, though `b` did take something of the datagram: the log gained an entry that `b`'s life keeps.
+#[verifier::spinoff_prover]
+proof fn lemma_left_entry(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Ev) -> (r: (ConnId, int))
+    requires
+        !left_at(run, units, k),
+        units[k]->Datagram_d == ev_data(x),
+        units[k]->Datagram_from == ev_peer(x),
+        behind_token(run[k], c, x),
+        !behind_quiet(run, units, k),
+    ensures
+        left_in(run, units, k, r.0, r.1),
+{
+    reveal(behind_token);
+    reveal(left_in);
+    reveal(entry_at);
+    let b = route_spec(run[k].route, units[k]->Datagram_d)->Existing_0;
+    let (p, q) = (run[k].slots[b].q.log, run[k + 1].slots[b].q.log);
+    assert(entry_new(p, q));
+    let i = choose|i: int| p.len() <= i < q.len() && (#[trigger] q[i] is Got || q[i] is Bad) && kept(q[i]);
+    (b, i)
+}
+
+/// `lives_are`, closed: unfolded beside a unit's later view it runs away.
+#[verifier::opaque]
+spec fn lives_kept(run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>) -> bool {
+    lives_are(run, units, ls)
+}
+
+/// Where `b` took or refused a packet of the datagram, its life has the act.
+#[verifier::spinoff_prover]
+proof fn lemma_behind_entered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_kept(run, units, ls),
+        !left_at(run, units, k),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        units[k]->Datagram_d == ev_data(h[at]),
+        units[k]->Datagram_from == ev_peer(h[at]),
+        at == run[k].hist.len(),
+        behind_token(run[k], c, h[at]),
+        !behind_quiet(run, units, k),
+    ensures
+        opened_by_one(ls, at),
+{
+    hide(opened_by_one);
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(left_at);
+    hide(behind_quiet);
+    hide(route_spec);
+    let (b, i) = lemma_left_entry(run, units, k, c, h[at]);
+    lemma_behind_took(h, cfg, run, units, ls, k, b, i, at);
+}
+
+/// The case's lives, closed.
+#[verifier::spinoff_prover]
+proof fn lemma_case_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, k: int, c: ConnId, j: int)
+    requires
+        token_case(h, cfg, run, units, ls, at, k, c, j),
+    ensures
+        lives_kept(run, units, ls),
+{
+    reveal(token_case);
+    reveal(lives_kept);
+}
+
+/// The case's unit.
+#[verifier::spinoff_prover]
+proof fn lemma_case_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, k: int, c: ConnId, j: int)
+    requires
+        token_case(h, cfg, run, units, ls, at, k, c, j),
+    ensures
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        units[k]->Datagram_d == ev_data(h[at]),
+        units[k]->Datagram_from == ev_peer(h[at]),
+        at == run[k].hist.len(),
+{
+    reveal(token_case);
+    reveal(took_at);
+}
+
+/// The case's facts that `lemma_behind_entered` asks for.
+#[verifier::spinoff_prover]
+proof fn lemma_token_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, k: int, c: ConnId, j: int)
+    requires
+        token_case(h, cfg, run, units, ls, at, k, c, j),
+        !given_to_another(h, ls, at, j),
+        route_spec(run[k].route, ev_data(h[at])) != SpecRoute::Existing(c),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) != SpecRoute::Reset(c),
+    ensures
+        !left_at(run, units, k),
+        behind_token(run[k], c, h[at]),
+{
+    hide(shell_route);
+    hide(route_spec);
+    lemma_token_behind_at(h, cfg, run, units, ls, at, k, c, j);
+    lemma_case_unit(h, cfg, run, units, ls, at, k, c, j);
+}
+
+/// Behind the token where `b` took something of the datagram: that alone meets the clause.
+#[verifier::spinoff_prover]
+proof fn lemma_token_entered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, k: int, c: ConnId, j: int)
+    requires
+        token_case(h, cfg, run, units, ls, at, k, c, j),
+        !given_to_another(h, ls, at, j),
+        route_spec(run[k].route, ev_data(h[at])) != SpecRoute::Existing(c),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) != SpecRoute::Reset(c),
+        !behind_quiet(run, units, k),
+    ensures
+        one_met(h, cfg, ls, at, j),
+{
+    hide(left_at);
+    hide(behind_quiet);
+    lemma_token_facts(h, cfg, run, units, ls, at, k, c, j);
+    lemma_case_unit(h, cfg, run, units, ls, at, k, c, j);
+    lemma_case_lives(h, cfg, run, units, ls, at, k, c, j);
+    lemma_behind_entered(h, cfg, run, units, ls, k, c, at);
+    reveal(one_met);
+}
+
 /// ... (its spinoff apart: the facts first)
 #[verifier::spinoff_prover]
 proof fn lemma_token_behind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int, k: int, c: ConnId, j: int)
@@ -1590,6 +1941,7 @@ proof fn lemma_token_behind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         !given_to_another(h, ls, at, j),
         route_spec(run[k].route, ev_data(h[at])) != SpecRoute::Existing(c),
         shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) != SpecRoute::Reset(c),
+        behind_quiet(run, units, k),
     ensures
         one_met(h, cfg, ls, at, j),
 {
@@ -1707,7 +2059,11 @@ proof fn lemma_one_token(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     if given_to_another(h, ls, at, j) {
         reveal(one_met);
     } else if route_spec(s.route, ev_data(h[at])) != SpecRoute::Existing(c) && shell_route(s, ev_data(h[at]), ev_peer(h[at])) != SpecRoute::Reset(c) {
-        lemma_token_behind(h, cfg, run, units, ls, at, k, c, j);
+        if behind_quiet(run, units, k) {
+            lemma_token_behind(h, cfg, run, units, ls, at, k, c, j);
+        } else {
+            lemma_token_entered(h, cfg, run, units, ls, at, k, c, j);
+        }
     } else if shut_out(s.slots[c], ev_peer(h[at])) {
         lemma_token_shut(h, cfg, run, units, ls, at, k, c, j);
     } else {

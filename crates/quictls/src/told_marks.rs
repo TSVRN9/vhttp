@@ -1804,6 +1804,21 @@ proof fn lemma_silent_settle(s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQ
 }
 
 
+/// A connection that had ended takes no packet and refuses none.
+pub proof fn lemma_receive_ended(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        !(old.v_conn_spec().v_phase_spec() is Open),
+    ensures
+        none_taken(old.log, new.log),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_ended_steps(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
