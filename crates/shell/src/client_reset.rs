@@ -861,24 +861,40 @@ proof fn lemma_fresh_takes_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
-/// ... and no connection that was given it keeps one from before it.
+/// No other life took it.
 #[verifier::spinoff_prover]
-proof fn lemma_new_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int, c: ConnId, x: ConnId)
+proof fn lemma_others_not_take(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int)
     requires
         told_run(h, cfg, run, units),
         0 <= k < units.len(),
         0 <= j < led_of(run, units, k + 1).0.ls.len(),
         (if j < led_of(run, units, k).0.ls.len() { led_of(run, units, k).0.ls[j].acts.len() } else { 0 }) <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
         led_of(run, units, k + 1).0.ls[j].acts[i] is Reset,
-        units[k] is Told,
-        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
-        ({
-            let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
-            let at = taken_at(run[k], units[k]);
-            &&& w2.who.contains_key(x) && w2.who[x] != j && w2.owner.contains_key(at) && w2.owner[at] == w2.who[x]
-        }),
     ensures
-        run[k + 1].slots[x].q.stash is None,
+        others_leave(led_of(run, units, k + 1).0, j, taken_at(run[k], units[k])),
+{
+    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
+    let (w, w2) = (r.0, r2.0);
+    let at = taken_at(run[k], units[k]);
+    assert forall|y: int, m: int| 0 <= y < w2.ls.len() && 0 <= m < w2.ls[y].acts.len() && y != j implies !#[trigger] takes(w2.ls[y].acts[m], at) by {
+        if y < w.ls.len() && m < w.ls[y].acts.len() {
+            lemma_old_takes_not(h, cfg, run, units, k, j, i, y, m);
+        } else {
+            lemma_fresh_takes_not(h, cfg, run, units, k, j, i, y, m);
+        }
+    }
+}
+
+/// No other life that owns that datagram holds one back.
+#[verifier::spinoff_prover]
+proof fn lemma_others_unstashed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int, c: ConnId)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        0 <= j < led_of(run, units, k + 1).0.ls.len(),
+        reset_added(run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, c, j, i),
+    ensures
+        none_kept(run[k + 1], led_of(run, units, k + 1).0, j, taken_at(run[k], units[k])),
 {
     let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
     let (old, u, new, p) = (run[k], units[k], run[k + 1], place_of(run, units, k));
@@ -886,21 +902,21 @@ proof fn lemma_new_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_run_step(h, cfg, run, units, k);
     assert(r2 == led_next(old, u, new, p, r));
     let at = taken_at(old, u);
-    crate::told_clean::lemma_told_clean(h, cfg, run, units, k);
-    lemma_led_reset(old, u, new, p, r, j, i);
-    let z = acts_next(old, u, new, w);
-    assert(z.who == w2.who && z.owner == w2.owner) by {
-        reveal(led_next);
-    }
+    assert forall|x: ConnId| #[trigger] w2.who.contains_key(x) && w2.who[x] != j && w2.owner.contains_key(at) && w2.owner[at] == w2.who[x]
+        implies new.slots[x].q.stash is None by {
+        assert(u is Told);
         crate::attributed::lemma_owner_back(old, u, new, p, r, at);
         lemma_moved(old, u, new, w);
         reveal(moved_next);
         reveal(crate::told_clean::clean);
+        crate::told_clean::lemma_told_clean(h, cfg, run, units, k);
+        crate::told_clean::lemma_led_same(old, u, new, p, r);
         assert(w.who.contains_key(x) && w.who[x] == w2.who[x]);
         assert(x != c);
         assert(new.slots[x] == old.slots[x]) by {
             assert(w.who.dom().contains(x));
         }
+    }
 }
 
 /// The datagram of a `Reset` just added is apart.
@@ -923,28 +939,25 @@ proof fn lemma_new_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let c = lemma_led_reset(old, u, new, p, r, j, i);
     let at = taken_at(old, u);
     let z = acts_next(old, u, new, w);
-    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
-        == w2.ls[y].acts) by {
-        reveal(led_next);
-    }
+    crate::told_clean::lemma_led_same(old, u, new, p, r);
     if u is Told {
         crate::told_clean::lemma_told_clean(h, cfg, run, units, k);
     }
-    assert forall|y: int, m: int| 0 <= y < w2.ls.len() && 0 <= m < w2.ls[y].acts.len() && y != j implies !#[trigger] takes(w2.ls[y].acts[m], at) by {
-        if y < w.ls.len() && m < w.ls[y].acts.len() {
-            lemma_old_takes_not(h, cfg, run, units, k, j, i, y, m);
-        } else {
-            lemma_fresh_takes_not(h, cfg, run, units, k, j, i, y, m);
-        }
-    }
-    assert forall|x: ConnId| #[trigger] w2.who.contains_key(x) && w2.who[x] != j && w2.owner.contains_key(at) && w2.owner[at] == w2.who[x]
-        implies new.slots[x].q.stash is None by {
-        assert(u is Told);
-        lemma_new_kept(h, cfg, run, units, k, j, i, c, x);
-    }
-    assert(apart(new, w2, j, at)) by {
-        reveal(apart);
-    }
+    lemma_others_not_take(h, cfg, run, units, k, j, i);
+    lemma_others_unstashed(h, cfg, run, units, k, j, i, c);
+    lemma_apart_intro(new, w2, j, at);
+}
+
+proof fn lemma_apart_intro(s: SpecServer, w: World, j: int, at: int)
+    requires
+        others_leave(w, j, at),
+        none_kept(s, w, j, at),
+    ensures
+        apart(s, w, j, at),
+{
+    hide(others_leave);
+    hide(none_kept);
+    reveal(apart);
 }
 
 #[verifier::spinoff_prover]
