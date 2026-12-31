@@ -3168,6 +3168,7 @@ proof fn lemma_swept_run(v3: SpecServer, v4: SpecServer, m: SpecServer, v5: Spec
         ring_kept(v3.backlog, v5.backlog),
 {
     lemma_explained_len(v4, run1, units1);
+    crate::wake::lemma_sent_none(v4, j, now, m);
     let (a, z) = lemma_unit_preserves_transmit(v4, run1, units1, j, now, m, v5);
     lemma_ran_trans(run, units, run1, units1, a, z, None, None);
     lemma_none_drew_trans(run, units, run1, units1, a, z);
@@ -4137,7 +4138,7 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit(out_max(), old(u).view().size),
         // what it sends on has no path validation over (`served_paths`)
-        touched matches Some(c) ==> now < u64::MAX ==> may_send(old(u).view().slots[c].q, now),
+        touched matches Some(c) ==> !old(u).view().stop && now < u64::MAX ==> may_send(old(u).view().slots[c].q, now),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -4192,6 +4193,7 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
                     reveal(explained);
                 }
                 lemma_drained_counted(v3, slot);
+                crate::wake::lemma_sent_run(v3, slot, now, m);
                 let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
                 reveal(sent_polled);
                 assert(sent_polled(v3, slot, now, v4));
@@ -4298,7 +4300,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_drain() + x_transmit(out_max(), old(u).view().size),
         // what it sends on has no path validation over (`served_paths`)
-        touched matches Some(c) ==> now < u64::MAX ==> may_send(old(u).view().slots[c].q, now),
+        touched matches Some(c) ==> !old(u).view().stop && now < u64::MAX ==> may_send(old(u).view().slots[c].q, now),
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
@@ -4354,6 +4356,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             let (Ghost(rd), Ghost(ud), Ghost(vd)) = drain_before(u, slot, run, units, Tracked(b));
             proof {
                 u.lemma_wf();
+                reveal(crate::units_g::transmit::drain_ok);
             }
             let (Ghost(r4), Ghost(u4), Ghost(out)) = transmit_polled(u, touched, now, io, Ghost(rd), Ghost(ud), Tracked(b));
             let ghost v4 = u.view();
