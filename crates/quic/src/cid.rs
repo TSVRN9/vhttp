@@ -3481,6 +3481,33 @@ impl PeerCids {
         self.largest_rpt
     }
 
+    /// `is_active` outside a budget: at most `PEER_CID_CAP` compares, for a caller that takes none (`Connection::drop_dcid`).
+    pub fn holds(&self, cid: &[u8]) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r ==> peer_has_cid(self.entries(), cid@),
+    {
+        proof { reveal(rings_of); }
+        let mut i: usize = 0;
+        while i < self.active.len()
+            invariant
+                self.rings_ok(),
+                i <= self.active@.len(),
+            decreases self.active@.len() - i,
+        {
+            proof { reveal(rings_of); }
+            if eq_bytes(self.active.get(i).1.as_slice(), cid) {
+                proof {
+                    assert(self.entries()[i as int].1@ == cid@);
+                }
+                return true;
+            }
+            i = i + 1;
+        }
+        false
+    }
+
     /// Whether `cid` is one of the peer's active CIDs (3d2 rewrites any stored destination CID
     /// that is no longer active, §5.1.2 "MUST stop using").
     pub fn is_active(&self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)

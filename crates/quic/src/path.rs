@@ -3741,6 +3741,79 @@ impl Paths {
         }
     }
 
+    /// `q` is `lone`, and just one other path sends with its ID, which is `lone` too.
+    pub fn lone_pair(&self, q: PathId) -> (r: bool)
+        requires
+            self.wf(),
+            self.has(q),
+        ensures
+            r ==> self.path(q).lone && self.path(q).dcid is Some && self.path(q).dcid->0.len() > 0 && exists|p: PathId| {
+                &&& p != q && #[trigger] self.has(p) && self.path(p).lone && self.path(p).dcid == self.path(q).dcid
+                &&& forall|o: PathId| #[trigger] self.has(o) && self.path(o).dcid == self.path(q).dcid ==> o == q || o == p
+            },
+    {
+        let k = self.find(q);
+        if !self.paths.index(k).lone {
+            return false;
+        }
+        let c = match &self.paths.index(k).dcid {
+            Some(c) => c.as_slice(),
+            None => return false,
+        };
+        if c.len() == 0 {
+            return false;
+        }
+        proof {
+            self.lemma_index(k as int);
+        }
+        let mut found: Option<usize> = None;
+        let mut i: usize = 0;
+        while i < self.paths.len()
+            invariant
+                self.wf(),
+                k < self.paths@.len(),
+                self.paths@[k as int].id == q,
+                self.path(q) == self.paths@[k as int]@,
+                self.path(q).dcid == Some(c@),
+                i <= self.paths@.len(),
+                found matches Some(f) ==> f < i && f != k && self.paths@[f as int]@.lone && self.paths@[f as int]@.dcid == Some(c@),
+                forall|j: int| 0 <= j < i && j != k && (#[trigger] self.paths@[j])@.dcid == Some(c@) ==> found == Some(j as usize),
+            decreases self.paths@.len() - i,
+        {
+            if i != k {
+                let same = match &self.paths.index(i).dcid {
+                    Some(d) => crate::cid::eq_bytes(d.as_slice(), c),
+                    None => false,
+                };
+                if same {
+                    if found.is_some() || !self.paths.index(i).lone {
+                        return false;
+                    }
+                    found = Some(i);
+                }
+            }
+            i += 1;
+        }
+        match found {
+            None => false,
+            Some(f) => {
+                proof {
+                    self.lemma_index(f as int);
+                    let p = self.paths@[f as int].id;
+                    assert(self.has(p) && self.path(p) == self.paths@[f as int]@);
+                    assert(p != q) by {
+                        self.lemma_index(k as int);
+                    }
+                    assert forall|o: PathId| #[trigger] self.has(o) && self.path(o).dcid == self.path(q).dcid implies o == q || o == p by {
+                        let j = self.lemma_has(o);
+                        self.lemma_index(j);
+                    }
+                }
+                true
+            },
+        }
+    }
+
     /// Path `id` gives up its DCID; `drop`: as if never given it, for no datagram went under it there.
     pub fn forget_dcid(&mut self, id: PathId, Ghost(drop): Ghost<bool>)
         requires

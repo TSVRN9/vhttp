@@ -377,3 +377,6 @@ Branch `phase-cl-pathact3`, on `phase-cl-pathact2` (45ab67579).
 
 **An ID given twice** (ruled by the task). `no_path` excuses it where it last went elsewhere (`master::progress::given_again`;
 docs/rca/2026-12-31-an-id-given-again-counted-everywhere.md). `no_id_for` and `set_aside` are as they were.
+
+**A server defect: a parted ID nothing went under** (docs/rca/2026-12-31-a-parted-id-nothing-went-under.md). Fixed for two holders
+(`unshare_dcid`). Left: three or more holders, and `use_current`.

@@ -362,3 +362,29 @@ fn an_id_given_again_under_a_second_number_is_no_path_elsewhere() {
     t.send(0, L0.to_vec(), vec![new_cid(3, 3, D1)], 7_000);
     assert_eq!(t.c.phase(), Phase::Closed);
 }
+/// As above, but path 2 then probes under another ID of ours, which parts the two (§9.5): one of them leaves D2, and nothing ever
+/// went under it. The one that keeps it has proved no address, so D2 is still bound to none.
+#[test]
+fn takes_back_an_id_that_a_parted_path_left_unused() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 8;
+    let mut pp = ptp();
+    pp.active_connection_id_limit = 8;
+    let mut t = open_with(&tp, &pp);
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let (y1, y2) = (t.ids[0].clone(), t.ids[1].clone());
+    for (path, id, now) in [(1, y1.clone(), 3_000), (2, y1.clone(), 3_500), (2, y2, 3_600)] {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid: id, scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 1, D2)] };
+        t.pn += 1;
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(70 + t.pn as u8), true, Tracked::assume_new());
+        while let Some(d) = t.c.poll_transmit_b(now, Tracked::assume_new()) {
+            assert_eq!(d.path, 0, "nothing goes to a probing address");
+        }
+    }
+    let held = (t.c.path_dcid(1), t.c.path_dcid(2));
+    assert!(held == (Some(D2.to_vec()), None) || held == (None, Some(D2.to_vec())), "one keeps it: {held:?}");
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+}
