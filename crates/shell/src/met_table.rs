@@ -6,6 +6,10 @@
 use vstd::prelude::*;
 
 use crate::amps::no_drop;
+use crate::chal_answered::tables_wf;
+use crate::chal_dgram::acts_of;
+use crate::roads::open_slot;
+use quic::route::ConnId;
 use crate::chal_went::sendish;
 use crate::master::*;
 use crate::met_paths::{asked_pairs, met_told};
@@ -348,6 +352,77 @@ pub proof fn lemma_met_new(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, m: Map<PathId, 
     }
     assert(tr_grew(t, t2));
     crate::met_units::lemma_met_quiet(h, a, b, y, y2, x);
+}
+
+/// A unit that is no transmit: the paths the table held by `met_units::lemma_met_unit`, one it added by
+/// `met_units::lemma_unit_new`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_table_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        crate::gone_paths::open_one(run, units, i, c),
+        crate::gone_paths::open_one(run, units, i + 1, c),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i], c),
+        open_slot(run[i + 1], c),
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+        run[i].last_now < u64::MAX,
+        run[i + 1].slots[c].q.h3s.conn.now <= run[i].last_now,
+        tables_wf(run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths),
+        run[i + 1].slots[c].q.h3s.conn.paths.paths.wf(),
+        table_told(h, acts_of(run, units, i, c, i), run[i].slots[c].q.h3s.conn.paths.paths, run[i].slots[c].addrs),
+        // the table after it: its paths' addresses, the old ones among them
+        addrs_apart(run[i + 1].slots[c].addrs),
+        crate::recs::addrs_grew(run[i].slots[c].addrs, run[i + 1].slots[c].addrs),
+        forall|q: PathId| #[trigger] run[i + 1].slots[c].q.h3s.conn.paths.paths.has(q) <==> run[i + 1].slots[c].addrs.contains_key(q),
+        // and none left it
+        forall|q: PathId| #[trigger] run[i].slots[c].q.h3s.conn.paths.paths.ever(q) ==> run[i].slots[c].q.h3s.conn.paths.paths.has(q),
+    ensures
+        table_told(h, acts_of(run, units, i + 1, c, i + 1), run[i + 1].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].addrs),
+{
+    let (a, b) = (acts_of(run, units, i, c, i), acts_of(run, units, i, c, i + 1));
+    let (pa, pb) = (run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths);
+    let (m, m2) = (run[i].slots[c].addrs, run[i + 1].slots[c].addrs);
+    crate::met_units::lemma_unit_sends(h, cfg, run, units, i, c);
+    assert(sends_home(h, b, m2)) by {
+        assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Sent implies m2.contains_value(ev_peer(h[b[n]->Sent_at])) by {
+            assert(n < a.len());
+            assert(b.take(a.len() as int) == a);
+            assert(a[n] == b[n]);
+            let x = ev_peer(h[a[n]->Sent_at]);
+            assert(m.contains_value(x));
+            let q = choose|q: PathId| #[trigger] m.contains_key(q) && m[q] == x;
+            assert(m2.contains_key(q) && m2[q] == x);
+        }
+    }
+    assert forall|q: PathId| #[trigger] m2.contains_key(q) implies met_told(h, b, pb.path(q), m2[q]) by {
+        assert(pb.has(q));
+        if m.contains_key(q) {
+            assert(pa.has(q));
+            crate::met_units::lemma_met_unit(h, cfg, run, units, i, c, q);
+        } else {
+            assert(!pa.has(q));
+            assert(!pa.ever(q));
+            crate::met_units::lemma_unit_new(h, cfg, run, units, i, c, q);
+            let x = m2[q];
+            assert(!m.contains_value(x)) by {
+                if m.contains_value(x) {
+                    let q2 = choose|q2: PathId| #[trigger] m.contains_key(q2) && m[q2] == x;
+                    assert(m2.contains_key(q2) && m2[q2] == x);
+                }
+            }
+            let y = SpecPath { amp_trace: Seq::empty(), ..pb.path(q) };
+            lemma_met_new(h, a, b, m, y, pb.path(q), x);
+        }
+    }
+    // the life is the same before and after
+    crate::chal_live_run::lemma_both(h, cfg, run, units, i, c);
+    reveal(acts_of);
+    assert(acts_of(run, units, i + 1, c, i + 1) == acts_of(run, units, i, c, i + 1));
 }
 
 } // verus!

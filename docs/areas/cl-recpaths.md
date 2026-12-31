@@ -1012,3 +1012,12 @@ Done since: `paths_step` of the timer says `path_heard::timer_free` (no `Started
 
 Seen, not of this line: `quic::conn::rec_ack::rs_ack_after` takes 8533870 on seed 0, over the 8,000,000 of the rlimit gate,
 here and on the accepted 5614715cd alike.
+
+The table's invariant (`met_table::table_told`: each path told, every send to a path's address) now holds over each kind of unit
+of a connection that was there: `lemma_table_timer`, `lemma_table_transmit`, `lemma_table_fed` (a path the unit added starts
+told: nothing was sent to its address, its history sent no challenge, and 1200 bytes it says it carries came by a Handshake
+packet, `met_units::lemma_unit_new`). Paths are never evicted (`evict_for_new` has no caller), which is what makes that so.
+
+Still to prove, in order: the connection a datagram creates; the run induction, with its side facts of each view (`timers_run`,
+`conn.now <= last_now`, the table's addresses apart and grown, a path ever held still held); the active unvalidated path; then
+`chal_run::sends_settled`.

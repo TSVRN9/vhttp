@@ -547,7 +547,7 @@ proof fn lemma_shift(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>,
 
 /// An open connection before a unit and after it: its slot, and the life it leads, which is one.
 #[verifier::spinoff_prover]
-proof fn lemma_both(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_both(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
