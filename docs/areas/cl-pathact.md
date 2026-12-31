@@ -269,3 +269,33 @@ to some `y` with `one_id(h, a, x, y)`. In the run above neither of the client's 
 
 **Left then** (the statement change is now made): building `m` for `set_aside` (without it `no_id_for` is false of the run of item (D)), and so
 the no-ID arm of `act_ok::path_left` and `path_ok` there.
+
+## cl-pathact2 (2026-12-31): the invariant "each holding path's address is `without_id`" is false of the server
+
+Branch `phase-cl-pathact2`, on `phase-cl-pathact` with `phase-land-countsfor` merged (not `phase-srv-int`: `pathact` conflicts with it in 12
+files; left to the merge).
+
+**A run of ours that `path_ok` refuses** (`crates/quic/tests/split_then_no_id.rs`, run). The client has one ID. Paths A, B share it (both
+sent under our `L0`). B takes our `s1`: they are parted and B keeps it (`part_paths`). C sends under `s1`, shares it, then takes `s2`: B and
+C are parted and C keeps it. D sends under `L0`. No path that shares an ID of ours with D has the client's, so D gets none and the server
+stays at C. By the statement (by reading, no proof says it): the ID counts for D (`counts_for`: it went to A, and `one_id(D, A)`); it was
+sent to A, B and C, and `cid_for` still holds of it for each (`same_id` over the whole life); so `set_aside` has no address to keep it for,
+`no_id_for(D)` is false, and `path_ok` refuses the `Act::Path`. A split takes an ID from a path that the statement still lets use it, so
+`without_id` of a holder's address is false after one.
+
+**The server is lawful** (RFC 9000 §9.5: it MUST NOT reuse the ID, and its MAY covers only a new address with the same Destination
+Connection ID as the current one). The statement would need, in `counts_for` alone: of an ID that was sent, the address it went to *last* is
+`x` or `one_id` with `x`. It loosens an excuse, so it is the owner's. Not made: `master.rs` is as `countsfor` left it.
+
+**Proved: the rest, as a lemma** (`shell::no_id::lemma_no_id`). For a client that sends no ID of ours from two addresses (`never_rebound`;
+RFC 9000 §9.5 forbids it from two local addresses) and gives none of its own twice (`one_number`), a path left with no ID has
+`no_id_for`: no two paths ever share or are parted, and `m` keeps each unsent ID for the address of the path that holds it.
+
+**The premise is as it was.** The lemma has no caller. What wiring it takes, in order:
+1. quic: `no_id::ids_kept` in the connection's view. Its clauses are in `conn`'s private `wf` but for the two marked (*): a datagram's
+   IDs were held by its path (`wf_log_paths`), a path holds the ID it has and joined holders (`wf_hist`), no ID of the peer's evicted while no
+   path is forgotten (*), number 0 on record (*), no ID empty for a client that chose one.
+2. quic to shell: `all_held` of the state after the unit, when its datagram's path was left with no ID (`assign_dcid` ensures it; it is no
+   invariant). The unit end also has to be related to the acts before the `Path` act, not all of the unit's.
+3. A run clause as `roads_told`, so that `accounted_by` has `no_id_for` where the act was written for want of an ID; then `path_left` asks
+   `unusable(x)` only of a client that reuses an ID, or of a path too small. `to == was || validated(to) && ..` is not of this item and stays.
