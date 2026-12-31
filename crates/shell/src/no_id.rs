@@ -234,14 +234,9 @@ pub proof fn lemma_no_id(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
 {
     let v = q.h3s.conn;
     let (ps, e, rc) = (v.paths.paths, v.cids.peer_cids.entries(), v.cids.peer_cids.received_cids());
-    let dom = Set::new(|c: Seq<u8>| cid_for(h, a, c, x) && counts_for(h, a, c, x));
     let table = e.map_values(|y: quic::cid::PeerEntry| y.1@).to_set();
-    let keys = dom.intersect(table);
-    let w = Map::new(|c: Seq<u8>| keys.contains(c), |c: Seq<u8>| m[holder(ps, c)]);
-    assert(keys.finite()) by {
-        vstd::seq_lib::seq_to_set_is_finite(e.map_values(|y: quic::cid::PeerEntry| y.1@));
-        vstd::set_lib::lemma_len_intersect(table, dom);
-    }
+    let keys = table.filter(|c: Seq<u8>| cid_for(h, a, c, x) && counts_for(h, a, c, x));
+    let w = Map::new(keys, |c: Seq<u8>| m[holder(ps, c)]);
     assert forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) && counts_for(h, a, c, x) implies c.len() > 0 && w.contains_key(c) && w[c] != x
         && addrs(h, a).contains(w[c]) && without_id(h, a, w[c]) by {
         lemma_kept_for(h, o, j, n, a, q, m, x, c);
