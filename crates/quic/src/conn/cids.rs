@@ -3647,6 +3647,35 @@ impl Connection {
         Some(c)
     }
 
+    /// A validation started on a path with no challenge out replaces none (`timer_free`).
+    proof fn lemma_challenged_free(a: crate::path::Paths, b: crate::path::Paths, q: PathId, e: AmpEv)
+        requires
+            a.wf(),
+            a.has(q),
+            a.path(q).challenge is None,
+            b.ever(q),
+            b.amp_trace(q) == a.amp_trace(q).push(e),
+            forall|r: PathId| r != q ==> #[trigger] crate::api_spec::path_heard::tr(b, r) == crate::api_spec::path_heard::tr(a, r),
+        ensures
+            crate::api_spec::path_heard::timer_free(a, b),
+    {
+        a.lemma_wf();
+        assert(a.ever(q));
+        assert(crate::path::path_ok(a.path(q)));
+        assert(crate::api_spec::path_run::val_run(a.amp_trace(q)).challenge is None) by {
+            reveal(crate::api_spec::path_run::path_ran);
+        }
+        assert forall|r: PathId| crate::api_spec::path_met::started_free(crate::api_spec::path_heard::tr(a, r), #[trigger] crate::api_spec::path_heard::tr(b, r)) by {
+            if r == q {
+                let (t, t2) = (crate::api_spec::path_heard::tr(a, q), crate::api_spec::path_heard::tr(b, q));
+                assert forall|n: int| t.len() <= n < t2.len() && (#[trigger] t2[n]) is Started implies crate::api_spec::path_run::val_run(t2.take(n)).owed
+                    || crate::api_spec::path_run::val_run(t2.take(n)).challenge is None by {
+                    assert(t2.take(n) =~= t);
+                }
+            }
+        }
+    }
+
     /// Starts a challenge on `q` from the next slice of `rand`, if one is left.
     #[verifier::spinoff_prover]
     pub(super) fn challenge_path(&mut self, q: PathId, now: u64, rand: &[u8; RAND_LEN])
@@ -3698,6 +3727,8 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, chal_used: final(self).chal_used, ..*old(self) }),
             crate::path::kept(old(self).paths, final(self).paths, q),
             final(self).paths.hist_spec() == old(self).paths.hist_spec(),
+            // over no challenge out: no timed one is replaced (§8.2.4)
+            old(self).paths.path(q).challenge is None ==> crate::api_spec::path_heard::timer_free(old(self).paths, final(self).paths),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -3733,6 +3764,9 @@ impl Connection {
                 }
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 Connection::lemma_probes_step(o, *self, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                if o.paths.path(q).challenge is None {
+                    Connection::lemma_challenged_free(o.paths, self.paths, q, AmpEv::Started { data: c, now });
+                }
             }
         } else {
             proof {
@@ -3741,6 +3775,7 @@ impl Connection {
                 assert(o.paths.wf()) by { reveal(parts::wf_parts); }
                 assert(self.paths == o.paths);
                 Connection::lemma_probes_same(o, *self);
+                crate::api_spec::path_heard::lemma_free_same(o.paths, self.paths);
             }
         }
     }

@@ -390,6 +390,8 @@ pub mod met_sends;
 #[cfg(verus_keep_ghost)]
 pub mod met_chain;
 #[cfg(verus_keep_ghost)]
+pub mod met_timer;
+#[cfg(verus_keep_ghost)]
 pub mod chal_dgram;
 #[cfg(verus_keep_ghost)]
 pub mod chal_kept;

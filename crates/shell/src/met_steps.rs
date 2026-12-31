@@ -4,6 +4,9 @@
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_met::started_free;
+
 use crate::master::*;
 use crate::met_paths::{answers_told, asked_pairs, met_told, one_an_act};
 use crate::theorem::{Addr, Ev};
@@ -18,11 +21,6 @@ use quic::api_spec::path_run::{run_may, val_run};
 use quic::path::SpecPath;
 
 verus! {
-
-/// The events of `t2` past `t` started no validation over a timed challenge.
-pub open spec fn started_free(t: Seq<AmpEv>, t2: Seq<AmpEv>) -> bool {
-    forall|e: int| t.len() <= e < t2.len() && (#[trigger] t2[e]) is Started ==> val_run(t2.take(e)).owed || val_run(t2.take(e)).challenge is None
-}
 
 /// Each answer of `t2` past `t` is one an act of `b` counts, after as many sends to `x` as the history had then.
 pub open spec fn answers_new_told(h: Seq<Ev>, b: Seq<Act>, t: Seq<AmpEv>, t2: Seq<AmpEv>, x: Addr) -> bool {

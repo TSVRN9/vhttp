@@ -1005,3 +1005,10 @@ The timer unit needs one fact of quic that no spec says yet: a validation the ti
 code it holds: `expire_paths` gives up every expired one first, and the probe of the path fallen back to leaves a timed path
 as it is (`conn/timers.rs`, its ensures). But `paths_step` of the timer allows `Expired` and `Started` in any order, and
 `val_may` allows a start over an expired challenge. So the clause goes on the timer step's spec (no server change).
+
+Done since: `paths_step` of the timer says `path_heard::timer_free` (no `Started` over a timed challenge), proved at
+`timeout_probe`, which starts one only on a path with none out (`needs_mtu_probe`). The timer's case of the induction is
+`met_timer::lemma_met_timer`; the acts of the unit, which send nothing, are `met_chain::lemma_met_steps`.
+
+Seen, not of this line: `quic::conn::rec_ack::rs_ack_after` takes 8533870 on seed 0, over the 8,000,000 of the rlimit gate,
+here and on the accepted 5614715cd alike.

@@ -32,6 +32,11 @@ pub open spec fn none_replaced(t: Seq<AmpEv>) -> bool {
     forall|e: int| 0 <= e < t.len() && (#[trigger] t[e]) is Started ==> val_run(t.take(e)).owed || val_run(t.take(e)).challenge is None
 }
 
+/// Each validation started from `t` to `t2` was started with no challenge timed: none, or one that had not gone.
+pub open spec fn started_free(t: Seq<AmpEv>, t2: Seq<AmpEv>) -> bool {
+    forall|e: int| t.len() <= e < t2.len() && (#[trigger] t2[e]) is Started ==> val_run(t2.take(e)).owed || val_run(t2.take(e)).challenge is None
+}
+
 /// The challenge sent at `s` is the one out, and the last that went.
 pub open spec fn out_still(t: Seq<AmpEv>, s: int) -> bool {
     let v = val_run(t);

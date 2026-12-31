@@ -29,7 +29,7 @@ use quictls::api_spec::qs_step::transmit_step;
 verus! {
 
 /// Recovery's acts after `a` send and forget nothing, so they keep it.
-proof fn lemma_met_steps(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, y: quic::path::SpecPath, x: Addr, now: u64)
+pub proof fn lemma_met_steps(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, y: quic::path::SpecPath, x: Addr, now: u64)
     requires
         met_told(h, a, y, x),
         no_drop(a),

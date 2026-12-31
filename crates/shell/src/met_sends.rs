@@ -7,7 +7,9 @@ use vstd::prelude::*;
 use crate::amps::no_drop;
 use crate::master::*;
 use crate::met_paths::{answers_told, asked_pairs, met_told, one_an_act};
-use crate::met_steps::{answers_new_told, lemma_met_step, lemma_one_push, started_free};
+use crate::met_steps::{answers_new_told, lemma_met_step, lemma_one_push};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_met::started_free;
 use crate::theorem::{Addr, Ev};
 #[cfg(verus_keep_ghost)]
 use quic::amp::AmpEv;

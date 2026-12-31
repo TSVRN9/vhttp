@@ -5,6 +5,9 @@
 #[allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_met::started_free;
+
 use crate::amps::{lemma_since_all, no_drop};
 use crate::chal_dgram::acts_of;
 use crate::chal_answered::tables_wf;
@@ -12,7 +15,7 @@ use crate::chal_still::heard_some;
 use crate::roads::open_slot;
 use crate::master::*;
 use crate::met_paths::{asked_pairs, met_told};
-use crate::met_steps::{answers_new_told, lemma_met_step, started_free};
+use crate::met_steps::{answers_new_told, lemma_met_step};
 use crate::roads::plains;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
