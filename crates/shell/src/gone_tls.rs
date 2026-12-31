@@ -103,6 +103,16 @@ pub open spec fn closed_by_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 // The acts
 // =====================================================================================================================
 
+/// Every packet of the life's came from `x`, with no PATH_RESPONSE, and no path was given up: `one_address`, of the acts alone.
+pub(crate) open spec fn acts_home(h: Seq<Ev>, l: Life, x: Addr) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> match #[trigger] l.acts[i] {
+        Act::Opened { at, p, .. } => ev_peer(h[at]) == x && forall|n: int| 0 <= n < p.frames.len() ==> !((#[trigger] p.frames[n]) is PathResponse),
+        Act::Refused { at, .. } => ev_peer(h[at]) == x,
+        Act::Dropped { .. } | Act::Path { .. } => false,
+        _ => true,
+    }
+}
+
 /// Where `f` goes on past the judged acts `jud`, it opens no packet: a finished life's judged acts leave out its `Gone`.
 #[verifier::opaque]
 pub(crate) open spec fn opened_within(f: Seq<Act>, jud: Seq<Act>) -> bool {
@@ -276,6 +286,7 @@ pub(crate) proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
         pto >= rtt_base(rtt(h, cfg, l, a.take(e), x), their_mad(tls(h, cfg, l, a.take(e)).1), PacketKind::OneRtt),
         t0 + 3 * pto <= time_of(h, a),
     ensures
+        end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a),
         gone_ok(h, cfg, l, a),
 {
     let b = a.take(e);
@@ -1370,7 +1381,7 @@ pub(crate) proof fn lemma_call_rtt(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
         unit_ok(run[m], units[m], run[m + 1]),
         !(units[m] is Observe) && !(units[m] is Timer),
@@ -1673,7 +1684,7 @@ pub(crate) proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         quiet_end(h, a, e),
         tls_failed_at(h, cfg, ls[j], a, e),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         units[m] is Datagram || units[m] is Pump,
         unfailed_by(h, cfg, ls[j], whole_of(run, units, m)[j]),
         whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
@@ -1756,7 +1767,7 @@ proof fn lemma_there_rest(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         quiet_end(h, a, e),
         tls_failed_at(h, cfg, ls[j], a, e),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         units[m] is Datagram || units[m] is Pump,
         whole_of(run, units, m + 1)[j].is_prefix_of(ls[j].acts),
         agree(whole_of(run, units, m + 1)[j], a),
@@ -1797,7 +1808,7 @@ pub(crate) proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         opened_within(whole_of(run, units, m + 1)[j], jud),
         tls_failed_at(h, cfg, ls[j], jud, e),
         quiet_end(h, jud, e),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
@@ -1831,7 +1842,7 @@ pub(crate) proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
 /// Acts of the life's first are of its one address.
 pub(crate) proof fn lemma_whole_home(h: Seq<Ev>, l: Life, f: Seq<Act>, x: Addr, jud: Seq<Act>)
     requires
-        one_address(h, l, x),
+        acts_home(h, l, x),
         jud.is_prefix_of(l.acts),
         opened_within(f, jud),
         f.is_prefix_of(l.acts),
@@ -1971,7 +1982,7 @@ pub(crate) proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         opened_within(whole_of(run, units, m + 1)[j], jud),
         tls_failed_at(h, cfg, ls[j], jud, e),
         quiet_end(h, jud, e),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
@@ -2033,7 +2044,7 @@ pub(crate) proof fn lemma_born_prefix(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         jud.is_prefix_of(ls[j].acts),
         opened_within(f1, jud),
         tls_failed_at(h, cfg, ls[j], jud, e),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         f1.is_prefix_of(ls[j].acts),
         tls(h, cfg, ls[j], f1).2 is Some,
     ensures
@@ -2213,7 +2224,7 @@ pub(crate) proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         opened_within(whole_of(run, units, m + 1)[j], jud),
         tls_failed_at(h, cfg, ls[j], jud, e),
         quiet_end(h, jud, e),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
@@ -2454,7 +2465,7 @@ pub(crate) proof fn lemma_ended_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         opened_within(whole_of(run, units, m + 1)[j], jud),
         tls_failed_at(h, cfg, ls[j], jud, e),
         quiet_end(h, jud, e),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
@@ -2490,7 +2501,7 @@ pub(crate) proof fn lemma_ended_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         ends_unit(run, m, i, c),
         run[i].slots.contains_key(c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
@@ -2504,7 +2515,7 @@ pub(crate) proof fn lemma_ended_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         opened_within(whole_of(run, units, m + 1)[j], jud),
         tls_failed_at(h, cfg, ls[j], jud, e),
         quiet_end(h, jud, e),
-        one_address(h, ls[j], x),
+        acts_home(h, ls[j], x),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
