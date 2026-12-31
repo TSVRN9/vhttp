@@ -61,7 +61,7 @@ use crate::settled::{clocked_ok, lemma_clocked};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 #[cfg(verus_keep_ghost)]
-use crate::served_paths::{lemma_may_send, may_send};
+use crate::served_paths::may_send;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::requests::{lemma_rested, rested};
 use byteq::budget::{mint, Budget};
@@ -4192,9 +4192,6 @@ fn transmit_polled<'a, U: Units<'a>, I: Io>(
                     reveal(explained);
                 }
                 lemma_drained_counted(v3, slot);
-                if now < u64::MAX && v3.slots.contains_key(slot) && conn_open(v3.slots[slot].q) {
-                    lemma_may_send(v3.slots[slot].q, now);
-                }
                 let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, m, v4);
                 reveal(sent_polled);
                 assert(sent_polled(v3, slot, now, v4));

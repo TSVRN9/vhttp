@@ -37,7 +37,7 @@ use crate::io::Io;
 use crate::theorem::*;
 use crate::units::*;
 #[cfg(verus_keep_ghost)]
-use crate::served_paths::{lemma_unasked_counted, unasked};
+use crate::served_paths::{lemma_served_counted, paths_served};
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
 use byteq::budget::Budget;
@@ -87,7 +87,7 @@ verus! {
 pub open spec fn ready_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& forall|t: u64| #[trigger] ready(a, t) ==> ready(b, t)
     // and what a send needs (`served_paths::may_send`)
-    &&& unasked(a) ==> unasked(b)
+    &&& forall|t: u64| #[trigger] paths_served(a, t) ==> paths_served(b, t)
     &&& !conn_open(a) ==> !conn_open(b)
 }
 
@@ -220,8 +220,9 @@ proof fn lemma_count_kept<'a, S: QsNeeds<'a>>(q0: SpecQuicServer, q: SpecQuicSer
         assert forall|t: u64| #[trigger] ready(q0, t) implies ready(q2, t) by {
             assert(ready(q, t));
         }
-        if unasked(q0) {
-            lemma_unasked_counted(q, q2);
+        assert forall|t: u64| #[trigger] paths_served(q0, t) implies paths_served(q2, t) by {
+            assert(paths_served(q, t));
+            lemma_served_counted(q, q2, t);
         }
     }
     if tokens_held(q.v_conn_spec()) {

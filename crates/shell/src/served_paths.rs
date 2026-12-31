@@ -1,7 +1,7 @@
 //! What a send needs of the paths' timers (rows mm-late-answer, mm-rec-paths): no validation on a path of the connection
-//! is over at the server's clock (`paths_served`). The connection's due timers served give it (`lemma_later_served`), and a
-//! send keeps it (`lemma_transmit_served`): it appends only its responses, its challenges, whose wait begins then, and its
-//! bytes to one path's history.
+//! is over at the server's clock (`paths_served`). The connection's due timers served give it (`lemma_later_served`), a new
+//! connection has it (`lemma_born_served`), and every call keeps it: a send begins each wait it adds (`lemma_transmit_served`),
+//! and a call that sends nothing begins none (`lemma_served_on`).
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -25,19 +25,16 @@ use quic::api_spec::path_run::{val_run, val_step, PathVal};
 #[cfg(verus_keep_ghost)]
 use quic::datagram::{PathId, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]
-use quic::path::{expired, path_ok, timed, Paths};
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::chals_by::asked_data;
+use quic::path::{expired, Paths};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_fed::{conn_fed, trs_lawful};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_on::{conn_on, lemma_on_counted, of_send, trs_on};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::path_heard::tr_grew;
-#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_paths::conn_paths;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::path_run::lemma_out_sent;
+use quic::api_spec::path_heard::tr_grew;
+
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
@@ -60,82 +57,9 @@ pub open spec fn paths_served(q: SpecQuicServer, now: u64) -> bool {
     ps.wf() && forall|p: PathId| #[trigger] ps.has(p) ==> !expired(ps.path(p), now)
 }
 
-/// No challenge was ever sent on a path `q` holds: what a connection that has sent nothing is like.
-pub open spec fn unasked(q: SpecQuicServer) -> bool {
-    let ps = q.h3s.conn.paths.paths;
-    ps.wf() && forall|p: PathId, i: int| ps.has(p) && 0 <= i < tr(ps, p).len() ==> !((#[trigger] tr(ps, p)[i]) is Asked)
-}
-
-/// What a connection may be sent from: it is not open, or its timers are later than `now`, or no challenge of it ever went.
+/// What a connection may be sent from: it is not open, or no validation on its paths is over.
 pub open spec fn may_send(q: SpecQuicServer, now: u64) -> bool {
-    !conn_open(q) || crate::wake::ready(q, now) || unasked(q)
-}
-
-/// Either gives what an open one's send needs.
-pub proof fn lemma_may_send(q: SpecQuicServer, now: u64)
-    requires
-        conn_inv(q.v_conn_spec()),
-        may_send(q, now),
-        conn_open(q),
-    ensures
-        paths_served(q, now),
-{
-    if unasked(q) {
-        lemma_unasked_served(q, now);
-    } else {
-        lemma_later_served(q, now);
-    }
-}
-
-proof fn lemma_unasked_served(q: SpecQuicServer, now: u64)
-    requires
-        unasked(q),
-    ensures
-        paths_served(q, now),
-{
-    let ps = q.h3s.conn.paths.paths;
-    ps.lemma_wf();
-    assert forall|p: PathId| #[trigger] ps.has(p) implies !expired(ps.path(p), now) by {
-        assert(ps.ever(p));
-        let t = tr(ps, p);
-        assert forall|i: int| 0 <= i < t.len() implies !((#[trigger] t[i]) is Asked) by {}
-        lemma_none_asked(t);
-        if timed(ps.path(p)) {
-            assert(path_ok(ps.path(p)));
-            lemma_out_sent(ps.path(p));
-        }
-    }
-}
-
-/// A record counted sends nothing, so asks nothing.
-pub proof fn lemma_unasked_counted(a: SpecQuicServer, b: SpecQuicServer)
-    requires
-        quictls::api::qs_count_step(a, b),
-        conn_paths(b.v_conn_spec()) == conn_paths(a.v_conn_spec()),
-        conn_inv(b.v_conn_spec()),
-        unasked(a),
-    ensures
-        unasked(b),
-{
-    let (x, y) = (a.h3s.conn, b.h3s.conn);
-    lemma_on_counted(x, y);
-    reveal(conn_on);
-    reveal(trs_on);
-    assert(y.paths.paths.wf()) by {
-        reveal(trs_lawful);
-    }
-    x.paths.paths.lemma_wf();
-    assert forall|p: PathId, i: int| y.paths.paths.has(p) && 0 <= i < tr(y.paths.paths, p).len() implies !((#[trigger] tr(y.paths.paths, p)[i]) is Asked) by {
-        assert(conn_paths(y).contains(p));
-        assert(x.paths.paths.has(p));
-        assert(x.paths.paths.ever(p));
-        assert(tr_grew(tr(x.paths.paths, p), tr(y.paths.paths, p)));
-        if i < tr(x.paths.paths, p).len() {
-            assert(tr(y.paths.paths, p)[i] == tr(x.paths.paths, p)[i]);
-        } else {
-            assert(!of_send(tr(y.paths.paths, p)[i]));
-        }
-    }
+    !conn_open(q) || paths_served(q, now)
 }
 
 /// No challenge sent and waited for has been waited for long enough.
@@ -232,29 +156,70 @@ proof fn lemma_sent_served(a: Paths, b: Paths, d: SpecOutDatagram, at: u64, now:
     }
 }
 
-proof fn lemma_none_asked(t: Seq<AmpEv>)
+proof fn lemma_quiet_waits(t: Seq<AmpEv>, u: Seq<AmpEv>, now: u64)
     requires
-        forall|i: int| 0 <= i < t.len() ==> !((#[trigger] t[i]) is Asked),
+        t.len() <= u.len(),
+        u.take(t.len() as int) == t,
+        forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Asked),
+        waits(val_run(t), now),
     ensures
-        asked_data(t).len() == 0,
-    decreases t.len(),
+        waits(val_run(u), now),
+    decreases u.len(),
 {
-    if t.len() > 0 {
-        assert forall|i: int| 0 <= i < t.len() - 1 implies !((#[trigger] t.drop_last()[i]) is Asked) by {
-            assert(t.drop_last()[i] == t[i]);
+    if u.len() == t.len() {
+        assert(u =~= t);
+    } else {
+        let d = u.drop_last();
+        assert(d.take(t.len() as int) =~= t);
+        assert forall|i: int| t.len() <= i < d.len() implies !((#[trigger] d[i]) is Asked) by {
+            assert(d[i] == u[i]);
         }
-        lemma_none_asked(t.drop_last());
-        assert(t.last() == t[t.len() - 1]);
+        lemma_quiet_waits(t, d, now);
+        assert(!(u[u.len() - 1] is Asked));
+        assert(val_run(u) == val_step(val_run(d), u.last()));
     }
 }
 
-/// A connection the datagram `d` made has sent no challenge.
+/// A call that sends nothing and adds no path keeps them so.
 #[verifier::spinoff_prover]
-pub proof fn lemma_born_unasked(d: Seq<u8>, path: PathId, at: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
+pub proof fn lemma_served_on(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+    requires
+        conn_on(a.h3s.conn, b.h3s.conn),
+        forall|p: PathId| #[trigger] b.h3s.conn.paths.paths.has(p) ==> a.h3s.conn.paths.paths.has(p),
+        b.h3s.conn.paths.paths.wf(),
+        paths_served(a, now),
+    ensures
+        paths_served(b, now),
+{
+    let (x, y) = (a.h3s.conn.paths.paths, b.h3s.conn.paths.paths);
+    reveal(conn_on);
+    reveal(trs_on);
+    x.lemma_wf();
+    y.lemma_wf();
+    assert forall|p: PathId| #[trigger] y.has(p) implies !expired(y.path(p), now) by {
+        assert(x.has(p));
+        assert(x.ever(p) && y.ever(p));
+        x.lemma_val(p);
+        y.lemma_val(p);
+        assert(!expired(x.path(p), now));
+        let (t, u) = (tr(x, p), tr(y, p));
+        assert(tr_grew(t, u));
+        assert(u.take(t.len() as int) =~= t);
+        assert forall|i: int| t.len() <= i < u.len() implies !((#[trigger] u[i]) is Asked) by {
+            assert(!of_send(u[i]));
+        }
+        assert(waits(val_run(t), now));
+        lemma_quiet_waits(t, u, now);
+    }
+}
+
+/// A connection the datagram `d` made has sent no challenge: none of its validations is over at any time.
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_served(d: Seq<u8>, path: PathId, at: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>, now: u64)
     requires
         accepted_ok(d, path, at, r, tp, Some(q), ev),
     ensures
-        unasked(q),
+        paths_served(q, now),
 {
     let c0 = lemma_feds_accept(d, path, at, r, tp, q, ev);
     let ps = q.h3s.conn.paths.paths;
@@ -263,12 +228,41 @@ pub proof fn lemma_born_unasked(d: Seq<u8>, path: PathId, at: u64, r: SpecRand, 
         reveal(trs_lawful);
     }
     ps.lemma_wf();
-    assert forall|p: PathId, i: int| ps.has(p) && 0 <= i < tr(ps, p).len() implies !((#[trigger] tr(ps, p)[i]) is Asked) by {
-        reveal(conn_fed);
+    assert forall|p: PathId| #[trigger] ps.has(p) implies !expired(ps.path(p), now) by {
         assert(ps.ever(p));
-        assert(tr(c0.paths.paths, p).len() == 0);
-        assert(!of_send(tr(ps, p)[i]));
+        ps.lemma_val(p);
+        let t = tr(ps, p);
+        let e = Seq::<AmpEv>::empty();
+        assert(t.take(0) =~= e);
+        assert forall|i: int| 0 <= i < t.len() implies !((#[trigger] t[i]) is Asked) by {
+            reveal(conn_fed);
+            assert(tr(c0.paths.paths, p).len() == 0);
+            assert(!of_send(t[i]));
+        }
+        assert(val_run(e).challenge is None);
+        lemma_quiet_waits(e, t, now);
     }
+}
+
+/// A record counted sends nothing.
+pub proof fn lemma_served_counted(a: SpecQuicServer, b: SpecQuicServer, now: u64)
+    requires
+        quictls::api::qs_count_step(a, b),
+        conn_paths(b.v_conn_spec()) == conn_paths(a.v_conn_spec()),
+        conn_inv(b.v_conn_spec()),
+        paths_served(a, now),
+    ensures
+        paths_served(b, now),
+{
+    let (x, y) = (a.h3s.conn, b.h3s.conn);
+    lemma_on_counted(x, y);
+    assert(y.paths.paths.wf()) by {
+        reveal(trs_lawful);
+    }
+    assert forall|p: PathId| #[trigger] y.paths.paths.has(p) implies x.paths.paths.has(p) by {
+        assert(conn_paths(y).contains(p));
+    }
+    lemma_served_on(a, b, now);
 }
 
 /// The connection's timers later than `now`, its paths' are.
