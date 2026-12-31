@@ -39,6 +39,16 @@ addresses is needed there: the current path of a one-act life is that packet's a
 unit, and a view's TLS and acts are read without "stayed at one address" (`gone_tls::lemma_viewed`, `home_unit::lemma_before_unit_tls`).
 The same two lemmas are what the TLS arm needs first; what it still takes from one address is the round trip (`home`).
 
+## cl-gonemoved4
+
+Joined over `phase-cl-pathact`. **`lives_asleep_rest` is unchanged: no arm was taken out of it.**
+
+- **`no_path`: one more stranding mended, the arm not proved.** The active path takes the ID of a path the client's reuse joins to it before it
+  strands (docs/rca/2026-12-31-linked-id-not-taken.md). quic still closes in cases `master::no_path` refuses, listed in row cl-gonemoved-stranded,
+  so the arm cannot be proved until each is mended or shown unreachable.
+- **TLS arm: `tls_road` is false as written** (row cl-gonemoved-tls-road), so it is not to be proved from a run; it has to be narrowed.
+- **`cuts_told` for the closing datagram: not started.** What "(3) and (4), not done" below says of it stands.
+
 ## cl-gonemoved3: a close held back on a later path (done)
 
 Ruled: in `master::close_fits` and nowhere else, an address other than the one the life began at counts from the first datagram of it in
