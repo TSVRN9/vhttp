@@ -257,6 +257,17 @@ impl AmpBudget {
         assert(self.trace@.take(self.trace@.len() as int) =~= self.trace@);
     }
 
+    /// The budget is what the history leaves: two budgets with one history are equal.
+    pub proof fn lemma_budget_of_trace(&self, o: &AmpBudget)
+        requires
+            self.wf(),
+            o.wf(),
+            self.trace() == o.trace(),
+        ensures
+            self.budget_spec() == o.budget_spec(),
+    {
+    }
+
     /// Once the address is validated the budget holds nothing back.
     pub proof fn lemma_budget_free(&self)
         requires

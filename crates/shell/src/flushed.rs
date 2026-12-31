@@ -94,6 +94,16 @@ pub open spec fn flushed_but(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: 
     &&& polls_end(run, units, 0, n)
 }
 
+/// Swept but for none is swept but for any.
+pub proof fn lemma_but_any(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>)
+    requires
+        flushed_but(run, units, n, None),
+    ensures
+        flushed_but(run, units, n, t),
+{
+    reveal(flushed_but);
+}
+
 pub proof fn lemma_flushed_but(run: Seq<SpecServer>, units: Seq<Unit>, n: int, t: Option<ConnId>)
     requires
         flushed(run, units, n),
@@ -120,6 +130,81 @@ pub proof fn lemma_flushed_close(run: Seq<SpecServer>, units: Seq<Unit>, n: int,
             assert(swept_at(run, units, n - 2, c));
         }
     }
+}
+
+/// The one left is gone: all are swept.
+pub proof fn lemma_flushed_gone(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
+    requires
+        flushed_but(run, units, n, Some(c)),
+        !run[n].slots.contains_key(c),
+    ensures
+        flushed(run, units, n),
+{
+    reveal(flushed_but);
+    reveal(flushed);
+}
+
+/// What waited to be swept before the stretch from `run` to `run2`, at most the connection `w`, waits after it at most on the
+/// one the stretch leaves, `t` (or on `w` still, if it leaves none).
+#[verifier::opaque]
+pub open spec fn flush_over(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, t: Option<ConnId>) -> bool {
+    forall|w: Option<ConnId>|
+        (w is Some && t is Some ==> w == t) && #[trigger] flushed_but(run, units, run.len() - 1, w) ==> flushed_but(run2, units2,
+            run2.len() - 1, if t is None { w } else { t })
+}
+
+pub proof fn lemma_flush_over(run: Seq<SpecServer>, units: Seq<Unit>, run2: Seq<SpecServer>, units2: Seq<Unit>, t: Option<ConnId>, w: Option<ConnId>)
+    requires
+        flush_over(run, units, run2, units2, t),
+        flushed_but(run, units, run.len() - 1, w),
+        w is Some && t is Some ==> w == t,
+    ensures
+        flushed_but(run2, units2, run2.len() - 1, if t is None { w } else { t }),
+{
+    reveal(flush_over);
+}
+
+/// A stretch that made or changed no slot but `t`.
+pub proof fn lemma_flush_step(old: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, new: SpecServer, run2: Seq<SpecServer>, units2: Seq<Unit>, t: Option<ConnId>, tn: Option<Turn>)
+    requires
+        explained(old, run, units),
+        explained(new, run2, units2),
+        ran(run, units, run2, units2, tn),
+        others_kept(old, t, new),
+    ensures
+        flush_over(run, units, run2, units2, t),
+{
+    assert forall|w: Option<ConnId>| (w is Some && t is Some ==> w == t) && #[trigger] flushed_but(run, units, run.len() - 1, w)
+        implies flushed_but(run2, units2, run2.len() - 1, if t is None { w } else { t }) by {
+        let x = if t is None { w } else { t };
+        if w != x {
+            assert(w is None);
+            reveal(flushed_but);
+            assert(flushed_but(run, units, run.len() - 1, x));
+        }
+        lemma_flushed_but_on(old, run, units, new, run2, units2, x, t, tn);
+    }
+    reveal(flush_over);
+}
+
+/// ... and one that then changed only a connection it swept.
+pub proof fn lemma_flush_swept(run: Seq<SpecServer>, units: Seq<Unit>, mid: SpecServer, run1: Seq<SpecServer>, units1: Seq<Unit>, new: SpecServer, run2: Seq<SpecServer>, units2: Seq<Unit>, t: Option<ConnId>, j: ConnId)
+    requires
+        flush_over(run, units, run1, units1, t),
+        explained(mid, run1, units1),
+        explained(new, run2, units2),
+        ran(run1, units1, run2, units2, None),
+        others_kept(mid, Some(j), new),
+        units2.len() > 1 && swept_at(run2, units2, units2.len() - 2, j),
+    ensures
+        flush_over(run, units, run2, units2, t),
+{
+    assert forall|w: Option<ConnId>| (w is Some && t is Some ==> w == t) && #[trigger] flushed_but(run, units, run.len() - 1, w)
+        implies flushed_but(run2, units2, run2.len() - 1, if t is None { w } else { t }) by {
+        lemma_flush_over(run, units, run1, units1, t, w);
+        lemma_flushed_but_on(mid, run1, units1, new, run2, units2, if t is None { w } else { t }, Some(j), None);
+    }
+    reveal(flush_over);
 }
 
 pub proof fn lemma_flushed_polls(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
@@ -153,6 +238,32 @@ proof fn lemma_swept_synced(a: SpecSlot, b: SpecSlot)
         b.q.v_conn_spec().v_tokens_in_sync(),
 {
     reveal(qs_poll_cids_step);
+}
+
+/// And no update of a connection's IDs waits: that poll took them all.
+pub proof fn lemma_flushed_settled(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    requires
+        flushed(run, units, n),
+    ensures
+        forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) ==> run[n].slots[c].q.v_conn_spec().v_updates_spec().len() == 0,
+{
+    reveal(flushed);
+    assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies run[n].slots[c].q.v_conn_spec().v_updates_spec().len() == 0 by {
+        let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
+        reveal(qs_poll_cids_step);
+    }
+}
+
+/// The unit served ahead of a turn's work leaves no reset token waiting: its connection's tail took them, and no other moved.
+pub proof fn lemma_ahead_synced(v: SpecServer, w: SpecServer, c: ConnId)
+    requires
+        tokens_synced(v),
+        units_frame(v, w, Some(c)),
+        w.slots.contains_key(c) ==> w.slots[c].q.v_conn_spec().v_tokens_in_sync(),
+    ensures
+        tokens_synced(w),
+{
+    reveal(tokens_synced);
 }
 
 /// The steps of a run that goes on, and those after them.

@@ -16,6 +16,8 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_table_stuck;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use h3::message::SpecResponse;
@@ -47,7 +49,7 @@ pub open spec fn keys_synced(new: SpecQuicServer) -> bool {
 /// unfold it (its unfolding is what made `transmit`'s query diverge).
 #[verifier::opaque]
 pub open spec fn tx_pre(old: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool) -> bool {
-    qs_aead_close(qs_updated(old, now, sends), m, now)
+    qs_poll_close(qs_updated(old, now, sends), m, now)
 }
 
 /// `m` with the key phase and secrets of `i`.
@@ -59,7 +61,7 @@ pub open spec fn with_kp(m: SpecQuicServer, i: SpecQuicServer) -> SpecQuicServer
 /// confidentiality limit's half false on both sides of it, and moves no count of failures.
 pub proof fn lemma_close_then_update(v: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
     requires
-        qs_aead_close(v, m, now),
+        qs_poll_close(v, m, now),
     ensures
         tx_pre(v, with_kp(m, qs_updated(v, now, sends)), now, sends),
         !sends ==> with_kp(m, qs_updated(v, now, sends)) == m,
@@ -68,7 +70,7 @@ pub proof fn lemma_close_then_update(v: SpecQuicServer, m: SpecQuicServer, now: 
     let i = qs_updated(v, now, sends);
     assert(qs_close_due(i, now) == qs_close_due(v, now));
     assert(!sends ==> with_kp(m, i) =~= m);
-    if !(qs_close_due(v, now) && v.h3s.conn.v_phase_spec() is Open) {
+    if !(qs_close_due(v, now) && v.h3s.conn.v_phase_spec() is Open) && !conn_table_stuck(v.h3s.conn) {
         assert(with_kp(m, i) =~= i);
     } else {
         assert(with_kp(m, i) =~= SpecQuicServer { h3s: m.h3s, ..i });
@@ -132,6 +134,7 @@ pub proof fn lemma_timeout_composes(
     ev: Seq<AppEvent>,
 )
     requires
+        quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
         h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev),
         new == (SpecQuicServer { h3s: new.h3s, keys: new.keys, kp: new.kp, sec: new.sec, ..old }),
         qs_kp_timeout(old, new, now),

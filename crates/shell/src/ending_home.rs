@@ -350,7 +350,7 @@ proof fn lemma_ending_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 }
 
 /// The chain of the unit's states, from a connection with a history.
-proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_ending_chain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -720,6 +720,8 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
             &&& forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent
             &&& forall|v: int| 0 <= v < xs.len() && y.n <= m + v ==> quit_act(#[trigger] xs[v])
+            &&& forall|v: int| 0 < v <= run[i + 1].hist.len() - run[i].hist.len()
+                && (#[trigger] chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0[v]).h3s.conn.v_phase_spec() is Open ==> y.n >= m + v
             &&& y.n <= m ==> whole_of(run, units, i + 1)[j] == put_all(b, xs)
             &&& y.n > m ==> {
                 &&& y.n <= a.len() && y.addrs == run[i].slots[c].addrs && ld_ok(y.r) && y.r.grew(e.ld)
@@ -727,6 +729,7 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
                 &&& y.r == chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0[y.n - m].h3s.conn.ld
                 &&& crate::rooms::ran(chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0, y.n - m)
                 &&& y.n - m <= run[i + 1].hist.len() - run[i].hist.len()
+                &&& end_ld(run[i], units[i]->Transmit_now, run[i + 1], c) == y.r
                 &&& whole_of(run, units, i + 1)[j] == put_all(woven(y.r, y.addrs, true, e.ld.steps.len() as int, b, xs.take(y.n - m)), xs.skip(y.n - m))
             }
         }),

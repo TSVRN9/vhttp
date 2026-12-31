@@ -16,6 +16,7 @@ pub mod caused;
 pub mod clauses;
 pub mod closed;
 pub mod closes;
+pub mod table_close;
 pub mod closes_lawful;
 pub mod conns;
 pub mod cost;
@@ -25,6 +26,8 @@ pub mod cut_short;
 pub mod decided;
 pub mod debt;
 pub mod drops;
+#[cfg(verus_keep_ghost)]
+pub mod early_answer;
 pub mod ended;
 pub mod ends;
 pub mod exact;

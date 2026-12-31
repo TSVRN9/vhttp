@@ -14,6 +14,9 @@ pub mod act_ok;
 pub mod amps;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod beside;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod placed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -80,6 +83,18 @@ pub mod amps_low;
 pub mod amps_named;
 #[cfg(verus_keep_ghost)]
 pub mod gone_held;
+#[cfg(verus_keep_ghost)]
+pub mod early_acts;
+#[cfg(verus_keep_ghost)]
+pub mod early_facts;
+#[cfg(verus_keep_ghost)]
+pub mod early_period;
+#[cfg(verus_keep_ghost)]
+pub mod early_view;
+#[cfg(verus_keep_ghost)]
+pub mod gone_early;
+#[cfg(verus_keep_ghost)]
+pub mod gone_woken;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -157,13 +172,83 @@ pub mod paths_home;
 #[cfg(verus_keep_ghost)]
 pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
+pub mod paths_fits;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fits_run;
+#[cfg(verus_keep_ghost)]
+pub mod paths_run;
+#[cfg(verus_keep_ghost)]
+pub mod paths_carry;
+#[cfg(verus_keep_ghost)]
+pub mod paths_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_all;
+#[cfg(verus_keep_ghost)]
+pub mod paths_born;
+#[cfg(verus_keep_ghost)]
+pub mod paths_cc;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_ack;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_weave;
+#[cfg(verus_keep_ghost)]
+pub mod paths_q_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_met;
+#[cfg(verus_keep_ghost)]
+pub mod paths_met_run;
+#[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
+pub mod paths_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod paths_load;
+#[cfg(verus_keep_ghost)]
+pub mod paths_calm;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fated;
+#[cfg(verus_keep_ghost)]
+pub mod paths_walk;
+#[cfg(verus_keep_ghost)]
+pub mod paths_win;
+#[cfg(verus_keep_ghost)]
+pub mod counted;
+#[cfg(verus_keep_ghost)]
+pub mod paths_resp;
+#[cfg(verus_keep_ghost)]
+pub mod paths_agree;
+#[cfg(verus_keep_ghost)]
+pub mod paths_view;
+#[cfg(verus_keep_ghost)]
+pub mod paths_packet;
+#[cfg(verus_keep_ghost)]
+pub mod paths_unit;
+#[cfg(verus_keep_ghost)]
+pub mod paths_pto;
+#[cfg(verus_keep_ghost)]
+pub mod paths_lasting;
+#[cfg(verus_keep_ghost)]
+pub mod paths_lasts;
+#[cfg(verus_keep_ghost)]
+pub mod paths_valid;
+#[cfg(verus_keep_ghost)]
 pub mod paths_counted;
+#[cfg(verus_keep_ghost)]
+pub mod paths_heard;
+#[cfg(verus_keep_ghost)]
+pub mod paths_cases;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fresh;
+#[cfg(verus_keep_ghost)]
+pub mod paths_pumped;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod ending_home;
+#[cfg(verus_keep_ghost)]
+pub mod cut_left;
 #[cfg(verus_keep_ghost)]
 pub mod ending_heard;
 #[cfg(verus_keep_ghost)]
@@ -221,6 +306,20 @@ pub mod home_road;
 #[cfg(verus_keep_ghost)]
 pub mod home_owed;
 #[cfg(verus_keep_ghost)]
+pub mod table_at;
+#[cfg(verus_keep_ghost)]
+pub mod tabled;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod stuck_acts;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod done_stuck;
+#[cfg(verus_keep_ghost)]
+pub mod tabled_chain;
+#[cfg(verus_keep_ghost)]
+pub mod tabled_end;
+#[cfg(verus_keep_ghost)]
 pub mod home_held;
 #[cfg(verus_keep_ghost)]
 pub mod home_frames;
@@ -270,11 +369,61 @@ pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod gone;
 #[cfg(verus_keep_ghost)]
+pub mod gone_fed;
+#[cfg(verus_keep_ghost)]
 pub mod gone_first;
+#[cfg(verus_keep_ghost)]
+pub mod gone_halt;
+#[cfg(verus_keep_ghost)]
+pub mod gone_probed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lead;
 #[cfg(verus_keep_ghost)]
+pub mod gone_spaced;
+#[cfg(verus_keep_ghost)]
 pub mod gone_home;
+#[cfg(verus_keep_ghost)]
+pub mod gone_paths;
+#[cfg(verus_keep_ghost)]
+pub mod road_upto;
+#[cfg(verus_keep_ghost)]
+pub mod road_held;
+#[cfg(verus_keep_ghost)]
+pub mod road_dgram;
+#[cfg(verus_keep_ghost)]
+pub mod road_units;
+#[cfg(verus_keep_ghost)]
+pub mod road_joined;
+#[cfg(verus_keep_ghost)]
+pub mod rtts_step;
+#[cfg(verus_keep_ghost)]
+pub mod paths_join;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod calm_road;
+// `master::waits_until` against the connection's `conn_chal_pto`, at a view (row mm-rec-paths).
+#[cfg(verus_keep_ghost)]
+pub mod chal_wait;
+#[cfg(verus_keep_ghost)]
+pub mod chal_due;
+#[cfg(verus_keep_ghost)]
+pub mod chal_dgram;
+#[cfg(verus_keep_ghost)]
+pub mod chal_kept;
+#[cfg(verus_keep_ghost)]
+pub mod chal_live;
+#[cfg(verus_keep_ghost)]
+pub mod chal_time;
+#[cfg(verus_keep_ghost)]
+pub mod chal_poll;
+#[cfg(verus_keep_ghost)]
+pub mod chal_run;
+#[cfg(verus_keep_ghost)]
+pub mod chal_still;
+#[cfg(verus_keep_ghost)]
+pub mod chal_unit;
+#[cfg(verus_keep_ghost)]
+pub mod chal_went;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
@@ -302,13 +451,15 @@ pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
 pub mod gone_app;
 #[cfg(verus_keep_ghost)]
+pub mod gone_aead;
+#[cfg(verus_keep_ghost)]
 pub mod gone_still;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
-pub mod gone_tls_lone;
+pub mod gone_tls_born;
 #[cfg(verus_keep_ghost)]
-pub mod gone_tls_fed;
+pub mod gone_tls_lone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_lone;
 #[cfg(verus_keep_ghost)]
@@ -324,6 +475,8 @@ pub mod gone_pn;
 pub mod quits_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_waited;
+#[cfg(verus_keep_ghost)]
+pub mod gone_moved;
 #[cfg(verus_keep_ghost)]
 pub mod open_until;
 #[cfg(verus_keep_ghost)]
@@ -523,6 +676,9 @@ pub mod own_reset;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod over_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod moved_over;
 #[cfg(verus_keep_ghost)]
 pub mod shut_ticks;
 /// Proof only.

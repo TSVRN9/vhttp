@@ -204,7 +204,8 @@ proof fn lemma_own_tp(q: SpecQuicServer, now: u64, q2: SpecQuicServer, p: PathId
     reveal(poll_from);
     assert(o == q.h3s.conn) by {
         if o != q.h3s.conn {
-            assert(conn_step_close(q.h3s.conn, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now));
+            assert(conn_step_close(q.h3s.conn, o, quic::codes::AEAD_LIMIT_REACHED, false, Seq::empty(), now) || conn_step_close(q.h3s.conn, o,
+                quic::codes::INTERNAL_ERROR, false, Seq::empty(), now));
         }
     }
     reveal(timer_told);

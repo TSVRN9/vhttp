@@ -5,6 +5,7 @@
 //! is complete, or a connection that was over (`all_early`; `packets_left.rs` reads it).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::moved_over::over_moved;
 
 use crate::amps::{amp_told, amps_told, lemma_amps_upto, no_drop, slot_amp};
 use crate::birthplace::{home_at, homes, lemma_addrs_on, lemma_homes, lemma_unit_sound};
@@ -88,7 +89,7 @@ pub open spec fn grown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> boo
 #[verifier::opaque]
 pub open spec fn early(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && (dcid_of(ev_data(h[at])) matches Some(x) && names(h, cfg, l, at, x)) ==> exists|m: int, e: int| #[trigger]
-        brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || grown(h, cfg, l, l.acts.take(m)) || homebody(h, at_read(h, z, at), ev_peer(h[born(l)])))
+        brought(h, l, at, m, e) && (over_moved(h, cfg, l, z, m, at) || grown(h, cfg, l, l.acts.take(m)) || homebody(h, at_read(h, z, at), ev_peer(h[born(l)])))
 }
 
 /// Every datagram of the history, by every life there.
@@ -666,7 +667,7 @@ proof fn lemma_given_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     ensures
         ({
             let (m, e) = (led_of(run, units, k).0.ls[j].acts.len() as int, led_of(run, units, k + 1).0.ls[j].acts.len() as int);
-            brought(h, ls[j], at, m, e) && (was_over(h, cfg, ls[j], m, at) || grown(h, cfg, ls[j], ls[j].acts.take(m)) || homebody(
+            brought(h, ls[j], at, m, e) && (over_moved(h, cfg, ls[j], whole(run, units, ls)[j], m, at) || grown(h, cfg, ls[j], ls[j].acts.take(m)) || homebody(
                 h, at_read(h, whole(run, units, ls)[j], at), ev_peer(h[born(ls[j])])))
         }),
 {
@@ -674,7 +675,7 @@ proof fn lemma_given_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     let s = run[k];
     lemma_given_front(h, cfg, run, units, ls, k, c, j, at);
     if !(s.slots[c].q.h3s.conn.v_phase_spec() is Open) {
-        crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+        crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k, c, j);
     } else {
         lemma_given_open(h, cfg, run, units, ls, k, c, j, at);
     }

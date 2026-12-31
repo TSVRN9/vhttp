@@ -596,6 +596,7 @@ proof fn lemma_tail_path(r: Run, n: nat)
         current_path(hist(r), r.cfg, life(r), upto(r, n)) == r.from,
     decreases n,
 {
+    hide(ask_met);
     if n == 16 {
         lemma_path(r, 16);
     } else {
@@ -603,6 +604,7 @@ proof fn lemma_tail_path(r: Run, n: nat)
         lemma_upto(r, m);
         lemma_tail_path(r, m);
         lemma_tail_unchallenged(r, n);
+        crate::critic::cut_short::lemma_unasked_unmet(hist(r), upto(r, n), n);
         assert(quiet(act(r, m as int)));
         assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
         crate::critic::cut_short::lemma_failed_is_given_up(hist(r), r.cfg, life(r), upto(r, n), r.from);

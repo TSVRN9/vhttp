@@ -419,7 +419,7 @@ proof fn lemma_path_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: 
 /// one that the client left.
 pub proof fn lemma_goes_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        a.len() > 0,
+        a.len() > 0 && a.last() is Opened,
         to != current_path(h, cfg, l, a.drop_last()),
         !unusable(h, cfg, l, a, current_path(h, cfg, l, a.drop_last())),
     ensures
@@ -450,7 +450,7 @@ pub proof fn lemma_left_is_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// either, where it then owes nothing.
 pub proof fn lemma_flees_to_useless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        a.len() > 0,
+        a.len() > 0 && a.last() is Opened,
         to != current_path(h, cfg, l, a.drop_last()),
         unusable(h, cfg, l, a, to),
     ensures
@@ -460,15 +460,114 @@ pub proof fn lemma_flees_to_useless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_path_must(h, cfg, l, a, to);
 }
 
-/// A connection goes to another path when a packet opened, and at no other moment.
+/// A connection goes to another path when a packet opened, and else only from an address that it reverted to and has no ID for.
 pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         a.len() > 0 && !(a.last() is Opened),
+        !no_id_for(h, a, current_path(h, cfg, l, a)) || last_valid(h, cfg, l, a, a.len()) != Some(current_path(h, cfg, l, a)) || !reverted_to(
+            h, cfg, l, a, current_path(h, cfg, l, a)),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
+}
+
+/// The breach: the path failed and the last validated address still has an ID; the connection goes past it.
+pub proof fn lemma_reverts_past_an_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Seq<u8>, to: Addr)
+    requires
+        a.len() > 0 && !(a.last() is Opened),
+        cid_for(h, a, c, current_path(h, cfg, l, a)),
+        forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != current_path(h, cfg, l, a) ==> !without_id(h, a, y),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    let x = current_path(h, cfg, l, a);
+    assert(!no_id_for(h, a, x)) by {
+        assert forall|m: Map<Seq<u8>, Addr>| !#[trigger] set_aside(h, a, x, m) by {
+            if set_aside(h, a, x, m) {
+                assert(cid_for(h, a, c, x));
+                assert(addrs(h, a).contains(m[c]));
+            }
+        }
+    }
+    lemma_path_unasked_rejects(h, cfg, l, a, to);
+}
+
+/// The breach: it goes on to an address that was never validated.
+pub proof fn lemma_reverts_to_unvalidated_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0 && !(a.last() is Opened),
+        !validated(h, a, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
+/// The breach: `y`, validated by act `m - 1`, has an ID, and the connection goes past it to `to`, which no act from there on was heard at or
+/// validated.
+pub proof fn lemma_reverts_to_older_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr, m: nat, to: Addr)
+    requires
+        a.len() > 0 && !(a.last() is Opened),
+        0 < m <= a.len(),
+        validated_by(h, a, m, y),
+        revertible(h, cfg, l, a, y),
+        forall|k: nat| m <= k <= a.len() ==> !#[trigger] heard_at(h, a, k, to) && !validated_by(h, a, k, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    lemma_homed_newest(h, cfg, l, a, y, m, to, a.len() as nat);
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
+/// The breach: it goes back to an address whose validation failed.
+pub proof fn lemma_reverts_to_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0 && !(a.last() is Opened),
+        path_failed(h, cfg, l, a, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    lemma_homed_unfailed(h, cfg, l, a, to, a.len() as nat);
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
+/// The walk ends at no failed address.
+proof fn lemma_homed_unfailed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, n: nat)
+    requires
+        path_failed(h, cfg, l, a, to),
+    ensures
+        last_homed(h, cfg, l, a, n) != Some(to),
+    decreases n,
+{
+    if !(n == 0 || n > a.len()) {
+        if !(exists|x: Addr| #[trigger] heard_at(h, a, n, x) && revertible(h, cfg, l, a, x)) && !(exists|x: Addr| #[trigger] validated_by(h, a, n, x)
+            && revertible(h, cfg, l, a, x)) {
+            lemma_homed_unfailed(h, cfg, l, a, to, (n - 1) as nat);
+        }
+    }
+}
+
+/// The walk down from `n` stops at `m` or above, and not at `to`.
+proof fn lemma_homed_newest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr, m: nat, to: Addr, n: nat)
+    requires
+        0 < m <= n <= a.len(),
+        validated_by(h, a, m, y),
+        revertible(h, cfg, l, a, y),
+        forall|k: nat| m <= k <= a.len() ==> !#[trigger] heard_at(h, a, k, to) && !validated_by(h, a, k, to),
+    ensures
+        last_homed(h, cfg, l, a, n) != Some(to),
+    decreases n,
+{
+    assert(!heard_at(h, a, n, to) && !validated_by(h, a, n, to));
+    if !(exists|x: Addr| #[trigger] heard_at(h, a, n, x) && revertible(h, cfg, l, a, x)) && !(exists|x: Addr| #[trigger] validated_by(h, a, n, x) && revertible(
+        h, cfg, l, a, x)) {
+        lemma_homed_newest(h, cfg, l, a, y, m, to, (n - 1) as nat);
+    }
 }
 
 // =====================================================================================================================

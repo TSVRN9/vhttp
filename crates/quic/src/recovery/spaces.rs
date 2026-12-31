@@ -1601,6 +1601,16 @@ impl RecSpaces {
         self.clock
     }
 
+    /// Every place of the table of packets sent is taken (`records_total` at `MAX_RECORDS`).
+    pub fn table_full_core(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().records_total >= MAX_RECORDS),
+    {
+        self.rec.table_full_core()
+    }
+
     /// D18: the pump has work (`rec_has_backlog`), on no budget (CONN-IF: the connection's budget-free getter).
     pub fn has_backlog_core(&self) -> (r: bool)
         requires
@@ -1973,7 +1983,7 @@ impl RecSpaces {
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
             crate::api_spec::ld_run::mute_act(act) ==> crate::api_spec::ld_run::ld_unloaded(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
-            act is Limited ==> ld_marked(o.ld(), self.ld()),
+            act is Limited || act is Lapse ==> ld_marked(o.ld(), self.ld()),
     {
         reveal(RecSpaces::ld_did);
         lemma_kind_then(o.ld(), act, self.ld_state());
@@ -3226,12 +3236,53 @@ impl RecSpaces {
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
     //# When this occurs, the congestion window
     //# SHOULD NOT be increased in either slow start or congestion avoidance.
+    /// Every path but `on` marked application limited: none of them is sent data, so none fills its window. O(paths).
+    pub fn lapse_b(&mut self, on: PathId, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).ld_did(*old(self), LdAct::Lapse { on }),
+            epochs_kept(old(self).view(), final(self).view()),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            rec_step_lapse(old(self).view(), final(self).view(), on),
+            old(bud).n() - final(bud).n() <= crate::path::MAX_PATHS,
+            final(bud).asked() <= old(bud).asked(),
+    {
+        let ghost v = self.rec.v();
+        let ghost o = *self;
+        proof {
+            self.lemma_wf();
+        }
+        self.rec.lapse(on, Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+        let ghost p = *self;
+        self.ld = Ghost(self.ld@.then(LdAct::Lapse { on }, self.ld_state()));
+        proof {
+            self.lemma_ld_frame(p);
+            o.lemma_ld_state();
+            self.lemma_did_rec(o, LdAct::Lapse { on });
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+    //# When this occurs, the congestion window
+    //# SHOULD NOT be increased in either slow start or congestion avoidance.
     /// Path `q` marked application limited iff its window is underutilized (`cc_on_acked` then keeps the window). O(1).
     pub fn mark_limited_b(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).view().cc.contains_key(q),
-            old(bud).n() >= 2 * x_rec(0),
+            old(bud).n() >= x_rec(0) + crate::path::MAX_PATHS + 1,
         ensures
             final(self).wf(),
             final(self).ld_did(*old(self), LdAct::Limited { q }),
@@ -3241,7 +3292,7 @@ impl RecSpaces {
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             rec_step_app_limited(old(self).view(), final(self).view(), q, under_used(old(self).view(), q)),
             rec_limited(final(self).view(), q),
-            old(bud).n() - final(bud).n() <= 2 * x_rec(0),
+            old(bud).n() - final(bud).n() <= 2 * crate::path::MAX_PATHS + 2,
             final(bud).asked() <= old(bud).asked(),
     {
         let ghost v = self.rec.v();

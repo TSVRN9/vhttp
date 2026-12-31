@@ -230,6 +230,16 @@ pub open spec fn all_queued(a: Seq<Act>, s: LdState) -> bool {
     forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) && !is_counted(a, k, pn) && s.v.space_gen[sp(k)] == 0 ==> in_queue(s, k, pn)
 }
 
+/// Step `t` acknowledged packet `pn` of `k`, its record the `x`th in flight.
+pub open spec fn acked_at_step(r: LdRun, t: int, x: int, k: PacketKind, pn: u64) -> bool {
+    r.steps[t].act matches LdAct::Acked { k: k2, i, j, .. } && k2 == k && 0 <= i <= x < j <= r.at(t).fl[sp(k)].len() && r.at(t).fl[sp(k)][x].pn == pn
+}
+
+/// One of the first `i` steps acknowledged packet `pn` of `k`.
+pub open spec fn ack_stepped(r: LdRun, i: int, k: PacketKind, pn: u64) -> bool {
+    exists|t: int, x: int| 0 <= t < i && #[trigger] acked_at_step(r, t, x, k, pn)
+}
+
 /// The acts `a` say of the packets what the recovery's state after `i` steps does.
 #[verifier::opaque]
 pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
@@ -241,6 +251,8 @@ pub open spec fn agrees(a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& forall|m: int, n: int| 0 <= m < n < w.len() && live(v, w[m]) && live(v, w[n]) ==> apart(#[trigger] w[m], #[trigger] w[n])
     &&& all_there(a, r, i)
     &&& all_queued(a, r.at(i))
+    // nothing counts as acknowledged but by a step of recovery's that did
+    &&& forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> ack_stepped(r, i, k, pn)
 }
 
 /// What is past the packets taken from the queue waits in the queue that is left.
@@ -427,11 +439,14 @@ pub proof fn lemma_agrees_as(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
         agrees(a, r, i),
         forall|k: PacketKind, pn: u64| #[trigger] decided(b, k, pn) == decided(a, k, pn),
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(b, k, pn) == is_counted(a, k, pn),
-        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(b, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) == is_acked(b, k, pn),
     ensures
         agrees(b, r, i),
 {
     reveal(agrees);
+    assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) implies ack_stepped(r, i, k, pn) by {
+        assert(is_acked(a, k, pn));
+    }
     let (s, w) = (r.at(i), waiting(r.at(i).v.backlog));
     assert forall|k: PacketKind, pn: u64| #[trigger] decided(b, k, pn) implies spent(r, i, k, pn) && !holds(s.fl[sp(k)], pn) by {
         assert(decided(a, k, pn));
@@ -542,6 +557,8 @@ proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, 
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(a + verdicts(d, est, n), k, pn) == is_counted(a, k, pn),
         forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(a + verdicts(d, est, n), k, pn),
         forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost ==> is_acked(a + verdicts(d, est, n), space_kind(d[m].space), d[m].r.pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a + verdicts(d, est, n), k, pn) ==> is_acked(a, k, pn) || exists|m: int|
+            0 <= m < n && !(#[trigger] d[m]).lost && space_kind(d[m].space) == k && d[m].r.pn == pn,
     decreases n,
 {
     if n == 0 {
@@ -587,6 +604,13 @@ proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, 
         assert forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost implies is_acked(a + verdicts(d, est, n), space_kind(d[m].space), d[m].r.pn) by {
             assert(is_acked(b.push(x), space_kind(d[m].space), d[m].r.pn));
         }
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a + verdicts(d, est, n), k, pn) implies is_acked(a, k, pn) || exists|m: int|
+            0 <= m < n && !(#[trigger] d[m]).lost && space_kind(d[m].space) == k && d[m].r.pn == pn by {
+            assert(is_acked(b.push(x), k, pn) == (is_acked(b, k, pn) || x == (Act::Acked { k, pn })));
+            if !is_acked(b, k, pn) {
+                assert(!d[n - 1].lost && space_kind(d[n - 1].space) == k && d[n - 1].r.pn == pn);
+            }
+        }
     }
 }
 
@@ -630,6 +654,28 @@ proof fn lemma_front_space(r: LdRun, i: int)
     assert(r.at(i).v.backlog[0].space < 3);
 }
 
+/// A packet detected as not lost is one the step acknowledged.
+proof fn lemma_detect_acked(r: LdRun, i: int, y: int)
+    requires
+        0 <= i < r.steps.len(),
+        picks(r.steps[i].act) matches Some((k, m, n)) ==> 0 <= m <= n <= r.at(i).fl[sp(k)].len(),
+        0 <= y < detects(r.at(i), r.steps[i].act).len(),
+        !detects(r.at(i), r.steps[i].act)[y].lost,
+    ensures
+        ({
+            let f = detects(r.at(i), r.steps[i].act)[y];
+            ack_stepped(r, i + 1, space_kind(f.space), f.r.pn)
+        }),
+{
+    let (s, act) = (r.at(i), r.steps[i].act);
+    let f = detects(s, act)[y];
+    if let LdAct::Acked { k, i: m, j: n, .. } = act {
+        assert(space_kind(sp(k) as nat) == k);
+        assert(f.r == s.fl[sp(k)][m + y]);
+        assert(acked_at_step(r, i, m + y, k, f.r.pn));
+    }
+}
+
 /// Step `i`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, addrs: Map<PathId, Addr>)
@@ -668,6 +714,12 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Se
         lemma_verdicts(h, a, d, s.v.rtt, d.len() as int);
         assert(ys =~= verdicts(d, s.v.rtt, d.len() as int));
         assert(w2 =~= w + d);
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a + ys, k, pn) implies is_acked(a, k, pn) || ack_stepped(r, i + 1, k, pn) by {
+            if !is_acked(a, k, pn) {
+                let y = choose|y: int| 0 <= y < d.len() && !(#[trigger] d[y]).lost && space_kind(d[y].space) == k && d[y].r.pn == pn;
+                lemma_detect_acked(r, i, y);
+            }
+        }
         lemma_agrees_detect(a, a + ys, r, i, d);
     } else if p.len() > 0 && live(s.v, p[0]) {
         lemma_front_space(r, i);
@@ -690,6 +742,46 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Se
         lemma_idle_acts(h, a, ys);
         lemma_agrees_idle(a, r, i);
         lemma_agrees_as(a, a + ys, r, i + 1);
+    }
+}
+
+/// What the same first steps acknowledged.
+pub proof fn lemma_stepped_as(o: LdRun, r: LdRun, i: int)
+    requires
+        0 <= i <= o.steps.len(),
+        i <= r.steps.len(),
+        r.first == o.first,
+        r.steps.take(i) == o.steps.take(i),
+    ensures
+        forall|k: PacketKind, pn: u64| #[trigger] ack_stepped(o, i, k, pn) ==> ack_stepped(r, i, k, pn),
+{
+    assert forall|k: PacketKind, pn: u64| #[trigger] ack_stepped(o, i, k, pn) implies ack_stepped(r, i, k, pn) by {
+        let (t, x) = choose|t: int, x: int| 0 <= t < i && #[trigger] acked_at_step(o, t, x, k, pn);
+        assert(r.steps[t] == r.steps.take(i)[t] && o.steps[t] == o.steps.take(i)[t]);
+        if t > 0 {
+            assert(r.steps[t - 1] == r.steps.take(i)[t - 1] && o.steps[t - 1] == o.steps.take(i)[t - 1]);
+            assert(r.at(t) == r.steps[t - 1].to && o.at(t) == o.steps[t - 1].to);
+        } else {
+            assert(t == 0 && r.at(t) == quic::api_spec::ld_run::ld_init(r.first) && o.at(t) == quic::api_spec::ld_run::ld_init(o.first));
+        }
+        assert(r.at(t) == o.at(t));
+        assert(acked_at_step(r, t, x, k, pn));
+    }
+}
+
+/// A step that adds no acknowledgment.
+proof fn lemma_acks_on(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
+    requires
+        agrees(a, r, i),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) == is_acked(b, k, pn),
+    ensures
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) ==> ack_stepped(r, i + 1, k, pn),
+{
+    reveal(agrees);
+    assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) implies ack_stepped(r, i + 1, k, pn) by {
+        assert(is_acked(a, k, pn));
+        let (t, x) = choose|t: int, x: int| 0 <= t < i && #[trigger] acked_at_step(r, t, x, k, pn);
+        assert(acked_at_step(r, t, x, k, pn));
     }
 }
 
@@ -734,6 +826,7 @@ proof fn lemma_agrees_detect(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, d: Seq<
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(b, k, pn) == is_counted(a, k, pn),
         forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(b, k, pn),
         forall|m: int| 0 <= m < d.len() && !(#[trigger] d[m]).lost ==> is_acked(b, space_kind(d[m].space), d[m].r.pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) ==> is_acked(a, k, pn) || ack_stepped(r, i + 1, k, pn),
     ensures
         agrees(b, r, i + 1),
 {
@@ -796,12 +889,13 @@ proof fn lemma_agrees_pump(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int, f: Fate)
         live_kept(r.at(i), r.at(i + 1)),
         forall|k: PacketKind, pn: u64| #[trigger] decided(b, k, pn) == decided(a, k, pn),
         forall|k: PacketKind, pn: u64| #[trigger] is_counted(b, k, pn) == (is_counted(a, k, pn) || k == space_kind(f.space) && pn == f.r.pn),
-        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) ==> is_acked(b, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(a, k, pn) == is_acked(b, k, pn),
     ensures
         agrees(b, r, i + 1),
 {
     let (s, t) = (r.at(i), r.at(i + 1));
     let (w, w2) = (waiting(s.v.backlog), waiting(t.v.backlog));
+    lemma_acks_on(a, b, r, i);
     lemma_still_spent(a, b, r, i);
     assert(w[0] == f);
     assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies waits(b, #[trigger] w2[n]) by {
@@ -838,6 +932,7 @@ proof fn lemma_agrees_idle(a: Seq<Act>, r: LdRun, i: int)
     lemma_still_spent(a, a, r, i);
     let c = p.len() as int;
     assert(w =~= p + w2);
+    lemma_acks_on(a, a, r, i);
     assert forall|n: int| 0 <= n < w2.len() && live(t.v, w2[n]) implies waits(a, #[trigger] w2[n]) by {
         assert(w2[n] == w[n + c]);
         lemma_waits(a, r, i, n + c);

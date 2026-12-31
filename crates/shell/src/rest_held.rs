@@ -52,7 +52,7 @@ verus! {
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a)
     &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_crypto_quiet(h, cfg, l, a)
-    &&& hs_complete(h, cfg, l, a) && may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < MAX_RECORDS && !spent(h, cfg, l, a) ==> !owes_done(h, cfg, l, a)
+    &&& hs_complete(h, cfg, l, a) && may_fly(h, cfg, l, a) && !spent(h, cfg, l, a) ==> !owes_done(h, cfg, l, a)
     &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
         &&& streams_quiet(h, cfg, a)
@@ -151,11 +151,11 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         crate::home_crypto::lemma_empty_free(q.h3s.conn.ld.now_state().v);
         crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
-    if hs_complete(g, cfg, l, a) && may_fly(g, cfg, l, a) && tracked(g, cfg, l, a) < MAX_RECORDS && !spent(g, cfg, l, a) {
+    if hs_complete(g, cfg, l, a) && may_fly(g, cfg, l, a) && !spent(g, cfg, l, a) {
         assert(quic::api_spec::conn_paths::tp_rest(q.h3s.conn.hs.local_tp@, cfg.params@)) by {
             reveal(fed);
         }
-        lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
+        lemma_home_done(g, cfg, ls, r2, u2, k, c, x);
         lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
     }
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
@@ -182,7 +182,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 #[verifier::opaque]
 pub open spec fn none_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_crypto_quiet(h, cfg, l, a)
-    &&& hs_complete(h, cfg, l, a) && may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < MAX_RECORDS && !spent(h, cfg, l, a) ==> !owes_done(h, cfg, l, a)
+    &&& hs_complete(h, cfg, l, a) && may_fly(h, cfg, l, a) && !spent(h, cfg, l, a) ==> !owes_done(h, cfg, l, a)
     &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
         &&& forall|id: u64| !#[trigger] owes_stop(h, a, id)
@@ -228,8 +228,8 @@ pub proof fn lemma_again_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         crate::home_crypto::lemma_empty_free(q.h3s.conn.ld.now_state().v);
         crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
-    if hs_complete(g, cfg, l, a) && may_fly(g, cfg, l, a) && tracked(g, cfg, l, a) < MAX_RECORDS && !spent(g, cfg, l, a) {
-        lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
+    if hs_complete(g, cfg, l, a) && may_fly(g, cfg, l, a) && !spent(g, cfg, l, a) {
+        lemma_home_done(g, cfg, ls, r2, u2, k, c, x);
         lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
     }
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
@@ -262,6 +262,8 @@ pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId)
         q.h3s.conn.rs == Some(q.h3s.conn.ld.now_state().v),
         q.h3s.conn.v_probes_out(),
         crate::settled::hs_numbers_left(q.h3s.conn),
+        !quic::conn::conn_table_stuck(q.h3s.conn),
+        !q.h3s.conn.v_pn_dry(),
 {
     reveal(crate::settled::slot_counted);
     reveal(crate::settled::slot_sent);

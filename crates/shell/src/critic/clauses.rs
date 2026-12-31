@@ -1077,7 +1077,7 @@ pub proof fn lemma_forgotten_answer_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act, to:
     }
 }
 
-/// And one of the newest, or of the `MAX_PAST` before it, counts.
+/// And one of the newest, or of the `MAX_PAST` before it, counts where no other address was sent its data (RFC 9000 §8.2.1).
 pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int)
     requires
         answered_by(x, d),
@@ -1085,6 +1085,7 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
         asks_sent_to(h, a, to)[k].0 == d,
         full ==> asks_sent_to(h, a, to)[k].1,
+        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(h, a, y), y, d, false),
     ensures
         answered_in(h, a.push(x), to, full),
 {
@@ -1092,6 +1093,9 @@ pub proof fn lemma_kept_answer_counts(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr,
     let b = a.push(x);
     assert(b.take(a.len() as int) =~= a);
     assert(answered_by(b[a.len() as int], d));
+    assert(answer_counts(h, a, to, d, full)) by {
+        reveal(counted_elsewhere);
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
@@ -1127,7 +1131,22 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(reverts_to_close);
 }
 
-/// The two witnesses above together: what a late answer and a close said again on the last validated address are allowed.
+/// A close of a full table of sent packets is allowed, before the handshake's keys are dropped and after.
+#[verifier::spinoff_prover]
+proof fn lemma_table_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    ensures
+        full_table(h, cfg, l, crate::critic::table_close::brim()),
+        may_close(h, cfg, l, crate::critic::table_close::brim(), false, INTERNAL_ERROR),
+        hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
+            false, INTERNAL_ERROR),
+{
+    crate::critic::table_close::lemma_brim_close_witness(h, cfg, l);
+    crate::critic::table_close::lemma_done_close_witness(h, cfg, l);
+}
+
+/// The witnesses together: what a late answer, a close said again on the last validated address (above) and a close of a full table of
+/// sent packets (`table_close`) are allowed.
+#[verifier::spinoff_prover]
 pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int,
     ps: Seq<SpecOutPacket>, m: int)
     requires
@@ -1136,6 +1155,7 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         asks_sent_to(h, a, to).len() - 1 - quic::path::MAX_PAST <= k,
         asks_sent_to(h, a, to)[k].0 == d,
         full ==> asks_sent_to(h, a, to)[k].1,
+        forall|y: Addr| y != to ==> !#[trigger] counted_at(h, since_drop(h, a, y), y, d, false),
         only_closes(ps),
         Some(to) == last_valid(h, cfg, l, a, a.len()),
         0 <= m < a.len(),
@@ -1143,9 +1163,18 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         answered_in(h, a.push(x), to, full),
         reverts_to_close(h, cfg, l, a, to, ps),
+        full_table(h, cfg, l, crate::critic::table_close::brim()),
+        may_close(h, cfg, l, crate::critic::table_close::brim(), false, INTERNAL_ERROR),
+        hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
+            false, INTERNAL_ERROR),
 {
-    lemma_kept_answer_counts(h, a, x, to, d, full, k);
-    lemma_revert_allowed(h, cfg, l, a, to, ps, m);
+    assert(answered_in(h, a.push(x), to, full)) by {
+        lemma_kept_answer_counts(h, a, x, to, d, full, k);
+    }
+    assert(reverts_to_close(h, cfg, l, a, to, ps)) by {
+        lemma_revert_allowed(h, cfg, l, a, to, ps, m);
+    }
+    lemma_table_witnesses(h, cfg, l);
 }
 
 } // verus!

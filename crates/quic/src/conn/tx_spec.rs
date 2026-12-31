@@ -998,9 +998,20 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
         forall|k: int| 0 <= k < out1.len() - out0.len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
     ensures
         hd_ok(frames_view(out0), false) ==> hd_ok(frames_view(out1), false),
+        frames_view(out1).contains(SpecFrame::HandshakeDone) ==> frames_view(out0).contains(SpecFrame::HandshakeDone),
 {
     let (a, b) = (frames_view(out0), frames_view(out1));
     let new = out1.skip(out0.len() as int);
+    if b.contains(SpecFrame::HandshakeDone) {
+        let i = choose|i: int| 0 <= i < b.len() && b[i] == SpecFrame::HandshakeDone;
+        if i < a.len() {
+            assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
+            assert(a[i] == b[i]);
+        } else {
+            assert(new[i - out0.len()]@ == b[i]);
+            assert(polled_rule(s0, new[i - out0.len()]@));
+        }
+    }
     assert forall|i: int| hd_ok(a, false) && 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
         if i < a.len() {
             assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
@@ -1308,6 +1319,11 @@ pub(super) const CLOSE_PACKET_MAX: usize = 146;
 /// The longest datagram of closes: an Initial and a Handshake packet, or a 1-RTT one (`close_spaces`).
 pub const CLOSE_DATAGRAM_MAX: u64 = 292;
 
+/// The longest datagram of a close with no reason once the handshake is complete: a 1-RTT packet alone, its ID at most 20 bytes.
+/// Three times the shortest packet that can open under an 8-byte ID is more (87), so an address that sent one and was sent
+/// nothing has room for it.
+pub const CLOSE_BARE_MAX: u64 = 64;
+
 /// A datagram of nothing but CONNECTION_CLOSE passes P2 and P17.
 pub(super) proof fn lemma_only_close(d: SpecOutDatagram)
     requires
@@ -1356,6 +1372,7 @@ pub(super) proof fn lemma_close_len(f: SpecFrame)
         f matches SpecFrame::ConnectionClose { reason, .. } && reason.len() <= 64,
     ensures
         3 <= spec_frame_bytes(f).len() <= CLOSE_FRAME_MAX,
+        f->ConnectionClose_reason.len() == 0 ==> spec_frame_bytes(f).len() <= 19,
 {
     if let SpecFrame::ConnectionClose { app, error_code, frame_type, reason } = f {
         theorem_serialize_matches_rfc(spec_frame_type(f));

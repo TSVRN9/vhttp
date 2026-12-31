@@ -339,7 +339,61 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     lemma_out_of_time(h, cfg, l, a, n, x);
     lemma_leaves(h, cfg, l, a, x);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
-    lemma_path_at_tick_rejects(h, cfg, l, a, x);
+    crate::critic::lawful::lemma_reverts_to_failed_rejects(h, cfg, l, a, x);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE frame
+//# so that it can associate the peer's response with the corresponding
+//# PATH_CHALLENGE.
+/// The near case of `path_failed`: the challenge that act `n` sent to `x` got its data back, but another address was sent that data too, so
+/// the answers are to no one challenge. The validation failed with its time all the same, and a server that goes on there is refused.
+pub proof fn lemma_shared_answer_fails_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, d: Seq<u8>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        0 <= n < a.len() && sends_ask(h, a, n, x, d),
+        forall|m: int| 0 <= m < a.len() && answered_by(#[trigger] a[m], d) ==> counted_elsewhere(h, since_drop(h, a.take(m), x), x, d),
+        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
+        forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)),
+        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200,
+        last_valid(h, cfg, l, a, a.len()) == Some(y) && y != x,
+        ev_peer(h[at]) == x,
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        !act_ok(h, cfg, l, a, Act::Path { to: x }),
+{
+    assert(!taken_for(h, a, n, x, d)) by {
+        reveal(taken_for);
+        assert forall|m: int| !#[trigger] counted_here(h, a, m, x, d) by {
+            if 0 <= m < a.len() && answered_by(a[m], d) {
+                assert(counted_elsewhere(h, since_drop(h, a.take(m), x), x, d));
+            }
+        }
+    }
+    assert(out_of_time(h, cfg, l, a, n, x));
+    lemma_stays_on_failed_rejects(h, cfg, l, a, x, y, n, at, ps, gens, k);
+}
+
+/// Where no challenge went, none went without its answer.
+pub proof fn lemma_unasked_unmet(h: Seq<Ev>, a: Seq<Act>, n: nat)
+    requires
+        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] challenged(h, a, i, x, b),
+    ensures
+        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] ask_met(h, a, i, x, b),
+{
+    assert forall|i: int, x: Addr, b: bool| 0 <= i < n implies !#[trigger] ask_met(h, a, i, x, b) by {
+        if ask_met(h, a, i, x, b) {
+            let ps = a[i]->Sent_ps;
+            let k = choose|k: int| 0 <= k < frames_of(0, x, ps).len() && ((#[trigger] frames_of(0, x, ps)[k]).f matches SpecFrame::PathChallenge(d)
+                && taken_for(h, a, i, x, d) == b);
+            let d = frames_of(0, x, ps)[k].f->PathChallenge_0;
+            let raw = answers_since(h, a, i, d);
+            assert(challenged(h, a, i, x, raw));
+        }
+    }
 }
 
 /// A validation that is `out_of_time` failed.
@@ -350,7 +404,7 @@ proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
         given_up(h, cfg, l, a, x),
         !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x),
 {
-    assert(challenged(h, a, n, x, false));
+    assert(ask_met(h, a, n, x, false));
 }
 
 /// Where the acts have the connection once validating the address `x` it was at failed.
@@ -379,17 +433,6 @@ proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     reveal(stays_to_close);
     reveal(reverts_to_close);
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
-}
-
-/// An `Act::Path` comes only right after a packet.
-proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
-    requires
-        a.len() > 0,
-        a.last() is Tick,
-    ensures
-        !act_ok(h, cfg, l, a, Act::Path { to }),
-{
-    reveal(path_ok);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
@@ -431,9 +474,9 @@ pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 
 /// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
 pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false)
+    &&& 0 <= n < a.len() && ask_met(h, a, n, x, false)
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
 }
 
 /// The one address that was validated, by act `i - 1`, is the last.
@@ -454,6 +497,10 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
         lemma_last_is(h, cfg, l, a, x, (n - 1) as nat, i);
     } else {
         assert(validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+    }
+    if exists|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z) {
+        let z = choose|z: Addr| #[trigger] validated_by(h, a, n, z) && !path_failed(h, cfg, l, a, z);
+        crate::home::lemma_answered_one(h, cfg, l, a, n, z);
     }
     assert forall|z: Addr| #![trigger heard_at(h, a, n, z)] #![trigger validated_by(h, a, n, z)] heard_at(h, a, n, z) || validated_by(h, a, n, z) implies z == x by {
         lemma_valid_since(h, a, n, z);
@@ -481,6 +528,39 @@ proof fn lemma_valid_since(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> (i: nat)
     }
 }
 
+/// Act `n - 1` opened a packet from `x`, an address validated before and not failed: the last is `x` then.
+proof fn lemma_heard_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat)
+    requires
+        0 < n <= a.len(),
+        heard_at(h, a, n, x),
+        !path_failed(h, cfg, l, a, x),
+    ensures
+        last_valid(h, cfg, l, a, n) == Some(x),
+{
+    assert forall|w: Addr| #[trigger] heard_at(h, a, n, w) implies w == x by {
+        reveal(heard_at);
+    }
+}
+
+/// The check of `z` failed after `x` was the last, and nothing was validated since: the connection is at `x`.
+proof fn lemma_reverted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, z: Addr, n: nat)
+    requires
+        0 < n <= a.len(),
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == z,
+        path_failed(h, cfg, l, a, z),
+        last_valid(h, cfg, l, a, n) == Some(x),
+        !validated(h, a.take(n as int), z),
+        forall|j: nat, w: Addr| n <= j <= a.len() ==> !#[trigger] validated_by(h, a, j, w),
+        forall|j: int| n <= j < a.len() ==> ((#[trigger] a[j]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == z),
+    ensures
+        last_valid(h, cfg, l, a, a.len()) == Some(x),
+        current_path(h, cfg, l, a) == x,
+{
+    lemma_last_heard(h, cfg, l, a, x, z, a.len(), n);
+    lemma_leaves(h, cfg, l, a, z);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
@@ -488,6 +568,7 @@ proof fn lemma_valid_since(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> (i: nat)
 /// The client went to `y`, which act `i - 1` validated, and came back to `x`, validated before: act `n - 1` opened its packet from there. Then a copy of a packet came
 /// from `z`, and validating `z` failed (act `m` challenged it). The connection is at `x`; a server that goes on at `y`, which the client left, is refused. By the newest
 /// address validated alone, as `last_valid` had it, `y` was the one.
+#[verifier::spinoff_prover]
 pub proof fn lemma_reverts_to_the_address_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, z: Addr, i: nat, n: nat, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         0 < i < n < a.len(),
@@ -511,26 +592,24 @@ pub proof fn lemma_reverts_to_the_address_left_rejects(h: Seq<Ev>, cfg: SpecConf
         current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
-    reveal(heard_at);
-    reveal(validated_by);
     lemma_out_of_time(h, cfg, l, a, m, z);
     lemma_failed_is_given_up(h, cfg, l, a, x);
-    assert(heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x));
-    lemma_last_heard(h, cfg, l, a, x, z, a.len(), n);
-    lemma_leaves(h, cfg, l, a, z);
+    lemma_heard_last(h, cfg, l, a, x, n);
+    lemma_reverted(h, cfg, l, a, x, z, n);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
+
 /// The near case: after that packet from `x` (act `n - 1`, a copy it may be) the client answered, by act `i - 1`, the challenge to `y`, the path left (§9.3.3). `y` is
 /// the last validated, though not for the first time, and a server that goes back to `x` is refused.
-pub proof fn lemma_first_validation_alone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, z: Addr, i: nat, n: nat, c: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+pub proof fn lemma_first_validation_alone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, z: Addr, i: nat, n: nat, c: int, d: Seq<u8>, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         0 < n < i < a.len(),
         a.last() is Tick,
         x != y && y != z && x != z,
         heard_at(h, a, n, x),
         // the answer, in a packet that only probes
-        0 <= c < i - 1 && challenged(h, a.take(i - 1), c, y, false) && challenged(h, a.take(i as int), c, y, true),
+        answered_at(h, a, i, c, y, d),
         validated(h, a.take(i as int), y),
         a[i - 1] matches Act::Opened { p, .. } && probing(p.frames),
         forall|w: Addr| #[trigger] validated_by(h, a, i, w) ==> w == y,
@@ -549,17 +628,17 @@ pub proof fn lemma_first_validation_alone_rejects(h: Seq<Ev>, cfg: SpecConfig, l
 {
     lemma_out_of_time(h, cfg, l, a, m, z);
     lemma_failed_is_given_up(h, cfg, l, a, y);
-    lemma_answered_last(h, cfg, l, a, y, i, c);
+    lemma_answered_last(h, cfg, l, a, y, i, c, d);
     lemma_last_heard(h, cfg, l, a, y, z, a.len(), i);
     lemma_leaves(h, cfg, l, a, z);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
 /// Act `i - 1` brought the answer to the challenge of act `c` to `y`, in a packet that only probed: `y` is the last address then.
-proof fn lemma_answered_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr, i: nat, c: int)
+proof fn lemma_answered_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr, i: nat, c: int, d: Seq<u8>)
     requires
         0 < i <= a.len(),
-        0 <= c < i - 1 && challenged(h, a.take(i - 1), c, y, false) && challenged(h, a.take(i as int), c, y, true),
+        answered_at(h, a, i, c, y, d),
         validated(h, a.take(i as int), y),
         a[i - 1] matches Act::Opened { p, .. } && probing(p.frames),
         forall|w: Addr| #[trigger] validated_by(h, a, i, w) ==> w == y,
@@ -570,8 +649,27 @@ proof fn lemma_answered_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     assert(validated_by(h, a, i, y)) by {
         reveal(validated_by);
     }
+    crate::home::lemma_answered_one(h, cfg, l, a, i, y);
     assert forall|w: Addr| !#[trigger] heard_at(h, a, i, w) by {
         reveal(heard_at);
+    }
+}
+
+/// The near case of `validated_by`: act `n - 1` validated nothing new at `x`, and whatever it answered, another address was
+/// sent the same data. It is not validated once more: an answer to such data is to no one challenge (RFC 9000 §8.2.1).
+pub proof fn lemma_shared_answer_rejects(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr)
+    requires
+        0 < n <= a.len(),
+        !newly_valid(h, a, n, x),
+        forall|d: Seq<u8>| #[trigger] answered_by(a[n - 1], d) ==> counted_elsewhere(h, since_drop(h, a.take(n - 1), x), x, d),
+    ensures
+        !validated_by(h, a, n, x),
+{
+    reveal(validated_by);
+    assert forall|i: int, d: Seq<u8>| !#[trigger] answered_at(h, a, n, i, x, d) by {
+        if answered_by(a[n - 1], d) {
+            assert(!counted_here(h, a, n - 1, x, d));
+        }
     }
 }
 

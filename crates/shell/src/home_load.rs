@@ -136,7 +136,7 @@ proof fn lemma_ps_bytes(ps: Seq<SpecOutPacket>, t: u64, to: Addr, p: spec_fn(Pac
     }
 }
 
-proof fn lemma_acts_bytes(h: Seq<Ev>, a: Seq<Act>, p: spec_fn(PacketKind, u64) -> bool)
+pub proof fn lemma_acts_bytes(h: Seq<Ev>, a: Seq<Act>, p: spec_fn(PacketKind, u64) -> bool)
     requires
         forall|m: int| 0 <= m < flights(h, a).len() ==> elic((#[trigger] flights(h, a)[m]).p),
     ensures
@@ -182,7 +182,7 @@ proof fn lemma_sum_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs:
 }
 
 /// What the acts have in flight counts in flight in recovery's state.
-proof fn lemma_flies(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, y: Pkt)
+pub proof fn lemma_flies(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, y: Pkt)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),

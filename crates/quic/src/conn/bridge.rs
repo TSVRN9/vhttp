@@ -352,6 +352,16 @@ pub(super) proof fn lemma_bridge_closes()
     }
 }
 
+/// `v_close_spec` is `close_spec` on the view.
+pub(super) proof fn lemma_bridge_close_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec() by {
+        lemma_unfold_v_close_spec(cn.view_spec());
+    }
+}
+
 /// `v_close_out` is `close_out` on the view.
 pub(super) proof fn lemma_bridge_close_out()
     ensures
@@ -361,6 +371,7 @@ pub(super) proof fn lemma_bridge_close_out()
     lemma_bridge_pn_out();
     lemma_bridge_budget_at();
     lemma_bridge_closes();
+    lemma_bridge_close_spec();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_close_out()] #![trigger cn.close_out()] cn.view_spec().v_close_out() == cn.close_out() by {
         lemma_unfold_v_close_out(cn.view_spec());
     }
@@ -398,16 +409,6 @@ pub(super) proof fn lemma_bridge_close_sent()
     lemma_bridge_closes();
     assert forall|cn: Connection, o: Connection, n: nat| #![trigger cn.view_spec().v_close_sent(o.view_spec(), n)] #![trigger cn.close_sent(o, n)] cn.view_spec().v_close_sent(o.view_spec(), n) == cn.close_sent(o, n) by {
         lemma_unfold_v_close_sent(cn.view_spec(), o.view_spec(), n);
-    }
-}
-
-/// `v_close_spec` is `close_spec` on the view.
-pub(super) proof fn lemma_bridge_close_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_close_spec()] #![trigger cn.close_spec()] cn.view_spec().v_close_spec() == cn.close_spec() by {
-        lemma_unfold_v_close_spec(cn.view_spec());
     }
 }
 
@@ -2378,6 +2379,9 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         frames_held(new.view_spec().v_streams_view(), new.view_spec().v_polled()),
         conn_credits_sent(old.view_spec(), new.view_spec()),
         conn_ld_sent(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None } is None),
+        match r { Some(d) => Some(d@), None => None } is None && crate::conn::conn_table_stuck(new.view_spec()) ==> crate::conn::conn_table_stuck(old.view_spec()),
+        match r { Some(d) => Some(d@), None => None } is None && new.view_spec().v_phase_spec() is Open ==> !new.view_spec().v_pn_out(),
+        match r { Some(d) => Some(d@), None => None } is None && old.view_spec().v_phase_spec() is Closing && old.view_spec().v_closes() == 0 && !(new.view_spec().v_phase_spec() is Closed) && !old.view_spec().v_pn_out() ==> old.view_spec().v_budget_at(old.view_spec().paths.paths.active_spec()) < crate::conn::CLOSE_DATAGRAM_MAX,
         conn_tx_ended(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_chals_sent(old.view_spec(), match r { Some(d) => Some(d@), None => None }),

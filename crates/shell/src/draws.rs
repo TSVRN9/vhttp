@@ -2,8 +2,8 @@
 //! other unit takes. So connection IDs aside (`drawn_pool` redraws those), two draws of the server are never the same bytes of
 //! the operating system's.
 //!
-//! A turn draws once (`Ev::Rand`) and runs up to three units on it, each on a part of its own (`drew_at`): a due timer, the
-//! turn's work, then that timer again. `rank` orders the parts of all draws in the order the units take them.
+//! A turn draws once (`Ev::Rand`) and runs up to four units on it, each on a part of its own (`drew_at`): a due timer, the due
+//! timer of the work's connection, the turn's work, then a timer again. `rank` orders the parts of all draws in the order the units take them.
 use vstd::prelude::*;
 
 use crate::theorem::*;
@@ -185,16 +185,16 @@ pub proof fn lemma_taken_before(run: Seq<SpecServer>, units: Seq<Unit>)
         draws_once(run, units),
         forall|i: int| 0 <= i < units.len() ==> run[i].hist.len() <= (#[trigger] run[i + 1]).hist.len(),
     ensures
-        taken(run, units, 3 * run.last().hist.len() as int),
+        taken(run, units, 4 * run.last().hist.len() as int),
 {
     reveal(taken);
     let b = choose|b: int| taken(run, units, b);
     let ks = choose|ks: Seq<(int, int)>| taken_by(run, units, ks, b);
-    assert forall|i: int| 0 <= i < units.len() && draws(#[trigger] units[i]) implies drew_at(run[i].hist, units[i], ks[i]) && rank(ks[i]) < 3
+    assert forall|i: int| 0 <= i < units.len() && draws(#[trigger] units[i]) implies drew_at(run[i].hist, units[i], ks[i]) && rank(ks[i]) < 4
         * run.last().hist.len() by {
         lemma_len_up(run, units.len() as int, i);
     }
-    assert(taken_by(run, units, ks, 3 * run.last().hist.len() as int));
+    assert(taken_by(run, units, ks, 4 * run.last().hist.len() as int));
 }
 
 /// The histories of a run only grow.
@@ -293,10 +293,10 @@ pub open spec fn quiet_on(h: Seq<Ev>, h2: Seq<Ev>) -> bool {
 }
 
 /// `h[q]` is the turn's draw and the units so far took its parts below `z`: `m` is its second pool, while the work is to come
-/// (`z < 2`), and `p` its first, with connection IDs redrawn once a timer ran on it (`z > 0`).
+/// (`z < 3`), and `p` its first, with connection IDs redrawn once a timer ran on it (`z > 0`).
 pub open spec fn draw_by(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, q: int, z: int, p: Seq<u8>, m: Seq<u8>) -> bool {
-    &&& z < 2 ==> half_at(h, q, false, m)
-    &&& taken(run, units, 3 * q + z)
+    &&& z < 3 ==> half_at(h, q, false, m)
+    &&& taken(run, units, 4 * q + z)
     &&& if z == 0 {
         half_at(h, q, true, p)
     } else {
@@ -370,7 +370,7 @@ pub proof fn lemma_draw_start(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>
         h.len() > 1 && h[h.len() - 2] is Clock,
         h.last() == (Ev::Rand { bytes: p + m }),
         p.len() == crate::io::RAND_POOL && m.len() == crate::io::RAND_POOL,
-        taken(run, units, 3 * (h.len() - 1)),
+        taken(run, units, 4 * (h.len() - 1)),
     ensures
         at_draw(h, run, units, 0, p, m),
 {
@@ -387,7 +387,7 @@ pub proof fn lemma_draw_seen(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>,
         at_draw(h, run, units, z, p, m),
     ensures
         clock_read(h),
-        z < 2 ==> pool_drawn(h, m) && work_pool(h, m) && m.len() == crate::io::RAND_POOL,
+        z < 3 ==> pool_drawn(h, m) && work_pool(h, m) && m.len() == crate::io::RAND_POOL,
         z == 0 ==> pool_drawn(h, p),
         p.len() == crate::io::RAND_POOL,
 {
@@ -425,11 +425,11 @@ pub proof fn lemma_draw_on(
     reveal(at_draw);
     reveal(draw_kept);
     let q = choose|q: int| #[trigger] draw_by(h, run, units, q, z, p, m);
-    if z2 < 2 {
+    if z2 < 3 {
         lemma_half_on(h, h2, q, false, m);
     }
-    lemma_none_drew(run, units, run2, units2, 3 * q + z);
-    lemma_taken_more(run2, units2, 3 * q + z, 3 * q + z2);
+    lemma_none_drew(run, units, run2, units2, 4 * q + z);
+    lemma_taken_more(run2, units2, 4 * q + z, 4 * q + z2);
     if z == 0 {
         lemma_half_on(h, h2, q, true, p);
     } else {
@@ -452,20 +452,20 @@ pub proof fn lemma_draw_drop(
     m: Seq<u8>,
 )
     requires
-        at_draw(h, run, units, 1, p, m),
+        at_draw(h, run, units, 2, p, m),
         turn_on(h, h2),
         none_drew(run, units, run2, units2),
     ensures
-        at_draw(h2, run2, units2, 2, p, m),
+        at_draw(h2, run2, units2, 3, p, m),
 {
     reveal(at_draw);
-    let q = choose|q: int| #[trigger] draw_by(h, run, units, q, 1, p, m);
-    lemma_none_drew(run, units, run2, units2, 3 * q + 1);
-    lemma_taken_more(run2, units2, 3 * q + 1, 3 * q + 2);
+    let q = choose|q: int| #[trigger] draw_by(h, run, units, q, 2, p, m);
+    lemma_none_drew(run, units, run2, units2, 4 * q + 2);
+    lemma_taken_more(run2, units2, 4 * q + 2, 4 * q + 3);
     let p0 = choose|p0: Seq<u8>| half_at(h, q, true, p0) && #[trigger] drawn_pool(p, p0);
     lemma_half_on(h, h2, q, true, p0);
     assert(half_at(h2, q, true, p0) && drawn_pool(p, p0));
-    assert(draw_by(h2, run2, units2, q, 2, p, m));
+    assert(draw_by(h2, run2, units2, q, 3, p, m));
 }
 
 /// A unit runs on part `y` of the draw, not yet taken, and `p2` is what it left of the first pool.
@@ -486,16 +486,16 @@ pub proof fn lemma_draw_unit(
         run.len() == units.len() + 1 && run.last().hist == h,
         at_draw(h, run, units, z, p, m),
         turn_on(h, new.hist),
-        y == 0 ==> quiet_on(h, new.hist),
-        0 <= z <= y,
+        y == 0 || y == 3 ==> quiet_on(h, new.hist),
+        0 <= z <= part_ord(y),
         match u {
-            Unit::Datagram { rnd, .. } => y == 1 && z == 1 && p2 == p && rest_kept(m2, m) && rnd == crate::io::rand_of(m2),
-            Unit::Pump { rnd, .. } => y == 1 && z == 1 && p2 == p && drawn_pool(m2, m) && rnd == crate::io::rand_of(m2),
-            Unit::Dropped { pool, .. } => y == 1 && z == 1 && p2 == p && pool == m,
+            Unit::Datagram { rnd, .. } => y == 1 && z == 2 && p2 == p && rest_kept(m2, m) && rnd == crate::io::rand_of(m2),
+            Unit::Pump { rnd, .. } => y == 1 && z == 2 && p2 == p && drawn_pool(m2, m) && rnd == crate::io::rand_of(m2),
+            Unit::Dropped { pool, .. } => y == 1 && z == 2 && p2 == p && pool == m,
             Unit::Timer { rnd, .. } => if y == 0 {
                 drawn_pool(p2, p) && rnd.conn == p2.subrange(0, quic::conn::RAND_LEN as int)
             } else {
-                y == 2 && z > 0 && p2 == p && rnd.conn == p.subrange(quic::conn::RAND_LEN as int, 2 * quic::conn::RAND_LEN as int)
+                (y == 2 || y == 3) && z > 0 && p2 == p && rnd.conn == p.subrange(timer_off(y), timer_off(y) + quic::conn::RAND_LEN)
             },
             _ => false,
         },
@@ -504,7 +504,7 @@ pub proof fn lemma_draw_unit(
         exists|at: (int, int)| #[trigger] drew_at(h, u, at),
         y == 1 ==> work_pool(h, m),
         draws_once(run.push(new), units.push(u)),
-        at_draw(new.hist, run.push(new), units.push(u), y + 1, p2, m),
+        at_draw(new.hist, run.push(new), units.push(u), part_ord(y) + 1, p2, m),
 {
     lemma_draw_seen(h, run, units, z, p, m);
     reveal(at_draw);
@@ -523,12 +523,12 @@ pub proof fn lemma_draw_unit(
             assert(u is Pump ==> drawn_pool(m2, m));
         }
     }
-    lemma_taken_unit(run, units, 3 * q + z, u, at, new);
-    if y == 0 {
+    lemma_taken_unit(run, units, 4 * q + z, u, at, new);
+    if y == 0 || y == 3 {
         lemma_half_on(h, new.hist, q, false, m);
     }
     lemma_half_on(h, new.hist, q, true, p0);
-    assert(draw_by(new.hist, run.push(new), units.push(u), q, y + 1, p2, m));
+    assert(draw_by(new.hist, run.push(new), units.push(u), q, part_ord(y) + 1, p2, m));
 }
 
 pub proof fn lemma_kept_draw(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, h2: Seq<Ev>, run2: Seq<SpecServer>, units2: Seq<Unit>)

@@ -412,7 +412,27 @@ proof fn lemma_hist_stands(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
+/// The datagram's unit that the `Told` at `k` follows.
+#[verifier::spinoff_prover]
+proof fn lemma_told_behind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> (d: int)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Told,
+    ensures
+        0 <= d < k,
+        told_follows_at(run, units, k, d),
+{
+    assert(told_follows(run, units, k)) by {
+        reveal(told_run);
+        assert(all_follow(run, units));
+    }
+    reveal(told_follows);
+    choose|d: int| 0 <= d < k && #[trigger] told_follows_at(run, units, k, d)
+}
+
 /// The unit that took up the datagram of the `Told` at `k`: its history ends where the `Told`'s does.
+#[verifier::spinoff_prover]
 pub proof fn lemma_told_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> (d: int)
     requires
         told_run(h, cfg, run, units),
@@ -425,21 +445,28 @@ pub proof fn lemma_told_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         run[k].hist == run[d].hist.push(run[k].hist.last()),
         run[k].hist.last() is Recv,
 {
-    assert(told_follows(run, units, k)) by {
-        reveal(told_run);
-        assert(all_follow(run, units));
-    }
-    lemma_run_step(h, cfg, run, units, k);
-    reveal(told_follows);
-    let d = choose|d: int| 0 <= d < k && #[trigger] told_follows_at(run, units, k, d);
+    let d = lemma_told_behind(h, cfg, run, units, k);
     lemma_hist_stands(h, cfg, run, units, d, k);
     lemma_run_step(h, cfg, run, units, d);
-    let (x, from, now, rnd) = (units[d]->Datagram_d, units[d]->Datagram_from, units[d]->Datagram_now, units[d]->Datagram_rnd);
-    assert(tell_due(run[d], x, from, run[d + 1]) is Some);
-    let b = told_pair(run[d], x, from)->Some_0.0;
-    assert(shell_route(run[d], x, from) == SpecRoute::Existing(b));
-    assert(dispatch_ok(run[d], x, from, now, rnd, run[d + 1]));
+    lemma_due_recv(run[d], units[d], run[d + 1]);
     d
+}
+
+/// A datagram's unit that leaves a connection due logs the datagram and nothing more.
+#[verifier::spinoff_prover]
+proof fn lemma_due_recv(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_ok(old, u, new),
+        u is Datagram,
+        tell_due(old, u->Datagram_d, u->Datagram_from, new) is Some,
+    ensures
+        new.hist == old.hist.push(new.hist.last()),
+        new.hist.last() is Recv,
+{
+    let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    let b = told_pair(old, x, from)->Some_0.0;
+    assert(shell_route(old, x, from) == SpecRoute::Existing(b));
+    assert(dispatch_ok(old, x, from, now, rnd, new));
 }
 
 // =====================================================================================================================
@@ -623,6 +650,37 @@ proof fn lemma_clean_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     }
 }
 
+/// Filling the lives in moves none of their acts, and what the unit's end says of a life goes after them.
+#[verifier::spinoff_prover]
+proof fn lemma_clean_said_on(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, y: int)
+    requires
+        0 <= y < led_next(old, u, new, p, r).0.ls.len(),
+    ensures
+        0 <= y < moved_next(old, u, new, r.0).ls.len(),
+        led_next(old, u, new, p, r).0.ls[y].acts == acts_next(old, u, new, r.0).ls[y].acts,
+        said_on(moved_next(old, u, new, r.0).ls[y], acts_next(old, u, new, r.0).ls[y]),
+{
+    let (z, w2) = (acts_next(old, u, new, r.0), led_next(old, u, new, p, r).0);
+    lemma_led_same(old, u, new, p, r);
+    lemma_moved(old, u, new, r.0);
+}
+
+/// The acts there were took none that came after them.
+#[verifier::spinoff_prover]
+proof fn lemma_clean_old(old: SpecServer, w: World, w2: World, y: int, i: int)
+    requires
+        world_ok(old, w),
+        grows(w.ls, w2.ls),
+        0 <= y < w.ls.len(),
+        0 <= i < w.ls[y].acts.len(),
+    ensures
+        !takes(w2.ls[y].acts[i], old.hist.len() as int),
+{
+    assert(life_grows(w.ls[y], w2.ls[y]));
+    assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[i] == w.ls[y].acts[i]);
+    assert(owns(old.hist, w.owner, w.ls[y], y));
+}
+
 /// An act that the unit leaves takes no datagram of one that names `b`, which logged no packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, b: ConnId, y: int, i: int)
@@ -646,25 +704,16 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     ensures
         !takes(led_next(old, u, new, p, r).0.ls[y].acts[i], old.hist.len() as int),
 {
-    let (w, w2) = (r.0, led_next(old, u, new, p, r).0);
-    let n = old.hist.len() as int;
-    let z = acts_next(old, u, new, w);
-    assert(z.ls.len() == w2.ls.len() && z.who == w2.who && z.owner == w2.owner && forall|y: int| 0 <= y < z.ls.len() ==> #[trigger] z.ls[y].acts
-        == w2.ls[y].acts) by {
-        reveal(led_next);
-    }
-    lemma_moved(old, u, new, w);
-    let m = moved_next(old, u, new, w);
-    assert(said_on(m.ls[y], z.ls[y]));
+    hide(unit_ok);
+    let (w, m, z) = (r.0, moved_next(old, u, new, r.0), acts_next(old, u, new, r.0));
+    lemma_clean_said_on(old, u, new, p, r, y);
     if y < w.ls.len() && i < w.ls[y].acts.len() {
-        assert(life_grows(w.ls[y], w2.ls[y]));
-        assert(w2.ls[y].acts.take(w.ls[y].acts.len() as int)[i] == w.ls[y].acts[i]);
-        assert(owns(old.hist, w.owner, w.ls[y], y));
+        lemma_clean_old(old, w, led_next(old, u, new, p, r).0, y, i);
     } else if i >= m.ls[y].acts.len() {
         lemma_clean_said(old, u, new, p, r, b, y, i);
     } else {
         assert(z.ls[y].acts[i] == m.ls[y].acts[i]);
-        lemma_clean_heard(old, u, new, r.0, b, y, i);
+        lemma_clean_heard(old, u, new, w, b, y, i);
     }
 }
 

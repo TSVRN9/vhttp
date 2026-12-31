@@ -177,7 +177,7 @@ pub open spec fn sealed_below(c: SpecConn, kp: Option<SpecKeyPhase>) -> bool {
 /// The state `transmit` seals from: `m0` after AEAD_LIMIT_REACHED's step from `v0`, with our key update made when due.
 proof fn lemma_updated_room(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         keyed(m0),
     ensures
         sends(m0.h3s.conn) ==> sealed_below(m0.h3s.conn, qs_initiate(v0, now).kp),
@@ -258,7 +258,7 @@ pub open spec fn seals_more(n: SpecConn, kp: Option<SpecKeyPhase>, c: nat) -> bo
 /// `seals_more` of the datagram polled from `m0`, under the key phase held once our update is made.
 proof fn lemma_dgram_room(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH3Server, now: u64, d: SpecOutDatagram)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         seals_all(m0),
         h3s_step_transmit(m0.h3s, n, now, Some(d)),
         conn_inv(n.conn),
@@ -270,7 +270,7 @@ proof fn lemma_dgram_room(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH3Serve
     hide(count_1rtt);
     hide(conn_inv);
     hide(qs_initiate);
-    hide(qs_aead_close);
+    hide(qs_poll_close);
     hide(seals_all);
     hide(sealed_below);
     hide(seals_more);
@@ -306,7 +306,7 @@ proof fn lemma_seal_room(n: SpecConn, d: SpecOutDatagram, keys: Seq<Option<quic:
 pub proof fn lemma_dgram_sealed(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH3Server, now: u64, d: SpecOutDatagram, kp: Option<SpecKeyPhase>)
     requires
         kp == qs_initiate(v0, now).kp,
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         seals_all(m0),
         h3s_step_transmit(m0.h3s, n, now, Some(d)),
         conn_inv(n.conn),
@@ -321,7 +321,7 @@ pub proof fn lemma_dgram_sealed(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH
     hide(conn_inv);
     hide(all_keyed);
     hide(qs_initiate);
-    hide(qs_aead_close);
+    hide(qs_poll_close);
     hide(packets_len);
     hide(seals_all);
     hide(seals_more);
@@ -336,7 +336,7 @@ pub proof fn lemma_dgram_sealed(v0: SpecQuicServer, m0: SpecQuicServer, n: SpecH
 pub proof fn lemma_seal_polled(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, v1: SpecQuicServer, now: u64,
     dg: Option<SpecOutDatagram>, r: Option<quic::datagram::PathId>, out: Seq<u8>)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         qsg_core_ok(m0),
         kp_ok(m0),
         conn_inv(m0.h3s.conn),
@@ -352,7 +352,7 @@ pub proof fn lemma_seal_polled(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQu
     hide(rfc_protect_datagram_kp);
     hide(conn_inv);
     hide(qs_initiate);
-    hide(qs_aead_close);
+    hide(qs_poll_close);
     hide(seals_all);
     hide(packets_len);
     hide(qsg_core_ok);

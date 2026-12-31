@@ -4,6 +4,8 @@
 //! first. `reset_out.rs` has the datagram that names no connection. docs/areas/cl-recv.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::woven::whole;
+use crate::moved_over::over_moved;
 
 use crate::dropped::{slot_sound, slots_sound};
 use crate::exact::*;
@@ -288,9 +290,9 @@ pub open spec fn told_left(run: Seq<SpecServer>, units: Seq<Unit>, at: int) -> b
 /// Life `l`, there when the turn of `h[at]` began and when it came, and not over: if the datagram is a Stateless Reset for it, that ended it, or it
 /// takes no datagram from where this one came.
 #[verifier::opaque]
-pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
-        there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || (!takes_from(h, l.acts.take(m), ev_peer(h[at])) && exists|e: int| #[trigger]
+        there_by(h, l, at, m) && had_by(l, at, m) && (over_moved(h, cfg, l, y, m, at) || (!takes_from(h, l.acts.take(m), ev_peer(h[at])) && exists|e: int| #[trigger]
         brought(h, l, at, m, e)) || token_not(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
 }
 
@@ -299,16 +301,16 @@ pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> boo
 //# packet from a datagram is successfully processed.
 /// Every datagram of the history that names no other life: its life heard it as a Stateless Reset, unless the server processed a packet of it.
 #[verifier::opaque]
-pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_no_other(h, ls, at, j)
-        ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)
+        ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)
 }
 
 /// And every datagram that names another: its life was told of it, or it is one of those left (`told_left`).
 #[verifier::opaque]
-pub open spec fn all_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>) -> bool {
+pub open spec fn all_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && !told_left(run, units, at)
-        ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)
+        ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)
 }
 
 // ---- the connection ------------------------------------------------------------------------------------------------------
@@ -1577,9 +1579,6 @@ proof fn lemma_behind_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
     assert(led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j) by {
         reveal(same_who);
     }
@@ -1613,8 +1612,6 @@ proof fn lemma_no_shorter(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_of(run, units, i).0.ls[j].acts.len() >= led_of(run, units, k).0.ls[j].acts.len(),
     decreases i - k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     hide(led_of);
     if k < i {
         lemma_no_shorter(h, cfg, run, units, k, i - 1, j);
@@ -1658,12 +1655,12 @@ pub proof fn lemma_all_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         crate::told_token::all_told(run, units),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
-        all_behind_heard(h, cfg, run, units, ls),
+        all_behind_heard(h, cfg, run, units, ls, whole(run, units, ls)),
 {
     hide(server_ok_run);
     reveal(all_behind_heard);
     assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && !told_left(run, units, at)
-        implies unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at) by {
+        implies unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], whole(run, units, ls)[j], at) || opened_by_one(ls, at) by {
         assert(to_hear(h, run, units, ls, at, j)) by {
             reveal(to_hear);
         }
@@ -1701,14 +1698,14 @@ spec fn token_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
 
 /// A life that heard it as a reset.
 #[verifier::spinoff_prover]
-proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, m: int)
+proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int, m: int)
     requires
         0 <= j < ls.len(),
         there_by(h, ls[j], at, m),
         had_by(ls[j], at, m),
         reset_then(ls[j], m, at),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, ms, at, j),
 {
     reveal(own_heard);
     reveal(one_met);
@@ -1716,7 +1713,7 @@ proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j:
 
 /// ... or one that takes nothing from there.
 #[verifier::spinoff_prover]
-proof fn lemma_met_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, m: int, e: int)
+proof fn lemma_met_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int, m: int, e: int)
     requires
         0 <= j < ls.len(),
         there_by(h, ls[j], at, m),
@@ -1724,7 +1721,7 @@ proof fn lemma_met_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: 
         !takes_from(h, ls[j].acts.take(m), ev_peer(h[at])),
         brought(h, ls[j], at, m, e),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, ms, at, j),
 {
     reveal(own_heard);
     reveal(one_met);
@@ -1732,14 +1729,14 @@ proof fn lemma_met_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: 
 
 /// ... or for which it did what `turn_took` says.
 #[verifier::spinoff_prover]
-proof fn lemma_met_took(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, at: int, j: int)
+proof fn lemma_met_took(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, l: Life, at: int, j: int)
     requires
         0 <= j < ls.len(),
         there_by(h, ls[j], at, l.acts.len() as int),
         had_by(ls[j], at, l.acts.len() as int),
         turn_took(h, cfg, ls, l, at, j),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, ms, at, j),
 {
     reveal(turn_took);
     reveal(own_heard);
@@ -1920,7 +1917,7 @@ proof fn lemma_token_entered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) != SpecRoute::Reset(c),
         !behind_quiet(run, units, k),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(left_at);
     hide(behind_quiet);
@@ -1941,7 +1938,7 @@ proof fn lemma_token_behind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) != SpecRoute::Reset(c),
         behind_quiet(run, units, k),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -1954,7 +1951,7 @@ proof fn lemma_token_behind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_table_to(h, cfg, run, units, ls, k, c, j, at);
     lemma_one_event(h, cfg, run, units, k, at);
     lemma_behind_told(h, cfg, run, units, ls, k, c, j, at);
-    lemma_met_reset(h, cfg, ls, at, j, m);
+    lemma_met_reset(h, cfg, ls, whole(run, units, ls), at, j, m);
 }
 
 /// The table led it here, by the ID or by the token; either way the unit hears it from there.
@@ -1995,7 +1992,7 @@ proof fn lemma_token_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         shut_out(run[k].slots[c], ev_peer(h[at])),
         route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) == SpecRoute::Reset(c),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -2006,7 +2003,7 @@ proof fn lemma_token_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(took_at);
     let m = led_of(run, units, k).0.ls[j].acts.len() as int;
     let e = choose|e: int| #[trigger] brought(h, ls[j], at, m, e);
-    lemma_met_shut(h, cfg, ls, at, j, m, e);
+    lemma_met_shut(h, cfg, ls, whole(run, units, ls), at, j, m, e);
 }
 
 /// ... or it was taken from the address the life is on.
@@ -2018,7 +2015,7 @@ proof fn lemma_token_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         !shut_out(run[k].slots[c], ev_peer(h[at])),
         route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) == SpecRoute::Reset(c),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -2033,7 +2030,7 @@ proof fn lemma_token_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let m = w.ls[j].acts.len() as int;
     lemma_table_to(h, cfg, run, units, ls, k, c, j, at);
     lemma_open_own(h, cfg, run, units, ls, k, c, j, at);
-    lemma_met_took(h, cfg, ls, w.ls[j], at, j);
+    lemma_met_took(h, cfg, ls, whole(run, units, ls), w.ls[j], at, j);
 }
 
 /// ... of a life that was open and looks for the datagram's token.
@@ -2042,7 +2039,7 @@ proof fn lemma_one_token(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     requires
         token_case(h, cfg, run, units, ls, at, k, c, j),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -2115,16 +2112,16 @@ proof fn lemma_unit_at_recv(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// What `lemma_one_own` says of a life that was there. Closed where it is only handed on.
 #[verifier::opaque]
-spec fn one_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)
+spec fn one_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int) -> bool {
+    given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at)
 }
 
 /// A life that was not there, or was gone, has nothing to hear.
-proof fn lemma_heard_vacuous(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int)
+proof fn lemma_heard_vacuous(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int)
     requires
         !(until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at)),
     ensures
-        own_heard(h, cfg, l, at),
+        own_heard(h, cfg, l, y, at),
 {
     reveal(own_heard);
 }
@@ -2142,20 +2139,20 @@ proof fn lemma_met_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         there_by(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
         had_by(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(led_of);
     assert(at == run[k].hist.len()) by {
         reveal(took_at);
     }
-    crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+    crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k, c, j);
     reveal(own_heard);
     reveal(one_met);
 }
 
 /// ... of one that does not look for the token.
 #[verifier::spinoff_prover]
-proof fn lemma_met_unknown(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, m: int)
+proof fn lemma_met_unknown(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int, m: int)
     requires
         0 <= j < ls.len(),
         there_by(h, ls[j], at, m),
@@ -2163,7 +2160,7 @@ proof fn lemma_met_unknown(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, 
         sent_known(h, ls[j].acts.take(m)),
         !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, ms, at, j),
 {
     reveal(own_heard);
     reveal(one_met);
@@ -2201,7 +2198,7 @@ proof fn lemma_token_made(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -2227,7 +2224,7 @@ proof fn lemma_open_blind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ls[j].acts.take(m) == led_of(run, units, k).0.ls[j].acts,
         !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -2235,7 +2232,7 @@ proof fn lemma_open_blind(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(took_at);
     }
     crate::reset_out::lemma_known_at(h, cfg, run, units, k, c);
-    lemma_met_unknown(h, cfg, ls, at, j, m);
+    lemma_met_unknown(h, cfg, ls, whole(run, units, ls), at, j, m);
 }
 
 /// ... of an open one.
@@ -2265,7 +2262,7 @@ proof fn lemma_one_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -2306,7 +2303,7 @@ proof fn lemma_one_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         had_by(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
         ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     hide(led_of);
@@ -2345,8 +2342,6 @@ proof fn lemma_slot_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         had_by(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
         ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
 {
-    hide(server_ok_run);
-    hide(led_of);
     assert(units[k] is Datagram && run[k].hist.is_prefix_of(h) && at == run[k].hist.len()) by {
         reveal(took_at);
     }
@@ -2373,10 +2368,8 @@ proof fn lemma_one_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         took_at(h, run, units, k, at),
         until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at),
     ensures
-        one_met(h, cfg, ls, at, j),
+        one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
-    hide(server_ok_run);
-    hide(led_of);
     let c = lemma_slot_at(h, cfg, run, units, ls, at, k, j);
     lemma_one_slot(h, cfg, run, units, ls, at, k, c, j);
 }
@@ -2396,7 +2389,7 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         0 <= j < ls.len(),
         to_hear(h, run, units, ls, at, j),
     ensures
-        unlucky_turn(h, ls, at) || one_met(h, cfg, ls, at, j),
+        unlucky_turn(h, ls, at) || one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
     hide(server_ok_run);
     assert(all_ticked(h, ls)) by {
@@ -2411,7 +2404,7 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     if until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at) {
         lemma_one_there(h, cfg, run, units, ls, at, k, j);
     } else {
-        lemma_heard_vacuous(h, cfg, ls[j], at);
+        lemma_heard_vacuous(h, cfg, ls[j], whole(run, units, ls)[j], at);
         reveal(one_met);
     }
 }
@@ -2471,12 +2464,12 @@ pub proof fn lemma_all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
         lives_are(run, units, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
-        all_own_resets_heard(h, cfg, ls),
+        all_own_resets_heard(h, cfg, ls, whole(run, units, ls)),
 {
     hide(server_ok_run);
     reveal(all_own_resets_heard);
     assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_no_other(h, ls, at, j)
-        implies unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at) by {
+        implies unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || own_heard(h, cfg, ls[j], whole(run, units, ls)[j], at) || opened_by_one(ls, at) by {
         assert(to_hear(h, run, units, ls, at, j)) by {
             reveal(to_hear);
         }

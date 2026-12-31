@@ -544,10 +544,12 @@ proof fn lemma_tally_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
     let a = woven(n, m, u is Transmit, o.steps.len() as int, fs[j], xs);
     assert forall|pto: bool| #[trigger] tallied(g, pto) == tallied(a, pto) by {
         lemma_pathed_tallied(new.hist, a, fs[j].len() as int, road(old, c), road(new, c), pto);
+        lemma_strayed_tallied(old, u, new, c, pathed(new.hist, a, fs[j].len() as int, road(old, c), road(new, c)), pto);
     }
     assert(fs[j].is_prefix_of(g)) by {
         lemma_woven_strip(n, m, u is Transmit, o.steps.len() as int, fs[j], xs);
         lemma_pathed_strip(new.hist, a, fs[j].len() as int, road(old, c), road(new, c));
+        lemma_strayed_strip(old, u, new, c, pathed(new.hist, a, fs[j].len() as int, road(old, c), road(new, c)));
         assert(a.take(fs[j].len() as int) =~= fs[j]);
     }
     lemma_tally_weave(h, cfg, l, fs[j], xs, o, n, m, u is Transmit, g);

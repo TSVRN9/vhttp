@@ -6,7 +6,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::conn::conn_inv;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::cid_hist::{cid_chain, cid_once, cid_reuse_ok, cid_tied};
+use crate::api_spec::cid_hist::{cid_chain, cid_once, cid_rebound, cid_reuse_ok, cid_tied, lemma_same_rejects};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_step::conn_step_poll_transmit;
 #[cfg(verus_keep_ghost)]
@@ -195,6 +195,25 @@ pub proof fn lemma_sent_under(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
             lemma_first_unretired(v, o.live.complete);
         }
     }
+}
+
+/// P14's non-vacuity: a datagram with a 1-RTT packet under an ID that the client gave once and that another path holds too is not one the
+/// server sends, where no reuse of our IDs by the client leads from the datagram's path to any other.
+pub proof fn lemma_shared_unjoined_rejects(v: SpecConn, d: SpecOutDatagram, i: int, r: PathId)
+    requires
+        0 <= i < d.packets.len(),
+        d.packets[i].kind is OneRtt,
+        cid_tied(v.cids.peer_cids.received_cids(), d.packets[i].dcid),
+        r != d.path,
+        v.paths.paths.has(r),
+        v.paths.paths.path(r).dcid == Some(d.packets[i].dcid),
+        forall|x: PathId| x != d.path ==> !#[trigger] cid_rebound(v.paths.paths, d.path, x),
+    ensures
+        !v.v_dcid_unshared(d),
+{
+    unfold::lemma_unfold_v_dcid_unshared(v, d);
+    unfold::lemma_unfold_v_dcid_held(v, d.path, d.packets[i].dcid);
+    lemma_same_rejects(v.paths.paths, d.path, r);
 }
 
 // ---- More than one address (RFC 9000 §9.5).

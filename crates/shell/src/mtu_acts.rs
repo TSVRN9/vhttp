@@ -187,7 +187,8 @@ pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, i
     let k = choose|k: int| 0 <= k < ps.len() && (#[trigger] ps[k]).frames.contains(SpecFrame::PathChallenge(d));
     let f = lemma_frame_there(0, x, ps, k, SpecFrame::PathChallenge(d));
     assert(frames_of(0, x, ps)[f].f == SpecFrame::PathChallenge(d));
-    assert(challenged(h, a, i, x, false));
+    crate::counted::lemma_taken_silent(h, a, i, x, d);
+    assert(ask_met(h, a, i, x, false));
     assert(small_at(h, cfg, l, a, i, x));
 }
 

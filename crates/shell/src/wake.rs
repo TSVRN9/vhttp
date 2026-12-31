@@ -27,11 +27,13 @@ use quic::datagram::SpecOutDatagram;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::trans::{lemma_keeps_later_timers, lemma_polled_later};
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
+use quictls::api_spec::qs_kp::{qs_poll_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_cover, lemma_unfold_v_timers_later};
 #[cfg(verus_keep_ghost)]
 use quic::conn::later;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::route_spec;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
 #[allow(unused_imports)]
@@ -61,6 +63,50 @@ pub open spec fn armed(s: SpecServer, c: ConnId) -> bool {
 
 pub open spec fn timers_armed(s: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> armed(s, c)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// Slot `c`'s connection has no timer but the ACKs' at or before `now`, a path's validation among them: what was due has been
+/// served. Nothing is said at the clock's last value, or of a slot there is not.
+pub open spec fn timers_run(s: SpecServer, c: ConnId, now: u64) -> bool {
+    now < u64::MAX && s.slots.contains_key(c) ==> s.slots[c].q.v_conn_spec().v_timers_later(now)
+}
+
+/// The connection a datagram's route names had its due timers served.
+#[verifier::opaque]
+pub open spec fn routed_run(old: SpecServer, d: Seq<u8>, now: u64) -> bool {
+    forall|c: ConnId| route_spec(old.route, d) == quic::route::SpecRoute::Existing(c) ==> #[trigger] timers_run(old, c, now)
+}
+
+/// The connection a backlog's unit moved from `old` to `new` had its due timers served.
+#[verifier::opaque]
+pub open spec fn moved_run(old: SpecServer, now: u64, new: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] new.slots.contains_key(c) && old.slots.contains_key(c) && new.slots[c] != old.slots[c]
+        ==> timers_run(old, c, now)
+}
+
+/// The connection a datagram's or a backlog's unit works for had its due timers served before it: the datagram's is the one
+/// its route names, the backlog's the one the unit moved.
+pub open spec fn worked_run(old: SpecServer, u: Unit, new: SpecServer) -> bool {
+    match u {
+        Unit::Datagram { d, now, .. } => routed_run(old, d, now),
+        Unit::Pump { now, .. } => moved_run(old, now, new),
+        _ => true,
+    }
+}
+
+/// A timer that is not due has no deadline of its connection's due (`armed`).
+pub proof fn lemma_armed_run(s: SpecServer, c: ConnId, now: u64)
+    requires
+        s.slots.contains_key(c) ==> armed(s, c),
+        !crate::units::slot_due(s, c, now),
+    ensures
+        timers_run(s, c, now),
+{
+    if now < u64::MAX && s.slots.contains_key(c) {
+        lemma_cover_later(s.slots[c].q.v_conn_spec(), timer_of(s, c), now);
+    }
 }
 
 /// The wait a turn began with from state `s` (`Ev::Clock`'s `slept`): it waited only with nothing to do (`at_rest`: nothing backlogged,
@@ -232,7 +278,7 @@ proof fn lemma_aead_close_later(i: SpecQuicServer, m: SpecQuicServer, now: u64)
     requires
         now < u64::MAX,
         ready(i, now),
-        qs_aead_close(i, m, now),
+        qs_poll_close(i, m, now),
     ensures
         ready(m, now),
 {
@@ -277,11 +323,11 @@ proof fn lemma_transmit_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: O
     requires
         transmit_step(a, now, b, p, out),
     ensures
-        qs_aead_close(qs_updated(a, now, p is Some), m, now),
+        qs_poll_close(qs_updated(a, now, p is Some), m, now),
         qs_tx_kp(m, now, b, p, out),
 {
     reveal(transmit_step);
-    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
+    choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
 }
 
 /// The key update and the close, both.
@@ -290,7 +336,7 @@ proof fn lemma_open_later(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends:
         now < u64::MAX,
         a.v_conn_spec().v_pto_spec() > 0,
         ready(a, now),
-        qs_aead_close(qs_updated(a, now, sends), m, now),
+        qs_poll_close(qs_updated(a, now, sends), m, now),
     ensures
         ready(m, now),
 {

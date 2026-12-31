@@ -16,7 +16,7 @@ verus! {
 
 /// A step of a poll for a datagram.
 pub open spec fn poll_act(act: LdAct) -> bool {
-    act is Number || act is Sent || makes_room(act) || act is LossTime || act is Limited
+    act is Number || act is Sent || makes_room(act) || act is LossTime || act is Limited || act is Lapse
 }
 
 /// From step `i` on the history went by polls alone, and they sent no stream data again that was reported acknowledged.
@@ -25,6 +25,44 @@ pub open spec fn polls_on(n: LdRun, i: int) -> bool {
     &&& forall|v: int| i <= v < n.steps.len() ==> poll_act((#[trigger] n.steps[v]).act)
     &&& room_scarce(n, i)
     &&& super::ld_reported::sends_anew(n, i)
+}
+
+/// Polls give up no space.
+pub proof fn lemma_polls_gen(o: LdRun, n: LdRun)
+    requires
+        ld_ok(n),
+        n.grew(o),
+        polls_on(n, o.steps.len() as int),
+    ensures
+        n.now_state().v.space_gen == o.now_state().v.space_gen,
+{
+    reveal(polls_on);
+    reveal(LdRun::grew);
+    lemma_gen_along(o, n, n.steps.len() as int);
+}
+
+proof fn lemma_gen_along(o: LdRun, n: LdRun, i: int)
+    requires
+        ld_ok(n),
+        n.first == o.first,
+        o.steps.is_prefix_of(n.steps),
+        o.steps.len() <= i <= n.steps.len(),
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> poll_act((#[trigger] n.steps[v]).act),
+    ensures
+        n.at(i).v.space_gen == o.now_state().v.space_gen,
+    decreases i,
+{
+    reveal(super::ld_run::ld_ok);
+    if i == o.steps.len() {
+        if i > 0 {
+            assert(n.steps[i - 1] == o.steps[i - 1]);
+        }
+    } else {
+        lemma_gen_along(o, n, i - 1);
+        assert(poll_act(n.steps[i - 1].act));
+        assert(ld_step(n.at(i - 1), n.steps[i - 1].act, n.steps[i - 1].to));
+        super::ld_fate::lemma_gen_same(n.at(i - 1), n.steps[i - 1].act, n.steps[i - 1].to);
+    }
 }
 
 pub proof fn lemma_polls_none(n: LdRun, i: int)

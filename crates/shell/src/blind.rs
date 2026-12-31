@@ -104,7 +104,7 @@ pub proof fn lemma_blind_ends(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
-proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
+pub(crate) proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
         life_timed(h, l),
@@ -870,18 +870,34 @@ proof fn lemma_blind_retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms:
 
 // B6.
 
+proof fn lemma_blind_unsent(h: Seq<Ev>, a: Seq<Act>, to: Addr)
+    ensures
+        unsent_to(h, strip(a), to) == strip(unsent_to(h, a, to)),
+    decreases a.len(),
+{
+    reveal_with_fuel(unsent_to, 2);
+    if a.len() > 0 {
+        let b = strip(a.drop_last());
+        lemma_blind_unsent(h, a.drop_last(), to);
+        assert(b.push(blank(a.last())).drop_last() =~= b);
+        let s = unsent_to(h, a.drop_last(), to);
+        assert(s.push(a.last()).drop_last() =~= s);
+    }
+}
+
 pub proof fn lemma_blind_to(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
         bytes_to(h, strip(a), to) == bytes_to(h, a, to),
-        since_drop(strip(a), to) == strip(since_drop(a, to)),
+        since_drop(h, strip(a), to) == strip(since_drop(h, a, to)),
     decreases a.len(),
 {
     if a.len() > 0 {
         let b = strip(a.drop_last());
         lemma_blind_to(h, a.drop_last(), to);
         assert(b.push(blank(a.last())).drop_last() =~= b);
-        let s = since_drop(a.drop_last(), to);
+        let s = since_drop(h, a.drop_last(), to);
         assert(s.push(a.last()).drop_last() =~= s);
+        lemma_blind_unsent(h, a.drop_last(), to);
     }
 }
 
@@ -938,6 +954,16 @@ pub proof fn lemma_blind_answered(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr
     assert(answered_by(b[n], d));
     lemma_blind_asks(h, a.take(i), to);
     lemma_blind_asks(h, b.take(n), to);
+    // nor does another address count it in `b`
+    reveal(counted_elsewhere);
+    assert forall|x: Addr| x != to implies !#[trigger] counted_at(h, since_drop(h, b.take(n), x), x, d, false) by {
+        lemma_blind_to(h, a.take(i), x);
+        lemma_blind_to(h, b.take(n), x);
+        lemma_blind_asks(h, since_drop(h, a.take(i), x), x);
+        lemma_blind_asks(h, since_drop(h, b.take(n), x), x);
+        assert(!counted_at(h, since_drop(h, a.take(i), x), x, d, false));
+    }
+    assert(answer_counts(h, b.take(n), to, d, full));
 }
 
 /// An address validated by `a` is by `b`.
@@ -955,7 +981,7 @@ pub proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     } else {
         lemma_blind_to(h, a, to);
         lemma_blind_to(h, b, to);
-        lemma_blind_answered(h, since_drop(a, to), since_drop(b, to), to, false);
+        lemma_blind_answered(h, since_drop(h, a, to), since_drop(h, b, to), to, false);
     }
 }
 
@@ -1264,6 +1290,7 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
     requires
         same_lives(ls, ms),
         accounts_woven(h, cfg, ls),
+        crate::blind_recv::all_recv_moved(h, cfg, ls, ms),
     ensures
         accounts_woven(h, cfg, ms),
 {
@@ -1320,7 +1347,9 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         lemma_blind_first(h, cfg, ls, ms, at);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ms, at) && begun_ok(h, cfg, ms, at) by {
-        assert(answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at));
+        assert(crate::blind_recv::recv_moved(h, cfg, ls, ms, at)) by {
+            reveal(crate::blind_recv::all_recv_moved);
+        }
         assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) by {}
         assert forall|j: int| 0 <= j < ms.len() implies life_timed(h, #[trigger] ms[j]) by {}
         crate::blind_recv::lemma_blind_answered(h, cfg, ls, ms, at);

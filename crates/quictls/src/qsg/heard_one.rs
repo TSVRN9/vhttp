@@ -364,7 +364,7 @@ pub open spec fn one_got(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> bool {
     &&& unfed(a, b)
 }
 
-proof fn lemma_seen_short(b: Seq<TlsCall>, seen: nat, k: int)
+pub(super) proof fn lemma_seen_short(b: Seq<TlsCall>, seen: nat, k: int)
     requires
         seen <= k <= b.len(),
     ensures
@@ -382,7 +382,7 @@ pub open spec fn took_first(o: SpecConn, n: SpecConn, b: Seq<TlsCall>, k: int, f
 }
 
 /// The entries before the packet's do no step that a frame decides.
-proof fn lemma_ran_to(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64) -> (r: (LdRun, LdRun))
+pub(super) proof fn lemma_ran_to(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64) -> (r: (LdRun, LdRun))
     requires
         log_ran(o, n, b, i, now),
         i <= k < b.len(),
@@ -669,27 +669,6 @@ proof fn lemma_app_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
     assert(s3c.h3s.conn.v_phase_spec() is Open && new.h3s.conn.ld == s3c.h3s.conn.ld && new.log == s3c.log) by {
         reveal(h3s_step_pump);
     }
-}
-
-/// With one packet in the entries from `i`, all of it run: its frames, from the history before to that after.
-pub proof fn lemma_ran_one(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64)
-    requires
-        log_ran(o, n, b, i, now),
-        i <= k < b.len(),
-        b[k] is Got && b[k]->Got_seen <= k,
-        forall|v: int| i <= v < b.len() && v != k ==> !((#[trigger] b[v]) is Got),
-    ensures
-        ld_frames(o, n, of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames), now, ack_tp_in(b.take(b[k]->Got_seen as int))),
-{
-    let r = lemma_ran_to(o, n, b, i, k, now);
-    let (p, seen) = (b[k]->Got_p, b[k]->Got_seen);
-    lemma_seen_short(b, seen, k);
-    let (xs, none, tp) = (of_kind(p.kind, p.frames), Seq::<(PacketKind, SpecFrame)>::empty(), ack_tp_in(b.take(seen as int)));
-    assert(ld_frames(r.0, r.1, xs, now, tp));
-    lemma_frames_idle(r.0, r.1, n, xs, now, tp);
-    lemma_frames_nil(o, r.0, none, now, tp);
-    lemma_frames_cat(o, r.0, n, none, xs, now, tp);
-    assert(none + xs =~= xs);
 }
 
 } // verus!

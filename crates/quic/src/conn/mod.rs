@@ -164,6 +164,8 @@ mod tx_probe;
 pub use tx_probe::*;
 mod tx_limited;
 mod tx_went;
+mod stuck;
+pub use stuck::*;
 #[cfg(verus_keep_ghost)]
 pub use tx_went::sent_marked;
 mod poll_term;
@@ -1306,6 +1308,10 @@ impl Connection {
         self.phase_spec() is Closing && !self.pn_out() ==> {
             &&& self.lc.may_send_spec(CLOSE_DATAGRAM_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
             &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_DATAGRAM_MAX
+            &&& self.complete && (self.close_spec() matches Some(c) && c.2.len() == 0) ==> {
+                &&& self.lc.may_send_spec(CLOSE_BARE_MAX) ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+                &&& self.closes() == 0 ==> self.budget_at(self.paths.active_spec()) < CLOSE_BARE_MAX
+            }
         }
     }
 
@@ -1463,7 +1469,22 @@ impl Connection {
             self.lc.phase_spec() is Closed,
             self.hs_path,
             self.ids@.client_scid,
-        )
+        ) && self.wf_used(None)
+    }
+
+    closed spec fn wf_used(&self, spare: Option<Seq<u8>>) -> bool {
+        parts::used_held(self.paths, self.peer_cids.entries(), self.peer_cids.current_spec(), self.lc.phase_spec() is Closed, spare)
+    }
+
+    closed spec fn wf_hist_but(&self, spare: Option<Seq<u8>>) -> bool {
+        parts::wf_hist(
+            self.paths,
+            self.peer_cids.entries(),
+            self.peer_cids.received_cids(),
+            self.lc.phase_spec() is Closed,
+            self.hs_path,
+            self.ids@.client_scid,
+        ) && self.wf_used(spare)
     }
 
     closed spec fn wf_went(&self) -> bool {
@@ -2261,6 +2282,17 @@ impl Connection {
     // Reading and re-establishing parts (design §8.1 form C): a part's body is in a fn's context only where that fn
     // reveals it or calls one of these.
     // -------------------------------------------------------------------------
+
+    /// RFC 9000 §8.1, for row mm-rec-paths: a Handshake packet recorded, the handshake's path is validated.
+    proof fn lemma_hs_seen_validated(c: Connection)
+        requires
+            c.wf(),
+            c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty(),
+        ensures
+            c.paths.state_spec(c.hs_path) is Validated,
+    {
+        reveal(parts::wf_epoch);
+    }
 
     /// `wf_parts`'s body, for the fns that read several of its conjuncts.
     proof fn lemma_parts_facts(c: Connection)

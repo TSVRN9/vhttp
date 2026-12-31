@@ -74,6 +74,11 @@ impl Connection {
         assert(n.wf_hist()) by {
             reveal(parts::wf_hist);
             assert forall|i: int| 0 <= i < e1.len() implies (#[trigger] e1[i]).1 == e0[i].1 && e1[i].3 == e0[i].3 by {}
+            assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 && e1[j].0 != n.peer_cids.current_spec() && None::<Seq<u8>> != Some(e1[j].1@) implies exists|i: int|
+                0 <= i < e0.len() && (#[trigger] e0[i]).1@ == e1[j].1@ && e0[i].3 && e0[i].0 != m.peer_cids.current_spec() by {
+                assert(e1[j].1 == e0[j].1 && e1[j].3 == e0[j].3 && e1[j].0 == e0[j].0);
+            }
+            super::hist::lemma_used_step(m.paths, e0, m.peer_cids.current_spec(), e1, n.peer_cids.current_spec(), m.closed_spec(), None);
         }
         assert(n.wf_went()) by {
             reveal(parts::wf_went);
@@ -160,6 +165,7 @@ impl Connection {
     proof fn lemma_went_rest(o: Connection, m: Connection, n: Connection, now: u64, d: SpecOutDatagram)
         requires
             n == (Connection { peer_cids: n.peer_cids, ..m }),
+            n.peer_cids.received_cids() == m.peer_cids.received_cids(),
         ensures
             m.timers_later(now) ==> n.timers_later(now),
             m.crypto_kept(o) ==> n.crypto_kept(o),
@@ -192,6 +198,7 @@ impl Connection {
             n == (Connection { peer_cids: n.peer_cids, ..m }),
             rets_acked(o.rs_view(), o.peer_cids, n.peer_cids),
             Connection::poll_transmit_ensures(o, m, now, Some(d)),
+            n.peer_cids.received_cids() == m.peer_cids.received_cids(),
         ensures
             Connection::poll_transmit_ensures(o, n, now, Some(d)),
     {

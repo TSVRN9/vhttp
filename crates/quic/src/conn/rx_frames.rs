@@ -511,6 +511,7 @@ impl Connection {
             self.peer_cids.wf(),
             entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
             crate::cid::cids_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(), self.peer_cids.received_cids()),
+            crate::cid::marks_moved(o.peer_cids, self.peer_cids),
             self.closed_spec() == o.closed_spec(),
             self.hs_path == o.hs_path,
             self.complete == o.complete,
@@ -535,6 +536,8 @@ impl Connection {
         self.peer_cids.lemma_wf();
         super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
+        super::hist::lemma_used_step(o.paths, o.peer_cids.entries(), o.peer_cids.current_spec(), self.peer_cids.entries(),
+            self.peer_cids.current_spec(), o.closed_spec(), None);
         super::hist::lemma_went_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.out_log@, o.spin);
         Connection::lemma_epoch_kept(o, *self);
@@ -549,12 +552,6 @@ impl Connection {
                 assert(o.paths.has(q));
                 let k = choose|k: int| 0 <= k < e0.len() && (#[trigger] e0[k]).1@ == e1[i].1@ && e0[k].3;
                 assert(e0[k].1@ == e1[i].1@ ==> e0[k].0 == e1[i].0);
-            }
-        }
-        assert forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) implies self.pair_ok(q1, q2) by {
-            if q1 != q2 {
-                assert(o.paths.has(q1));
-                assert(o.paths.has(q2));
             }
         }
         assert(o.paths.path(o.paths.active_spec()).dcid is Some);

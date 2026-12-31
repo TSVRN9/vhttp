@@ -238,7 +238,7 @@ pub proof fn lemma_put_all_sent(b: Seq<Act>, xs: Seq<Act>)
 
 /// The history after `i` transmits: the connection's, gone on from where it was, unless all they sent is closes.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_on(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, x: Rec, i: int)
+pub(crate) proof fn lemma_chain_on(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, x: Rec, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> rec_at(old.slots[c].q.h3s.conn, now),
@@ -310,6 +310,17 @@ pub proof fn lemma_chain_rec_same(chain: Seq<SpecQuicServer>, addrs: Map<PathId,
     }
 }
 
+/// `chain_rec` finds no state before the last one that is open.
+pub proof fn lemma_chain_rec_last(chain: Seq<SpecQuicServer>, addrs: Map<PathId, Addr>, m: int, x: Rec, i: int)
+    ensures
+        forall|v: int| 0 < v <= i && (#[trigger] chain[v]).h3s.conn.v_phase_spec() is Open ==> chain_rec(chain, addrs, m, x, i).n >= m + v,
+    decreases i,
+{
+    if i > 0 {
+        lemma_chain_rec_last(chain, addrs, m, x, i - 1);
+    }
+}
+
 /// The acts of a transmit unit on the life of slot `c`, and the history then: what was sent up to the history's end left the connection open,
 /// what was sent after it is closes.
 #[verifier::spinoff_prover]
@@ -336,6 +347,9 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
             })
             // ... and so did the whole unit
             &&& end_ld(run[i], units[i]->Transmit_now, run[i + 1], c) == if y.n <= m { e.ld } else { y.r }
+            // ... and no datagram after it left the connection open
+            &&& forall|v: int| 0 < v <= run[i + 1].hist.len() - run[i].hist.len()
+                && (#[trigger] chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0[v]).h3s.conn.v_phase_spec() is Open ==> y.n >= m + v
         }),
 {
     hide(server_ok_run);
@@ -374,6 +388,7 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     lemma_chain_on(old, c, now, new, chain, paths, m, xs[j], new.hist.len() - old.hist.len());
     let start = Rec { r: old.slots[c].q.h3s.conn.ld, addrs: old.slots[c].addrs, n: 0 };
     lemma_chain_rec_same(chain, old.slots[c].addrs, m, xs[j], 0, start, new.hist.len() - old.hist.len());
+    lemma_chain_rec_last(chain, old.slots[c].addrs, m, xs[j], new.hist.len() - old.hist.len());
     assert(rec_told(old.hist, w.ls[j].acts, xs[j].r, xs[j].addrs, xs[j].n) && rec_told(new.hist, w2.ls[j].acts, ys[j].r, ys[j].addrs, ys[j].n)) by {
         reveal(recs_are);
     }
@@ -669,7 +684,7 @@ proof fn lemma_rx_stop_shut(r: LdRun, o: int, zs: Seq<Act>, us: Seq<Act>, v: int
     crate::judged_run::lemma_nth_mono(r.steps, false, o, marks_in(xs, false, k), marks_in(xs, false, k + v));
 }
 
-proof fn lemma_rx_weave_first(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, zs: Seq<Act>, us: Seq<Act>, n: int)
+pub(crate) proof fn lemma_rx_weave_first(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, zs: Seq<Act>, us: Seq<Act>, n: int)
     requires
         0 <= n <= zs.len(),
     ensures
@@ -714,7 +729,7 @@ proof fn lemma_rx_weave_shut(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<
 }
 
 /// The acts of the first `j` entries of a log are the first of those of all of it, and of the log cut there.
-proof fn lemma_front_acts(chains: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int, k: int, j: int, at: int, rd: int, m: nat)
+pub(crate) proof fn lemma_front_acts(chains: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int, k: int, j: int, at: int, rd: int, m: nat)
     requires
         acts_ok(chains, tp, log),
         0 <= n,
@@ -753,7 +768,7 @@ proof fn lemma_front_acts(chains: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsC
     }
 }
 
-proof fn lemma_acts_front(log: Seq<TlsCall>, n: int, j: int, k: int, at: int, rd: int, m: nat)
+pub(crate) proof fn lemma_acts_front(log: Seq<TlsCall>, n: int, j: int, k: int, at: int, rd: int, m: nat)
     requires
         0 <= j <= k,
     ensures
@@ -799,7 +814,7 @@ proof fn lemma_acts_behind(log: Seq<TlsCall>, n: int, jc: int, k: int, at: int, 
 
 /// The log of the call that ended it, up to the ending packet, over the history before that packet: what `home_log` asks of the two
 #[verifier::spinoff_prover]
-proof fn lemma_front_runs(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls::api_spec::SpecTls, j: int)
+pub(crate) proof fn lemma_front_runs(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls::api_spec::SpecTls, j: int)
     requires
         cut_at(e, r, log, g.n0, g.now, j, g.r),
         ld_ok(r),
@@ -856,7 +871,7 @@ proof fn lemma_front_runs(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls
 
 /// The acts before the datagram, over that history.
 #[verifier::spinoff_prover]
-proof fn lemma_front_begun(g: Rx, e: LdRun, log: Seq<TlsCall>, j: int)
+pub(crate) proof fn lemma_front_begun(g: Rx, e: LdRun, log: Seq<TlsCall>, j: int)
     requires
         sync(g.h, g.cfg, g.l, g.b, e.now_state(), 0, g.x),
         g.b.len() > 0 && (g.b[0] is Opened || g.b[0] is Refused),
@@ -1209,7 +1224,7 @@ proof fn lemma_cut_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 
 /// What the view before the datagram and the log say of the cut.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Rx, int))
+pub(crate) proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (r: (Rx, int))
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1240,6 +1255,8 @@ proof fn lemma_cut_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& j < w.ls.len() && zs.is_prefix_of(xs)
             &&& none_opened(xs, zs.len() as int)
             &&& cut_at(e, r, q.log, g.n0, g.now, jc, g.r)
+            &&& crate::woven::uncut(old, u->Datagram_now, new, c, z) ==> jc == q.log.len()
+            &&& g.n0 == p.log.len() && g.at == old.hist.len() && g.rd == draw_ix(old.hist) && g.cnt == w.ls[j].acts.len()
             &&& ld_ok(r) && homed(r, 0) && unreset(e)
             &&& g.m == e && g.o == o && g.log == q.log.take(jc) && g.p == 0 && g.n0 <= jc <= q.log.len()
             &&& one_addr(g.addrs, 0, g.x)
@@ -1405,6 +1422,7 @@ proof fn lemma_cut_log(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
             &&& none_opened(w2.ls[j].acts.skip(n), zs.len() as int)
             &&& homebody(h, zs, x)
             &&& cut_at(e, r, q.log, n0, clamped(u->Datagram_now, p.h3s.conn.now), jc, z)
+            &&& crate::woven::uncut(old, u->Datagram_now, new, c, z) ==> jc == q.log.len()
             &&& n0 <= jc <= q.log.len()
             &&& q.log.take(n0 as int) == p.log
             &&& ld_ok(r) && homed(r, 0)
@@ -1481,6 +1499,7 @@ proof fn lemma_cut_entry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             let z = cut_ld(old, u->Datagram_now, new, c);
             let n0 = p.log.len();
             &&& cut_at(e, r, q.log, n0, clamped(u->Datagram_now, p.h3s.conn.now), jc, z)
+            &&& crate::woven::uncut(old, u->Datagram_now, new, c, z) ==> jc == q.log.len()
             &&& n0 <= jc <= q.log.len()
             &&& q.log.take(n0 as int) == p.log
             &&& log_by(p.log, q.log, Some(u->Datagram_d), u->Datagram_rnd.tls)
@@ -1512,7 +1531,11 @@ proof fn lemma_cut_entry(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let z = cut_ld(old, now, new, c);
     let (e, r) = (p.h3s.conn.ld, q.h3s.conn.ld);
     assert(crate::woven::cut_history(old, now, new, c, z));
-    let jc = choose|k: int| #[trigger] crate::woven::cut_before(old, now, new, c, k, z);
+    let jc = if crate::woven::uncut(old, now, new, c, z) {
+        q.log.len() as int
+    } else {
+        choose|k: int| #[trigger] crate::woven::cut_before(old, now, new, c, k, z)
+    };
     assert(cut_at(e, r, q.log, p.log.len(), clamped(now, p.h3s.conn.now), jc, z));
     assert(q.log.take(p.log.len() as int) =~= p.log) by {
         reveal(log_ext);
@@ -1630,7 +1653,7 @@ proof fn lemma_cut_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// The front of the datagram woven, from what the view before and the log say.
 #[verifier::spinoff_prover]
-proof fn lemma_front_all(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls::api_spec::SpecTls, j: int)
+pub(crate) proof fn lemma_front_all(g: Rx, e: LdRun, r: LdRun, log: Seq<TlsCall>, srv: tls::api_spec::SpecTls, j: int)
     requires
         cut_at(e, r, log, g.n0, g.now, j, g.r),
         ld_ok(r),
@@ -2489,8 +2512,6 @@ pub proof fn lemma_stays_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     ensures
         crate::resting::stays_till_all(h, run, units, whole(run, units, ls)[j], j),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     let ms = whole(run, units, ls);
     assert forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
         h,

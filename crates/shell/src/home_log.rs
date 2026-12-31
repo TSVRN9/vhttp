@@ -63,7 +63,7 @@ verus! {
 // =====================================================================================================================
 
 /// Step `j` is where the steps stand once `c` ACK frames have begun since step `i`: the next to begin is the first from there.
-proof fn lemma_nth_from(s: Seq<LdStep>, i: int, j: int, c: nat)
+pub proof fn lemma_nth_from(s: Seq<LdStep>, i: int, j: int, c: nat)
     requires
         0 <= i <= j <= s.len(),
         nameds(s.take(j)) == nameds(s.take(i)) + c,
@@ -87,7 +87,7 @@ proof fn lemma_nth_from(s: Seq<LdStep>, i: int, j: int, c: nat)
 }
 
 /// Up to the next ACK frame's beginning, none begins.
-proof fn lemma_nth_first(s: Seq<LdStep>, j: int, v: int)
+pub proof fn lemma_nth_first(s: Seq<LdStep>, j: int, v: int)
     requires
         0 <= j <= v < nth_mark(s, false, j, 0),
         j <= s.len(),
@@ -431,6 +431,31 @@ proof fn lemma_cut_prev(g: Rx, k: int, e: LdRun) -> (d: LdRun)
     d
 }
 
+/// The steps up to an earlier entry `k0`, a packet's, the last before the `k`th; and its own.
+pub(crate) proof fn lemma_cut_back(g: Rx, k: int, e: LdRun, k0: int) -> (r: (LdRun, LdRun))
+    requires
+        g.rx_runs(),
+        g.cut(k, e),
+        g.n0 <= k0 < k,
+        forall|v: int| k0 < v < k ==> !((#[trigger] g.log[v]) is Got),
+    ensures
+        g.cut(k0, r.0),
+        entry_ran(r.0, r.1, g.log.take(k0), g.log[k0], g.now),
+        ld_idle(r.1, e),
+    decreases k,
+{
+    let d = lemma_cut_prev(g, k - 1, e);
+    if k - 1 == k0 {
+        lemma_idle_refl(e);
+        (d, e)
+    } else {
+        assert(!(g.log[k - 1] is Got));
+        let r = lemma_cut_back(g, k - 1, d, k0);
+        lemma_idle_cat(r.1, d, e);
+        r
+    }
+}
+
 /// The packet of entry `k` brought no PATH_RESPONSE.
 proof fn lemma_got_home(g: Rx, k: int)
     requires
@@ -563,7 +588,7 @@ proof fn lemma_judge_on(g: Rx, a: Seq<Act>, i: int, j: int)
 }
 
 /// Where the acts stand, in `home_ack`'s words.
-proof fn lemma_stands(g: Rx, k: int, a: Seq<Act>, i: int)
+pub(crate) proof fn lemma_stands(g: Rx, k: int, a: Seq<Act>, i: int)
     requires
         g.rx_runs(),
         g.begun(),
@@ -601,7 +626,7 @@ proof fn lemma_slot_addr(g: Rx)
 }
 
 /// Nothing sent since the unit began, the clock is where it was.
-proof fn lemma_clock_same(g: Rx, i: int)
+pub(crate) proof fn lemma_clock_same(g: Rx, i: int)
     requires
         g.rx_runs(),
         g.begun(),

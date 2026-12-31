@@ -122,6 +122,7 @@ pub proof fn lemma_shutdown_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEv
         quic::api_spec::conn_paths::conn_paths_kept(o.conn, n.conn),
         n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
         n.started == o.started,
+        n.conn.paths.paths == o.conn.paths.paths,
         o.started ==> quic::api_spec::h3s_ensures::h3s_h3_told(n.h3),
         quic::api_spec::conn_rx::no_events(o.conn, n.conn),
 {

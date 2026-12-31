@@ -102,6 +102,20 @@ pub open spec fn on_open_road(v: SpecConn) -> bool {
     validated_in(t) && forall|i: int| 0 <= i < t.len() ==> !(#[trigger] t[i] is Answered)
 }
 
+/// There the active path has no amplification limit (RFC 9000 §8.1), so the limit excuses no frame: in particular `done_owed`'s budget
+/// condition holds of such a connection, and `conn_table_stuck` asks no less than a full table and an owed HANDSHAKE_DONE.
+pub proof fn lemma_road_free(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+    ensures
+        v.paths.paths.budget_spec(v.paths.paths.active_spec()) == u64::MAX,
+{
+    reveal(road_ok);
+    let ps = v.paths.paths;
+    assert(free_path(ps.path(ps.active_spec())));
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
 //# When a PTO timer expires, a sender MUST send at least one ack-
 //# eliciting packet in the packet number space as a probe.

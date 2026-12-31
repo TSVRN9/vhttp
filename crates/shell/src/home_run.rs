@@ -225,7 +225,7 @@ pub(crate) proof fn lemma_acts_at(log: Seq<TlsCall>, n: int, k: int, at: int, rd
 }
 
 /// What TLS answered, at each entry.
-proof fn lemma_runs_tls(g: Rx, t: tls::api_spec::SpecTls)
+pub(crate) proof fn lemma_runs_tls(g: Rx, t: tls::api_spec::SpecTls)
     requires
         ran_ok(g.log, t),
         t.cfg == g.cfg.chains,

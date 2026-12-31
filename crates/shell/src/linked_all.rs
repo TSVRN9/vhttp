@@ -471,6 +471,11 @@ proof fn lemma_linked_unit(
     if on_road(old, new, c) {
         let g = pathed(new.hist, a, b.len() as int, road(old, c), road(new, c));
         lemma_linked_pathed(new.hist, a, b.len() as int, road(old, c), road(new, c), r);
+        if strays(old, u, new, c) && g.len() > 0 {
+            reveal(linked_slot);
+            lemma_linked_turned(g, r, r.steps.len() as int, g.len() as int, road(new, c));
+            lemma_turned_last(g, g.len() as int, road(new, c));
+        }
     }
 }
 
@@ -1292,7 +1297,8 @@ proof fn lemma_hushed_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(gs == whole_next(old, u, new, w, w2, fs)) by {
         lemma_whole_step(run, units, i);
     }
-    assert(gs[j] == if on_road(old, new, c) { pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)) } else { a }) by {
+    let p = pathed(new.hist, a, b.len() as int, road(old, c), road(new, c));
+    assert(gs[j] == if on_road(old, new, c) { strayed(old, u, new, c, p) } else { a }) by {
         reveal(whole_next);
     }
     assert(starts(gs[j])) by {
@@ -1320,6 +1326,24 @@ proof fn lemma_hushed_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             reveal(wholes);
         }
         lemma_hushed_pathed(h, new.hist, a, b.len() as int, road(old, c), road(new, c));
+        lemma_hushed_strayed(h, old, u, new, c, p);
+    }
+}
+
+/// The path act of a timer (`woven::strayed`) sends nothing.
+proof fn lemma_hushed_strayed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
+    requires
+        sent_hushed(h, g),
+    ensures
+        sent_hushed(h, strayed(old, u, new, c, g)),
+{
+    reveal(sent_hushed);
+    if strays(old, u, new, c) && g.len() > 0 {
+        let y = g.push(Act::Path { to: road(new, c) });
+        assert forall|n: int| 0 <= n < y.len() && (#[trigger] y[n]) is Sent implies calm(h, y.take(n), y[n]->Sent_ps) by {
+            assert(y[n] == g[n]);
+            assert(y.take(n) =~= g.take(n));
+        }
     }
 }
 

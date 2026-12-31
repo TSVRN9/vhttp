@@ -97,9 +97,10 @@ pub(super) proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
 pub(super) proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         feds_on(o, n, None, 0),
+        n.h3s.conn.paths.paths == o.h3s.conn.paths.paths,
 {
     reveal(quic::conn::conn_rec_kept);
     lemma_fed_kept(o.h3s.conn, n.h3s.conn, None, 0);
@@ -330,13 +331,14 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         transmit_step(old, now, new, p, out),
     ensures
         feds_polled(old, r.0, new, r.1),
+        r.0.paths.paths == old.h3s.conn.paths.paths,
         trs_lawful(new.h3s.conn),
         p is Some <==> r.1 is Some,
         r.1 matches Some(x) ==> p == Some(x.path) && x == new.h3s.conn.v_out_log().last() && out.len() == out_datagram_len(x),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     lemma_feds_aead(i, m, now);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
@@ -484,8 +486,10 @@ pub proof fn lemma_feds_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
         qs_reset_step(old, tail, now, new, ev),
     ensures
         feds_on(old, new, None, 0),
+        new.h3s.conn.paths.paths == old.h3s.conn.paths.paths,
 {
     reveal(qs_reset_step);
+    reveal(h3s_step_pump);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     assert(conn_fed(old.h3s.conn, m.conn, None, 0)) by {
@@ -511,6 +515,7 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
         ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now) || crate::api::qs_count_step(old, new),
     ensures
         feds_on(old, new, None, 0),
+        new.h3s.conn.paths.paths == old.h3s.conn.paths.paths,
 {
     reveal(respond_step);
     reveal(send_body_step);
@@ -536,7 +541,7 @@ pub open spec fn fed_none(c: SpecConn, path: PathId) -> bool {
     &&& forall|i: PathId| #[trigger] quic::conn::owed_ch(c, i) == 0
     &&& forall|i: PathId, d: [u8; 8]| !#[trigger] quic::api_spec::echoes::asked_out(c, i, d)
     &&& c.rx_log.len() == 0
-    &&& forall|i: PathId| #[trigger] c.paths.paths.ever(i) ==> i == path
+    &&& forall|i: PathId| #[trigger] c.paths.paths.ever(i) ==> i == path && c.paths.paths.has(i)
     &&& forall|i: PathId| (#[trigger] quic::api_spec::path_heard::tr(c.paths.paths, i)).len() == 0
 }
 

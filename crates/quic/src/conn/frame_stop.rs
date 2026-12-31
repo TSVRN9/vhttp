@@ -908,6 +908,8 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
         forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
     }
     &&& conn_firsts(old, new, len, ps, err, took)
+    // a datagram without packets leaves the path (RFC 9000 §9.3)
+    &&& new.v_phase_spec() is Open && ps.len() == 0 ==> new.paths.paths.active_spec() == old.paths.paths.active_spec()
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
@@ -1183,6 +1185,7 @@ pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecC
     &&& gate_kept(old, v0, path, len)
     &&& no_room(v0, path) == no_room(old, path)
     &&& gate_reads(old, v0, path)
+    &&& v0.paths.paths.active_spec() == old.paths.paths.active_spec()
 }
 
 /// What the gate reads beside the records of packet numbers and our connection IDs is as in `v`.
@@ -1989,6 +1992,7 @@ impl Connection {
             s.phase_spec() == o.phase_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
+            s.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
@@ -2030,6 +2034,7 @@ impl Connection {
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
             s.paths.ids() == o.paths.ids(),
+            s.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),

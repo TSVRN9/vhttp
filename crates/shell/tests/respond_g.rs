@@ -508,6 +508,8 @@ struct MockIo {
     draws: u64,
     /// Every byte drawn is this one, so no two connection IDs of a draw differ.
     flat: Option<u8>,
+    /// The same of the first pool's public bytes alone: no timer unit gets IDs, and the two pools still share none.
+    flat_first: Option<u8>,
     idle: u32,
     /// Every `send` fails, as a full or unreachable socket's does.
     down: bool,
@@ -523,8 +525,17 @@ struct MockIo {
 
 impl MockIo {
     fn new() -> MockIo {
-        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
+        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, flat_first: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
     }
+}
+
+/// Byte `i` of draw `n` (SplitMix64). Eight drawn bytes have to differ from one draw to another, as a real source's do: an answer to
+/// data that two paths were challenged with validates neither.
+fn mixed(n: u64, i: u64) -> u8 {
+    let mut z = (n << 32 | i).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (z >> 56) as u8
 }
 
 impl Io for MockIo {
@@ -562,8 +573,11 @@ impl Io for MockIo {
     fn random(&mut self, out: &mut Pool, more: &mut Pool) {
         self.draws += 1;
         for (i, x) in [&mut out.open[..], &mut out.sec, &mut more.open, &mut more.sec].into_iter().flatten().enumerate() {
-            *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
+            *x = mixed(self.draws as u64, i as u64);
             *x = self.flat.unwrap_or(*x);
+        }
+        if let Some(x) = self.flat_first {
+            out.open.fill(x);
         }
     }
     fn stopped(&mut self) -> bool {
@@ -1027,6 +1041,177 @@ fn moved_client_without_a_cid() {
     assert!(challenged, "no PATH_CHALLENGE at the new address");
     assert!(!body.is_empty(), "no response at the new address");
     check_response(&body);
+}
+
+/// RFC 9000 §9.3.2, §8.2.4 (docs/rca/2026-12-29-validation-expired-served-late.md): two connections' timers are due at once and the
+/// turn's timer goes to the other one. The datagram's connection, whose validation of its new path is over, is back at the address it
+/// had validated before it takes the datagram or sends for it.
+/// A server whose client `c` (at `a`) moved to `b` and is challenged there, unanswered, with another connection (`o`) whose
+/// probe timeout is due earlier than that validation. `.4`: the challenge's data.
+fn challenged_elsewhere() -> (Rig, Client, [Addr; 3], u64, [u8; 8]) {
+    // The other connection: a flight out and unanswered, so its probe timeout (999 ms, no round trip known) is armed.
+    let (mut r, mut other, mut c) = (Rig::new(), Client::with_odcid([7; 8]), Client::without_cid());
+    let mut got = Vec::new();
+    let (a, b, o) = (addr(52010), addr(52011), addr(52012));
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    let mut spare = None;
+    for d in r.exchange(a, ds) {
+        for (_, fs) in c.absorb(&d) {
+            for f in fs {
+                if let Frame::NewConnectionId { cid, .. } = f {
+                    spare = Some(cid);
+                }
+            }
+        }
+    }
+    let ds = other.datagrams(None);
+    r.io.inq.extend(ds.into_iter().map(|d| (d, o)));
+    while !r.io.inq.is_empty() {
+        r.turn();
+    }
+    let its_probe = r.io.now + 999_000;
+    r.io.now = its_probe - 2_000;
+    // The client moves to `b`, is challenged there, and is heard there no more.
+    c.dcid = spare.expect("a second connection ID of the server's");
+    let ack = |c: &Client| {
+        let largest = c.largest[idx(Level::OneRtt)].unwrap();
+        Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None })
+    };
+    let f = vec![ack(&c), Frame::Ping];
+    let ds = c.datagrams(Some(f));
+    r.io.out.clear();
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    assert!(r.io.out.iter().any(|(_, to)| to.b == b.b), "nothing to the new address");
+    // what waits is taken in; no time passes
+    r.io.until = Some(0);
+    for _ in 0..3 {
+        r.turn();
+    }
+    r.io.until = None;
+    let mut challenge = None;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b != o.b {
+            for (_, fs) in c.absorb(&d) {
+                for f in fs {
+                    if let (Frame::PathChallenge(x), true) = (f, to.b == b.b) {
+                        challenge = Some(x);
+                    }
+                }
+            }
+        }
+    }
+    (r, c, [a, b, o], its_probe, challenge.expect("a challenge at the new address"))
+}
+
+#[test]
+fn a_validation_over_is_acted_on_before_the_datagram() {
+    let (mut r, mut c, [a, b, o], its_probe, challenge) = challenged_elsewhere();
+    // Both are due: the other's probe timeout, the earlier one, and the validation of `b`. The answer to the challenge there comes
+    // now, too late (§8.2.4): the connection is back on `a`, and an answer is a probing frame that does not move it (§9.3).
+    r.io.now = its_probe + 5_000_000;
+    let ds = c.datagrams(Some(vec![Frame::PathResponse(challenge)]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    assert!(r.io.inq.is_empty(), "the datagram was not this turn's work");
+    let probing = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding);
+    let mut acked = false;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b == o.b {
+            continue;
+        }
+        for (_, fs) in c.absorb(&d) {
+            acked |= to.b == a.b && fs.iter().any(|f| matches!(f, Frame::Ack(_)));
+            assert!(to.b != b.b || fs.iter().all(probing), "sent on the failed path: {fs:?}");
+        }
+    }
+    assert!(acked, "the answer was not acknowledged at the address the connection is on");
+}
+
+/// The same for `Server::part`: what it sends a connection whose validation is over goes where the connection is.
+#[test]
+fn a_validation_over_is_acted_on_before_a_part() {
+    let (mut r, mut c, [a, b, _], its_probe, _) = challenged_elsewhere();
+    r.io.now = its_probe + 5_000_000;
+    r.io.stop = true;
+    let s = shell::server::Server::stop(r.s.take().unwrap());
+    r.io.out.clear();
+    let _s = shell::server::Server::part(s, 0, false, &mut r.io);
+    let mut told = false;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        for (_, fs) in c.absorb(&d) {
+            assert!(to.b != b.b, "sent on the failed path: {fs:?}");
+            told |= to.b == a.b && fs.iter().any(|f| matches!(f, Frame::Stream { .. }));
+        }
+    }
+    assert!(told, "no GOAWAY at the address the connection is on");
+}
+
+/// A draw with no IDs for the timer unit ahead of a backlog step puts the step off: nothing is taken or sent, and the next
+/// draw runs it.
+#[test]
+fn a_backlog_step_without_ids_is_put_off() {
+    let (mut r, mut c, from, mut got) = (Rig::new(), Client::new(), addr(52020), Vec::new());
+    handshake(&mut r, &mut c, &from, &mut got);
+    let frames = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 0, &get(), true)];
+    let ds = c.datagrams(Some(frames));
+    // one turn takes them, sends the first response and leaves the second to a backlog step
+    r.io.inq.extend(ds.into_iter().map(|d| (d, from)));
+    r.turn();
+    assert!(r.io.inq.is_empty());
+    for (d, _) in std::mem::take(&mut r.io.out) {
+        absorb_all(&mut c, &[d], &mut got);
+    }
+    assert!(got.iter().all(|(id, _)| *id != 4), "no backlog step left to put off");
+    // its probe timeout passes with the step still waiting
+    r.io.now += 1_500_000;
+    r.io.flat_first = Some(0xaa);
+    r.turn();
+    assert!(r.io.out.is_empty(), "a step was taken on a draw with no IDs for its timer");
+    r.io.flat_first = None;
+    r.turn();
+    for (d, _) in std::mem::take(&mut r.io.out) {
+        absorb_all(&mut c, &[d], &mut got);
+    }
+    check_response(&got.iter().find(|(id, _)| *id == 4).expect("the step was not run on the next draw").1);
+}
+
+/// The work's connection has a timer due and is not the one the turn's first half served: its unit runs ahead of the work,
+/// and what it queued is sent in the same turn, though the datagram itself (junk) asks for nothing.
+#[test]
+fn a_timer_served_ahead_of_the_work_is_sent_in_its_turn() {
+    let (mut r, mut other, mut c) = (Rig::new(), Client::with_odcid([7; 8]), Client::without_cid());
+    let (o, a) = (addr(52030), addr(52031));
+    let mut got = Vec::new();
+    // two flights out and unanswered, `other`'s probe timeout the earlier one
+    for (from, ds) in [(o, other.datagrams(None)), (a, c.datagrams(None))] {
+        r.io.inq.extend(ds.into_iter().map(|d| (d, from)));
+        r.io.until = Some(0);
+        while !r.io.inq.is_empty() {
+            r.turn();
+        }
+        for _ in 0..3 {
+            r.turn();
+        }
+        r.io.until = None;
+        r.io.now += 1_000;
+    }
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b == a.b {
+            absorb_all(&mut c, &[d], &mut got);
+        }
+    }
+    r.io.now += 2_000_000;
+    let mut junk = vec![0x40];
+    junk.extend_from_slice(&c.dcid);
+    junk.extend_from_slice(&[0x5a; 40]);
+    r.io.inq.push_back((junk, a));
+    r.turn();
+    assert!(r.io.inq.is_empty(), "the datagram was not this turn's work");
+    let to: Vec<_> = r.io.out.iter().map(|(_, t)| t.b).collect();
+    assert!(to.contains(&o.b), "the first half's probe was not sent");
+    assert!(to.contains(&a.b), "the probe served ahead of the work was not sent");
 }
 
 #[test]
@@ -2031,4 +2216,50 @@ fn a_starved_draw_drops_no_datagram_of_a_connection() {
     }
     assert!(starved >= 2);
     check_response(&got.iter().find(|(id, _)| *id == 0).expect("the request is answered").1);
+}
+
+/// The history of docs/rca/2026-12-30-expiry-replaced-before-the-timer.md: `b` is validated by a small challenge, the probe of 1200 bytes there
+/// has no answer in time, and the client turns back to `a` before its timer had a turn of its own. The timer is served before the datagram, so
+/// the path is given up (RFC 9000 §14.2) and the server does not follow the client back to `b`. In this schedule a turn's timer half reaches the
+/// connection before its datagrams, so it passes without the unit ahead too; `a_validation_over_is_acted_on_before_the_datagram` is the one that
+/// fails without it.
+#[test]
+fn an_expired_probe_is_given_up_before_the_client_turns_away() {
+    let (mut r, mut c, [a, b, o], _, challenge) = challenged_elsewhere();
+    // the small challenge is answered in time, and the probe of 1200 bytes goes
+    let ds = c.datagrams(Some(vec![Frame::PathResponse(challenge)]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    r.io.until = Some(0);
+    for _ in 0..3 {
+        r.turn();
+    }
+    r.io.until = None;
+    let mut probe = false;
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b != o.b {
+            let n = d.len();
+            for (_, fs) in c.absorb(&d) {
+                probe |= to.b == b.b && n >= 1200 && fs.iter().any(|f| matches!(f, Frame::PathChallenge(x) if *x != challenge));
+            }
+        }
+    }
+    assert!(probe, "no probe of 1200 bytes on the new path");
+    // its time passes; the client is heard from `a`, then from `b`
+    r.io.now += 10_000_000;
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, a)));
+    r.turn();
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, b)));
+    r.turn();
+    r.turn();
+    let probing = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding);
+    for (d, to) in std::mem::take(&mut r.io.out) {
+        if to.b != o.b {
+            for (_, fs) in c.absorb(&d) {
+                assert!(to.b != b.b || fs.iter().all(probing), "sent on the path without its 1200 bytes: {fs:?}");
+            }
+        }
+    }
 }

@@ -515,7 +515,7 @@ proof fn lemma_shut_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer,
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -538,7 +538,7 @@ pub proof fn lemma_open_sends_no_close(old: SpecQuicServer, now: u64, new: SpecQ
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -572,7 +572,7 @@ pub proof fn lemma_sent_close_framed(old: SpecQuicServer, now: u64, new: SpecQui
     hide(conn_step_poll_transmit);
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -590,21 +590,19 @@ proof fn lemma_transmit_close_same(old: SpecQuicServer, now: u64, new: SpecQuicS
     requires
         transmit_step(old, now, new, p, o),
         b.v_phase_spec() is Closing,
-        exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, p is Some), m, now) && m.h3s.conn == b
+        exists|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, p is Some), m, now) && m.h3s.conn == b
             && qs_tx_kp(m, now, new, p, o),
     ensures
         new.h3s.conn.v_close_spec() == b.v_close_spec(),
 {
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, p is Some), m, now) && m.h3s.conn == b
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, p is Some), m, now) && m.h3s.conn == b
         && qs_tx_kp(m, now, new, p, o);
-    if old.h3s.conn.v_phase_spec() is Open {
-        assert(qs_close_due(qs_updated(old, now, p is Some), now));
-        crate::closing::lemma_close_dgram(old, now, new, p, o);
-    } else {
-        assert(m == qs_updated(old, now, p is Some));
-        crate::closing::lemma_close_kept(old, new);
-        assert(quic::conn::conn_why_kept(old.v_conn_spec(), new.v_conn_spec()));
-    }
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    // a poll keeps the close of a connection that is not open (`conn_close_kept`)
+    assert(quic::conn::conn_close_kept(b, new.h3s.conn));
 }
 
 /// The datagram that a connection polled, if it begins with a close: the connection was closing, and every frame is the recorded close.
@@ -643,7 +641,7 @@ pub proof fn lemma_sent_has_close(old: SpecQuicServer, now: u64, new: SpecQuicSe
     hide(conn_step_poll_transmit);
     reveal(transmit_step);
     let u = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(u, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(u, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -692,7 +690,7 @@ pub proof fn lemma_sent_restarts(old: SpecQuicServer, now: u64, new: SpecQuicSer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));

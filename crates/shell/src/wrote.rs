@@ -800,8 +800,8 @@ proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: i
     reveal(led_next);
     let (w, ch, tk) = r;
     assert(old.hist[0] is Start && old.hist.len() > 0);
-    assert(0 <= b <= 3 * old.hist.len());
-    assert(b2 <= 3 * old.hist.len());
+    assert(0 <= b <= 4 * old.hist.len());
+    assert(b2 <= 4 * old.hist.len());
     let w2 = lemma_told_unit(old, u, new, w);
     let x = lemma_unit_started(old, u, new, at);
     assert(mid_ok(old, u, new, at, x));
@@ -870,7 +870,7 @@ proof fn lemma_led_places(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         old.hist.is_prefix_of(new.hist),
         draws(u) ==> drew_at(old.hist, u, at) && b <= rank(at),
         b2 == if draws(u) { rank(at) + 1 } else { b },
-        b2 <= 3 * new.hist.len(),
+        b2 <= 4 * new.hist.len(),
         id_places_told(old, w, tk, b),
         world_ok(old, w),
         world_ok(new, w2),
@@ -922,7 +922,7 @@ proof fn lemma_led_drawn(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: 
         slots_said(new),
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= 3 * old.hist.len(),
+        u is Transmit ==> b2 <= 4 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
@@ -959,7 +959,7 @@ proof fn lemma_drawn_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
         unit_turn(old, u),
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= 3 * old.hist.len(),
+        u is Transmit ==> b2 <= 4 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
@@ -975,7 +975,7 @@ proof fn lemma_chals_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= 3 * old.hist.len(),
+        u is Transmit ==> b2 <= 4 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
@@ -990,7 +990,7 @@ proof fn lemma_id_places_part(old: SpecServer, u: Unit, new: SpecServer, b: int,
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
-        u is Transmit ==> b2 <= 3 * old.hist.len(),
+        u is Transmit ==> b2 <= 4 * old.hist.len(),
         lives_at(old, b, r),
         led_on(old, u, new, r.0, w2, r2, b2),
     ensures
@@ -1078,9 +1078,9 @@ pub proof fn lemma_lives_late(s: SpecServer, b: int, r: Led)
     requires
         lives_at(s, b, r),
     ensures
-        lives_at(s, 3 * s.hist.len() as int, r),
+        lives_at(s, 4 * s.hist.len() as int, r),
 {
-    let c = 3 * s.hist.len() as int;
+    let c = 4 * s.hist.len() as int;
     assert(chals_told(s, r.0, r.1, c)) by {
         assert(places_apart(r.1, r.0.ls.len() as int, c));
     }

@@ -5,6 +5,8 @@
 //! (`tail_view`).
 use byteq::wipe::*;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::route::find_key;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use quictls::api::qs_told;
 
@@ -964,6 +966,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 let q = final(self).v@.slots[c as u64].q;
                 tail_left(g.q.view(), q) && slot_sound(q) && (conn_ended(q) ==> q.v_conn_spec().v_closed_retired())
             },
+            r.0 is Some ==> quictls::api_spec::qs_ensures::qs_swept(final(self).v@.slots[c as u64].q),
             forall|t: u64|
                 t < u64::MAX && r.0 is Some && #[trigger] woken(g.q.view(), t)
                     ==> ready(final(self).v@.slots[c as u64].q, t),
@@ -1843,12 +1846,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_served(old(self).v@, r.1@, r.2@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
+            old(self).v@.slots[c as u64].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
+                find_key(old(self).v@.route.cids, k) == Some(c as u64) ==> find_key(final(self).v@.route.cids, k) == Some(c as u64),
+            quictls::api_spec::qs_ensures::qs_swept(final(self).v@.slots[c as u64].q),
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_timer(),
     {
         let ghost v0 = self.v@;
         let ghost a = *self;
         let ghost cc = c as u64;
+        proof {
+            super::tail_view::lemma_slots_at(v0);
+        }
         let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
             Some(g) => g,
@@ -1888,6 +1897,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(rr@ == rand_of(rnd@).conn);
             lemma_timer_done(v0, r.2@[0], self.v@, cc, now, rnd@, ev@);
+            super::tail_view::lemma_slots_at(self.v@);
+            super::routes::lemma_timer_route::<S>(v0, cc, now, rr@, ev@, r.2@);
         }
         r
     }
@@ -2323,6 +2334,40 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             self.route.lemma_wf();
         }
         part_new(rnd, &self.route, Tracked(b))
+    }
+
+    fn aim(&self, d: Option<&[u8]>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<ConnId>) {
+        proof {
+            self.route.lemma_wf();
+            lemma_route_size(self.route.view());
+            assert(x_rt() + 1 <= x_spare()) by {
+                lemma_envelope_values();
+            }
+        }
+        match d {
+            Some(x) => match self.route.lookup(x, Tracked(b)) {
+                quic::route::Route::Existing(c) => if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
+                    proof {
+                        assert(self.slots@[c as int] is Some);
+                        assert(self.v@.slots.contains_key(c));
+                    }
+                    Some(c)
+                } else {
+                    None
+                },
+                _ => None,
+            },
+            None => match self.backlog.front(Tracked(b)) {
+                Some(s) => {
+                    proof {
+                        assert(self.v@.backlog[0] == s as u64);
+                        assert(self.v@.slots.contains_key(s as u64));
+                    }
+                    Some(s as u64)
+                },
+                None => None,
+            },
+        }
     }
 
     fn due(&self, c: ConnId, now: u64) -> (r: bool) {

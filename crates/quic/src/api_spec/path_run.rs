@@ -2,6 +2,8 @@
 //! byte counts), and the path's state as the RFC's fold over them. `path_ok` ties each path of the table to its fold, so
 //! no op moves a path without an event, and no event happens that its rule does not allow.
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use super::chals_by::asked_data;
 
 #[cfg(verus_keep_ghost)]
 use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in};
@@ -12,7 +14,9 @@ use crate::lifecycle::{spec_sat3, spec_sat_add};
 use crate::path::MAX_RESPONSES;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
-use crate::path::{past_has, past_push, past_wide, MAX_PAST};
+use crate::path::newest;
+#[cfg(verus_keep_ghost)]
+use crate::path::{past_has, past_push, past_trim, past_wide, PAST_CAP};
 
 verus! {
 
@@ -78,6 +82,8 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
         AmpEv::Answered(x) => (!v.owed && (v.challenge matches Some(c) && c.0 == x)) || past_has(v.past, x),
         AmpEv::Expired { now, .. } => !v.owed && v.challenge is Some && now >= val_expiry(v),
+        // A challenge that went and whose time runs is not replaced (§8.2.3: its answer is still taken).
+        AmpEv::Started { now, .. } => !v.owed && v.challenge is Some ==> now >= val_expiry(v),
         _ => true,
     }
 }
@@ -104,7 +110,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
-        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, ..v },
+        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, past: past_trim(v.past), ..v },
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
@@ -140,6 +146,35 @@ pub open spec fn val_run(t: Seq<AmpEv>) -> PathVal
     }
 }
 
+/// Only a send times a challenge (RFC 9000 §8.2.1): one that waits after events none of which sent one waited before them.
+pub proof fn lemma_timed_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        super::path_heard::tr_grew(a, b),
+        forall|m: int| a.len() <= m < b.len() ==> !(#[trigger] b[m] is Asked),
+        !val_run(b).owed,
+        val_run(b).challenge is Some,
+    ensures
+        !val_run(a).owed,
+        val_run(a).challenge == val_run(b).challenge,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let c = b.drop_last();
+        assert(super::path_heard::tr_grew(a, c)) by {
+            assert(a =~= c.take(a.len() as int)) by {
+                assert(a =~= b.take(a.len() as int));
+            }
+        }
+        assert forall|m: int| a.len() <= m < c.len() implies !(#[trigger] c[m] is Asked) by {
+            assert(c[m] == b[m]);
+        }
+        assert(!(b[b.len() - 1] is Asked));
+        lemma_timed_before(a, c);
+    }
+}
+
 /// Each event was allowed when it happened.
 pub open spec fn run_may(t: Seq<AmpEv>) -> bool
     decreases t.len(),
@@ -161,6 +196,14 @@ pub proof fn lemma_may_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
     } else {
         lemma_may_before(a, b.drop_last());
     }
+}
+
+/// Each answer a path took was to one of the newest `PAST_CAP` challenges it had sent by then
+/// (`master::answer_counts`, RFC 9000 §8.2.4).
+pub open spec fn answers_new(t: Seq<AmpEv>) -> bool
+    decreases t.len(),
+{
+    t.len() > 0 ==> answers_new(t.drop_last()) && (t.last() matches AmpEv::Answered(x) ==> newest(asked_data(t.drop_last())).contains(x@))
 }
 
 /// How many challenges with the data `y` the history `t` started.
@@ -227,7 +270,7 @@ pub proof fn lemma_used_at(t: Seq<AmpEv>, x: Seq<u8>) -> (n: int)
 /// The path's state is its history's, and its history is allowed.
 #[verifier::opaque]
 pub open spec fn path_ran(p: SpecPath) -> bool {
-    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
+    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && answers_new(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
 }
 
 pub proof fn lemma_ran_new(p: SpecPath)
@@ -242,11 +285,49 @@ pub proof fn lemma_ran_new(p: SpecPath)
     reveal(path_ran);
 }
 
+/// The challenge a path waits on, once sent, is the newest it sent.
+pub proof fn lemma_out_sent(p: SpecPath)
+    requires
+        path_ran(p),
+        !p.owed,
+        p.challenge is Some,
+    ensures
+        asked_data(p.amp_trace).len() > 0,
+        asked_data(p.amp_trace).last() == (p.challenge->0).0@,
+{
+    reveal(path_ran);
+    lemma_run_out(p.amp_trace);
+}
+
+proof fn lemma_run_out(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+    ensures
+        ({
+            let v = val_run(t);
+            !v.owed && v.challenge is Some ==> asked_data(t).len() > 0 && asked_data(t).last() == (v.challenge->0).0@
+        }),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        lemma_run_out(t.drop_last());
+        match t.last() {
+            AmpEv::Asked { data, .. } => {
+                assert(asked_data(t) =~= asked_data(t.drop_last()).push(data@));
+            },
+            _ => {
+                assert(asked_data(t) =~= asked_data(t.drop_last()));
+            },
+        }
+    }
+}
+
 /// One event more.
 pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
     requires
         path_ran(a),
         val_may(val_of(a), e),
+        e matches AmpEv::Answered(x) ==> newest(asked_data(a.amp_trace)).contains(x@),
         b.amp_trace == a.amp_trace.push(e),
         val_of(b) == val_step(val_of(a), e),
         if let AmpEv::Started { data, .. } = e {
@@ -257,9 +338,11 @@ pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
         b.peer_dcids == if let AmpEv::Used(x) = e { a.peer_dcids.push(x) } else { a.peer_dcids },
     ensures
         path_ran(b),
+        asked_data(b.amp_trace) == if let AmpEv::Asked { data, .. } = e { asked_data(a.amp_trace).push(data@) } else { asked_data(a.amp_trace) },
 {
     reveal(path_ran);
     assert(b.amp_trace.drop_last() =~= a.amp_trace);
+    assert(asked_data(b.amp_trace) =~= if let AmpEv::Asked { data, .. } = e { asked_data(a.amp_trace).push(data@) } else { asked_data(a.amp_trace) });
     assert forall|y: Seq<u8>| #[trigger] started_n(b.amp_trace, y) == drew_n(b.chals, y) by {
         assert(started_n(a.amp_trace, y) == drew_n(a.chals, y));
         if e is Started {
@@ -375,12 +458,18 @@ pub proof fn lemma_past_asked(t: Seq<AmpEv>, x: [u8; 8]) -> (i: int)
             let w = val_run(t).past;
             let b = choose|b: bool| #[trigger] w.contains((x, b));
             let k = choose|k: int| 0 <= k < w.len() && w[k] == (x, b);
-            if w != v.past {
+            if t.last() is Asked {
+                assert(w == past_trim(v.past));
+                if w != v.past {
+                    assert(v.past[k + 1] == (x, b));
+                }
+                assert(v.past.contains((x, b)));
+            } else if w != v.past {
                 let c = v.challenge->0;
                 let e = (c.0, if t.last() is Answered { false } else { c.2 });
                 assert(w == past_push(v.past, e));
                 if k < w.len() - 1 {
-                    let m = if v.past.len() < MAX_PAST { k } else { k + 1 };
+                    let m = if v.past.len() < PAST_CAP { k } else { k + 1 };
                     assert(v.past[m] == (x, b));
                     assert(v.past.contains((x, b)));
                 }
@@ -517,6 +606,42 @@ pub proof fn theorem_expired_rfc9000_8_2_4(t: Seq<AmpEv>, n: int) -> (i: int)
     assert(asked_at(t.take(n), i, val_run(t.take(n)).challenge->0));
     assert(t.take(n)[i] == t[i]);
     i
+}
+
+/// The challenge sent at `s` of `t` still waits, no event since having had its answer or a clock at which its time was over;
+/// or, sent short of 1200 bytes, it was dropped for an earlier answer that validated the path (§8.2.1).
+pub proof fn lemma_still_waits(t: Seq<AmpEv>, s: int)
+    requires
+        run_may(t),
+        0 <= s < t.len(),
+        t[s] is Asked,
+        forall|e: int| s < e < t.len() ==> (#[trigger] t[e] matches AmpEv::Expired { now, .. } ==> now < spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))),
+        forall|e: int| s < e < t.len() ==> (#[trigger] t[e] matches AmpEv::Started { now, .. } ==> now < spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us))),
+        forall|e: int| s < e < t.len() ==> (#[trigger] t[e] matches AmpEv::Answered(x) ==> x != t[s]->Asked_data),
+    ensures
+        ({
+            let v = val_run(t);
+            ||| !v.owed && v.challenge == Some((t[s]->Asked_data, spec_sat_add(t[s]->Asked_now, spec_sat3(t[s]->Asked_pto_us)), t[s]->Asked_padded))
+            ||| !t[s]->Asked_padded && v.state is Validated
+        }),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    assert(val_may(val_run(d), t.last()));
+    if s < t.len() - 1 {
+        assert forall|e: int| s < e < d.len() implies (#[trigger] d[e] matches AmpEv::Expired { now, .. } ==> now < spec_sat_add(d[s]->Asked_now, spec_sat3(d[s]->Asked_pto_us))) by {
+            assert(d[e] == t[e]);
+        }
+        assert forall|e: int| s < e < d.len() implies (#[trigger] d[e] matches AmpEv::Started { now, .. } ==> now < spec_sat_add(d[s]->Asked_now, spec_sat3(d[s]->Asked_pto_us))) by {
+            assert(d[e] == t[e]);
+        }
+        assert forall|e: int| s < e < d.len() implies (#[trigger] d[e] matches AmpEv::Answered(x) ==> x != d[s]->Asked_data) by {
+            assert(d[e] == t[e]);
+        }
+        assert(d[s] == t[s]);
+        lemma_still_waits(d, s);
+        assert(t[t.len() - 1] == t.last());
+    }
 }
 
 /// Of a path not confirmed to carry 1200 bytes: a challenge that is out on it, validated, went in that size; and only such a

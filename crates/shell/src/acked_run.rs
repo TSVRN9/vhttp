@@ -28,6 +28,8 @@ use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
 #[cfg(verus_keep_ghost)]
+use crate::pathed::pathed;
+#[cfg(verus_keep_ghost)]
 use crate::woven::step_acts;
 use crate::wrote::*;
 use quic::ack::SpecAck;
@@ -1116,6 +1118,7 @@ proof fn lemma_life_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
             lemma_named_woven(h, q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
             let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
             crate::pathed::lemma_pathed_named(h, new.hist, a, b.len() as int, crate::pathed::road(old, c), crate::pathed::road(new, c));
+            lemma_strayed_named(h, old, u, new, c, pathed(new.hist, a, b.len() as int, crate::pathed::road(old, c), crate::pathed::road(new, c)));
         }
     }
 }

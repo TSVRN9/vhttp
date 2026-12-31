@@ -29,6 +29,8 @@ use crate::rfc_resets::used_sent;
 use crate::cid::sent_on;
 #[cfg(verus_keep_ghost)]
 use crate::cid_went::gone_on;
+#[cfg(verus_keep_ghost)]
+use crate::rfc_given::{floor_zero, ids_given, lemma_given_none, lemma_given_ran, lemma_given_stands};
 
 verus! {
 
@@ -129,6 +131,8 @@ pub open spec fn tokens_given(v: SpecConn) -> bool {
     &&& floor_told(v.cids.peer_cids, whole_log(v))
     // Open, `rfc_cids::rets_tied` says it.
     &&& !(v.v_phase_spec() is Open) ==> rets_below(v.out_log, v.cids.peer_cids)
+    // Open, every ID given is recorded or to be retired (`rfc_given`).
+    &&& v.v_phase_spec() is Open ==> ids_given(v.cids.peer_cids, v.rx_log)
 }
 
 /// No call but the CID poll changes the tokens registered, and that one takes those of the connection IDs in use; and a complete handshake
@@ -408,6 +412,9 @@ pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
         n.cids.peer_cids.received_cids() == o.cids.peer_cids.received_cids(),
         n.cids.peer_cids.wf(),
         n.cids.peer_cids.largest_rpt_spec() == o.cids.peer_cids.largest_rpt_spec(),
+        // None retired with its path meanwhile.
+        n.v_phase_spec() is Open ==> forall|s: u64| s >= n.cids.peer_cids.largest_rpt_spec() ==> #[trigger] n.cids.peer_cids.evicted(s)
+            == o.cids.peer_cids.evicted(s),
         n.rx_log == o.rx_log,
         tokens_moved(o, n),
         n.hs.ids@.client_scid == o.hs.ids@.client_scid,
@@ -420,6 +427,9 @@ pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
         tokens_given(n),
 {
     reveal(rtt_heard);
+    if n.v_phase_spec() is Open {
+        lemma_given_stands(o.cids.peer_cids, n.cids.peer_cids, o.rx_log);
+    }
     let z = Seq::<RxPkt>::empty();
     assert(o.rx_log + z =~= o.rx_log);
     lemma_recorded_more(o.hs.ids@.client_scid, o.cids.peer_cids, o.rx_log, z, n.cids.peer_cids);
@@ -444,6 +454,7 @@ pub proof fn lemma_tokens_new(v: SpecConn)
         v.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (v.hs.ids@.client_scid, None)),
         v.rx_log.len() == 0,
         v.out_log.len() == 0,
+        floor_zero(v.cids.peer_cids),
     ensures
         tokens_given(v),
 {
@@ -453,6 +464,7 @@ pub proof fn lemma_tokens_new(v: SpecConn)
     reveal(floor_told);
     reveal(rets_below);
     assert(log_frames(v.out_log) =~= Seq::<SpecFrame>::empty());
+    lemma_given_none(v.cids.peer_cids, v.rx_log);
 }
 
 /// The packet `x`, whose frames gave what is new.
@@ -553,6 +565,7 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
         conn_frames_judged(o, n, path, len, ps, err),
         conn_rx_logged(o, n, path, len, now, ps, err),
         n.cids.tokens_registered == o.cids.tokens_registered,
+        o.cids.peer_cids.wf(),
         n.cids.peer_cids.wf(),
         n.hs.ids@.client_scid == o.hs.ids@.client_scid,
         o.live.complete ==> n.live.complete,
@@ -569,6 +582,9 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
     if ps.len() == 0 {
         assert(n.cids.peer_cids.received_cids() == o.cids.peer_cids.received_cids()) by { reveal(conn_frames_judged); }
         assert(n.cids.peer_cids.largest_rpt_spec() == o.cids.peer_cids.largest_rpt_spec()) by { reveal(conn_frames_judged); }
+        assert(n.v_phase_spec() is Open ==> forall|s: u64| #[trigger] n.cids.peer_cids.evicted(s) == o.cids.peer_cids.evicted(s)) by {
+            reveal(conn_frames_judged);
+        }
         lemma_tokens_kept(o, n);
     } else {
         let (v0, k, v, a) = choose|v0: SpecConn, k: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(o, n, path, len, now, ps, err, v0, k, v, a);
@@ -579,6 +595,9 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
             assert(ps.take(k)[i] == ps[i]);
         }
         lemma_recorded_ran(cs, l, v0, path, len, t, sent, first, ps.take(k), v, a);
+        if n.v_phase_spec() is Open {
+            lemma_given_ran(l, v0, path, len, t, sent, first, ps.take(k), v, a);
+        }
         if k < ps.len() && !(n.v_phase_spec() is Open) {
             let x = RxPkt { path, now: t, sent, p: ps[k] };
             assert(given_by(v.cids.peer_cids, ps[k].frames, n.cids.peer_cids)) by { reveal(packet_stops); }
@@ -594,7 +613,8 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
             lemma_floor_more(v.cids.peer_cids, l + a, n.cids.peer_cids);
             lemma_rets_more(o.out_log, o.cids.peer_cids, n.cids.peer_cids);
         } else {
-            assert(n.cids.peer_cids.received_cids() == v.cids.peer_cids.received_cids() && n.cids.peer_cids.largest_rpt_spec() == v.cids.peer_cids.largest_rpt_spec()) by {
+            assert(n.cids.peer_cids.received_cids() == v.cids.peer_cids.received_cids() && n.cids.peer_cids.largest_rpt_spec() == v.cids.peer_cids.largest_rpt_spec()
+                && (n.v_phase_spec() is Open ==> n.cids.peer_cids == v.cids.peer_cids)) by {
                 reveal(packet_stops);
                 if n.v_phase_spec() is Open {
                     assert(rxq_of(n).peer_cids == rxq_of(v).peer_cids);
@@ -602,6 +622,9 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
             }
             lemma_recorded_more(cs, v.cids.peer_cids, l + a, Seq::empty(), n.cids.peer_cids);
             assert((l + a) + Seq::<RxPkt>::empty() =~= l + a);
+            if n.v_phase_spec() is Open {
+                assert(n.rx_log =~= l + a);
+            }
             lemma_registered(o, n, a);
             lemma_floor_more(v.cids.peer_cids, l + a, n.cids.peer_cids);
             if !(n.v_phase_spec() is Open) && n.rx_log.len() > 0 {

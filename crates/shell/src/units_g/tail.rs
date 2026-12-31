@@ -554,6 +554,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         tail_done(r.0@),
         // a connection that has ended by now, by its answer too, is retired (`dropped`)
         conn_ended(final(q).view()) ==> final(q).view().v_conn_spec().v_closed_retired(),
+        // no update of its IDs or reset tokens waits
+        quictls::api_spec::qs_ensures::qs_swept(final(q).view()),
         r.0@[0] == old(q).view(),
         r.1@[0] == old(route).view(),
         r.0@.last() == final(q).view(),
@@ -701,6 +703,7 @@ proof fn lemma_tail_done(qs: Seq<SpecQuicServer>, q0: SpecQuicServer, qa: SpecQu
         tail_done(qs),
         conn_ended(z) ==> z.v_conn_spec().v_closed_retired(),
         conn_ended(q0) ==> conn_ended(z),
+        quictls::api_spec::qs_ensures::qs_swept(z),
 {
     reveal(tail_done);
     lemma_left_swept(q0, qa);
@@ -712,6 +715,8 @@ proof fn lemma_tail_done(qs: Seq<SpecQuicServer>, q0: SpecQuicServer, qa: SpecQu
             lemma_unfold_v_phase_spec(z0.v_conn_spec());
         }
         lemma_left_swept(z0, z);
+        quictls::ended::lemma_swept_shell(q1, z0);
+        quictls::ended::lemma_swept_shell(z0, z);
     } else {
         assert(met_at(qs, qs.len() - 1));
     }

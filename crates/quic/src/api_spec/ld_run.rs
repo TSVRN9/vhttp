@@ -71,6 +71,8 @@ pub enum LdAct {
     Burst,
     /// Path `q` marked application limited or not.
     Limited { q: PathId },
+    /// Every path but `on` marked application limited.
+    Lapse { on: PathId },
 }
 
 pub struct LdStep {
@@ -308,6 +310,7 @@ pub open spec fn rec_act(v: SpecRecovery, w: SpecRecovery, a: LdState, act: LdAc
         LdAct::Pto { e, t } => pto_step(v, w, e, t),
         LdAct::Burst => rec_step_burst_reset(v, w),
         LdAct::Limited { q } => v.cc.contains_key(q) && rec_step_app_limited(v, w, q, under_used(v, q)),
+        LdAct::Lapse { on } => rec_step_lapse(v, w, on),
         _ => false,
     }
 }
@@ -683,8 +686,8 @@ pub open spec fn room_first(n: LdRun, i: int) -> bool {
 pub open spec fn ld_polled(o: LdRun, n: LdRun, mad: u64, none: bool) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
-    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad) || none && n.steps[i].act is Limited && i
-        == n.steps.len() - 1
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> send_act((#[trigger] n.steps[i]).act, mad) || none && (n.steps[i].act is Lapse
+        || n.steps[i].act is Limited && i == n.steps.len() - 1)
     &&& room_first(n, o.steps.len() as int)
     &&& room_scarce(n, o.steps.len() as int)
     // RFC 9002 §6.2.4: so a packet is given up only to make room, before the poll sends any.
@@ -712,7 +715,31 @@ proof fn lemma_first_evicts(o: LdRun, n: LdRun)
 pub open spec fn ld_marked(o: LdRun, n: LdRun) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
-    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Limited && i == n.steps.len() - 1
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Lapse || n.steps[i].act is Limited && i
+        == n.steps.len() - 1
+}
+
+/// The other paths' marks, then the mark.
+pub proof fn lemma_marked_lapsed(o: LdRun, m: LdRun, n: LdRun, on: PathId, to: LdState)
+    requires
+        m == o.then(LdAct::Lapse { on }, to),
+        ok_kept(o, m),
+        ld_marked(m, n),
+    ensures
+        ld_marked(o, n),
+{
+    reveal(ld_marked);
+    reveal(LdRun::grew);
+    assert(m.grew(o)) by {
+        assert(m.steps.subrange(0, o.steps.len() as int) =~= o.steps);
+    }
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies (#[trigger] n.steps[i]).act is Lapse || n.steps[i].act is Limited && i
+        == n.steps.len() - 1 by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        }
+    }
 }
 
 pub proof fn lemma_marked_refl(o: LdRun)
@@ -779,7 +806,7 @@ pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
     reveal(ld_polled);
     reveal(LdRun::grew);
     lemma_grew_trans(o, m, n);
-    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies send_act((#[trigger] n.steps[i]).act, mad) || n.steps[i].act is Limited && i
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies send_act((#[trigger] n.steps[i]).act, mad) || n.steps[i].act is Lapse || n.steps[i].act is Limited && i
         == n.steps.len() - 1 by {
         if i < m.steps.len() {
             assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
@@ -834,7 +861,7 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
         mute_act(act) ==> ld_unloaded(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
-        act is Limited ==> ld_marked(o, o.then(act, to)),
+        act is Limited || act is Lapse ==> ld_marked(o, o.then(act, to)),
 {
     reveal(ld_sent);
     reveal(ld_room);
@@ -1265,6 +1292,7 @@ pub proof fn lemma_sat_ld()
         sat_d3().probes_owed == rec_init(0).probes_owed,
         sat_d3().loss_time == rec_init(0).loss_time,
         rec_limited(sat_d3(), 0),
+        crate::api_spec::conn_paths::others_limited(sat_d3(), 0),
         sat_d2().rtt.contains_key(0) && sat_d3().rtt.contains_key(0),
 {
     reveal(sat_d1);
@@ -1272,6 +1300,7 @@ pub proof fn lemma_sat_ld()
     reveal(sat_d3);
     assert(sat_d3().probes_owed =~= rec_init(0).probes_owed);
     assert(sat_d3().loss_time =~= rec_init(0).loss_time);
+    assert(sat_d3().cc.dom() =~= set![0u64]);
     let k = PacketKind::Initial;
     let e = Seq::<SpecRecord>::empty();
     lemma_sat_rec_chain();

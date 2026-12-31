@@ -71,6 +71,8 @@ pub mod rans;
 #[cfg(verus_keep_ghost)]
 pub mod cuts;
 #[cfg(verus_keep_ghost)]
+pub mod aead_end;
+#[cfg(verus_keep_ghost)]
 pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod went;
@@ -93,6 +95,8 @@ pub mod turned;
 pub mod heard_lead;
 #[cfg(verus_keep_ghost)]
 pub mod heard_one;
+#[cfg(verus_keep_ghost)]
+pub mod fed_one;
 #[cfg(verus_keep_ghost)]
 pub mod unheard;
 pub mod tls_tp;

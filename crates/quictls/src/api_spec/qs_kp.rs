@@ -34,7 +34,7 @@ use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::p9c::*;
 use quic::api_spec::pipe_step::*;
-use quic::codes::AEAD_LIMIT_REACHED;
+use quic::codes::{AEAD_LIMIT_REACHED, INTERNAL_ERROR};
 use quic::conn::*;
 use quic::datagram::*;
 use quic::h3_server_api::*;
@@ -367,6 +367,21 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
     }
 }
 
+/// The glue's closes before a poll: AEAD_LIMIT_REACHED's (`qs_aead_close`), or else INTERNAL_ERROR's for a full table of packets sent with a
+/// PATH_RESPONSE or HANDSHAKE_DONE owed (`conn_table_stuck`). RFC 9000 §8.2.2 lets only congestion control delay a response, and with
+/// every record in flight none is free to send it in: the connection ends.
+pub open spec fn qs_poll_close(old: SpecQuicServer, new: SpecQuicServer, now: u64) -> bool {
+    if conn_table_stuck(old.h3s.conn) && !qs_close_due(old, now) {
+        &&& conn_step_close(old.h3s.conn, new.h3s.conn, INTERNAL_ERROR, false, Seq::empty(), now)
+        &&& closed_with(old.h3s.conn, new.h3s.conn, false, INTERNAL_ERROR)
+        &&& h3s_conn_only(old.h3s, new.h3s)
+        &&& new == (SpecQuicServer { h3s: new.h3s, ..old })
+        &&& gen_told(old, now)
+    } else {
+        qs_aead_close(old, new, now)
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# Endpoints MUST initiate a key update
 //# before sending more protected packets than the confidentiality limit
@@ -500,6 +515,13 @@ pub open spec fn unopened_stood(o: SpecQuicServer, s: SpecQuicServer, d: Seq<u8>
     o.stash is Some && hs_waits(s) && opened_none(o, d, now) ==> crypto_stood(o, s)
 }
 
+/// Without the 1-RTT keys before the datagram, its first pass left the handshake's path alone in the table of a connection
+/// still open.
+pub open spec fn young_first(old: SpecQuicServer, s1: SpecQuicServer) -> bool {
+    !old.v_conn_spec().v_live(PacketKind::OneRtt) && s1.h3s.conn.v_phase_spec() is Open
+        ==> forall|x: PathId| #[trigger] s1.h3s.conn.paths.paths.has(x) ==> x == old.h3s.conn.hs.hs_path
+}
+
 /// `receive_mid` with the key phase: the pipeline opens under the key phase (`h3s_step_receive_kp`), as does the
 /// refeed; TLS's steps and `settle` open nothing (`qs_kp_glue`); AEAD_LIMIT_REACHED closes when due before `settle`
 /// (`s3c`).
@@ -536,6 +558,10 @@ pub open spec fn receive_mid_kp(
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..old })
     // each packet it processed is entered in the log
     &&& rx_logged(old, s1, d)
+    // ... with what each made of loss recovery and the paths, one after another (row mm-rec-paths)
+    &&& super::qs_ran::conn_moved(old.h3s.conn, s1.h3s.conn, old.log, s1.log, path)
+    // RFC 9000 §9: before the handshake is complete the pass leaves the handshake's path alone in the table
+    &&& young_first(old, s1)
     // RFC 9000 §12.3: the pipeline's records of packet numbers are those of the packets logged.
     &&& s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s1.h3s.conn)
     // ... at the place in the datagram where the walk found it
@@ -567,6 +593,7 @@ pub open spec fn receive_mid_kp(
         &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
         &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
         &&& rx_logged(s2, s2b, d)
+        &&& super::qs_ran::conn_moved(s2.h3s.conn, s2b.h3s.conn, s2.log, s2b.log, path)
         &&& s2b.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s2b.h3s.conn)
         // under the 1-RTT keys alone
         &&& super::qs_late::only_app(s2.log, s2b.log)

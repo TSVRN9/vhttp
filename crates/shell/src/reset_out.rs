@@ -4,6 +4,8 @@
 //! own (§19.15), or two connections were given the one token (§10.3.1). docs/areas/cl-recv.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::woven::whole;
+use crate::moved_over::over_moved;
 
 use crate::credit::bare;
 use crate::dropped::{slot_sound, slots_sound};
@@ -90,9 +92,9 @@ pub open spec fn names_nobody(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# and not send any further packets on this connection.
 /// Life `l`, there when the turn of `h[at]` began and when it came, and not over: if the datagram is a Stateless Reset for it, that ended it.
 #[verifier::opaque]
-pub open spec fn reset_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+pub open spec fn reset_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
-        there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || token_not(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+        there_by(h, l, at, m) && had_by(l, at, m) && (over_moved(h, cfg, l, y, m, at) || token_not(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
             || reset_then(l, m, at))
 }
 
@@ -103,9 +105,9 @@ pub open spec fn reset_then(l: Life, m: int, at: int) -> bool {
 
 /// Every datagram of the history that names nobody, by every life.
 #[verifier::opaque]
-pub open spec fn all_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+pub open spec fn all_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_nobody(h, ls, at)
-        ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || reset_heard(h, cfg, ls[j], at)
+        ==> unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || reset_heard(h, cfg, ls[j], ms[j], at)
 }
 
 // ---- the token, by the logs ----------------------------------------------------------------------------------------------
@@ -1226,7 +1228,7 @@ proof fn lemma_one_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < ls.len(),
         names_nobody(h, ls, at),
     ensures
-        unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || reset_heard(h, cfg, ls[j], at),
+        unlucky_turn(h, ls, at) || given_to_another(h, ls, at, j) || reset_heard(h, cfg, ls[j], whole(run, units, ls)[j], at),
 {
     hide(server_ok_run);
     assert(all_ticked(h, ls)) by {
@@ -1245,7 +1247,7 @@ proof fn lemma_one_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         let c = lemma_there_then(h, cfg, run, units, ls, k, j, at);
         let m = led_of(run, units, k).0.ls[j].acts.len() as int;
         if !(s.slots[c].q.h3s.conn.v_phase_spec() is Open) {
-            crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
+            crate::moved_over::lemma_over_moved(h, cfg, run, units, ls, k, c, j);
         } else if token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])) {
             lemma_open_reset(h, cfg, run, units, ls, k, c, j, at);
         } else {
@@ -1267,12 +1269,12 @@ pub proof fn lemma_all_resets_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         lives_are(run, units, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
     ensures
-        all_resets_heard(h, cfg, ls),
+        all_resets_heard(h, cfg, ls, whole(run, units, ls)),
 {
     hide(server_ok_run);
     reveal(all_resets_heard);
     assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && names_nobody(h, ls, at) implies unlucky_turn(
-        h, ls, at) || given_to_another(h, ls, at, j) || reset_heard(h, cfg, ls[j], at) by {
+        h, ls, at) || given_to_another(h, ls, at, j) || reset_heard(h, cfg, ls[j], whole(run, units, ls)[j], at) by {
         lemma_one_reset(h, cfg, run, units, ls, at, j);
     }
 }

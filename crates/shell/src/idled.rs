@@ -240,7 +240,7 @@ proof fn lemma_sent_idles(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new:
 }
 
 /// The log only grows along the chain.
-proof fn lemma_chain_later(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int, j: int)
+pub(crate) proof fn lemma_chain_later(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int, j: int)
     requires
         0 <= i <= j <= k,
         forall|v: int| 0 <= v < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, v),

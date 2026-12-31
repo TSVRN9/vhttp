@@ -149,6 +149,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_fed::trs_lawful(v)
     // §8.1, §14.2: a validated path has no amplification limit left (api_spec/road.rs).
     &&& crate::api_spec::road::road_ok(v)
+    &&& v.v_phase_spec() is Open ==> crate::api_spec::conn_fed::hs_validated(v)
     // §9.3.2, §9.5: a path that has proved nothing never keeps a connection ID that the handshake's path had (api_spec/home_ids.rs).
     &&& crate::api_spec::home_ids::home_ok(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
@@ -199,6 +200,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_crypt::ctx_sound(v)
     // RFC 9000 §9: no other path than the handshake's until the handshake is complete.
     &&& crate::api_spec::held::one_path(v)
+    // RFC 9002 A.1: an estimator and a controller only for the slot of a path held.
+    &&& crate::api_spec::held::rec_paths(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -1321,6 +1324,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         crate::api_spec::refusals::lemma_plain(recv_h);
         crate::api_spec::refusals::lemma_plain(recv_1);
         crate::api_spec::refusals::lemma_recs_plain(z);
+        crate::rfc_given::lemma_floor_zero(peer_cids);
         lemma_sat_conn(z, zc, tp, tp_peer);
     }
     (Ghost(z), Ghost(zc), tp, tp_peer)
@@ -1605,6 +1609,7 @@ proof fn lemma_sat_budget()
 /// own constructors and ops, whose ensures are the only way to know their values. Never called; compiled only with
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
+// Its own prover: in the module's shared context the generated views put it over the limit.
 #[cfg(verus_keep_ghost)]
 #[verifier::spinoff_prover]
 pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<SatOpen>)

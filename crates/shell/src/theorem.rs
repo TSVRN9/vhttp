@@ -1258,7 +1258,7 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
             && (u matches Unit::Datagram { d, rnd, .. } ==> routes_held(old) && tokens_synced(old) && rnd_taken(old, d, rnd))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
-        Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
+        Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         // RFC 9000 §3.3: nothing waits in loss recovery's queue, so every acknowledgment taken in is counted before a frame is written
         Unit::Transmit { slot, now } => now == old.last_now && clock_read(old.hist) && (old.slots.contains_key(slot) && old.slots[slot].q.h3s.conn.v_phase_spec() is Open ==> queue_counted(
@@ -1359,35 +1359,54 @@ pub open spec fn rnd_taken(old: SpecServer, d: Seq<u8>, rnd: SpecRand) -> bool {
     (exists|q: int| #[trigger] work_drew(old.hist, q, rnd)) || (exists|q: int| #[trigger] rnd_lent(old, d, q, rnd))
 }
 
-/// The random input `conn` of a timer's step is of the first pool of `h[q]`: its first `RAND_LEN` bytes, or, for a timer served
-/// a second time in the turn (`again`), the next.
-pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> bool {
-    let o = if again {
+/// Where the connection's part of a timer's random input begins in the first pool, by the part of the draw (`drew_at`).
+pub open spec fn timer_off(j: int) -> int {
+    if j == 2 {
         quic::conn::RAND_LEN as int
+    } else if j == 3 {
+        2 * quic::conn::RAND_LEN as int
     } else {
         0
-    };
+    }
+}
+
+/// The random input `conn` of a timer's step is of the first pool of `h[q]`: its first `RAND_LEN` bytes, for a timer served a
+/// second time in the turn (`j == 2`) the next, and for one served ahead of the turn's work (`j == 3`) the ones after those.
+pub open spec fn timer_drew(h: Seq<Ev>, q: int, j: int, conn: Seq<u8>) -> bool {
+    let o = timer_off(j);
     exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(
         o,
         o + quic::conn::RAND_LEN,
     )
 }
 
-/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again. A datagram dropped
+/// Unit `u` took part `at.1` of the draw `h[at.0]`: 0, a due timer's; 1, the work's; 2, the same timer's served again; 3, the timer
+/// of the work's connection served ahead of it (`rank` puts it before the work). A datagram dropped
 /// for its part of the draw (`starved`) took it too: no other unit had it, so what was found known there was known before.
 pub open spec fn drew_at(h: Seq<Ev>, u: Unit, at: (int, int)) -> bool {
     match u {
         Unit::Datagram { rnd, .. } => at.1 == 1 && work_took(h, at.0, rnd),
         Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
-        Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2) && timer_drew(h, at.0, at.1 == 2, rnd.conn),
+        Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2 || at.1 == 3) && timer_drew(h, at.0, at.1, rnd.conn),
         Unit::Dropped { pool, .. } => at.1 == 1 && half_at(h, at.0, false, pool),
         _ => false,
     }
 }
 
+/// Where part `j` comes among the parts of one draw: a turn takes them in the order 0, 3, 1, 2.
+pub open spec fn part_ord(j: int) -> int {
+    if j == 0 {
+        0
+    } else if j == 3 {
+        1
+    } else {
+        j + 1
+    }
+}
+
 /// The order in which the parts of the draws are taken.
 pub open spec fn rank(at: (int, int)) -> int {
-    3 * at.0 + at.1
+    4 * at.0 + part_ord(at.1)
 }
 
 /// `run` (the server's views, `run.len() == units.len() + 1`) explains `h`: it starts booted with `cfg` (history
@@ -1398,6 +1417,7 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& run[0].cfg == cfg
     &&& first_view(run[0])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_turn(run[i], #[trigger] units[i])
+    &&& forall|i: int| 0 <= i < units.len() ==> crate::wake::worked_run(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
@@ -2002,6 +2022,11 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i] && units2[i] == units[i]);
         }
     }
+    assert forall|i: int| 0 <= i < units2.len() implies crate::wake::worked_run(run2[i], #[trigger] units2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
     crate::draws::lemma_taken_rest(run, units, Unit::Observe { e }, new);
     let b = choose|b: int| crate::draws::taken(run, units, b);
     crate::draws::lemma_none_drew(run, units, run2, units2, b);
@@ -2312,15 +2337,16 @@ pub open spec fn x_spare() -> nat {
 }
 
 /// A turn's units and their transmits, summed, each transmit after a drain (`x_drain`): with a timer due, its unit, the look at its pool (`x_clash`) and its transmit
-/// first (`Units::on_timer`, `Units::transmit`), then a datagram's or a backlog's unit, that connection's timer once more if it
-/// is due again (`Units::on_timer_of`), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
+/// first (`Units::on_timer`, `Units::transmit`), then the look at which connection the work is for (`Units::aim`), a datagram's or a
+/// backlog's unit, one timer unit (`Units::on_timer_of`: ahead of the work, on its connection, or after it, on the one due again; each
+/// after a look at its pool), and a transmit, each at the largest size the ones before it leave. `d_out` is what both transmits send. Below `x_turn` (`lemma_two_fit`).
 pub open spec fn x_two(due: bool, d_in: nat, d_out: nat, n: nat) -> nat {
     if due {
-        x_timer(n) + x_clash() + x_drain() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 2 * size_step()) + x_spare() + x_timer(
+        x_timer(n) + x_clash() + x_drain() + x_transmit(0, n + size_step()) + x_datagram(d_in, n + 3 * size_step()) + 3 * x_spare() + x_timer(
             n + 3 * size_step(),
         ) + x_drain() + x_transmit(d_out, n + 4 * size_step())
     } else {
-        x_datagram(d_in, n) + x_spare() + x_timer(n + size_step()) + x_drain() + x_transmit(d_out, n + 2 * size_step())
+        x_datagram(d_in, n + size_step()) + 3 * x_spare() + x_timer(n + size_step()) + x_drain() + x_transmit(d_out, n + 2 * size_step())
     }
 }
 
@@ -2518,7 +2544,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     let c = c_turn_byte();
     assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
     lemma_x_drain_bound();
-    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + x_spare() + 2 * x_drain()) by {
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash() + 3 * x_spare() + 2 * x_drain()) by {
         assert(x_transmit(0, m) == u + p * q) by (nonlinear_arith)
             requires
                 x_transmit(0, m) == c * 0 + (u + p * q),
@@ -2544,7 +2570,7 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
             c_turn_level() == 4 * sl,
             y == sl * (l + 1),
     ;
-    assert(5 * u + x_clash() + x_spare() <= 3 * t);
+    assert(5 * u + x_clash() + 3 * x_spare() <= 3 * t);
     assert(q <= tp);
     assert(2 * p * q <= 2 * p * tp) by (nonlinear_arith)
         requires
@@ -2559,7 +2585,7 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
         n1 <= n_max(),
         out <= out_max(),
     ensures
-        x_timer(n0) + x_clash() + x_drain() + x_transmit(out, n1) + x_half_max() <= X_TURN(),
+        x_timer(n0) + x_clash() + x_drain() + x_transmit(out, n1) + x_half_max() + 2 * x_spare() <= X_TURN(),
 {
     lemma_x_mono(n0, n_max());
     lemma_x_mono(n1, n_max());
@@ -2592,8 +2618,8 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
             q <= tp,
     ;
     assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
-    assert(5 * u + x_clash() + x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
-    assert(x_transmit(out_max(), n_max()) + x_drain() + x_half_max() + u + x_clash() <= X_TURN());
+    assert(5 * u + x_clash() + 3 * x_spare() + 2 * x_drain() + 2 * (c * out_max()) <= 3 * t + c * full);
+    assert(x_transmit(out_max(), n_max()) + x_drain() + x_half_max() + 2 * x_spare() + u + x_clash() <= X_TURN());
 }
 
 /// The halves' costs, each at the size it ran at, sum to at most `x_two`; `n2`: the size after the first half, `n4` at the
@@ -2603,15 +2629,14 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
         due ==> n1 <= n0 + size_step() && n2 <= n1 + size_step() && n4 <= n2 + 2 * size_step(),
         !due ==> n2 == n0 && o1 == 0 && n4 <= n2 + 2 * size_step(),
     ensures
-        (if due { x_timer(n0) + x_clash() + x_drain() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2) + x_spare() + x_timer(
-            n2 + size_step()) + x_drain() + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
+        (if due { x_timer(n0) + x_clash() + x_drain() + x_transmit(o1, n1) } else { 0 }) + x_datagram(d_in, n2 + size_step()) + 3 * x_spare()
+            + x_timer(n2 + size_step()) + x_drain() + x_transmit(o2, n4) <= x_two(due, d_in, o1 + o2, n0),
 {
     let c = c_turn_byte();
     assert(c * o1 + c * o2 == c * (o1 + o2)) by (nonlinear_arith);
     let s = size_step();
     if due {
         lemma_x_mono(n1, n0 + s);
-        lemma_x_mono(n2, n0 + 2 * s);
         lemma_x_mono(n2 + s, n0 + 3 * s);
         lemma_x_mono(n4, n0 + 4 * s);
         assert(x_transmit(o1, n0 + s) == c * o1 + x_polls(n0 + s));
@@ -2621,6 +2646,7 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
         ;
     } else {
         lemma_x_mono(n4, n0 + 2 * s);
+        lemma_x_mono(n2 + s, n0 + s);
     }
 }
 
