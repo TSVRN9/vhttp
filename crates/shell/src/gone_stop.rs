@@ -50,7 +50,7 @@ pub open spec fn stop_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 }
 
 /// `took_last` is of the acts without recovery's too.
-proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
+pub(crate) proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
         took_last(g, s),
@@ -96,7 +96,7 @@ pub(crate) proof fn lemma_recorded(h: Seq<Ev>, a: Seq<Act>, v: quic::api_spec::c
 /// The unit `m` that ended the connection of slot `c`, whose close at view `i` is H3_NO_ERROR's, was a stopping server's `Part`: a packet of the
 /// life that no connection took after is one of those it had before.
 #[verifier::spinoff_prover]
-proof fn lemma_part_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub(crate) proof fn lemma_part_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i < units.len(),
@@ -254,7 +254,7 @@ proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
 }
 
 /// Stripping keeps every datagram sent.
-proof fn lemma_closed_blind(h: Seq<Ev>, a: Seq<Act>)
+pub(crate) proof fn lemma_closed_blind(h: Seq<Ev>, a: Seq<Act>)
     ensures
         closed_by_us(h, a) == closed_by_us(h, strip(a)),
     decreases a.len(),

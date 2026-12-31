@@ -501,6 +501,45 @@ pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServ
     lemma_blind_tls(h, cfg, m, m, m.acts);
 }
 
+/// `lemma_before_unit`'s TLS part: whatever addresses the client used.
+pub proof fn lemma_before_unit_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        w.who.contains_key(c),
+        l.tp == w.ls[w.who[c]].tp,
+    ensures
+        ({
+            let a = fs[w.who[c]];
+            &&& tls(h, cfg, l, a) == tls_fold(cfg.chains, l.tp, s.slots[c].q.log)
+            &&& s.slots[c].q.tls.cfg == cfg.chains && s.slots[c].q.tls.tp == l.tp
+        }),
+{
+    hide(tls::server::spec_on_crypto);
+    let j = w.who[c];
+    let (a, m, q) = (fs[j], w.ls[j], s.slots[c].q);
+    assert(strip(a) == strip(m.acts) && starts(a)) by {
+        reveal(wholes);
+    }
+    assert(starts(m.acts)) by {
+        assert(ticks_ok(s.hist, m));
+    }
+    lemma_blind(h, a);
+    lemma_blind(h, m.acts);
+    crate::numbers::lemma_numbers_rise(h, m);
+    assert(slot_told(s.hist, s.cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    assert(m.acts.is_prefix_of(m.acts)) by {
+        assert(m.acts.take(m.acts.len() as int) =~= m.acts);
+    }
+    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
+    crate::ran::lemma_tls_told(h, cfg, m, q.log);
+    lemma_blind_tls(h, cfg, l, m, a);
+    lemma_blind_tls(h, cfg, m, m, m.acts);
+}
+
 /// Of acts at home, the later ones are.
 pub proof fn lemma_home_skip(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     requires

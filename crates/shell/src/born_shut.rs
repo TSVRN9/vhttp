@@ -11,11 +11,10 @@ use crate::gone_kept::*;
 use crate::gone_told::*;
 use crate::gone_tls::*;
 #[cfg(verus_keep_ghost)]
-use crate::gone_lift::lift_from;
 use crate::heard::*;
 use crate::home::*;
 use crate::home_run::*;
-use crate::home_rtt::{stayed, tps_as};
+use crate::home_rtt::tps_as;
 use crate::outs::lives_told;
 use crate::slept::*;
 use crate::wrote::*;
@@ -199,11 +198,10 @@ proof fn lemma_end_of_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The period that the first act's end has, with no longer a max_ack_delay than the default, is no longer than three times `pto`.
-proof fn lemma_first_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, pto: int)
+proof fn lemma_first_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, pto: int)
     requires
         a.len() > 0,
         a[0] is Opened || a[0] is Refused,
-        homebody(h, a, x),
         pto >= rtt_base(rtt_init(), 25_000, PacketKind::OneRtt),
     ensures
         ended_for(h, cfg, l, a.take(1), false) <= 3 * pto,
@@ -218,14 +216,9 @@ proof fn lemma_first_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
     assert(crate::born_rtt::unasking(pkts(h, b))) by {
         reveal_with_fuel(pkts, 2);
     }
-    crate::born_rtt::lemma_mute_rtt(h, cfg, l, b, x);
-    assert(current_path(h, cfg, l, b) == x) by {
-        assert(homebody(h, b, x)) by {
-            lemma_home_take(h, b, a, x);
-        }
-        lemma_home_path(h, cfg, l, b, x);
-    }
-    crate::gone_waited::lemma_three(h, cfg, l, b, x);
+    let y = current_path(h, cfg, l, b);
+    crate::born_rtt::lemma_mute_rtt(h, cfg, l, b, y);
+    crate::gone_waited::lemma_three(h, cfg, l, b, y);
     if b.last() is Opened {
         crate::gone_tls::lemma_upto_low(h, cfg, l, b, b.last()->Opened_p.frames.len());
     }
@@ -363,7 +356,6 @@ proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         0 <= j < led_of(run, units, m).0.ls.len(),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
         closed_in_first(h, cfg, ls[j].acts),
     ensures
         closed_in_first(h, cfg, led_of(run, units, m).0.ls[j].acts),
@@ -383,7 +375,7 @@ proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         assert(f[0] == ls[j].acts[0]);
     }
     lemma_first_same(h, cfg, ls[j].acts, l.acts);
-    lemma_stayed_at(h, cfg, run, units, ls, m, units.len() as int, j, x);
+    crate::resting::lemma_tps_back(h, cfg, run, units, ls, m, units.len() as int);
 }
 
 #[verifier::spinoff_prover]
@@ -443,7 +435,6 @@ proof fn lemma_who_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
 spec fn ran_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr) -> bool {
     &&& ls[j].acts == whole_of(run, units, units.len() as int)[j]
     &&& tps_as(led_of(run, units, units.len() as int).0, ls)
-    &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
     &&& closed_in_first(h, cfg, ls[j].acts)
 }
 
@@ -563,25 +554,71 @@ proof fn lemma_born_grounds(h: Seq<Ev>, cfg: SpecConfig, t: Life, l: Life)
     lemma_first_of_whole(h, cfg, l.acts);
 }
 
-/// What `lift_from` says of the drop.
+/// `gone_lift::lift_from` of a connection that its first packet closed: wherever the client's later datagrams came from.
+#[verifier::opaque]
+pub open spec fn born_lift(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, i: int, c: ConnId) -> bool {
+    let (n, l, z) = (units.len() as int, ts[j], ls[j]);
+    &&& run_told(h, cfg, run, units, ts)
+    &&& ts == led_of(run, units, n).0.ls
+    &&& tps_as(led_of(run, units, n).0, ls)
+    &&& z.acts == whole_of(run, units, n)[j]
+    &&& l.acts.len() > 0 && l.acts.last() is Gone && z.acts.len() > 0 && z.acts.last() == (Act::Gone { at: run[i].hist.len() as int })
+    &&& strip(z.acts) == strip(l.acts) && strip(z.acts.drop_last()) == strip(l.acts.drop_last())
+    &&& starts(l.acts.drop_last()) && starts(z.acts.drop_last())
+    &&& l.acts.drop_last() == led_of(run, units, i).0.ls[j].acts
+    &&& 0 <= i < units.len() && run[i].slots.contains_key(c) && led_of(run, units, i).0.who[c] == j
+    &&& led_of(run, units, i).0.who.contains_key(c)
+    &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed
+}
+
+proof fn lemma_born_lift(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int) -> (r: (int, ConnId))
+    requires
+        run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+    ensures
+        born_lift(h, cfg, run, units, ts, ls, j, r.0, r.1),
+{
+    hide(server_ok_run);
+    let n = units.len() as int;
+    let (l, z) = (ts[j], ls[j]);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    crate::blind_gone::lemma_rest_last(l, z);
+    let (i, c) = crate::gone_told::lemma_gone_unit(h, cfg, run, units, n, j);
+    assert(l.acts.drop_last() =~= led_of(run, units, i).0.ls[j].acts);
+    assert(strip(z.acts) == strip(l.acts)) by {
+        reveal(same_life);
+    }
+    reveal(born_lift);
+    (i, c)
+}
+
+/// What `born_lift` says of the drop.
 #[verifier::spinoff_prover]
 proof fn lemma_lift_parts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
     requires
-        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        born_lift(h, cfg, run, units, ts, ls, j, i, c),
     ensures
         ({
             let (a, a0) = (ls[j].acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
             &&& run_told(h, cfg, run, units, ts) && server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)
             &&& lives_told(h, cfg, ts)
-            &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
-            &&& strip(a) == strip(a0) && starts(a) && starts(a0)
+                    &&& strip(a) == strip(a0) && starts(a) && starts(a0)
             &&& 0 <= i < units.len() && run[i].slots.contains_key(c)
             &&& led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j
             &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed
             &&& 0 <= j < led_of(run, units, i).0.ls.len()
         }),
 {
-    reveal(crate::gone_lift::lift_from);
+    reveal(born_lift);
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_told(h, cfg, ts)) by {
         reveal(run_told);
     }
@@ -595,7 +632,7 @@ proof fn lemma_lift_parts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 #[verifier::spinoff_prover]
 proof fn lemma_born_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId) -> (m: int)
     requires
-        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        born_lift(h, cfg, run, units, ts, ls, j, i, c),
         same_life(ts[j], ls[j]),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
@@ -613,8 +650,7 @@ proof fn lemma_born_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j
             &&& 0 <= j < led_of(run, units, i).0.ls.len()
             &&& 0 <= j < led_of(run, units, m + 1).0.ls.len()
-            &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
-            &&& strip(a) == strip(a0) && starts(a) && starts(a0)
+                    &&& strip(a) == strip(a0) && starts(a) && starts(a0)
             &&& mild_acts(a)
             &&& l.acts.len() > 1
             &&& tp_known(h, cfg, l.tp) && closed_in_first(h, cfg, l.acts)
@@ -637,14 +673,13 @@ proof fn lemma_born_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 #[verifier::spinoff_prover]
 proof fn lemma_gone_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId)
     requires
-        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        born_lift(h, cfg, run, units, ts, ls, j, i, c),
         same_life(ts[j], ls[j]),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
         0 <= j < ts.len(),
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
-        one_address(h, ls[j], x),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         closed_at_birth(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
     ensures
@@ -656,9 +691,9 @@ proof fn lemma_gone_born_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_born_acts_side(h, cfg, run, units, ts, ls, m, i, c, j, x);
 }
 
-/// Of the whole life of a connection to `x` that its first packet closed: `ts` are the lives, `ls` the same whole.
+/// Of the whole life of a connection that its first packet closed, wherever its client sent from: `ts` are the lives, `ls` the same whole.
 #[verifier::spinoff_prover]
-pub proof fn lemma_gone_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
+pub proof fn lemma_gone_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int)
     requires
         run_told(h, cfg, run, units, ts),
         ts == led_of(run, units, units.len() as int).0.ls,
@@ -668,8 +703,6 @@ pub proof fn lemma_gone_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         life_timed(h, ts[j]),
         life_timed(h, ls[j]),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
-        one_address(h, ls[j], x),
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
@@ -677,8 +710,8 @@ pub proof fn lemma_gone_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
-    let (i, c) = crate::gone_lift::lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
-    lemma_gone_born_at(h, cfg, run, units, ts, ls, j, x, i, c);
+    let (i, c) = lemma_born_lift(h, cfg, run, units, ts, ls, j);
+    lemma_gone_born_at(h, cfg, run, units, ts, ls, j, arbitrary(), i, c);
 }
 
 /// Until when that period runs at least: three probe timeouts of the initial round trip with the default max_ack_delay, from the datagram.
@@ -1003,7 +1036,6 @@ proof fn lemma_born_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        stayed(h, led_of(run, units, units.len() as int).0, j, x),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         a == ls[j].acts.drop_last(),
         a0 == led_of(run, units, i).0.ls[j].acts,
@@ -1057,7 +1089,7 @@ proof fn lemma_born_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 #[verifier::spinoff_prover]
 proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int, x: Addr)
     requires
-        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        born_lift(h, cfg, run, units, ts, ls, j, i, c),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         ends_unit(run, m, i, c),
@@ -1072,13 +1104,13 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         born_till(run, m) <= time_of(h, ls[j].acts.drop_last()),
 {
     hide(server_ok_run);
-    reveal(crate::gone_lift::lift_from);
+    reveal(born_lift);
     let l = ls[j];
     let (a, a0) = (l.acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
     let at = l.acts.last()->Gone_at;
     assert(at == run[i].hist.len() as int);
+    crate::gone_lift::lemma_drop_side_quiet(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
-    crate::gone_lift::lemma_drop_side(h, cfg, run, units, ts, m, i, c, j, ts[j].acts, l.acts);
     lemma_kept_on(h, cfg, run, units, m + 1, i, c, Some(born_till(run, m)), None);
     let y = since_to(run, units, i, c, Some(born_till(run, m)), None);
     crate::gone_lift::lemma_why_till(h, cfg, run, units, ts, i, c, a0, y, born_till(run, m));
@@ -1094,14 +1126,13 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 proof fn lemma_born_acts_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, j: int,
     x: Addr)
     requires
-        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        born_lift(h, cfg, run, units, ts, ls, j, i, c),
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         ends_unit(run, m, i, c),
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
-        one_address(h, ls[j], x),
         ls[j].acts.len() > 1,
         closed_at_birth(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         ({
@@ -1127,15 +1158,9 @@ proof fn lemma_born_acts_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     assert(f =~= l.acts.take(f.len() as int));
     crate::gone_idle::lemma_time_on(h, l, 1, f.len() as int);
     assert(a.take(1) =~= l.acts.take(1));
-    assert(homebody(h, a, x) && (a[0] is Opened || a[0] is Refused)) by {
-        reveal(homebody);
-        assert forall|v: int| 0 <= v < a.len() implies home_act(h, #[trigger] a[v], x) by {
-            assert(a[v] == l.acts[v]);
-        }
-        assert(a[0] == l.acts[0]);
-    }
+    assert(a[0] == l.acts[0]);
     lemma_first_ends(h, cfg, l, a);
-    lemma_first_period(h, cfg, l, a, x, pto);
+    lemma_first_period(h, cfg, l, a, pto);
     lemma_end_of_first(h, cfg, l, a);
 }
 

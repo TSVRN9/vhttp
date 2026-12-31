@@ -44,7 +44,7 @@ pub open spec fn moved_as(a: SpecConn, b: SpecConn, datagram: bool, timer: bool)
     &&& b.v_phase_spec() is Draining && !(a.v_phase_spec() is Draining) ==> peer_closed(a, b) || datagram
 }
 
-proof fn lemma_as_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: bool, datagram: bool)
+pub(crate) proof fn lemma_as_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: bool, datagram: bool)
     requires
         call_over(a, b, t, timed),
         t is Some ==> datagram,

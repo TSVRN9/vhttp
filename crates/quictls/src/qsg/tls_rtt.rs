@@ -118,6 +118,37 @@ proof fn lemma_from_cut(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
     lemma_idle_cat(o, m, n);
 }
 
+/// A call that ended an open connection leaves the RTT estimate of every path it had as it was, if no packet it took had an ACK or a
+/// PATH_RESPONSE.
+pub proof fn lemma_end_rtt_at(old: SpecQuicServer, new: SpecQuicServer, t: u64, z: PathId)
+    requires
+        crate::shut::call_at(old, new, t),
+        old.h3s.conn.v_phase_spec() is Open,
+        !(new.h3s.conn.v_phase_spec() is Open),
+        quiet_from(new.log, old.log.len() as int),
+        old.h3s.conn.ld.now_state().v.rtt.contains_key(z),
+        old.h3s.conn.ld.now_state().v.cc.contains_key(z),
+    ensures
+        conn_ld_ok(new.h3s.conn),
+        new.h3s.conn.ld.now_state().v.rtt[z].smoothed == old.h3s.conn.ld.now_state().v.rtt[z].smoothed,
+        new.h3s.conn.ld.now_state().v.rtt[z].var == old.h3s.conn.ld.now_state().v.rtt[z].var,
+        crate::api_spec::qs_gone::timer_told(old),
+{
+    super::unheard::lemma_call_led(old, new, t);
+    lemma_ended_by(old, new, t);
+    let (a, b) = (old.h3s.conn.ld, new.h3s.conn.ld);
+    let now = clamped(t, old.h3s.conn.now);
+    assert(exists|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, old.log.len(), now)) by {
+        reveal(ended_by);
+    }
+    let m = choose|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, old.log.len(), now);
+    lemma_from_cut(m, b, new.log, old.log.len(), now);
+    assert(ld_ok(b)) by {
+        reveal(conn_ld_ok);
+    }
+    lemma_calm_rtt(a, m, b, z);
+}
+
 /// A call that ended an open connection on the one path leaves its RTT estimate as it was, if no packet it took had an ACK or a
 /// PATH_RESPONSE.
 pub proof fn lemma_end_rtt_from(old: SpecQuicServer, new: SpecQuicServer, t: u64)
@@ -134,32 +165,20 @@ pub proof fn lemma_end_rtt_from(old: SpecQuicServer, new: SpecQuicServer, t: u64
         new.h3s.conn.ld.now_state().v.rtt[0].var == old.h3s.conn.ld.now_state().v.rtt[0].var,
         crate::api_spec::qs_gone::timer_told(old),
 {
-    super::unheard::lemma_call_led(old, new, t);
-    lemma_ended_by(old, new, t);
-    let (a, b) = (old.h3s.conn.ld, new.h3s.conn.ld);
-    let now = clamped(t, old.h3s.conn.now);
-    assert(exists|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, old.log.len(), now)) by {
-        reveal(ended_by);
-    }
-    let m = choose|m: LdRun| #[trigger] calm(a, m) && log_cut(m, b, new.log, old.log.len(), now);
-    lemma_from_cut(m, b, new.log, old.log.len(), now);
-    assert(ld_ok(b)) by {
-        reveal(conn_ld_ok);
-    }
-    lemma_calm_rtt(a, m, b);
+    lemma_end_rtt_at(old, new, t, 0);
 }
 
 /// Steps that no ACK caused and that start no estimator again, then steps no frame decides: the estimate stands.
-proof fn lemma_calm_rtt(a: LdRun, m: LdRun, b: LdRun)
+proof fn lemma_calm_rtt(a: LdRun, m: LdRun, b: LdRun, z: PathId)
     requires
         calm(a, m),
         ld_idle(m, b),
         ld_ok(b),
-        a.now_state().v.rtt.contains_key(0),
-        a.now_state().v.cc.contains_key(0),
+        a.now_state().v.rtt.contains_key(z),
+        a.now_state().v.cc.contains_key(z),
     ensures
-        b.now_state().v.rtt[0].smoothed == a.now_state().v.rtt[0].smoothed,
-        b.now_state().v.rtt[0].var == a.now_state().v.rtt[0].var,
+        b.now_state().v.rtt[z].smoothed == a.now_state().v.rtt[z].smoothed,
+        b.now_state().v.rtt[z].var == a.now_state().v.rtt[z].var,
 {
     let i = a.steps.len() as int;
     assert(m.first == a.first && a.steps.is_prefix_of(m.steps) && forall|v: int| i <= v < m.steps.len() ==> !((#[trigger] m.steps[v]).act is Sample) && !(
@@ -183,7 +202,7 @@ proof fn lemma_calm_rtt(a: LdRun, m: LdRun, b: LdRun)
             assert(b.steps[v] == b.steps.take(m.steps.len() as int)[v]);
         }
     }
-    lemma_rtt_like(b, i, b.steps.len() as int, 0);
+    lemma_rtt_like(b, i, b.steps.len() as int, z);
 }
 
 } // verus!

@@ -13,3 +13,7 @@
   Connection ID field value".
 - **Catch**: `critic::lawful::lemma_moves_past_unjoined_rejects` accepts the case; `lemma_stays_behind_joined_rejects` and
   `lemma_stays_behind_unused_rejects` refuse a server that claims to have none with a directly joined holder, or with one unused.
+- **Second reader** (cl-gonemoved, same day): `no_path`, the ground for dropping a state, asked the same `cid_for` alone, so a server with only
+  such IDs left was asked to keep a connection it has no ID to send with. Fixed in the same word (ruled by the coordinator; it loosens the
+  statement). Catch: `critic::clauses::lemma_gone_unjoined_rejects` accepts it, `lemma_gone_behind_id_rejects` refuses the near case. Class
+  also: a new word for "no ID" is grepped in every reader of `cid_for`.

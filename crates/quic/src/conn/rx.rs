@@ -949,6 +949,7 @@ impl Connection {
             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
             self.paths.path(id).dcids == o.paths.path(id).dcids,
             self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,
+            self.paths.path(id).lone ==> o.paths.path(id).lone,
             self.closed_spec() == o.closed_spec(),
             self.hs_path == o.hs_path,
             self.ids == o.ids,
@@ -1022,6 +1023,8 @@ impl Connection {
                 == o.paths.path(id).responses.len() || o.slack(id),
             self.out_log@ == o.out_log@,
             forall|c: Seq<u8>| #[trigger] o.paths.path(id).dcids.contains(c) ==> self.paths.path(id).dcids.contains(c),
+            self.paths.path(id).lone ==> o.paths.path(id).lone && self.paths.path(id).dcid == o.paths.path(id).dcid && self.paths.path(id).dcids
+                == o.paths.path(id).dcids,
         ensures
             self.wf_amp(),
             self.wf_log_paths(),
@@ -1062,6 +1065,9 @@ impl Connection {
             assert forall|i: int| 0 <= i < self.out_log@.len() implies super::hist::dgram_held(self.paths, #[trigger] self.out_log@[i]) by {
                 super::hist::lemma_dgram_kept(o.paths, self.paths, id, self.out_log@[i]);
             }
+            assert forall|i: int| 0 <= i < self.out_log@.len() implies super::hist::dgram_spent(self.paths, #[trigger] self.out_log@[i]) by {
+                super::hist::lemma_spent_kept(o.paths, self.paths, id, self.out_log@[i]);
+            }
         }
     }
 
@@ -1076,6 +1082,7 @@ impl Connection {
             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
             self.paths.path(id).dcids == o.paths.path(id).dcids,
             self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,
+            self.paths.path(id).lone ==> o.paths.path(id).lone,
             self.closed_spec() == o.closed_spec(),
             self.hs_path == o.hs_path,
             self.ids == o.ids,
