@@ -29,8 +29,12 @@ unit `m`, it holds of the acts at the end of unit `m`, so the slot is not Open t
 No lemma of these was added: without the exclusion they would have no caller.
 
 ## Not done: what `uses_wake::closed_first` leaves of `Wake`
-Not started: an end by the client's close or reset or by TLS alone, a connection already ending before our close, and a client that
-moved (the path branches).
+Read, not proved: an end by the client's close or reset or by TLS alone, a connection already ending before our close, and a
+client that moved (the path branches). The blocker for the first three: `Wake` needs the end of the period *not before* the server's
+timer, so a lower bound on `kept_for` of the first ending prefix. `uses_wake::lemma_period_by` takes it from
+`gone_early::lemma_end_exact` (`3 pto == kept_for`), whose `last_word` asks that the ending unit heard nothing after the last datagram of
+an open connection. An end by the client's close is a packet, so it needs that equation for a unit that took packets; what
+`took_run::app_kept` has of such a unit bounds the other way (`3 pto >= kept_for`).
 
 ## Checks
 `then_rtt`, `gone_tls`, `gone_tls_lone`, `gone_tls_fed`, `uses_tls`, `uses_rest`, `uses_ended`, `assembly`, `gone_idle` of shell,
