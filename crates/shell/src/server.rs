@@ -3139,10 +3139,6 @@ proof fn lemma_unit_left(
         unit_left(v, x, y, t, r, n, tn, j),
 {
     hide(dispatch_ok);
-    hide(crate::units_g::dgram::told_note);
-    hide(crate::told_token::left_due);
-    hide(dispatch_hist);
-    hide(clock_read);
     reveal(unit_left);
     lemma_note_due(v.0, x.0, x.1, x.2, y.1, m, j.0, j.1, v.1, t);
 }

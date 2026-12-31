@@ -1285,9 +1285,6 @@ proof fn lemma_behind_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
     assert(led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j) by {
         reveal(same_who);
     }
@@ -1321,8 +1318,6 @@ proof fn lemma_no_shorter(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_of(run, units, i).0.ls[j].acts.len() >= led_of(run, units, k).0.ls[j].acts.len(),
     decreases i - k,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     hide(led_of);
     if k < i {
         lemma_no_shorter(h, cfg, run, units, k, i - 1, j);
@@ -1914,8 +1909,6 @@ proof fn lemma_slot_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         had_by(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
         ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
 {
-    hide(server_ok_run);
-    hide(led_of);
     assert(units[k] is Datagram && run[k].hist.is_prefix_of(h) && at == run[k].hist.len()) by {
         reveal(took_at);
     }
@@ -1944,8 +1937,6 @@ proof fn lemma_one_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         one_met(h, cfg, ls, whole(run, units, ls), at, j),
 {
-    hide(server_ok_run);
-    hide(led_of);
     let c = lemma_slot_at(h, cfg, run, units, ls, at, k, j);
     lemma_one_slot(h, cfg, run, units, ls, at, k, c, j);
 }

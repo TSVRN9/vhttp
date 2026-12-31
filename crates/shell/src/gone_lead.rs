@@ -1059,6 +1059,69 @@ proof fn lemma_led_kc(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     kc
 }
 
+/// What `cut_left::lemma_closing_left` leaves of a call that took the closing packet `y`: after the acts `q`, recovery at `r0`, and at `r1`
+/// once the packet's first `f` frames are in, no shorter than the call's own `n`.
+#[verifier::opaque]
+spec fn left_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, f: int, r0: LdRun, r1: LdRun, n: SpecSlot, x: Addr, now: u64, tp: AckTp) -> bool {
+    &&& 0 <= f <= y->Opened_p.frames.len()
+    &&& ld_frames(r0, r1, of_kind(y->Opened_p.kind, y->Opened_p.frames.take(f)), now, tp)
+    &&& ld_idle(r1, n.q.h3s.conn.ld)
+    &&& ld_ok(n.q.h3s.conn.ld) && homed(n.q.h3s.conn.ld, 0)
+    &&& stands(h, q, r0, r0.steps.len() as int, n.addrs, 0, x)
+    &&& ld_ok(r0) && unreset(r0) && homebody(h, q, x)
+    &&& slot_addr(n.addrs, 0) == x
+    &&& q.len() > 0 && (q[0] is Opened || q[0] is Refused)
+    &&& sync(h, cfg, l, q, r0.now_state(), 0, x)
+    &&& r0.now_state().clock <= now
+    &&& time_of(h, q) == now
+}
+
+/// The same, with recovery's runs (`left_by`; split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_led_cut_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, kc: int, k: int, y: Act)
+    -> (res: (Seq<Act>, LdRun, LdRun, int))
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        tps_as(led_of(run, units, m + 1).0, ls),
+        0 <= j < led_of(run, units, m + 1).0.ls.len(),
+        stayed(h, led_of(run, units, m + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
+        leader(led_of(run, units, m + 1).0, j) == c,
+        units[m] is Datagram,
+        shell_route(run[m], units[m]->Datagram_d, units[m]->Datagram_from) == quic::route::SpecRoute::Existing(c),
+        delivered(run[m], c, units[m]->Datagram_d, units[m]->Datagram_from, units[m]->Datagram_now, units[m]->Datagram_rnd, run[m + 1]),
+        crate::slot_paths::slot_on_paths(run[m + 1].slots[c]),
+        run[m + 1].slots[c].addrs.contains_key(0),
+        time_of(h, whole_of(run, units, m)[j]) == run[m].last_now,
+        y is Opened && home_act(h, y, x),
+        ({
+            let (old, new) = (run[m], run[m + 1]);
+            let (w, w2) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+            let (p, n) = (old.slots[c].q, new.slots[c].q);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            &&& p.log.len() <= kc < n.log.len() && n.log[kc] is Got && none_got(n.log, kc + 1)
+            &&& k == log_acts(n.log, p.log.len() as int, kc, old.hist.len() as int, draw_ix(old.hist), w.ls[j].acts.len()).len()
+            &&& k < xs.len() && xs[k] == y && y->Opened_p == n.log[kc]->Got_p
+            &&& forall|t: int| 0 <= t < xs.len() ==> !((#[trigger] xs[t]) is Sent)
+            &&& tls_fold(cfg.chains, ls[j].tp, n.log.take(kc)) == tls(h, cfg, ls[j], whole_of(run, units, m)[j])
+            &&& tp_is(h, cfg, ls[j], whole_of(run, units, m)[j], ack_tp_in(n.log.take(kc).take(n.log[kc]->Got_seen as int)))
+            &&& n.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, ls[j], whole_of(run, units, m)[j]).1)
+            &&& quic::conn::conn_ld_ok(n.h3s.conn)
+        }),
+    ensures
+        after_first(whole_of(run, units, m + 1)[j], res.0, moved(res.0, y)),
+        strip(res.0) == strip(whole_of(run, units, m)[j]) + strip(led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int).take(k)),
+        res.0.len() > 0 && time_of(h, res.0) == run[m].last_now,
+        tls(h, cfg, ls[j], res.0) == tls(h, cfg, ls[j], whole_of(run, units, m)[j]),
+        left_by(h, cfg, ls[j], res.0, moved(res.0, y), res.3, res.1, res.2, run[m + 1].slots[c], x, run[m].last_now, ack_tp_in(run[m + 1].slots[c].q.log.take(kc).take(run[m + 1].slots[c].q.log[kc]->Got_seen as int))),
+{
+    hide(server_ok_run);
+    let (q2, r0, r1, f) = crate::cut_left::lemma_closing_left(h, cfg, ls, run, units, m, j, x, kc);
+    reveal(left_by);
+    (q2, r0, r1, f)
+}
+
 /// What the call left when it took the closing packet, act `y` of the life's own after its first `k` of the unit: the woven acts up to it,
 /// and the period that they ask.
 #[verifier::spinoff_prover]
@@ -1101,7 +1164,8 @@ proof fn lemma_led_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 {
     hide(server_ok_run);
     let (s, n) = (run[m].slots[c], run[m + 1].slots[c]);
-    let (q2, r0, r1, f) = crate::cut_left::lemma_closing_left(h, cfg, ls, run, units, m, j, x, kc);
+    let (q2, r0, r1, f) = lemma_led_cut_left(h, cfg, run, units, ls, m, c, j, x, kc, k, y);
+    reveal(left_by);
     lemma_led_frames(h, cfg, ls[j], q2, moved(q2, y), f, r0, r1, s, n, x, run[m].last_now, ack_tp_in(n.q.log.take(kc).take(n.q.log[kc]->Got_seen as int)));
     q2
 }

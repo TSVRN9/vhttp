@@ -714,13 +714,13 @@ proof fn lemma_answered_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         ends_in_given(h, cfg, ms, at) || crate::blind_recv::answered_body(h, cfg, ls, at),
 {
     hide(route_spec);
-    assert(0 <= k < units.len() && at < h.len() && h[at] is Recv) by {
+    assert(0 <= k < units.len() && at < h.len() && h[at] is Recv && ms == whole(run, units, ls)) by {
         reveal(moved_pre);
     }
     if route_spec(run[k].route, h[at]->Recv_bytes) is Reset {
         lemma_answered_moved_reset(h, cfg, run, units, ls, ms, k, at);
-    } else if shell_route(run[k], h[at]->Recv_bytes, h[at]->Recv_from) is Reset {
-        lemma_answered_moved_owner(h, cfg, run, units, ls, ms, k, at);
+    } else if shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset {
+        lemma_answered_moved_owner(h, cfg, run, units, ls, k, at);
     } else {
         lemma_answered_moved_else(h, cfg, run, units, ls, ms, k, at);
     }
@@ -752,22 +752,50 @@ proof fn lemma_answered_moved_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     }
 }
 
-/// ... of a datagram with a token that the table does not lead to (`lemma_owner_taken`).
+/// ... of a datagram with a token that the table does not lead to (`lemma_owner_moved`).
 #[verifier::spinoff_prover]
-proof fn lemma_answered_moved_owner(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, at: int)
+proof fn lemma_answered_moved_owner(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
     requires
-        moved_pre(h, cfg, run, units, ls, ms, k, at),
-        !(route_spec(run[k].route, h[at]->Recv_bytes) is Reset),
-        shell_route(run[k], h[at]->Recv_bytes, h[at]->Recv_from) is Reset,
+        moved_pre(h, cfg, run, units, ls, whole(run, units, ls), k, at),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset,
     ensures
-        ends_in_given(h, cfg, ms, at),
+        ends_in_given(h, cfg, whole(run, units, ls), at),
 {
     hide(server_ok_run);
     hide(route_spec);
     hide(shell_route);
+    hide(run_ok);
+    hide(took);
     reveal(moved_pre);
+    lemma_owner_moved(h, cfg, run, units, ls, k, at);
+}
+
+/// `lemma_owner_taken`, by the whole lives.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_owner_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        crate::blind_recv::both_timed(h, ls, whole(run, units, ls)),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        at == run[k].hist.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset,
+    ensures
+        ends_in_given(h, cfg, whole(run, units, ls), at),
+{
+    hide(server_ok_run);
     let (j, e) = lemma_owner_taken(h, cfg, run, units, ls, k, at);
-    crate::blind_recv::lemma_moved_token(h, cfg, ls, ms, at, j, e);
+    crate::blind_recv::lemma_moved_token(h, cfg, ls, whole(run, units, ls), at, j, e);
 }
 
 /// The datagram that no token takes: its Version Negotiation packet, or its Stateless Reset.

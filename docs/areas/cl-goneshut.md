@@ -408,4 +408,4 @@ Both are the mutant registry's; this area writes no mutants.
 run is exhibited that satisfies `closed_probed`. `quick.sh` on those three and `shell/act_ok`, `cargo test --workspace` and `ready.sh`'s
 gates but `closes` and `mutants` pass (both red as before).
 
-Whole shell crate on the merged tree (seed 0, `scripts/quick.sh shell`): everything proves; `units_g::state::UnitsG::existing` (units_g/dgram.rs, not changed by this work) is over the cap at 8,357,446. Not checked on the base. The transport-close run also saw `ruling.smt_transcript` return unknown on seed 1. Both are open before the merge.
+Whole shell crate on the merged tree (seed 0, `scripts/quick.sh shell`): everything proves; `units_g::state::UnitsG::existing` (units_g/dgram.rs, not changed by this work) is over the cap at 8,357,446. Not checked on the base. (On phase-land-goneshut, 2026-12-30, no fn of the crate is over 7.5M on seed 0.) The transport-close run also saw `ruling.smt_transcript` return unknown on seed 1. Both are open before the merge.

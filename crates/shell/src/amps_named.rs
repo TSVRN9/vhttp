@@ -474,8 +474,6 @@ pub proof fn lemma_slot_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         home_is(run[k], c, ev_peer(h[born(ls[j])])),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     reveal(home_is);
     let (s, w) = (run[k], led_of(run, units, k).0);
     lemma_led_heard(h, cfg, run, units, k);
@@ -537,9 +535,6 @@ proof fn lemma_given_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         led_of(run, units, k + 1).0.owner.contains_key(at),
         led_of(run, units, k + 1).0.owner[at] == j,
 {
-    hide(unit_ok);
-    hide(run_ok);
-    hide(server_ok_run);
     let (s, u, new) = (run[k], units[k], run[k + 1]);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     lemma_world(h, cfg, run, units, k);

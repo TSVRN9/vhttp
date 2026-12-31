@@ -487,7 +487,6 @@ pub proof fn lemma_begun_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ms, at) && !unlucky_turn(h, ls, at) ==> client_met(h, cfg, ls, at),
 {
-    hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
     lemma_prefix(h, cfg, run, units, k + 1);
     assert(run[k].hist.is_prefix_of(h));
@@ -500,8 +499,7 @@ pub proof fn lemma_begun_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
                 lemma_begun_moved_reset(h, cfg, run, units, ls, ms, k, at, c);
                 assert(false);
             } else if shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) is Reset {
-                let (j, e) = crate::answers::lemma_owner_taken(h, cfg, run, units, ls, k, at);
-                crate::blind_recv::lemma_moved_token(h, cfg, ls, ms, at, j, e);
+                crate::answers::lemma_owner_moved(h, cfg, run, units, ls, k, at);
                 assert(false);
             }
             lemma_begun_taken(h, cfg, run, units, ls, k, at);
