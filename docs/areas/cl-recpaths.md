@@ -1095,12 +1095,10 @@ any view (`lemma_due_usable`), a connection born (`lemma_due_born`), its own tra
 do not make a settled path fail), the shell's units and observations (`lemma_due_quiet`), a timer (`lemma_due_timer`: a path whose
 time is over gives way to a usable one), a datagram or pump that keeps the path or goes to a usable one (`lemma_due_dgram`).
 
-Checks (shell only, each module by `quick.sh`, seeds 0-4): the four `settled_*` modules, `wake`, `rtts_step`, `compose`, `amps`,
-`paths_join`, `chal_live_run`, `met_views`, `met_road`, `paths_valid`, `recs`, `road_joined`, `road_units` verify, every fn under 8M.
-`server` verifies but is **over 8M**: `datagram_unit` 9.7M (seed 1), `work_rest` 8.6M (seed 2), `part_work` 8.3M (seed 0). The counts
-are the same at `phase-cl-recpaths15` 1cb3ff253 (compared on seeds 0, 1 and 4). `phase-srv-int` has commits that split functions of
-`server.rs` (084130ea6, aad2e4cfa); a merge with it conflicts in `server.rs`, `carryovers.tsv` and `proof-uncalled.txt` and was not
-done here, so whether it brings them under is not checked.
+Checks: every changed module of `quic`, `quictls` and `shell`, and the users of the changed lemmas, by `quick.sh` on seeds 0-4
+verify with every fn under 8M. The nearest: `quic::Paths::abandon_at` 7.98M, `shell::roads::lemma_new_opened` 7.74M. The merge with
+`phase-land-paths` had left `server::datagram_unit` without the proof of its `dry` clause and `work_rest` at 8.6M; the first now
+comes from `lemma_dgram_done`, and the second has its transmit half in `rest_sent`. No crate was run whole.
 
 ### The last case (row mm-moved-unasked, closed)
 A datagram's or pump's unit that changes the active path to one that cannot be used. `quic` now says it: `path::stays_home` (a
