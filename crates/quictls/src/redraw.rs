@@ -54,23 +54,6 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_redraw_term(m.conn);
 }
 
-pub proof fn lemma_armed_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        timeout_step(old, now, rand, new, ev),
-    ensures
-        v_armed_kept(old.h3s.conn, new.h3s.conn),
-{
-    reveal(v_armed);
-    reveal(timeout_step);
-    reveal(h3s_step_on_timeout);
-    reveal(h3s_step_pump);
-    let (o, n) = (old.h3s, new.h3s);
-    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(o.conn, m.conn, now, rand) && h3s_conn_only(o, m) && h3s_step_pump(m, n, Seq::empty(), ev);
-    lemma_pump_cids(m, n, Seq::empty(), ev);
-    lemma_unfold_v_phase_spec(m.conn);
-    lemma_unfold_v_phase_spec(n.conn);
-}
-
 pub proof fn lemma_armed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
@@ -114,26 +97,6 @@ pub proof fn lemma_armed_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     lemma_sent_cids(m.h3s, new.h3s, now, dg);
-    assert(i.h3s == old.h3s);
-}
-
-/// A send logs no packet and makes no connection ID wanted that was not.
-pub proof fn lemma_sent_wants(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
-    requires
-        transmit_step(old, now, new, p, o),
-    ensures
-        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
-        v_wants_id(new.h3s.conn) ==> v_wants_id(old.h3s.conn),
-{
-    reveal(transmit_step);
-    let i = crate::api_spec::qs_kp::qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer|
-        #[trigger] crate::api_spec::qs_kp::qs_poll_close(i, m, now) && crate::api_spec::qs_kp::qs_tx_kp(m, now, new, p, o);
-    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
-    reveal(crate::api_spec::qs_kp::qs_tx_kp);
-    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
-        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
-    reveal(h3s_step_transmit);
     assert(i.h3s == old.h3s);
 }
 
@@ -254,21 +217,6 @@ pub proof fn lemma_armed_end(old: SpecQuicServer, new: SpecQuicServer, now: u64)
 {
     reveal(v_armed);
     reveal(v_due);
-}
-
-/// A connection begins with no transport parameters of the client, so none of its IDs is owed.
-pub proof fn lemma_armed_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        accepted_ok(d, path, now, r, tp, Some(q), ev),
-    ensures
-        v_armed(q.h3s.conn),
-        v_due(q.h3s.conn),
-{
-    reveal(v_armed);
-    reveal(v_due);
-    let (k, c) = lemma_accept_glue(d, path, now, r, tp, q, ev);
-    let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
-    lemma_unfold_v_peer_tp_known_spec(c0);
 }
 
 } // verus!

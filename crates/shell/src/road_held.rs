@@ -247,21 +247,6 @@ proof fn lemma_hold_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServ
     lemma_hold_one(old, new, c);
 }
 
-/// Telling a connection of a reset token moves no path (`Unit::Told`).
-#[verifier::spinoff_prover]
-pub(crate) proof fn lemma_reset_paths(a: SpecQuicServer, tail: Seq<u8>, now: u64, b: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        quictls::api::qs_reset_step(a, tail, now, b, ev),
-    ensures
-        b.h3s.conn.paths.paths == a.h3s.conn.paths.paths,
-        qs_paths_same(a, b),
-{
-    reveal(quictls::api::qs_reset_step);
-    let m = choose|m: quic::api_spec::h3s_view::SpecH3Server| #[trigger] quic::api_spec::conn_step::conn_step_on_reset_candidate(a.h3s.conn, m.conn, tail, now)
-        && quic::api_spec::h3s_compose::h3s_conn_only(a.h3s, m) && quic::api_spec::h3s_compose::h3s_step_pump(m, b.h3s, Seq::empty(), ev);
-    reveal(quic::api_spec::h3s_compose::h3s_step_pump);
-}
-
 /// One unit of the server's work.
 #[verifier::spinoff_prover]
 pub proof fn lemma_hold_step(old: SpecServer, u: Unit, new: SpecServer)

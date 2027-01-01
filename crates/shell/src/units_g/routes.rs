@@ -815,18 +815,6 @@ pub proof fn lemma_ks_pool(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>, ks: Se
     }
 }
 
-/// The connection's part of a fresh pool is fresh.
-pub proof fn lemma_fresh_part(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>)
-    requires
-        fresh_pool(p, t, od),
-    ensures
-        part_fresh(p, t),
-{
-    assert forall|i: int, j: int| 0 <= i < j < 4 implies #[trigger] cand(p, i) != #[trigger] cand(p, j) by {
-        assert(find_key(t.cids, cand(p, j)) is None);
-    }
-}
-
 /// A fresh part's ranges are fresh keys (`part_fresh` read as `ks_fresh`).
 pub proof fn lemma_ks_part(p: Seq<u8>, t: SpecTable)
     requires

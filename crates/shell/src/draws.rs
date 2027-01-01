@@ -331,43 +331,6 @@ pub open spec fn as_drawn(h: Seq<Ev>, p: Seq<u8>) -> bool {
     exists|q: int| #[trigger] half_at(h, q, true, p)
 }
 
-/// It stays so while the turn lasts.
-pub proof fn lemma_as_drawn_on(h: Seq<Ev>, h2: Seq<Ev>, p: Seq<u8>)
-    requires
-        turn_on(h, h2),
-        as_drawn(h, p),
-    ensures
-        as_drawn(h2, p),
-{
-    reveal(as_drawn);
-    let q = choose|q: int| #[trigger] half_at(h, q, true, p);
-    lemma_half_on(h, h2, q, true, p);
-}
-
-/// The first pool as drawn is the one the turn's draw is kept by (`draw_by`): a history has one turn's draw.
-pub proof fn lemma_as_drawn_one(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, p: Seq<u8>, m: Seq<u8>)
-    requires
-        at_draw(h, run, units, 2, p, m),
-        as_drawn(h, p),
-    ensures
-        exists|q: int| #[trigger] half_at(h, q, true, p) && taken(run, units, 4 * q + 2),
-{
-    reveal(as_drawn);
-    reveal(at_draw);
-    let q = choose|q: int| #[trigger] draw_by(h, run, units, q, 2, p, m);
-    let q2 = choose|q: int| #[trigger] half_at(h, q, true, p);
-    let p0 = choose|p0: Seq<u8>| half_at(h, q, true, p0) && #[trigger] drawn_pool(p, p0);
-    assert(q == q2) by {
-        if q < q2 {
-            assert(h[q2] is Rand);
-        }
-        if q2 < q {
-            assert(h[q] is Rand);
-        }
-    }
-    assert(half_at(h, q, true, p));
-}
-
 proof fn lemma_half_on(h: Seq<Ev>, h2: Seq<Ev>, q: int, first: bool, p: Seq<u8>)
     requires
         turn_on(h, h2),

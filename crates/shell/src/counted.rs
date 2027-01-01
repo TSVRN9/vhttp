@@ -233,65 +233,6 @@ pub proof fn lemma_answered_asked(h: Seq<Ev>, a: Seq<Act>, to: Addr, full: bool)
     d
 }
 
-pub proof fn lemma_asks_frames(h: Seq<Ev>, a: Seq<Act>, to: Addr, k: int)
-    requires
-        0 <= k < asks_sent_to(h, a, to).len(),
-    ensures
-        crate::amps::asked_to(h, a, asks_sent_to(h, a, to)[k].0, to),
-    decreases a.len(),
-{
-    let q = a.drop_last();
-    let d = asks_sent_to(h, a, to)[k].0;
-    assert(q.is_prefix_of(a));
-    if k < asks_sent_to(h, q, to).len() {
-        assert(asks_sent_to(h, a, to)[k] == asks_sent_to(h, q, to)[k]);
-        lemma_asks_frames(h, q, to, k);
-        crate::amps::lemma_more_acts(h, q, a, to);
-    } else {
-        let at = a.last()->Sent_at;
-        let fs = frames_of(ev_now(h[at]), to, a.last()->Sent_ps);
-        let j = lemma_asks_from(fs, ev_data(h[at]).len() >= 1200, k - asks_sent_to(h, q, to).len());
-        lemma_frames_of_peer(ev_now(h[at]), to, a.last()->Sent_ps, j);
-        assert(frames_out(h, a) =~= frames_out(h, q) + fs);
-        let n = frames_out(h, q).len() + j;
-        assert(frames_out(h, a)[n] == fs[j]);
-    }
-}
-
-proof fn lemma_asks_from(fs: Seq<Fr>, full: bool, k: int) -> (j: int)
-    requires
-        0 <= k < asks_in(fs, full).len(),
-    ensures
-        0 <= j < fs.len(),
-        fs[j].f == quic::frame::SpecFrame::PathChallenge(asks_in(fs, full)[k].0),
-    decreases fs.len(),
-{
-    let q = fs.drop_last();
-    if k < asks_in(q, full).len() {
-        assert(asks_in(fs, full)[k] == asks_in(q, full)[k]);
-        let j = lemma_asks_from(q, full, k);
-        assert(fs[j] == q[j]);
-        j
-    } else {
-        fs.len() - 1
-    }
-}
-
-proof fn lemma_frames_of_peer(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, j: int)
-    requires
-        0 <= j < frames_of(now, to, ps).len(),
-    ensures
-        frames_of(now, to, ps)[j].peer == to,
-    decreases ps.len(),
-{
-    if ps.len() > 0 {
-        let q = ps.drop_last();
-        if j < frames_of(now, to, q).len() {
-            lemma_frames_of_peer(now, to, q, j);
-        }
-    }
-}
-
 /// An act that sends nothing asks nothing.
 pub proof fn lemma_asks_unsent_push(h: Seq<Ev>, a: Seq<Act>, x: Act, to: Addr)
     requires

@@ -24,22 +24,6 @@ use crate::wake::served_calm;
 
 verus! {
 
-/// The timer of an open connection whose redraw's wait is over is due.
-pub proof fn lemma_redraw_armed(q: SpecQuicServer, r: Option<u64>, now: u64)
-    requires
-        qs_next_timeout_kp(q, r),
-        q.h3s.conn.v_phase_spec() is Open,
-        q.h3s.conn.redraw_at < u64::MAX,
-        q.h3s.conn.redraw_at <= now,
-    ensures
-        r matches Some(m) && m <= now,
-{
-    let c = q.h3s.conn;
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c);
-    lemma_unfold_v_timers_cover(c, r);
-    lemma_unfold_v_redraw_term(c);
-}
-
 
 /// A unit that receives nothing leaves a connection's TLS where it was.
 #[verifier::spinoff_prover]
@@ -87,21 +71,6 @@ proof fn lemma_call_tls(a: SpecQuicServer, b: SpecQuicServer)
         b.tls == a.tls,
 {
     reveal(quictls::api_spec::qs_step::respond_step);
-}
-
-/// A transmit unit and its poll open no connection again.
-pub proof fn lemma_sent_shut(old: SpecServer, c: ConnId, now: u64, m: SpecServer, new: SpecServer)
-    requires
-        crate::theorem::sent_ok(old, c, now, m),
-        crate::units::polled_on(m, c, new),
-        !crate::theorem::conn_open(old.slots[c].q),
-    ensures
-        new.slots.contains_key(c) && !crate::theorem::conn_open(new.slots[c].q),
-{
-    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>| #[trigger] sends_chain(old, c, now, m, chain, paths);
-    lemma_chain_tls(old, c, now, m, chain, paths, chain.len() - 1);
-    let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(m.slots[c].q, new.slots[c].q, out);
-    lemma_armed_poll(m.slots[c].q, new.slots[c].q, out);
 }
 
 proof fn lemma_chain_tls(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>, m: int)
@@ -160,102 +129,11 @@ proof fn lemma_born_young(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int
     }
 }
 
-/// From view `m` to view `k`, where the connection's log did not grow, no packet of it was logged.
-#[verifier::spinoff_prover]
-proof fn lemma_unheard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId, i: int)
-    requires
-        run.len() == units.len() + 1,
-        server_ok_run(h, cfg, run, units),
-        0 <= a <= i < b < run.len(),
-        present(run, a, b, c),
-        run[b].slots[c].q.h3s.conn.rx_log.len() == run[a].slots[c].q.h3s.conn.rx_log.len(),
-    ensures
-        !heard(run[i], run[i + 1], c),
-{
-    hide(server_ok_run);
-    lemma_present_part(run, a, b, a, i, c);
-    lemma_present_part(run, a, b, i + 1, b, c);
-    lemma_log_grows(h, cfg, run, units, a, i, c);
-    lemma_log_grows(h, cfg, run, units, i + 1, b, c);
-    reveal(heard);
-}
-
-proof fn lemma_present_join(run: Seq<SpecServer>, a: int, m: int, b: int, c: ConnId)
-    requires
-        present(run, a, m, c),
-        present(run, m, b, c),
-    ensures
-        present(run, a, b, c),
-{
-    reveal(present);
-}
-
-proof fn lemma_present_part(run: Seq<SpecServer>, a: int, b: int, x: int, y: int, c: ConnId)
-    requires
-        present(run, a, b, c),
-        a <= x <= y <= b,
-    ensures
-        present(run, x, y, c),
-        run[x].slots.contains_key(c) && run[y].slots.contains_key(c),
-{
-    reveal(present);
-}
-
 /// The packets the life of slot `c` had taken by view `k`.
 #[verifier::opaque]
 spec fn opened_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> nat {
     let w = led_of(run, units, k).0;
     packets_opened(w.ls[w.who[c]].acts)
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_rx_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-    ensures
-        opened_of(run, units, k, c) == run[k].slots[c].q.h3s.conn.rx_log.len(),
-{
-    hide(server_ok_run);
-    reveal(opened_of);
-    crate::moves::lemma_run_len(h, cfg, run, units);
-    crate::new_ids::lemma_opened_rx(h, cfg, run, units, k, c);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_opened_along(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= a <= b <= units.len(),
-        present(run, a, b, c),
-    ensures
-        led_of(run, units, a).0.who.contains_key(c) && led_of(run, units, b).0.who.contains_key(c),
-        opened_of(run, units, a, c) <= opened_of(run, units, b, c),
-{
-    hide(server_ok_run);
-    reveal(opened_of);
-    reveal(present);
-    crate::new_ids::lemma_life_along(h, cfg, run, units, a, b, c);
-    let (x, y) = (led_of(run, units, a).0, led_of(run, units, b).0);
-    crate::new_ids::lemma_opened_grows(x.ls[x.who[c]].acts, y.ls[y.who[c]].acts);
-}
-
-/// The log of a slot that is there all along only grows.
-#[verifier::spinoff_prover]
-proof fn lemma_log_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId)
-    requires
-        run.len() == units.len() + 1,
-        server_ok_run(h, cfg, run, units),
-        0 <= a <= b < run.len(),
-        present(run, a, b, c),
-    ensures
-        run[a].slots[c].q.h3s.conn.rx_log.len() <= run[b].slots[c].q.h3s.conn.rx_log.len(),
-{
-    hide(server_ok_run);
-    lemma_opened_along(h, cfg, run, units, a, b, c);
-    lemma_rx_is(h, cfg, run, units, a, c);
-    lemma_rx_is(h, cfg, run, units, b, c);
 }
 
 /// A record that stood at view `k - 1` stands at view `k`, where the connection is still there and no packet of it was logged.
@@ -406,36 +284,6 @@ proof fn lemma_hist_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
-/// The sends of a transmit unit move no redraw.
-pub proof fn lemma_sent_redraw(old: SpecServer, c: ConnId, now: u64, m: SpecServer, new: SpecServer)
-    requires
-        sent_ok(old, c, now, m),
-        crate::units::polled_on(m, c, new),
-    ensures
-        new.slots[c].q.h3s.conn.redraw_at == old.slots[c].q.h3s.conn.redraw_at,
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open ==> old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-{
-    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<quic::datagram::PathId>| #[trigger] sends_chain(old, c, now, m, chain, paths);
-    lemma_chain_tls(old, c, now, m, chain, paths, chain.len() - 1);
-    let (a, b) = (m.slots[c].q, new.slots[c].q);
-    let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] quictls::api::qs_poll_cids_step(a, b, out);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(a.h3s.conn);
-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(b.h3s.conn);
-}
-
-/// A run that goes on from another starts with it.
-pub proof fn lemma_ran_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Option<Turn>)
-    requires
-        crate::compose::ran(run0, units0, run, units, t),
-    ensures
-        run0.len() == units0.len() + 1 && run.len() == units.len() + 1 && run0.len() <= run.len(),
-        run.take(run0.len() as int) == run0,
-        units.take(units0.len() as int) == units0,
-{
-    reveal(crate::compose::ran);
-    reveal(crate::compose::ran_part);
-}
-
 /// The run `server::halves` was given: it ends with its turn's two observations, of the view before them (`run[k0]`).
 pub open spec fn turn_start(run: Seq<SpecServer>, units: Seq<Unit>, v0: SpecServer) -> bool {
     let k0 = run.len() - 3;
@@ -515,30 +363,6 @@ pub proof fn lemma_marked_longer(run0: Seq<SpecServer>, units0: Seq<Unit>, run: 
             lemma_unheard_longer(run0, units0, run, units, j, k, c);
         }
     }
-}
-
-/// An open connection's clock is not past the server's.
-#[verifier::spinoff_prover]
-proof fn lemma_conn_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 < k <= units.len(),
-        run[k].slots.contains_key(c),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-    ensures
-        run[k].slots[c].q.h3s.conn.now <= run[k].last_now,
-{
-    hide(server_ok_run);
-    crate::moves::lemma_run_len(h, cfg, run, units);
-    assert(present(run, k, k, c)) by {
-        reveal(present);
-    }
-    lemma_opened_along(h, cfg, run, units, k, k, c);
-    crate::wrote::lemma_led_recs(h, cfg, run, units, k - 1);
-    let w = led_of(run, units, k).0;
-    assert(crate::recs::recs_told(run[k], w));
-    assert(crate::recs::conn_rec(run[k].hist, w.ls[w.who[c]].acts, run[k].slots[c].q.h3s.conn, run[k].slots[c].addrs, run[k].last_now));
-    reveal(crate::recs::conn_rec);
 }
 
 /// **A turn keeps the grounds**, from the run `run0` it began with to the one it left.

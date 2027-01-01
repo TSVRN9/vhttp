@@ -415,30 +415,6 @@ pub proof fn lemma_tied_any(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     assert(held_tied(h, cfg, ls[j], a, r, s.slots[c].addrs));
 }
 
-/// ... so one with its queue of losses and acknowledgements empty holds no more records than its acts have outstanding. So a
-/// server whose table is full has `tracked` at `MAX_RECORDS` by the acts.
-#[verifier::spinoff_prover]
-pub proof fn lemma_tracked_any(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        tps_as(led_of(run, units, k).0, ls),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
-    ensures
-        ({
-            let (j, v) = (led_of(run, units, k).0.who[c], run[k].slots[c].q.h3s.conn.ld.now_state().v);
-            &&& 0 <= j < ls.len()
-            &&& v.space_count[0] + v.space_count[1] + v.space_count[2] <= tracked(h, cfg, ls[j], whole_of(run, units, k)[j])
-        }),
-{
-    lemma_tied_any(h, cfg, ls, run, units, k, c);
-    let j = led_of(run, units, k).0.who[c];
-    let s = run[k].slots[c];
-    lemma_tracked_tied(h, cfg, ls[j], whole_of(run, units, k)[j], s.q.h3s.conn.ld, s.addrs);
-}
-
 // =====================================================================================================================
 // At a wait
 // =====================================================================================================================
