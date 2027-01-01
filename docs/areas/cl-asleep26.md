@@ -49,3 +49,11 @@ stub-gate, check-quotes, duvet, comment gate. No whole-crate run.
 No new case there. A Closed connection that the packet or a later `Read` ended was already out (`uses_took::took_and_ended`,
 through `reads_on`), and a Closing one with no close sent is out whatever ended it (`uses_held::close_held`, but for its bounds on
 the address and packet numbers).
+
+## Still in the premise, the most ordinary first
+- `Wake` where TLS failed (an ALPN or transport parameter mismatch). The failure shows at a `Tls` act, which counts as heard, so
+  `took_far` of the ClientHello's packet does not hold and `shut_at` does not reach it. `uses_tls` has the Closed side
+  (`tls_shut`) from a lower bound of the failing unit's PTO; `Wake` needs the upper bound (`gone_first::long_pto` of the call
+  that took the packet, without `took_far`). Not proved.
+- `Wake` ended by a stateless reset; after `spent`; our close by choice after a later clock read than its packet.
+- Other duties than `Wake` and `Close` of an open connection that the premise's named cases do not cover (cl-asleep25's table).
