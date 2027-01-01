@@ -1265,6 +1265,47 @@ impl Connection {
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
+    /// What a frame did is no matter of the probe timeout noted before it: a step from `n`, which is `o` but for that, is one from `o`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_floor_unseen(o: Connection, n: Connection, c: Connection, k: PacketKind, f: SpecFrame, r: Result<(), u64>)
+        requires
+            n == (Connection { pto_floor: n.pto_floor, pto_floor_at: n.pto_floor_at, ..o }),
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(n, c, src),
+            o.phase_spec() is Open ==> forall|d: Seq<u8>| #[trigger] Connection::frame_judged(n, c, k, d, f, r),
+        ensures
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(o, c, src),
+            o.phase_spec() is Open ==> forall|d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d, f, r),
+    {
+        Connection::lemma_retired_unseen(o, n);
+        assert forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(o, c, src) by {
+            assert(Connection::streams_rx(n, c, src));
+        }
+        if o.phase_spec() is Open {
+            assert(n.phase_spec() is Open);
+            assert forall|d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d, f, r) by {
+                assert(Connection::frame_judged(n, c, k, d, f, r));
+                reveal(Connection::frame_judged);
+            }
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+    //# These states SHOULD persist for at least three times the current PTO
+    //# interval as defined in [QUIC-RECOVERY].
+    /// An ACK is about to be taken, which may shorten the probe timeout: a close later in the datagram is not to be kept shorter for it.
+    fn note_pto(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            *final(self) == (Connection { pto_floor: final(self).pto_floor, pto_floor_at: final(self).pto_floor_at, ..*old(self) }),
+    {
+        let p = self.pto();
+        if self.pto_floor_at != self.now || p > self.pto_floor {
+            self.pto_floor = p;
+            self.pto_floor_at = self.now;
+        }
+    }
+
     pub fn on_datagram_b(
         &mut self,
         path: PathId,
@@ -4699,7 +4740,12 @@ impl Connection {
                 proof {
                     assert(c_frame(f@) == c_rs_ack(a.ranges@.len() as nat));
                 }
+                self.note_pto();
+                let ghost noted = *self;
                 let r = self.on_ack_frame_rs(k, a, now, at, Tracked(bud));
+                proof {
+                    Connection::lemma_floor_unseen(*old(self), noted, *self, k, f@, r);
+                }
                 proof {
                     reveal(Connection::dgram_frame);
                     Connection::lemma_base_struct(*old(self), *self, path);

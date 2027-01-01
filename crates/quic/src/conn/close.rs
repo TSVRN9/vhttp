@@ -451,10 +451,20 @@ impl Connection {
         proof {
             Connection::lemma_streams_facts(o);
         }
-        let pto = self.pto();
+        let cur = self.pto();
         proof {
             self.lemma_pto_spec_pos();
         }
+        let at = if now > self.now {
+            now
+        } else {
+            self.now
+        };
+        let pto = if self.pto_floor_at == at && self.pto_floor > cur {
+            self.pto_floor
+        } else {
+            cur
+        };
         self.close_enter(code, app, reason, now, pto);
         let ghost cs = *self;
         self.bury_streams();

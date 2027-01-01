@@ -411,6 +411,11 @@ pub struct Connection {
     spin: bool,
     /// Challenge slices of `rand` used in this call; every pub fn that draws one resets it.
     chal_used: usize,
+    /// The longest probe timeout an ACK taken at the time `pto_floor_at` began from (rx.rs). A close decided once the datagram is through
+    /// keeps its closing period by this if it is the longer (`close_body`): no later packet of the datagram shortens it (RFC 9000 §10.2,
+    /// "at least").
+    pto_floor: u64,
+    pto_floor_at: u64,
     /// Only `wf` and `out_log()` read it, which a plain `cargo build` erases.
     #[allow(dead_code)]
     out_log: Ghost<Seq<SpecOutDatagram>>,
@@ -654,6 +659,16 @@ impl Connection {
         &&& self.ctx_h.ranges_held() == 0
         &&& self.recv_1.range_count() == 0
         &&& self.events@.len() == 0
+    }
+
+    /// ... which no probe timeout noted bears on.
+    proof fn lemma_retired_unseen(o: Connection, n: Connection)
+        requires
+            n == (Connection { pto_floor: n.pto_floor, pto_floor_at: n.pto_floor_at, ..o }),
+        ensures
+            o.closed_retired() == n.closed_retired(),
+    {
+        assert(forall|k: PacketKind| #[trigger] o.crypto_held(k) == n.crypto_held(k));
     }
 
     /// A teardown slot holds something: a CRYPTO level's, a CRYPTO send context's, or a closed connection's streams.

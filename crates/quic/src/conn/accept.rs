@@ -217,6 +217,8 @@ impl Connection {
             hs_done: HsDone::No,
             spin: rand[128] & 1 == 1,
             chal_used: 0,
+            pto_floor: 0,
+            pto_floor_at: 0,
             out_log: Ghost(Seq::empty()),
             rx_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
