@@ -121,14 +121,14 @@ proof fn lemma_timer_of_pool(h: Seq<Ev>, g: Seq<Ev>, u: Unit, q: int, x: Seq<u8>
 {
     let conn = u->Timer_rnd.conn;
     let a = choose|a: (int, int)| #[trigger] drew_at(g, u, a);
-    let again = a.1 == 2;
-    let o = if again { RAND_LEN as int } else { 0 };
+    let n = part_index(a.1);
+    let o = n * RAND_LEN;
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(g, a.0, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(o, o + RAND_LEN);
     lemma_one_draw(h, g.len() as int, a.0, q);
     assert(g[q] == h[q]);
     let j = choose|j: int| 0 <= j < rand_cids(conn).len() && rand_cids(conn)[j] == x;
-    crate::drawn::lemma_timer_cid(p2, if again { 1int } else { 0int }, j);
-    let r = if again { j + 4 } else { j };
+    crate::drawn::lemma_timer_cid(p2, n, j);
+    let r = j + 4 * n;
     assert(cand(p2, r) == x);
     assert(spared(p, r, cand(p2, r)));
     let b = choose|b: int| (b == r || N_RANGES <= b < n_cands()) && #[trigger] cand(p, b) == x;
@@ -500,8 +500,8 @@ pub proof fn lemma_refused_repeats(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     // the turn's draw, and the part of its first pool that the unit took
     let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
     let q = at.0;
-    let again = at.1 == 2;
-    let o = if again { RAND_LEN as int } else { 0 };
+    let n = part_index(at.1);
+    let o = n * RAND_LEN;
     let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(old.hist, q, true, p) && #[trigger] drawn_pool(p2, p) && conn == p2.subrange(o, o + RAND_LEN);
     crate::taken::lemma_prefix(h, cfg, run, units, j);
     assert(old.hist[q] == h[q] && old.hist[q - 1] == h[q - 1]);
@@ -526,7 +526,7 @@ pub proof fn lemma_refused_repeats(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     let x = l.ever_spec()[e].0@;
     assert(x == l.issued()[e]);
     assert(rfc_reset_token(key, x) == rfc_reset_token(key, conn.subrange(24 * i, 24 * i + 8)));
-    let (r, ai) = lemma_draw_cand(p, p2, again, conn, i);
+    let (r, ai) = lemma_draw_cand(p, p2, n, conn, i);
     let xi = conn.subrange(24 * i, 24 * i + 8);
     if e < m {
         let i0 = a.h3s.conn.cids.issued_g;
@@ -551,7 +551,7 @@ pub proof fn lemma_refused_repeats(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         lemma_repeats(h, cfg, q, ai, x);
     } else {
         let d = choose|d: int| 0 <= d < 4 && d != i && l.ever_spec()[e].0@ == #[trigger] conn.subrange(24 * d, 24 * d + 8);
-        let (rd, ad) = lemma_draw_cand(p, p2, again, conn, d);
+        let (rd, ad) = lemma_draw_cand(p, p2, n, conn, d);
         if x == xi {
             // two ranges of the pool hold the same bytes only where two of its candidates do
             assert(cand(p2, r) == cand(p2, rd));
@@ -574,23 +574,33 @@ pub proof fn lemma_refused_repeats(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     (q, ai)
 }
 
+/// Which third of the first pool a timer's part `j` of a draw is (`theorem::timer_off`).
+pub open spec fn part_index(j: int) -> int {
+    if j == 2 {
+        1
+    } else if j == 3 {
+        2
+    } else {
+        0
+    }
+}
+
 /// Draw `i` of a timer's part of the pool: range `r` of the pool with its IDs redrawn, and a candidate of the pool.
-proof fn lemma_draw_cand(p: Seq<u8>, p2: Seq<u8>, again: bool, conn: Seq<u8>, i: int) -> (z: (int, int))
+#[verifier::spinoff_prover]
+proof fn lemma_draw_cand(p: Seq<u8>, p2: Seq<u8>, n: int, conn: Seq<u8>, i: int) -> (z: (int, int))
     requires
         drawn_pool(p2, p),
-        conn == p2.subrange(
-            if again { RAND_LEN as int } else { 0 },
-            if again { 2 * RAND_LEN as int } else { RAND_LEN as int },
-        ),
+        0 <= n < 3,
+        conn == p2.subrange(n * RAND_LEN, n * RAND_LEN + RAND_LEN),
         0 <= i < 4,
     ensures
-        z.0 == (if again { i + 4 } else { i }),
+        z.0 == i + 4 * n,
         cand(p2, z.0) == conn.subrange(24 * i, 24 * i + 8),
         0 <= z.1 < n_cands(),
         cand(p, z.1) == conn.subrange(24 * i, 24 * i + 8),
 {
-    let r = if again { i + 4 } else { i };
-    crate::drawn::lemma_timer_cid(p2, if again { 1int } else { 0int }, i);
+    let r = i + 4 * n;
+    crate::drawn::lemma_timer_cid(p2, n, i);
     assert(rand_cids(conn)[i] == conn.subrange(24 * i, 24 * i + 8));
     assert(cand(p2, r) == conn.subrange(24 * i, 24 * i + 8));
     assert(spared(p, r, cand(p2, r)));

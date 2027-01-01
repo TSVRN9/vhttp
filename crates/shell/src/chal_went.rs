@@ -12,6 +12,7 @@ use crate::theorem::*;
 use crate::woven::*;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
+use quic::api::recovery::controller_takes;
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 
@@ -316,10 +317,10 @@ proof fn lemma_pumped_sendish(h: Seq<Ev>, v: SpecRecovery, w: SpecRecovery, mad:
     ensures
         forall|m: int| 0 <= m < pump_acts(v, w, mad, addrs).len() ==> sendish(h, #[trigger] pump_acts(v, w, mad, addrs)[m], now),
 {
-    if !(v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
+    if controller_takes(v) is Some {
         let b = v.backlog[0];
-        lemma_persist_sendish(h, w, b, mad, addrs, b.records.len() as int, now);
-        let ys = persist_acts(w, b, addrs, b.records.len() as int);
+        lemma_persist_sendish(h, w, b, mad, addrs, b.next + 1int, now);
+        let ys = persist_acts(w, b, addrs, b.next + 1int);
         let a = pump_acts(v, w, mad, addrs);
         assert forall|m: int| 0 <= m < a.len() implies sendish(h, #[trigger] a[m], now) by {
             if m > 0 {

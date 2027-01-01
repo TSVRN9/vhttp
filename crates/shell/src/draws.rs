@@ -350,7 +350,7 @@ pub proof fn lemma_as_drawn_one(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Uni
         at_draw(h, run, units, 2, p, m),
         as_drawn(h, p),
     ensures
-        exists|q: int| #[trigger] half_at(h, q, true, p) && taken(run, units, 3 * q + 2),
+        exists|q: int| #[trigger] half_at(h, q, true, p) && taken(run, units, 4 * q + 2),
 {
     reveal(as_drawn);
     reveal(at_draw);
