@@ -268,7 +268,7 @@ pub(crate) proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         reveal(run_told);
     }
     lemma_over(h, cfg, run, units, p, c);
-    assert(quictls::shut::close_logged(q.h3s.conn) && (q.h3s.conn.v_phase_spec() is Draining ==> peer_end(q.h3s.conn) || token_end(s.hist, q.h3s.conn))) by {
+    assert(quictls::shut::close_logged(q.h3s.conn) && (q.h3s.conn.v_phase_spec() is Draining ==> peer_end(q.h3s.conn) || crate::gone::tok_since(run, units, p, c))) by {
         reveal(state_told);
     }
     crate::taken::lemma_prefix(h, cfg, run, units, p);
@@ -283,10 +283,8 @@ pub(crate) proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         let x = q.h3s.conn;
         if peer_end(x) {
             lemma_peer_told(h, a, x);
-        } else if token_end(s.hist, x) {
-            let (n, t) = choose|n: int, t: Seq<u8>| 0 <= n < s.hist.len() && #[trigger] ends_with(s.hist[n], t) && #[trigger] quic::rfc_tokens::token_told(x.rx_log, t);
-            assert(ends_with(h[n], t));
-            lemma_token_told(h, a, n, t, x);
+        } else if crate::gone::tok_since(run, units, p, c) {
+            crate::gone_told::lemma_tok_came(h, cfg, run, units, p, c);
         } else {
             assert(closed_sent(x)) by {
                 reveal(quictls::shut::close_logged);
@@ -369,15 +367,17 @@ proof fn lemma_end_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int)
         crate::early_facts::lemma_count_upto(h, b, a.len() as int, k);
         assert(pkts(h, b) =~= pkts(h, g));
         assert(count_of(pkts(h, g), k) >= quic::api_spec::numbered::spent_count(k));
+    } else if a.len() < b.len() {
+        assert(a.is_prefix_of(g)) by {
+            assert(a =~= g.take(a.len() as int));
+        }
+        crate::gone_told::lemma_token_later(h, a, g, at, at2);
     } else {
-        let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
-            0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
-                reset_token,
-                ..
-            } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token);
-        assert(frames_in(h, g)[i] == frames_in(h, a)[i]);
-        assert(h[n] is Recv);
-        assert(token_came(h, g, at2));
+        // the last act is `Gone`, which gave no token
+        let (n, k) = choose|n: int, k: int| 0 <= n < at && n < h.len() && h[n] is Recv && #[trigger] crate::master::token_given_by(h, a, k, n);
+        assert(a =~= b);
+        assert(k < g.len() && g[k] == a[k]);
+        assert(crate::master::token_given_by(h, g, k, n));
     }
     reveal(end_told);
 }
@@ -417,7 +417,7 @@ pub(crate) proof fn lemma_view_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     lemma_blind_closed(h, a);
     assert(frames_in(h, fs[j]) == frames_in(h, a) && pkts(h, fs[j]) == pkts(h, a));
     assert(closed_by_us(h, fs[j]) == closed_by_us(h, a));
-    assert(token_came(h, fs[j], run[p].hist.len() as int) == token_came(h, a, run[p].hist.len() as int));
+    crate::gone_told::lemma_token_blind(h, a, fs[j], run[p].hist.len() as int);
     lemma_end_on(h, fs[j], z, run[p].hist.len() as int, at);
 }
 
