@@ -3,17 +3,26 @@
 The port verifies module by module; the merges listed at the end are not in it yet.
 
 ## Checked
-(filled in at the hand-over)
+At d20550aac.
+- quic and quictls whole, seeds 0-4 (`scripts/rlimit-seeds.sh`). quictls passes (dearest 7.8M). quic had one fn over, `lemma_path_open`
+  (8.5M, seed 2); it was split after the run and its module alone passes on seeds 0-4. quic was not run whole again.
+- The 133 changed shell modules in one run, seeds 0-4 (no whole-crate run: the coordinator's). Seeds 1-4 each found fns over 8M, all cut
+  down since. Every module changed after seed 0's run then passed again on seeds 0-4 (one run over the eight). Seed 0's run: 4381
+  verified, 0 errors. Dearest left: `paths_heard::lemma_dg_no_drop` 7.94M, `server::work_one` 7.84M.
+- `cargo test --locked --workspace` passes. The cheap gates pass but those under "State of the gates".
 
 ## What the server does differently
 - `UnitsG::on_timer` gives its timer unit IDs whenever the unit's own part of the pool is fresh (`part_new`), not only when
   the turn's whole draw succeeded (docs/rca/2027-01-01-timer-draw-all-or-nothing.md).
 - The step relation: a timer unit with a fresh part (`theorem::conn_fresh`) ensures `v_short_refused`; with none, it
   issues nothing. joinlives instead had `timer_fresh` of every timer unit in `unit_turn`.
+- The server change is its own commit (fa41a1d13); its test is `a_timer_with_a_fresh_part_issues_the_id_owed`. master's draw rules are
+  as they were.
 
 ## State of the gates
 - `scripts/proof-callers.sh` fails on the count alone (104 lines, `MAX_UNCALLED` = 98), and the rfc-quantity check on the allow list's digest
-  (joinlives' `allowed_qs_tp_err` line and its quictls vouch digests). Both are left to the merge.
+  (joinlives' `allowed_qs_tp_err` line and its quictls vouch digests, which ask for a re-review). Both are left to the merge.
+- `scripts/carryovers.sh` and `scripts/requirements.sh` cannot walk their ratchets on this machine: the clone is shallow.
 
 ## Open
 1. The new connection ID of a connection short of one is proved only where its redraw is not due and every timer so far had a fresh part
