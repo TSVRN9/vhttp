@@ -1868,6 +1868,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_timer(),
     {
+        hide(unit_ok);  // the lemmas at the end state it (rlimit)
         let ghost v0 = self.v@;
         let ghost a = *self;
         let ghost cc = c as u64;

@@ -1249,7 +1249,6 @@ pub proof fn lemma_born_own(old: SpecServer, u: Unit, new: SpecServer, w: World,
     assert(new_slot(old, new) == c);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_addrs_step(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         went_on(h, old, u, new, w, w2),

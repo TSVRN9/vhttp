@@ -252,6 +252,41 @@ pub(crate) proof fn lemma_probed_room(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     ensures
         unsaid_room(h, cfg, ls[j], x, n),
 {
+    if (last_tick(ls[j].acts.drop_last()) matches Some(t0) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t0 as nat, x)) {
+        lemma_probed_last(h, cfg, run, units, ts, ls, j, x, i, c, m, p0, u, n);
+    } else {
+        lemma_probed_earlier(h, cfg, run, units, ts, ls, j, x, i, c, m, p0, u, n);
+    }
+}
+
+/// `lemma_probed_room` where the last read had no room.
+#[verifier::spinoff_prover]
+proof fn lemma_probed_last(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int,
+    x: Addr, i: int, c: ConnId, m: int, p0: int, u: int, n: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        one_address(h, ls[j], x),
+        one_clock(h),
+        crate::gone_idle::clocked(h, ls[j]),
+        ender_said(h, cfg, run, units, ls[j], m, i, c, j),
+        run[m].slots.contains_key(c),
+        probed_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, u, n),
+        n <= whole_of(run, units, m + 1)[j].len(),
+        ls[j].acts.last()->Gone_at == run[i].hist.len() as int,
+        room_why(h, cfg, ls[j], x),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ticks_ok(h, ts[j]),
+        0 <= p0 < i && stays(run, c, p0, i) && holds_back(run[p0], units[p0], c),
+        time_of(h, ls[j].acts.drop_last().take(whole_of(run, units, m + 1)[j].len() as int)) + kept_for(h, cfg, ls[j],
+            ls[j].acts.drop_last().take(whole_of(run, units, m + 1)[j].len() as int), false) <= time_of(h, ls[j].acts.drop_last()),
+        !exists|q: int| #[trigger] timed_slot(run, units, q, i, c),
+        (last_tick(ls[j].acts.drop_last()) matches Some(t0) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t0 as nat, x)),
+    ensures
+        unsaid_room(h, cfg, ls[j], x, n),
+{
     let l = ls[j];
     let a = l.acts.drop_last();
     let f = whole_of(run, units, m + 1)[j];
@@ -263,13 +298,51 @@ pub(crate) proof fn lemma_probed_room(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     let d = time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false);
     assert(d <= time_of(h, a));
     reveal(room_why);
-    if last_tick(a) matches Some(t0) && !close_fits(h, cfg, l, a, t0 as nat, x) {
-        lemma_unsaid_last(h, cfg, l, x, n);
-    } else {
-        let (v, k) = lemma_the_read(h, cfg, l, x, n);
-        lemma_read_unfit(h, cfg, run, units, ts, ls, j, x, i, c, m, p0, u, n, v, k);
-        reveal(unsaid_room);
+    lemma_unsaid_last(h, cfg, l, x, n);
+}
+
+/// `lemma_probed_room` where an earlier read had none.
+#[verifier::spinoff_prover]
+proof fn lemma_probed_earlier(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int,
+    x: Addr, i: int, c: ConnId, m: int, p0: int, u: int, n: int)
+    requires
+        lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        one_address(h, ls[j], x),
+        one_clock(h),
+        crate::gone_idle::clocked(h, ls[j]),
+        ender_said(h, cfg, run, units, ls[j], m, i, c, j),
+        run[m].slots.contains_key(c),
+        probed_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, u, n),
+        n <= whole_of(run, units, m + 1)[j].len(),
+        ls[j].acts.last()->Gone_at == run[i].hist.len() as int,
+        room_why(h, cfg, ls[j], x),
+        0 <= j < ts.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ticks_ok(h, ts[j]),
+        0 <= p0 < i && stays(run, c, p0, i) && holds_back(run[p0], units[p0], c),
+        time_of(h, ls[j].acts.drop_last().take(whole_of(run, units, m + 1)[j].len() as int)) + kept_for(h, cfg, ls[j],
+            ls[j].acts.drop_last().take(whole_of(run, units, m + 1)[j].len() as int), false) <= time_of(h, ls[j].acts.drop_last()),
+        !exists|q: int| #[trigger] timed_slot(run, units, q, i, c),
+        !(last_tick(ls[j].acts.drop_last()) matches Some(t0) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t0 as nat, x)),
+    ensures
+        unsaid_room(h, cfg, ls[j], x, n),
+{
+    let l = ls[j];
+    let a = l.acts.drop_last();
+    let f = whole_of(run, units, m + 1)[j];
+    reveal(probed_at);
+    assert(a.take(f.len() as int) == f && 0 < u < f.len() <= a.len() && l.acts.len() > 1) by {
+        lemma_within(h, cfg, run, units, l, m, i, c, j, l.acts.last()->Gone_at, u, n);
     }
+    lemma_period_le(h, cfg, l, x, u, n, f.len() as int);
+    let d = time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false);
+    assert(d <= time_of(h, a));
+    reveal(room_why);
+    let (v, k) = lemma_the_read(h, cfg, l, x, n);
+    lemma_read_unfit(h, cfg, run, units, ts, ls, j, x, i, c, m, p0, u, n, v, k);
+    reveal(unsaid_room);
 }
 
 /// What `probed_at` and `ender_said` say of the places.

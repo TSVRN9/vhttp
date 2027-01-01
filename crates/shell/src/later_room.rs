@@ -502,15 +502,99 @@ pub(crate) proof fn lemma_unfit_either(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     ensures
         !close_fits(h, cfg, z, a, t, x),
 {
-    hide(server_ok_run);
-    lemma_unfit_slot(h, cfg, run, units, ts, p, c, j, pa);
-    let home = ev_peer(h[born(ts[j])]);
-    if x == home {
-        assert(pa == 0);
-        lemma_unfit_count(h, cfg, run, units, ts, z, p, c, j, x, a, t as nat, o);
+    if x == ev_peer(h[born(ts[j])]) {
+        lemma_unfit_home(h, cfg, run, units, ts, z, p, i, c, j, x, a, t, o, pa);
     } else {
-        lemma_unfit_later(h, cfg, run, units, ts, z, p, i, c, j, x, a, t as nat, o, pa);
+        lemma_unfit_away(h, cfg, run, units, ts, z, p, i, c, j, x, a, t, o, pa);
     }
+}
+
+/// `lemma_unfit_either` at the address the life began at.
+proof fn lemma_unfit_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, z: Life, p: int, i: int, c: ConnId, j: int,
+    x: Addr, a: Seq<Act>, t: nat, o: int, pa: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        ticks_ok(h, ts[j]),
+        ts[j].acts.len() > 0,
+        same_life(ts[j], z),
+        life_timed(h, ts[j]),
+        life_timed(h, z),
+        born(ts[j]) == born(z),
+        0 <= born(ts[j]) < h.len() && h[born(ts[j])] is Recv,
+        z.acts == whole_of(run, units, units.len() as int)[j],
+        z.acts.len() > 0 && z.acts.last() is Gone,
+        a == z.acts.drop_last(),
+        0 <= p < i <= units.len(),
+        p < units.len(),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        j < led_of(run, units, p).0.ls.len(),
+        run[p].slots.contains_key(c),
+        holds_back(run[p], units[p], c),
+        crate::amps_low::counting(run[p].slots[c].q),
+        born(ts[j]) < run[p].hist.len(),
+        strip(a) == strip(led_of(run, units, i).0.ls[j].acts),
+        0 <= o < run[p].hist.len(),
+        run[p].slots[c].addrs.contains_key(pa) && run[p].slots[c].addrs[pa] == x,
+        lacks_room(tr(run[p].slots[c].q.h3s.conn.paths.paths, pa), CLOSE_DATAGRAM_MAX as nat),
+        !validated(h, a, x),
+        bytes_from(h, cfg, z, t, x) <= bytes_from(h, cfg, z, (o + 1) as nat, x),
+        bytes_from(h, cfg, z, (o + 1) as nat, x) <= u64::MAX / 4,
+        x == ev_peer(h[born(ts[j])]),
+    ensures
+        !close_fits(h, cfg, z, a, t, x),
+{
+    let home = ev_peer(h[born(ts[j])]);
+    lemma_unfit_slot(h, cfg, run, units, ts, p, c, j, pa);
+    assert(pa == 0);
+    lemma_unfit_count(h, cfg, run, units, ts, z, p, c, j, x, a, t as nat, o);
+}
+
+/// `lemma_unfit_either` at another address.
+proof fn lemma_unfit_away(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, z: Life, p: int, i: int, c: ConnId, j: int,
+    x: Addr, a: Seq<Act>, t: nat, o: int, pa: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+        ticks_ok(h, ts[j]),
+        ts[j].acts.len() > 0,
+        same_life(ts[j], z),
+        life_timed(h, ts[j]),
+        life_timed(h, z),
+        born(ts[j]) == born(z),
+        0 <= born(ts[j]) < h.len() && h[born(ts[j])] is Recv,
+        z.acts == whole_of(run, units, units.len() as int)[j],
+        z.acts.len() > 0 && z.acts.last() is Gone,
+        a == z.acts.drop_last(),
+        0 <= p < i <= units.len(),
+        p < units.len(),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        j < led_of(run, units, p).0.ls.len(),
+        run[p].slots.contains_key(c),
+        holds_back(run[p], units[p], c),
+        crate::amps_low::counting(run[p].slots[c].q),
+        born(ts[j]) < run[p].hist.len(),
+        strip(a) == strip(led_of(run, units, i).0.ls[j].acts),
+        0 <= o < run[p].hist.len(),
+        run[p].slots[c].addrs.contains_key(pa) && run[p].slots[c].addrs[pa] == x,
+        lacks_room(tr(run[p].slots[c].q.h3s.conn.paths.paths, pa), CLOSE_DATAGRAM_MAX as nat),
+        !validated(h, a, x),
+        bytes_from(h, cfg, z, t, x) <= bytes_from(h, cfg, z, (o + 1) as nat, x),
+        bytes_from(h, cfg, z, (o + 1) as nat, x) <= u64::MAX / 4,
+        x != ev_peer(h[born(ts[j])]),
+    ensures
+        !close_fits(h, cfg, z, a, t, x),
+{
+    lemma_unfit_slot(h, cfg, run, units, ts, p, c, j, pa);
+    lemma_unfit_later(h, cfg, run, units, ts, z, p, i, c, j, x, a, t as nat, o, pa);
 }
 
 /// `lemma_unfit_count` at an address other than the one the life began at.

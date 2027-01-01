@@ -885,7 +885,6 @@ pub(crate) proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: i
 }
 
 /// The slot was found holding the close back.
-#[verifier::spinoff_prover]
 proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
     c: ConnId, s: int)
     requires

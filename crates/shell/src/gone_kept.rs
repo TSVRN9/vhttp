@@ -263,7 +263,6 @@ proof fn lemma_pump_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// Any unit that heard nothing for the connection it ended.
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),

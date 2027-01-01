@@ -130,7 +130,6 @@ proof fn lemma_put_est(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, us: Se
 }
 
 /// ... so the round trip it left is the whole life's.
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_full_est(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, us: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),

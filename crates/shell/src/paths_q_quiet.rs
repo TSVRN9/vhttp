@@ -407,7 +407,6 @@ proof fn lemma_sent_at_o(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
 }
 
 /// What the datagrams of a transmit that closes its connection, from before it did, start with.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ending_unit_o(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
