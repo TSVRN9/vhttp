@@ -22,15 +22,20 @@ that draw and the one whose packets it takes (`lemma_none_came`).
 - The pump's kept 1-RTT packet (RFC 9001 §5.7), which this area was to take out. Still `fed_kept`.
 - A shutdown's close with no room, as `cl-shutrest7.md` states it. Not looked into further.
 
-## What the pump case needs
+## A pump that ends a connection has loss recovery's acts
 
-- `woven::whole_one` gives an ending pump no loss recovery acts (`put_all`), though the pump's backlog step, before TLS's, may emit `Counted` and
-  `Persist`. `Persist` resets `min_rtt`, which the probe timeout after the packet depends on. So an ending pump has to be woven by the history
-  before the kept packet; `quictls::qsg::fed_one::lemma_fed_pump` gives it (`fed_cut`), and the shell uses it nowhere yet.
-- Then each proof that reads `ending_heard::cuts_here` as a datagram's needs a pump's case (`home_end`, `home_fired`, `gone_kept`,
-  `paths_counted`, `acked_run`, `quits_told` and others), and `gone_first::lemma_unit_first` a pump branch that is not `false`.
-- A datagram's own refeed (`receive` takes the kept packet once its TLS step completes the handshake) is `closed_led`'s where a packet of the
-  datagram was taken before the call. It falls to `fed_kept` only if none was.
+`woven::whole_one` gave a pump that ends a connection no recovery acts (`put_all`). It now weaves it, as it does a datagram, by the history
+before the packet it took (`woven::weave_ld`, `pump_ld`, from `quictls::qsg::fed_one::fed_cut`): the backlog's step, whose `Counted` and
+`Persist` now stand before the packet's act, and then TLS's calls. `gone_spread::spread` no longer says the unit's first act is next to the
+life's: nothing read it, and it is false of such a pump. No file under `master/` changed: the accounts admit what a run does, and what a run
+does includes these acts already.
+
+## What is left of the pump case
+
+`fed_kept` is still in the premise. With it there, `gone_first::lemma_unit_first` shows that the unit taking a life's last packet is no pump
+(`!(u is Pump)`), and `gone_first::lemma_first_woven` rests on that. Taking `fed_kept` out needs a pump's case there, where the claim that
+the packet's act stands next to the acts before the unit (`after_first`) is false once the backlog sends again: it has to allow recovery's
+acts before it, and `gone_lead` and `early_facts` read it.
 
 ## Checked
 
