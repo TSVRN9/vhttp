@@ -409,9 +409,12 @@ here: `Paths::on_response` (9.29M seed 3), `conn_counted::lemma_path_open` (8.08
 has `on_frames_b` without its `split-of on_frames` (that fn is gone) and `take_frames_b` split from it. Gates failing as on the
 base: check-quotes, proof-callers, carryovers (chals_by.rs), requirements history (shallow clone), doclint, mutants offsets.
 
-Step 3, not proved; what (b) needs, by reading (nothing run). `shell::no_id::lemma_in_table` and `cid_table::lemma_given_known` take
-an Open connection for two facts: `rfc_given::ids_given` (the last conjunct of `rfc_tokens::tokens_given`, said of Open alone) and
-`rfc_cids::none_evicted` with number 0 recorded (from `q_tied`, Open alone). A stranded close has every frame of its packet applied
-(part 1), so both hold of it; a close for a frame error mid-packet does not keep them, so the conjunct cannot be said of every Closed
-connection. It needs a condition that tells a silent close from Open apart from one through Closing, then the conjunct carried through
-quic's ops. `lemma_road_timed` still assumes `unretired`.
+Step 3 (b), quic's half: a close keeps the record. `packet_stops` now says of a packet that left the connection `Closed` that every
+frame of it ran and the record of the client's IDs is as they left it, unless one was in error or was the client's CONNECTION_CLOSE
+(`ran_or_ended`). `rfc_conn::lemma_closed_record`: of a datagram that closed an open connection for good, `record_whole` of it
+(`ids_given`, `none_evicted`, number 0) unless `stopped_short` of its last packet in the log.
+
+Still open, in shell: nothing calls `lemma_closed_record` yet. `no_id::lemma_in_table` and `cid_table::lemma_given_known` still take
+an Open connection; they need `record_whole` in its place, kept over the units after the close (a connection that is not open logs no
+packet; that `peer_cids` stands is not said yet), and a reason from the acts for not `stopped_short` (no frame of the last packet was
+in error). `lemma_road_timed` still assumes `unretired`.
