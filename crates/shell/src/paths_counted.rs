@@ -266,9 +266,8 @@ proof fn lemma_held_puts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: 
     }
 }
 
-/// The act that says where the connection is discards nothing.
+/// The act that says where the connection is discards nothing, and counts nothing.
 #[verifier::spinoff_prover]
-/// The path act counts nothing.
 proof fn lemma_held_strayed(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>)
     requires
         counted_held(h, cfg, l, g),
@@ -278,7 +277,7 @@ proof fn lemma_held_strayed(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServe
     if strays(old, u, new, c) && g.len() > 0 {
         let y = g.push(Act::Path { to: road(new, c) });
         reveal(counted_held);
-        assert forall|m: int| 0 <= m < y.len() implies ((#[trigger] y[m]) matches Act::Counted { k, .. } ==> !discarded(h, cfg, l, y.take(m), k)) by {
+        assert forall|m: int| 0 <= m < y.len() implies ((#[trigger] y[m]) matches Act::Counted { k, grow, .. } ==> (grow ==> !discarded(h, cfg, l, y.take(m), k))) by {
             if m < g.len() {
                 assert(y[m] == g[m]);
                 assert(y.take(m) =~= g.take(m));

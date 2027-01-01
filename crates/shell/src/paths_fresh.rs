@@ -548,15 +548,6 @@ pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Pat
             assert(p.has(x) && q.has(x));
             assert(quic::path::takes(p.path(x), d));
         }
-        assert(crate::paths_resp::takes_counted(h, a, q, m)) by {
-            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && !(q.state_spec(x) is Validated) && #[trigger] quic::path::takes(q.path(x), d) implies answer_counts(h, a,
-                m[x], d@, false) by {
-                assert(x != path);
-                assert(m0.contains_key(x));
-                assert(p.has(x) && q.has(x));
-                assert(quic::path::takes(p.path(x), d));
-            }
-        }
     }
     if frame_agree(h, a, p, hs, m0) {
         assert forall|x: PathId| #[trigger] q.has(x) <==> m.contains_key(x) by {
@@ -576,15 +567,6 @@ pub proof fn lemma_new_agree(h: Seq<Ev>, a: Seq<Act>, e: LdRun, c: LdRun, p: Pat
         }
         assert(q.has(hs) ==> q.state_spec(hs) is Validated) by {
             assert(q.has(hs) ==> p.has(hs));
-        }
-        assert(crate::paths_resp::takes_counted(h, a, q, m)) by {
-            assert forall|x: PathId, d: [u8; 8]| m.contains_key(x) && !(q.state_spec(x) is Validated) && #[trigger] quic::path::takes(q.path(x), d) implies answer_counts(h, a, m[x],
-                d@, false) by {
-                assert(x != path);
-                assert(m0.contains_key(x));
-                assert(p.has(x) && q.has(x));
-                assert(quic::path::takes(p.path(x), d));
-            }
         }
     }
 }

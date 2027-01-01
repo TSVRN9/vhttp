@@ -407,7 +407,12 @@ pub proof fn lemma_tied_any(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_flights_on(s.hist, h, b, b);
     lemma_whole_flights(h, w.ls, fs, j);
     reveal(given_too);
-    assert(held_tied(h, cfg, ls[j], a, q.h3s.conn.ld, s.slots[c].addrs));
+    let r = q.h3s.conn.ld;
+    assert forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) implies !holds(r.now_state().fl[sp(k)], pn) by {
+        reveal(crate::decided::agrees);
+        assert(r.at(r.steps.len() as int) == r.now_state());
+    }
+    assert(held_tied(h, cfg, ls[j], a, r, s.slots[c].addrs));
 }
 
 /// ... so one with its queue of losses and acknowledgements empty holds no more records than its acts have outstanding. So a
