@@ -3,6 +3,11 @@
 From `phase-cl-asleep24` (e98bd3389). The task's first command names `phase-srv-int` (ac86bf544), which has none of the
 `cl-asleep` work, so the takeover base was used. No change to master, no premise added, no server fault found.
 
+Ready: 96edbf2cf (the case below). `quick.sh` of `uses_drain`, `uses_rest`, `uses_wake`, `gone_first`, `gone_lead`,
+`gone_took`, `took_run`, `ended_took`, `uses_took`, `took_case`, `gone_wake`, `took_over`, `slept`, `home_wake`,
+`home_first_wake`, `assembly`, `critic::gone`, `critic::get::lost` of shell, seeds 0-4: the dearest fn 6.03M.
+`cargo test -p shell`; textgate, proof-callers, stub-gate, check-quotes, duvet, comment gate. No whole-crate run.
+
 ## Out: `Wake` after the client's close, or after a packet of theirs that had to end the connection
 `uses_drain::shut_by_packet`, `lemma_wake_drain`. Of a client at one address: we had sent no CONNECTION_CLOSE; the last packet
 taken (`gone_first::took_far`) is the client's close, or breaks a rule or fails TLS; nothing was `spent` before it. Of a
@@ -39,7 +44,9 @@ A client that moved waits for the path branches.
 CONNECTION_CLOSE. `closed_first` asks that every ending prefix of the acts has our close, which the prefix up to the bad packet
 has not, and `shut_by_packet` asks that we sent none. The first ending prefix is the packet's, so the period counts from its
 time, while quic restarts the deadline at the first close sent (`shut::conn_shut`). So the case needs the close to have gone
-before the next clock read: what `uses_close` proves for the `Close` duty is the place to look. Read, not proved.
+before the next clock read: what `uses_close` proves for the `Close` duty is the place to look. It does not always: `uses_held::close_held` excuses a
+close that the amplification limit holds, and one sent later restarts the deadline past `end_at`. Whether a run of ours does
+that was not checked. Read, not proved.
 
 ## `spent` (`ended_arms::unended_left`): a finding on the statement, not proved
 `master::ending` holds from the first prefix at which `spent` held, for ever. Our server can be `spent` and still open: it

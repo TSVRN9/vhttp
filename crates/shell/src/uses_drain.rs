@@ -342,6 +342,8 @@ proof fn lemma_left_state(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// The case's unit left the connection no longer than its period.
+#[verifier::spinoff_prover]
 proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int,
     x: Addr, s: int)
     requires
@@ -445,6 +447,72 @@ proof fn lemma_noted_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     }
 }
 
+/// The unit that ended it, and the place of the client's packet among the acts the unit began at.
+#[verifier::spinoff_prover]
+proof fn lemma_drain_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, s: int) -> (mv: (int, int))
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        ms == whole(run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining
+            && run[i].slots[c].q.h3s.conn.v_closes() == 0,
+        armed(run[i], c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        reads_heard(h, ms[j]),
+        same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& g.is_prefix_of(h) && g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& strip(a) == strip(b) && starts(a) && starts(b)
+            &&& all_within(a, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& closed_by_us(g, a) is None
+            &&& took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)))
+        }),
+    ensures
+        ({
+            let (m, v) = mv;
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& ends_unit(run, m, i, c)
+            &&& run[m].slots.contains_key(c)
+            &&& led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j && 0 <= j < led_of(run, units, m).0.ls.len()
+            &&& led_of(run, units, m).0.ls[j].acts.len() <= v
+            &&& took_far(b, v) && 0 < v < b.len()
+            &&& strip(b.take(v)) == strip(whole_of(run, units, i)[j].take(s))
+            &&& 0 < s < whole_of(run, units, i)[j].len()
+        }),
+{
+    hide(server_ok_run);
+    let (g, a, b) = (run[i].hist, whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
+    let z = ms[j];
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_run_len(h, cfg, run, units);
+    let m = lemma_ends_unit(h, cfg, run, units, i, c);
+    let v = lemma_took_blind(b, a, s);
+    assert(b[0] is Opened || b[0] is Refused) by {
+        lemma_led_heard(h, cfg, run, units, i);
+        assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
+    }
+    lemma_was_there(h, cfg, run, units, i, m, c, v, j);
+    assert(0 < s < a.len() && a[s] is Opened && 0 < v < b.len()) by {
+        assert(took_far(a, s));
+        assert(took_far(b, v));
+    }
+    if v < led_of(run, units, m).0.ls[j].acts.len() {
+        lemma_took_not_before(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
+    }
+    (m, v)
+}
+
 /// The unit that ended it left it not open, and no longer than its period.
 #[verifier::spinoff_prover]
 proof fn lemma_drain_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, s: int) -> (m: int)
@@ -483,26 +551,10 @@ proof fn lemma_drain_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         unended_upto(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], s),
 {
     hide(server_ok_run);
-    let (g, a, b) = (run[i].hist, whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
-    let z = ms[j];
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
     }
-    lemma_run_len(h, cfg, run, units);
-    let m = lemma_ends_unit(h, cfg, run, units, i, c);
-    let v = lemma_took_blind(b, a, s);
-    assert(b[0] is Opened || b[0] is Refused) by {
-        lemma_led_heard(h, cfg, run, units, i);
-        assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
-    }
-    lemma_was_there(h, cfg, run, units, i, m, c, v, j);
-    assert(0 < s < a.len() && a[s] is Opened && 0 < v < b.len()) by {
-        assert(took_far(a, s));
-        assert(took_far(b, v));
-    }
-    if v < led_of(run, units, m).0.ls[j].acts.len() {
-        lemma_took_not_before(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
-    }
+    let (m, v) = lemma_drain_found(h, cfg, run, units, ls, ms, i, c, j, x, s);
     lemma_took_unended(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
     lemma_left(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
     m
