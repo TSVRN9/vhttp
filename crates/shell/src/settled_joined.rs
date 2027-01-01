@@ -10,8 +10,7 @@ use crate::home_rtt::tps_as;
 use crate::lives::*;
 use crate::master::*;
 use crate::pathed::road;
-use crate::road_upto::{road_upto, rtts_upto};
-use crate::road_joined::road_left;
+use crate::road_upto::{road_step, road_upto, rtts_upto};
 use crate::rtts_step::{dg_left, dg_left_at};
 use crate::judged_run::unit_at;
 use crate::heard_step::heard_ok;
@@ -582,7 +581,6 @@ pub(crate) proof fn lemma_joined_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        road_left(h, cfg, ls, run, units),
         0 <= m < units.len(),
         joined_upto(h, cfg, ls, run, units, m),
     ensures
@@ -617,7 +615,6 @@ proof fn lemma_joined_to(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        road_left(h, cfg, ls, run, units),
         0 <= m <= units.len(),
     ensures
         joined_upto(h, cfg, ls, run, units, m),
@@ -632,13 +629,34 @@ proof fn lemma_joined_to(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
 }
 
-/// So the sends are settled and what is named of the delivered datagrams follows, of the road's premise alone.
+/// So every unit takes the road with it (`road_upto::road_step`), from the first view on.
+pub(crate) proof fn lemma_joined_roads(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+    ensures
+        road_step(h, cfg, ls, run, units),
+        road_upto(h, cfg, ls, run, units, 0),
+{
+    hide(server_ok_run);
+    assert forall|m: int| 0 <= m < units.len() implies #[trigger] road_upto(h, cfg, ls, run, units, m + 1) by {
+        lemma_joined_to(h, cfg, ls, run, units, m + 1);
+    }
+    assert(road_upto(h, cfg, ls, run, units, 0)) by {
+        lemma_joined_to(h, cfg, ls, run, units, 0);
+    }
+    assert(road_step(h, cfg, ls, run, units)) by {
+        reveal(road_step);
+    }
+}
+
+/// So the sends are settled and what is named of the delivered datagrams follows.
 pub(crate) proof fn lemma_joined_run(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
-        road_left(h, cfg, ls, run, units),
     ensures
         sends_settled(h, cfg, ls, run, units),
         dg_left(h, cfg, ls, run, units),

@@ -185,23 +185,77 @@ proof fn lemma_works_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     assert(lives_at(h, cfg, ls, run, units, i, c)) by {
         reveal(lives_upto);
     }
-    assert(due_at(h, cfg, ls, run, units, i, c)) by {
-        reveal(path_upto);
-    }
-    assert(road_view(h, cfg, ls, run, units, i, c)) by {
-        reveal(road_upto);
-    }
     assert(run[i].slots.contains_key(c)) by {
         crate::wrote::lemma_led_heard(h, cfg, run, units, i);
         reveal(world_ok);
         assert(led_of(run, units, i).0.who.dom().contains(c));
     }
     lemma_works_served(h, cfg, ls, run, units, i, c);
+    lemma_served_road(h, cfg, ls, run, units, i, c);
+}
+
+/// ... so of any view whose paths are served.
+#[verifier::spinoff_prover]
+proof fn lemma_served_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        run[i].slots.contains_key(c),
+        open_one(run, units, i, c),
+        crate::served_paths::paths_served(run[i].slots[c].q, run[i].last_now),
+        path_upto(h, cfg, ls, run, units, i),
+        road_upto(h, cfg, ls, run, units, i),
+        0 <= i,
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let a = whole_of(run, units, i)[j];
+            &&& road(run[i], c) == current_path(h, cfg, ls[j], a)
+            &&& !path_failed(h, cfg, ls[j], a, road(run[i], c))
+        }),
+{
+    assert(due_at(h, cfg, ls, run, units, i, c)) by {
+        reveal(path_upto);
+    }
+    assert(road_view(h, cfg, ls, run, units, i, c)) by {
+        reveal(road_upto);
+    }
     let ps = run[i].slots[c].q.h3s.conn.paths.paths;
     assert(ps.has(ps.active_spec())) by {
         ps.lemma_wf();
     }
     reveal(due_at);
+}
+
+/// And of a datagram's or a pump's unit that found the connection's timers served.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_timed_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        open_one(run, units, i, c),
+        run[i].slots.contains_key(c),
+        crate::wake::timers_run(run[i], c, run[i].last_now),
+        lives_upto(h, cfg, ls, run, units, i),
+        path_upto(h, cfg, ls, run, units, i),
+        road_upto(h, cfg, ls, run, units, i),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let a = whole_of(run, units, i)[j];
+            &&& road(run[i], c) == current_path(h, cfg, ls[j], a)
+            &&& !path_failed(h, cfg, ls[j], a, road(run[i], c))
+        }),
+{
+    hide(server_ok_run);
+    assert(trs_lawful(run[i].slots[c].q.h3s.conn)) by {
+        assert(lives_at(h, cfg, ls, run, units, i, c)) by {
+            reveal(lives_upto);
+        }
+        reveal(lives_at);
+    }
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
+    lemma_later_unexpired(run[i].slots[c].q, run[i].last_now);
+    lemma_served_road(h, cfg, ls, run, units, i, c);
 }
 
 /// So the invariant gives what a transmit's steps take of the view it begins at...

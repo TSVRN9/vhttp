@@ -1,7 +1,6 @@
 //! The road step of every unit of a run (`road_upto::road_step`, row mm-rec-paths), from its parts (`road_dgram`, `road_units`,
-//! `road_held`, `road_upto`) and, here, a timer that changes the server's path and a datagram or a pump that gives the slot nothing to read. One
-//! case is not proved yet (carryover mm-rec-paths) and is asked of the caller (`road_left`): a datagram after which the server is still on a
-//! path that the acts have left (`road_late::left_behind`).
+//! `road_held`, `road_upto`) and, here, a timer that changes the server's path, a datagram or a pump that gives the slot nothing to
+//! read, and one that it reads: the server served the connection's timers first, so its path has not failed.
 use vstd::prelude::*;
 
 use crate::challenged::lemma_leader;
@@ -18,6 +17,8 @@ use crate::pathed::*;
 use crate::paths_run::{idle_pump, lemma_quiet_facts, lemma_unfed_pump, lemma_was_open};
 use crate::road_dgram::{lemma_road_datagram, lemma_road_opens, lemma_unit_facts, lemma_whole_step, takes};
 use crate::road_held::{all_hold, holds_active, lemma_born_road, lemma_hold_upto};
+use crate::chal_live_run::lives_upto;
+use crate::settled_run::{lemma_timed_road, path_upto};
 use crate::road_units::{
     calm, calms, lemma_road_said, lemma_road_shell, lemma_road_transmit, lemma_said_calm, lemma_said_lives, lemma_view_calm,
     lemma_whole_calm, said_only,
@@ -32,59 +33,16 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// Unit `k` is one that the road step is not proved of (carryover mm-rec-paths), for the connection `c`.
-pub open spec fn road_unproved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
-    let j = led_of(run, units, k).0.who[c];
-    ||| takes(run[k], units[k], c) && hears(run[k], units[k], run[k + 1], c) && path_failed(
-        h,
-        cfg,
-        ls[j],
-        whole_of(run, units, k)[j],
-        road(run[k], c),
-    ) && crate::road_late::left_behind(h, cfg, ls[j], whole_of(run, units, k + 1)[j], road(run[k], c), road(run[k + 1], c))
-}
-
-/// The road step of those.
-#[verifier::opaque]
-pub open spec fn road_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|k: int, c: ConnId|
-        0 <= k < units.len() && #[trigger] open_one(run, units, k + 1, c) && led_of(run, units, k).0.who.contains_key(c)
-            && road_unproved(h, cfg, ls, run, units, k, c) && road_view(h, cfg, ls, run, units, k, c) ==> road_view(h, cfg, ls, run, units, k + 1, c)
-}
-
-/// Every unit of a run takes the road of each connection with it.
-pub proof fn lemma_road_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        road_left(h, cfg, ls, run, units),
-        tps_as(led_of(run, units, units.len() as int).0, ls),
-    ensures
-        road_step(h, cfg, ls, run, units),
-        road_upto(h, cfg, ls, run, units, 0),
-{
-    assert(road_upto(h, cfg, ls, run, units, 0)) by {
-        reveal(road_upto);
-        assert(led_of(run, units, 0) == led_none());
-        assert forall|k: int, c: ConnId| 0 <= k <= 0 && #[trigger] open_one(run, units, k, c) implies road_view(h, cfg, ls, run, units, k, c) by {
-            assert(!led_none().0.who.contains_key(c));
-        }
-    }
-    assert forall|m: int| 0 <= m < units.len() && #[trigger] road_upto(h, cfg, ls, run, units, m) implies road_upto(h, cfg, ls, run, units, m + 1) by {
-        lemma_road_on(h, cfg, ls, run, units, m);
-    }
-    reveal(road_step);
-}
-
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_road_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        road_left(h, cfg, ls, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
         0 <= m < units.len(),
         road_upto(h, cfg, ls, run, units, m),
+        lives_upto(h, cfg, ls, run, units, m),
+        path_upto(h, cfg, ls, run, units, m),
     ensures
         road_upto(h, cfg, ls, run, units, m + 1),
 {
@@ -106,9 +64,11 @@ proof fn lemma_road_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
-        road_left(h, cfg, ls, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ls),
         0 <= k < units.len(),
+        road_upto(h, cfg, ls, run, units, k),
+        lives_upto(h, cfg, ls, run, units, k),
+        path_upto(h, cfg, ls, run, units, k),
         open_one(run, units, k + 1, c),
         open_one(run, units, k, c) ==> road_view(h, cfg, ls, run, units, k, c),
     ensures
@@ -136,29 +96,44 @@ proof fn lemma_road_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             }
         },
         Unit::Datagram { .. } | Unit::Pump { .. } => {
-            if takes(run[k], units[k], c) && hears(run[k], units[k], run[k + 1], c) {
-                let j = w.who[c];
-                if path_failed(h, cfg, ls[j], whole_of(run, units, k)[j], road(run[k], c)) {
-                    if crate::road_late::left_behind(h, cfg, ls[j], whole_of(run, units, k + 1)[j], road(run[k], c), road(run[k + 1], c)) {
-                        assert(road_unproved(h, cfg, ls, run, units, k, c));
-                        reveal(road_left);
-                    } else {
-                        lemma_on_road(h, cfg, ls, run, units, k, c);
-                        assert(run[k].slots[c].addrs.contains_key(run[k].slots[c].q.h3s.conn.paths.paths.active_spec())) by {
-                            reveal(road_view);
-                        }
-                        crate::road_late::lemma_road_late(h, cfg, ls, run, units, k, c);
-                    }
-                } else {
-                    lemma_on_road(h, cfg, ls, run, units, k, c);
-                    assert(road(run[k], c) == current_path(h, cfg, ls[j], whole_of(run, units, k)[j])) by {
-                        reveal(road_view);
-                    }
-                    lemma_road_datagram(h, cfg, ls, run, units, k, c);
-                }
+            if takes(run[k], units[k], c) && hears(run[k], units[k], run[k + 1], c) && run[k + 1].slots[c] != run[k].slots[c] {
+                lemma_heard_served(h, cfg, run, units, k, c);
+                lemma_timed_road(h, cfg, ls, run, units, k, c);
+                lemma_on_road(h, cfg, ls, run, units, k, c);
+                lemma_road_datagram(h, cfg, ls, run, units, k, c);
             } else {
                 lemma_road_quiet(h, cfg, ls, run, units, k, c);
             }
+        },
+    }
+}
+
+/// A connection that reads a datagram had its due timers served first (`wake::routed_run`, `wake::moved_run`).
+#[verifier::spinoff_prover]
+proof fn lemma_heard_served(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram || units[k] is Pump,
+        hears(run[k], units[k], run[k + 1], c),
+        run[k].slots.contains_key(c),
+        open_one(run, units, k + 1, c),
+        run[k + 1].slots[c] != run[k].slots[c],
+    ensures
+        crate::wake::timers_run(run[k], c, run[k].last_now),
+{
+    hide(server_ok_run);
+    match units[k] {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(quic::api_spec::conn_api::route_spec(run[k].route, d) == quic::route::SpecRoute::Existing(c)) by {
+                reveal(hears);
+            }
+            crate::chal_still::lemma_served_datagram(h, cfg, run, units, k, c, d, from, now, rnd);
+        },
+        _ => {
+            lemma_holds_on(h, cfg, run, units, k, c);
+            crate::chal_still::lemma_served_pump(h, cfg, run, units, k, c);
         },
     }
 }
@@ -377,7 +352,7 @@ proof fn lemma_on_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 proof fn lemma_quiet_xs(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, got: Seq<Fr>, x: Addr)
     requires
         u is Datagram || u is Pump,
-        !hears(old, u, new, c) || idle_pump(old, u, c),
+        !hears(old, u, new, c) || idle_pump(old, u, c) || new.slots[c] == old.slots[c],
         unit_ok(old, u, new),
         world_ok(old, w),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -427,7 +402,7 @@ proof fn lemma_quiet_xs(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
 proof fn lemma_quiet_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId) -> (ys: Seq<Act>)
     requires
         u is Datagram || u is Pump,
-        !hears(old, u, new, c) || idle_pump(old, u, c),
+        !hears(old, u, new, c) || idle_pump(old, u, c) || new.slots[c] == old.slots[c],
         unit_ok(old, u, new),
         world_ok(old, w),
         w.who.contains_key(c),
@@ -456,7 +431,14 @@ proof fn lemma_quiet_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, 
             assert(m == dgram_next(old, u, new, w));
             match shell_route(old, d, from) {
                 SpecRoute::Existing(e) if old.slots.contains_key(e) && delivered(old, e, d, from, now, rnd, new) => {
-                    lemma_leader_other(old, w, c, e);
+                    if e != c {
+                        lemma_leader_other(old, w, c, e);
+                    } else {
+                        assert(new.slots[c] == old.slots[c]);
+                        let (a, n) = (old.slots[c].q, old.hist.len() as int);
+                        ys = heard_more(w.ls[j], a.log, a.log, n, draw_ix(old.hist));
+                        assert(ys =~= Seq::<Act>::empty());
+                    }
                 },
                 _ => {},
             }
@@ -469,7 +451,9 @@ proof fn lemma_quiet_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, 
                 lemma_leader_other(old, w, c, e);
             } else {
                 let (a, b) = (old.slots[c].q, new.slots[c].q);
-                lemma_unfed_pump(a, now, rnd, b, ev, prog);
+                if new.slots[c] != old.slots[c] {
+                    lemma_unfed_pump(a, now, rnd, b, ev, prog);
+                }
                 ys = heard_more(w.ls[j], a.log, b.log, stash_ix(old.hist, w.owner, j, old.slots[c]), draw_ix(old.hist));
                 lemma_unfed_tls(b.log, a.log.len() as int, b.log.len() as int, stash_ix(old.hist, w.owner, j, old.slots[c]), draw_ix(old.hist), w.ls[j].acts.len());
             }
@@ -524,7 +508,7 @@ proof fn lemma_road_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
         units[k] is Datagram || units[k] is Pump,
-        !(takes(run[k], units[k], c) && hears(run[k], units[k], run[k + 1], c)),
+        !(takes(run[k], units[k], c) && hears(run[k], units[k], run[k + 1], c) && run[k + 1].slots[c] != run[k].slots[c]),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots.contains_key(c),
         holds_active(run[k].slots[c].q),
@@ -547,7 +531,7 @@ proof fn lemma_quiet_calms(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
         units[k] is Datagram || units[k] is Pump,
-        !hears(run[k], units[k], run[k + 1], c) || idle_pump(run[k], units[k], c),
+        !hears(run[k], units[k], run[k + 1], c) || idle_pump(run[k], units[k], c) || run[k + 1].slots[c] == run[k].slots[c],
         run[k].slots.contains_key(c),
         open_one(run, units, k + 1, c),
     ensures
@@ -580,7 +564,7 @@ proof fn lemma_quiet_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run_ok(h, cfg, run, units),
         0 <= k < units.len(),
         units[k] is Datagram || units[k] is Pump,
-        !hears(run[k], units[k], run[k + 1], c) || idle_pump(run[k], units[k], c),
+        !hears(run[k], units[k], run[k + 1], c) || idle_pump(run[k], units[k], c) || run[k + 1].slots[c] == run[k].slots[c],
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots.contains_key(c),
         holds_active(run[k].slots[c].q),
@@ -589,6 +573,9 @@ proof fn lemma_quiet_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         road(run[k + 1], c) == road(run[k], c),
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
+    if new.slots[c] == old.slots[c] {
+        return;
+    }
     assert(crate::paths_run::open_led(run, units, k + 1, c));
     let xs = lemma_quiet_facts(h, cfg, run, units, k, c);
     lemma_unit_facts(h, cfg, run, units, k);

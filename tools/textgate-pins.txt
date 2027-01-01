@@ -1662,7 +1662,6 @@ mod crates/shell/src/lib.rs pub road_held ;
 mod crates/shell/src/lib.rs pub road_dgram ;
 mod crates/shell/src/lib.rs pub road_units ;
 mod crates/shell/src/lib.rs pub road_joined ;
-mod crates/shell/src/lib.rs pub road_late ;
 mod crates/shell/src/lib.rs pub rtts_step ;
 mod crates/shell/src/lib.rs pub paths_join ;
 mod crates/shell/src/lib.rs pub calm_road ;

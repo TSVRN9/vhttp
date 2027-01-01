@@ -1,5 +1,5 @@
 //! What a run has to carry of each path of a connection's table, so that the path the server is on has not failed by the acts
-//! (row mm-rec-paths; `chal_run::sends_settled`, `road_late::left_behind`). quic says what became of each challenge sent in
+//! (row mm-rec-paths; `chal_run::sends_settled`). quic says what became of each challenge sent in
 //! 1200 bytes (`path_met::disposed`); here are the facts that tie its history to the acts, and that they are enough
 //! (`lemma_usable_unfailed`). The challenges sent are matched to the history's by place, not by their data, which a draw can
 //! repeat.

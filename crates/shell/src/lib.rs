@@ -395,8 +395,6 @@ pub mod road_units;
 #[cfg(verus_keep_ghost)]
 pub mod road_joined;
 #[cfg(verus_keep_ghost)]
-pub mod road_late;
-#[cfg(verus_keep_ghost)]
 pub mod rtts_step;
 #[cfg(verus_keep_ghost)]
 pub mod paths_join;

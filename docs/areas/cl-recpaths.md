@@ -1124,3 +1124,10 @@ the act if the new path is not the one validated last, as before, or if the acts
 The second is said for any longer history and any life with the slot's transport parameters, so that no lemma has to carry
 `current_path` from the slot's history to the run's. Of a run whose account said enough it adds no act: `current_path` reads
 of a life its parameters (and, through `keys_of`'s Initial keys, which no round trip reads, `odcid`).
+
+The datagram arm is proved too, and `road_left`, `paths_held` and `acts_left`'s `held` are gone. A datagram or a pump that reads for a
+connection found its timers served (`wake::routed_run`, `moved_run`), so by the joined invariant its path has not failed
+(`settled_run::lemma_timed_road`): `road_unproved`'s second case was never reached, and `road_late.rs` is deleted. One that leaves
+the slot as it was appends nothing and moves nothing (`road_joined::lemma_road_quiet`). The joined induction now takes no premise
+and gives the road step (`settled_joined::lemma_joined_roads`). Deleted as uncalled: `lemma_chals_upto`, `lemma_told_failed`,
+`lemma_wait_over` and what only they called.

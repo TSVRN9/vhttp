@@ -1,5 +1,5 @@
 //! The join of loss recovery's paths (row mm-rec-paths): what the lemmas over a run give of every life of an account, however many
-//! addresses its client has used, but for the two cases that `paths_held` names. `act_ok::acts_left` asks less of those lives for it.
+//! addresses its client has used. `act_ok::acts_left` asks less of those lives for it.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -13,7 +13,6 @@ use crate::outs::lives_told;
 use crate::paths_all::*;
 use crate::paths_fits_run::data_fits;
 use crate::paths_met_run::{grow_ok, uncut};
-use crate::road_joined::road_left;
 use crate::road_upto::{road_step, road_upto};
 use crate::rtts_step::dg_left;
 use crate::story::{accounted_by, Story};
@@ -23,19 +22,12 @@ use crate::woven::{whole, whole_of};
 
 verus! {
 
-/// What the lemmas over the run still take of it: the road at a view after a timer that moved the server's path, or a datagram of a
-/// path the acts hold failed (`road_joined::road_left`). What is named of a delivered datagram follows of it (`settled_joined`).
-pub open spec fn paths_held(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
-    road_left(h, cfg, y.whole(), y.run, y.units)
-}
-
-/// What is named of the delivered datagrams follows of the road's premise (`settled_joined`).
+/// What is named of the delivered datagrams follows (`settled_joined`).
 #[verifier::spinoff_prover]
 proof fn lemma_join_left(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ms),
-        road_left(h, cfg, ms, run, units),
     ensures
         dg_left(h, cfg, ms, run, units),
 {
@@ -52,7 +44,6 @@ proof fn lemma_join_views(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<S
     requires
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ms),
-        road_left(h, cfg, ms, run, units),
     ensures
         open_carried(h, cfg, ms, run, units),
         dg_held(h, cfg, ms, run, units),
@@ -62,7 +53,7 @@ proof fn lemma_join_views(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<S
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
     }
-    crate::road_joined::lemma_road_step(h, cfg, ms, run, units);
+    crate::settled_joined::lemma_joined_roads(h, cfg, ms, run, units);
     crate::paths_cases::lemma_open_carried(h, cfg, ms, run, units);
     assert(open_carried_upto(h, cfg, ms, run, units, n)) by {
         reveal(open_carried);
@@ -137,7 +128,6 @@ proof fn lemma_join_grows(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<S
 pub proof fn lemma_paths_join(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     requires
         accounted_by(h, cfg, y),
-        paths_held(h, cfg, y),
         0 <= j < y.whole().len(),
     ensures
         data_fits(h, cfg, y.whole()[j]),
