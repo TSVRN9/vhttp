@@ -103,7 +103,7 @@ pub open spec fn no_probing(y: Act) -> bool {
 
 pub proof fn lemma_persist_plain(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Persist,
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> (#[trigger] persist_acts(v, b, addrs, n)[i]) is Persist,
     decreases n,
 {
     if n > 0 {
@@ -133,7 +133,7 @@ proof fn lemma_poll_acts(r: LdRun, addrs: Map<PathId, Addr>, p: int, i: int, j: 
         assert(run_acts(r, addrs, i, j) == zs + ys);
         if let LdAct::Pump { mad, .. } = act {
             if a.v.backlog.len() > 0 {
-                lemma_persist_plain(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].records.len() as int);
+                lemma_persist_plain(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].next + 1int);
             }
         }
         assert forall|v: int| 0 <= v < ys.len() implies no_probing(#[trigger] ys[v]) by {}

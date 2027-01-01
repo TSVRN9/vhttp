@@ -387,3 +387,9 @@ and the critic lemmas that build an address from nothing then need it to share `
   it (cl-shutrest2). Before a row about what an excuse lets go, take the conjunct out and run the modules.
 - **An arm asks more of the acts than the lemma below needs.** `closed_at_birth` asked no ACK because `born_rtt::lemma_born_first` did, which used only
   that there was no PATH_RESPONSE, while a sibling lemma already allowed ACKs. Read what each premise is used for.
+
+## From cl-asleep13
+- **`hide` can be what is dear.** A lemma of one call, `requires` and `ensures` over views of the run, took 91% of the cap with `hide(led_of)`, `hide(tps_as)` and 2% with neither; three neighbours that ran out passed
+  at 7% to 22% with every `hide` taken out. Before you split a lemma that is over, run it once with none.
+- **A lemma over the cap with all its calls made: give its whole conclusion one opaque name** (`gone_waited::quiet`): a callee's plain `ensures` asserted at the end went from 2% to 148%.
+

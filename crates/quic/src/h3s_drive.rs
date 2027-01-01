@@ -828,6 +828,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
             // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
             !ids ==> final(self).view().conn.cids.issued_g == old(self).view().conn.cids.issued_g,
+            // RFC 9000 §5.1.1: with a draw, an ID still short was refused a real repeat, or was short before a redraw not due.
+            ids && final(self).view().conn.v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view().conn, final(self).view().conn, rand@),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.conn;

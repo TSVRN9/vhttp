@@ -55,6 +55,7 @@ pub open spec fn call_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: 
     // RFC 9000 §12.3, §10.2: a closing connection that can number no packet in some space sends nothing more
     &&& a.v_phase_spec() is Closing && a.v_pn_dry() ==> b.out_log == a.out_log && !(b.v_phase_spec() is Open) && (b.v_phase_spec() is Closing
         ==> b.v_pn_dry())
+    &&& b.hs.ids@.client_scid == a.hs.ids@.client_scid
     &&& log_grown(a.out_log, b.out_log)
     // RFC 9000 §10.2: a connection that starts to close has its close
     &&& b.v_phase_spec() is Closing && (a.v_phase_spec() is Open || a.v_phase_spec() is Closing && a.v_close_spec() is Some)

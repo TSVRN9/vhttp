@@ -507,7 +507,7 @@ proof fn lemma_log_none(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
     }
 }
 
-/// What the connection `b` that a datagram's unit leaves due logged of the datagram: no packet, and it did not start draining.
+/// What the connection `b` that a datagram's unit leaves due logged of the datagram: no packet, and it did not start draining (`mark_stood`).
 #[verifier::spinoff_prover]
 proof fn lemma_due_marks(old: SpecServer, u: Unit, new: SpecServer) -> (b: ConnId)
     requires

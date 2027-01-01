@@ -154,7 +154,7 @@ pub(crate) proof fn lemma_sent_blind(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     }
 }
 
-proof fn lemma_sent_mono(h: Seq<Ev>, f: Seq<Act>, z: Seq<Act>, x: Addr)
+pub(crate) proof fn lemma_sent_mono(h: Seq<Ev>, f: Seq<Act>, z: Seq<Act>, x: Addr)
     requires
         f.is_prefix_of(z),
     ensures
@@ -622,7 +622,7 @@ pub(crate) proof fn lemma_why_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         lemma_why_timed(h, cfg, run, units, ts, i, c);
     } else {
         lemma_now(h, cfg, run, units, i, c, j);
-        assert(logged_end(s.hist, q)) by {
+        assert(logged_end(tok_since(run, units, i, c), q)) by {
             reveal(logged_end);
         }
         lemma_why_logs(h, cfg, run, units, i, c, j);
@@ -642,11 +642,11 @@ proof fn lemma_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq
     reveal(crate::idled::idled_at);
 }
 
-/// The connection `q` logged what ended it, the history being `t`.
+/// The connection `q` logged what ended it; `tok`, a token to take came.
 #[verifier::opaque]
-pub open spec fn logged_end(t: Seq<Ev>, q: SpecQuicServer) -> bool {
+pub open spec fn logged_end(tok: bool, q: SpecQuicServer) -> bool {
     let c = q.h3s.conn;
-    closed_sent(c) || peer_end(c) || token_end(t, c) || retire_end(c) || quic::api_spec::numbered::spent_all(c.out_log)
+    closed_sent(c) || peer_end(c) || tok || retire_end(c) || quic::api_spec::numbered::spent_all(c.out_log)
 }
 
 /// Of a connection whose logs are the acts, and have an end, the acts have it.
@@ -655,7 +655,7 @@ proof fn lemma_life_end(h: Seq<Ev>, s: SpecServer, l: Life, q: SpecQuicServer, a
     requires
         crate::client_reset::life_like(h, s, l, q),
         0 <= at <= h.len(),
-        logged_end(h.take(at), q),
+        logged_end(token_came(h, l.acts, at), q),
     ensures
         end_told(h, l.acts, at),
 {
@@ -673,7 +673,7 @@ proof fn lemma_why_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         0 <= i < units.len(),
         run[i].slots.contains_key(c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
-        logged_end(run[i].hist, run[i].slots[c].q),
+        logged_end(tok_since(run, units, i, c), run[i].slots[c].q),
     ensures
         end_told(h, led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int),
 {
@@ -681,6 +681,8 @@ proof fn lemma_why_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_run_len(h, cfg, run, units);
     lemma_hist(h, cfg, run, units, i);
     crate::client_reset::lemma_view_told(h, cfg, run, units, i, c);
+    crate::gone_told::lemma_tok_came(h, cfg, run, units, i, c);
+    reveal(logged_end);
     lemma_life_end(h, run[i], led_of(run, units, i).0.ls[j], run[i].slots[c].q, run[i].hist.len() as int);
 }
 

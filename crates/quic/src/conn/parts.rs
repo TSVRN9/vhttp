@@ -268,8 +268,8 @@ pub(crate) open spec fn wf_went(entries: Seq<crate::cid::PeerEntry>, log: Seq<Sp
 /// Before the handshake completes the only path is the handshake's: the long-header packets, all under the client's
 /// Source Connection ID, go nowhere else.
 #[verifier::opaque]
-pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathId) -> bool {
-    !complete ==> forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] == hs_path
+pub(crate) open spec fn wf_solo(paths: Paths, complete: bool, hs_path: PathId) -> bool {
+    !complete ==> forall|q: PathId| #[trigger] paths.ever(q) ==> q == hs_path
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5

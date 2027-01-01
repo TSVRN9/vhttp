@@ -15,6 +15,9 @@ use crate::gone_moved::*;
 use crate::gone_tied::*;
 use crate::gone_told::*;
 use crate::gone_waited::*;
+#[cfg(verus_keep_ghost)]
+use crate::ending_heard::{cuts_here, lemma_cuts_shape};
+use crate::gone_pn::numbers_out;
 use crate::heard::*;
 use crate::home_fired::lemma_viewed_count;
 use crate::home_full::{goes_on, puts_all};
@@ -876,7 +879,7 @@ pub(crate) proof fn lemma_paths_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 // =====================================================================================================================
 
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+proof fn lemma_ended_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
     l: Seq<Act>, g: Seq<Act>)
     requires
         one_clock(h),
@@ -900,6 +903,7 @@ pub(crate) proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         rtts_told(h, cfg, ls, run, units),
         ends_road(h, cfg, ls, run, units),
         moved_about(h, ts[j]) ==> never_held(run, units, j),
+        end_of(run, m, c) <= run[i].last_now,
     ensures
         kept_or_why(h, cfg, ls[j], g.drop_last()),
 {
@@ -922,8 +926,9 @@ pub(crate) proof fn lemma_paths_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     if end_of(run, m, c) <= run[i].last_now {
         lemma_paths_past(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
     } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-        lemma_paths_timed(h, cfg, run, units, ts, ls, k, i, c, j, l, g);
+        lemma_ended_timed(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
+    } else {
+        lemma_ended_asked(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
     }
 }
 

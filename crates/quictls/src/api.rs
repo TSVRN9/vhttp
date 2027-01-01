@@ -490,6 +490,8 @@ pub trait QuicServerApi<'a>: Sized {
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timeout(),
             // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
             !ids ==> final(self).view().h3s.conn.cids.issued_g == old(self).view().h3s.conn.cids.issued_g,
+            // RFC 9000 §5.1.1: with a draw, an ID still short was refused a real repeat, or was short before a redraw not due.
+            ids && final(self).view().h3s.conn.v_phase_spec() is Open ==> quic::api_spec::conn_paths::v_short_refused(old(self).view().h3s.conn, final(self).view().h3s.conn, rand@),
     ;
 
     /// One bounded step of backlog (D13): its events and its progress `(delivered, freed, streamed)`.

@@ -113,8 +113,8 @@ pub enum Act {
     /// Packet `pn` of `k` is found acknowledged by the packet just opened.
     Acked { k: PacketKind, pn: u64 },
     /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1), by the round trip `est` of its path. Persistent congestion is judged by it, however
-    /// late the controller takes the packet (RFC 9002 B.8).
-    Lost { k: PacketKind, pn: u64, est: SpecPathRtt },
+    /// late the controller takes the packet (RFC 9002 B.8). `mad`: the client's `max_ack_delay` then, which it is judged by too.
+    Lost { k: PacketKind, pn: u64, est: SpecPathRtt, mad: u64 },
     /// The congestion controller takes packet `pn` of `k`, acknowledged or lost: it is no longer in flight. `grow`: the
     /// window may grow by it (RFC 9002 §7.8 forbids it when the window was not in use).
     Counted { k: PacketKind, pn: u64, grow: bool },
@@ -179,8 +179,8 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && may_reply(h, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
-        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, a, k, pn, est),
-        Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
+        Act::Lost { k, pn, est, mad } => lost_ok(h, cfg, l, a, k, pn, est, mad),
+        Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && takeable(h, cfg, l, a, y, grow) && (grow ==> is_acked(a, k, pn)
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
         Act::Path { to } => path_ok(h, cfg, l, a, to),
@@ -319,14 +319,26 @@ pub open spec fn life_timed(h: Seq<Ev>, l: Life) -> bool {
 /// each of them the wait it ended was allowed, and no packet in error was taken once something had ended the connection
 /// (`refused_live`: `still_up`, which `act_ok` asks, lets by a frame earlier in the packet's datagram).
 pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& life_acted(h, cfg, l)
+    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
+        matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until)))
+}
+
+/// The same of one connection among all of them, `ls`, whose first choices a draw may have matched (`asleep_ok_in`).
+pub open spec fn life_ok_in(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life) -> bool {
+    &&& life_acted(h, cfg, l)
+    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
+        matches Some(a) ==> asleep_ok_in(h.take(at), cfg, ls, l, a, until)))
+}
+
+/// What `life_ok` asks of the acts and the clock reads, waits apart.
+pub open spec fn life_acted(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& refused_live(h, cfg, l)
     &&& life_timed(h, l)
     &&& tokens_ok(h, cfg, l)
     &&& ids_drawn_for(h, l)
     &&& goaways_ok(h, l)
     &&& forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
-    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
-        matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until)))
 }
 
 /// The position of the datagram that began the connection.
@@ -585,7 +597,12 @@ pub open spec fn chances(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: 
         0
     } else {
         let c = clocks(h);
-        chances(h, cfg, ls, j, m, n - 1, d) + if owes_at(h, cfg, ls[j], c[n - 1], d) && forall|q: int| c[n - 1] <= q < c[n] ==> !#[trigger] unlucky(
+        chances(h, cfg, ls, j, m, n - 1, d) + if owes_at(h, cfg, ls[j], c[n - 1], d) && !(until_tick(ls[j], c[n - 1]) matches Some(a) && may_leave(
+            h.take(c[n - 1]),
+            ls,
+            a,
+            d,
+        )) && forall|q: int| c[n - 1] <= q < c[n] ==> !#[trigger] unlucky(
             h,
             ls,
             q,
@@ -1286,10 +1303,21 @@ pub open spec fn quits(a: Seq<Act>, i: int) -> bool {
     }
 }
 
-/// Packet `pn` of `k` left, and the congestion controller has yet to take it.
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# OnPacketsLost(lost_packets):
+/// The controller may take packet `y` after the acts `a`: it was acknowledged or declared lost, and not taken. RFC 9002 B.8 answers a loss
+/// when the packet is declared lost, and a server that does so later may find the keys of its space gone (§6.4): it may still take the
+/// packet, and only must not grow the window for it. That each such packet is taken is demanded only while its space is held
+/// (`uncounted`).
+pub open spec fn takeable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Pkt, grow: bool) -> bool {
+    &&& y.counts && (is_acked(a, y.k, y.pn) || is_lost(a, y.k, y.pn)) && !is_counted(a, y.k, y.pn)
+    &&& grow ==> !discarded(h, cfg, l, a, y.k)
+}
+
+/// Packet `pn` of `k` left, and the congestion controller may take it.
 #[verifier::opaque]
-pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
+pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(y) && takeable(h, cfg, l, a, y, grow)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
@@ -1311,8 +1339,8 @@ pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     match a[i] {
         Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
             == Some(false),
-        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, b, k, pn, est),
-        Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
+        Act::Lost { k, pn, est, mad } => lost_ok(h, cfg, l, b, k, pn, est, mad),
+        Act::Counted { k, pn, grow } => to_count(h, cfg, l, b, k, pn, grow),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
         Act::Persist { to } => lasts_anew(h, cfg, l, b, to),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),
@@ -1411,7 +1439,7 @@ pub open spec fn born_with(h: Seq<Ev>, l: Life, at: int) -> bool {
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
     &&& recovery_proved(h, cfg, ls)
-    &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> life_ok_in(h, cfg, ls, #[trigger] ls[j])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
     &&& born_turns(h, cfg, ls)

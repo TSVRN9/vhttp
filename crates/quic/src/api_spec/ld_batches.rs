@@ -22,7 +22,7 @@ proof fn lemma_batch_step(a: LdState, act: LdAct, b: LdState, n: int)
         shaped(a),
         0 <= n < b.v.backlog.len(),
     ensures
-        (exists|i: int| 0 <= i < a.v.backlog.len() && #[trigger] a.v.backlog[i].records == b.v.backlog[n].records) || (picks(act) matches Some((k, x, y))
+        (exists|i: int| 0 <= i < a.v.backlog.len() && #[trigger] a.v.backlog[i].records == b.v.backlog[n].records) || (picks(a, act) matches Some((k, x, y))
             && b.v.backlog[n].records == a.fl[sp(k)].subrange(x, y) && 0 <= x <= y <= a.fl[sp(k)].len()),
 {
     let (u, v) = (a.v.backlog, b.v.backlog);
@@ -30,22 +30,22 @@ proof fn lemma_batch_step(a: LdState, act: LdAct, b: LdState, n: int)
     match act {
         LdAct::Acked { k, i, j, .. } => {
             let s = a.fl[sp(k)];
-            assert(detected(a.v, b.v, k, false, s.subrange(i, j)));
+            assert(detected(a.v, b.v, k, false, s.subrange(i, j), 0));
             if n < u.len() {
                 assert(same(n));
             }
         },
-        LdAct::Lost { k, n: c, .. } => {
+        LdAct::Lost { k, n: c, mad, .. } => {
             let s = a.fl[sp(k)];
-            assert(detected(a.v, b.v, k, true, s.take(c)));
+            assert(detected(a.v, b.v, k, true, s.take(c), mad));
             assert(s.subrange(0, c) =~= s.take(c));
             if n < u.len() {
                 assert(same(n));
             }
         },
-        LdAct::Evicted { k } => {
+        LdAct::Evicted { k, mad } => {
             let s = a.fl[sp(k)];
-            assert(s.subrange(0, 1) =~= s.take(1));
+            assert(detected(a.v, b.v, k, true, s.subrange(1, 1 + evict_n(a, k)), mad));
             if n < u.len() {
                 assert(same(n));
             }
@@ -86,7 +86,7 @@ pub proof fn lemma_batch_sent(r: LdRun, i: int, n: int, j: int) -> (x: int)
         let v = choose|v: int| 0 <= v < a.v.backlog.len() && #[trigger] a.v.backlog[v].records == b.v.backlog[n].records;
         lemma_batch_sent(r, i - 1, v, j)
     } else {
-        let (k, x, y) = picks(act)->0;
+        let (k, x, y) = picks(a, act)->0;
         let z = lemma_in_sents(r, i - 1, k, x + j);
         let (q, f) = (sents(r.steps)[z].1, a.fl[sp(k)][x + j]);
         assert(after_acked(q).path == after_acked(f).path);

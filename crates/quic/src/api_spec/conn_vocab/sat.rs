@@ -2710,6 +2710,7 @@ pub open spec fn sat_owed(r: crate::ack_track::RecvPns) -> bool {
 /// `conn_sat_open_at`'s witnesses read.
 pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.lc.lc.phase_spec() is Open
+    &&& z.cids.local_cids.issued() == z.cids.issued_g
     &&& z.lc.lc.close_spec() is None
     &&& z.live == SpecLive { live_i: false, live_h: false, complete: true }
     &&& z.hs.peer_tp == Some(tp_peer)
@@ -2751,7 +2752,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     // `sat_rand`'s first draw is the handshake's ID again: a short connection has been refused one.
     &&& crate::cid::draw_refused(z.cids.local_cids, sat_rand(), 4)
     // none armed, or one since the completing call
-    &&& z.redraw_at == u64::MAX || z.redraw_at == z.now
+    &&& z.redraw_at == u64::MAX || z.redraw_at == crate::api_spec::conn_paths::v_at_once(z.now)
 }
 
 /// No timer on a ready view but that of the one ACK owed, `max_ack_delay` after its packet came at time 0: no idle timeout
@@ -2916,6 +2917,10 @@ proof fn lemma_sat_open_quiet(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_evidence(w, p);
     lemma_sat_open_limits(w, p);
+    reveal(crate::api_spec::ld_run::sat_d1);
+    reveal(crate::api_spec::ld_run::sat_d2);
+    reveal(crate::api_spec::ld_run::sat_d3);
+    assert(crate::api::recovery::rec_limited(w.zo.rs->0, 0));
     assert(sat_open_ready(w.zo, w.tp_peer));
     assert(crate::conn::log_spun(w.zo.v_out_log(), w.zo.paths.spin)) by {
         super::unfold::lemma_unfold_v_out_log(w.zo);
@@ -2980,6 +2985,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
+    crate::cid::lemma_refused_repeated(z.cids.local_cids, sat_rand());
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
     crate::api_spec::path_by::lemma_by_self(z.paths.paths, 1, ISet::empty());
@@ -3172,6 +3178,7 @@ proof fn lemma_sat_open_done_h3(w: SatOpen, p: SatOpenParts)
 {
     hide(crate::conn::conn_ld_completed);
     reveal(crate::api_spec::conn_paths::v_armed);
+    reveal(crate::api_spec::conn_paths::v_due);
     lemma_sat_unheard(w.zo);
     lemma_sat_only_path0(w.zp);
     lemma_sat_done_rec(w, p);
@@ -3218,6 +3225,7 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     assert(w.zx.rs->0.rtt[0] == crate::api::recovery::rtt_init());
     assert(w.zx.v_pto_spec() == 1_024_000);
     reveal(crate::api_spec::conn_paths::v_armed);
+    reveal(crate::api_spec::conn_paths::v_due);
     lemma_sat_only_path0(w.zp);
     lemma_sat_open_h2_rec(w, p);
     crate::conn::lemma_cids_inv_polled(w.zq);

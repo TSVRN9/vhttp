@@ -543,6 +543,18 @@ pub proof fn lemma_tally_sent(a: Seen, b: Seen, h0: Seq<Ev>, h1: Seq<Ev>)
     lemma_seen_none(h1, h0.len() as int);
 }
 
+/// Nothing was added to the history: the tallies stay. For a caller whose context makes `lemma_tally_sent`'s hypotheses dear.
+pub proof fn lemma_tally_quiet(a: Seen, b: Seen, h: Seq<Ev>)
+    requires
+        a.sent == sent_of(h) ==> b.sent == sent_of(h),
+        b.only_sent(a),
+    ensures
+        forall|w: Seq<Came>| #[trigger] tallies(a, h, w) ==> tallies(b, h, w),
+{
+    assert(h.take(h.len() as int) =~= h);
+    lemma_tally_sent(a, b, h, h);
+}
+
 /// The datagram that waited is in the history now, with what was sent for it.
 pub proof fn lemma_tally_taken(a: Seen, b: Seen, h0: Seq<Ev>, h1: Seq<Ev>, now: u64, from: Addr, d: Seq<u8>)
     requires

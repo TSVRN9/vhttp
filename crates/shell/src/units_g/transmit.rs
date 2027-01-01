@@ -89,6 +89,9 @@ pub open spec fn ready_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     // and what a send needs (`served_paths::may_send`)
     &&& forall|t: u64| #[trigger] paths_served(a, t) ==> paths_served(b, t)
     &&& !conn_open(a) ==> !conn_open(b)
+    // nor is the wait after a refused draw moved (RFC 9000 §5.1.1), or a closed connection opened
+    &&& b.h3s.conn.redraw_at == a.h3s.conn.redraw_at
+    &&& b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open
 }
 
 /// What a counted record keeps of a slot's connection `a` as it is in `b`.
@@ -519,6 +522,7 @@ proof fn lemma_sends(
         transmit_step(chain[k], now, chain[k + 1], None, Seq::empty()),
         w.slots[slot].addrs == v0.slots[slot].addrs,
         w.slots[slot].started == v0.slots[slot].started,
+        crate::order::chain_ready(chain, now),
     ensures
         sends_chain(v0, slot, now, w, chain, paths),
 {
@@ -905,6 +909,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& g.q.view().v_conn_spec().v_acks_later(now)
         &&& chain.len() == k + 2 && paths.len() == k
         &&& chain[0] == s0.q && chain.last() == g.q.view()
+        &&& crate::order::chain_ready(chain, now)
         &&& transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
         &&& h.len() == a.v@.hist.len() + k && h.take(a.v@.hist.len() as int) == a.v@.hist
         &&& forall|i: int| 0 <= i < k ==> #[trigger] sent_at(h, a.v@.hist.len() as int, s0, now, paths, chain, i)
@@ -1127,6 +1132,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             // the timers later than `now` stay so, and the last call leaves the ACK timers later too.
             now < u64::MAX && ready(s0.q, now) ==> ready(final(g).q.view(), now),
             final(g).q.view().v_conn_spec().v_acks_later(now),
+            crate::order::chain_ready(r.1@, now),
             r.1@.len() == r.0 + 2 && r.2@.len() == r.0,
             r.1@[0] == s0.q && r.1@.last() == final(g).q.view(),
             transmit_step(r.1@[r.0 as int], now, r.1@[r.0 + 1], None, Seq::empty()),
@@ -1143,6 +1149,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let mut done = false;
         let ghost b0 = b.n();
         proof {
+            crate::order::lemma_chain_ready_one(g.q.view(), now);
+            assert(chain == seq![g.q.view()]);
             lemma_tx_room(0, n);
             lemma_poll_bound(g.q.view().v_conn_spec());
         }
@@ -1174,6 +1182,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 chain[0] == s0.q,
                 !done ==> chain.last() == g.q.view(),
                 done ==> transmit_step(chain.last(), now, g.q.view(), None, Seq::empty()),
+                crate::order::chain_ready(if done { chain.push(g.q.view()) } else { chain }, now),
                 h.len() == n0 + k,
                 n0 == h0.len(),
                 h.take(n0) == h0,
@@ -1225,6 +1234,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     proof {
                         lemma_qsg_paths(a1, g.q.view(), 0);
                     }
+                    proof {
+                        crate::order::lemma_chain_ready_push(chain, now, g.q.view());
+                    }
                     done = true;
                 },
                 Some(p) => {
@@ -1257,6 +1269,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         }
                         crate::wire::lemma_sent_push(h, e);
                         h = h.push(e);
+                        crate::order::lemma_chain_ready_push(chain, now, g.q.view());
                         chain = chain.push(g.q.view());
                         paths = paths.push(p);
                     }

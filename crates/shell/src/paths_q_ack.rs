@@ -275,7 +275,7 @@ proof fn lemma_ack_queue_kept(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<
         lemma_told_on(a, r, i, ys);
         lemma_batches_still(r, i, m);
         assert forall|bi: int, z: int|
-            0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && live(t.v, rec_fate(t.v.backlog, bi, z)) implies of_queue(h, b, t, m,
+            0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && (live(t.v, rec_fate(t.v.backlog, bi, z)) || rec_fate(t.v.backlog, bi, z).lost) implies of_queue(h, b, t, m,
                 #[trigger] rec_fate(t.v.backlog, bi, z)) by {
             lemma_queue_from(s, act, t, bi, z);
             assert(of_queue(h, a, s, m, rec_fate(t.v.backlog, bi, z)));
@@ -469,7 +469,7 @@ pub proof fn lemma_queue_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, s: LdState, t:
     }
     assert(queue_told(b, t));
     assert forall|bi: int, z: int|
-        0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && live(t.v, rec_fate(t.v.backlog, bi, z)) implies of_queue(h, b, t, m,
+        0 <= bi < t.v.backlog.len() && 0 <= z < t.v.backlog[bi].records.len() && (live(t.v, rec_fate(t.v.backlog, bi, z)) || rec_fate(t.v.backlog, bi, z).lost) implies of_queue(h, b, t, m,
             #[trigger] rec_fate(t.v.backlog, bi, z)) by {
         assert(of_queue(h, a, s, m, rec_fate(s.v.backlog, bi, z)));
     }
@@ -499,7 +499,7 @@ pub proof fn lemma_queue_ok_as(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, s: LdState,
     }
     assert(queue_told(b, s));
     assert forall|bi: int, z: int|
-        0 <= bi < s.v.backlog.len() && 0 <= z < s.v.backlog[bi].records.len() && live(s.v, rec_fate(s.v.backlog, bi, z)) implies of_queue(h, b, s, m,
+        0 <= bi < s.v.backlog.len() && 0 <= z < s.v.backlog[bi].records.len() && (live(s.v, rec_fate(s.v.backlog, bi, z)) || rec_fate(s.v.backlog, bi, z).lost) implies of_queue(h, b, s, m,
             #[trigger] rec_fate(s.v.backlog, bi, z)) by {
         assert(of_queue(h, a, s, m, rec_fate(s.v.backlog, bi, z)));
     }

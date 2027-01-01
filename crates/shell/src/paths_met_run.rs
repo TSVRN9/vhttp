@@ -662,6 +662,79 @@ proof fn lemma_first_count(r: LdRun)
     reveal(ld_ok);
 }
 
+/// A life whose connection a datagram ended: recovery's steps go on as far as the packets in front of the ending one.
+#[verifier::spinoff_prover]
+proof fn lemma_grown_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        grow_ok(h, cfg, ls, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        j < led_of(run, units, i).0.ls.len() ==> view_grown(h, cfg, ls, run, units, i, j),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        all_grown(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let c = leader(w2, j);
+    let l = ls[j];
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_whole_step(run, units, i);
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
+    crate::judged_run::lemma_judged_upto(h, cfg, run, units, i);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, i, i);
+    crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
+    let now = u->Datagram_now;
+    assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open && cut_there(old, now, new, c));
+    crate::paths_counted::lemma_cut_unmarked(old, now, new, c);
+    let (e, z, m, m0) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, now, new, c), new.slots[c].addrs, old.slots[c].addrs);
+    let o = e.steps.len() as int;
+    let n = w.ls[j].acts.len() as int;
+    let (b, g) = (fs[j], whole_of(run, units, i + 1)[j]);
+    let xs = w2.ls[j].acts.skip(n);
+    assert(g == woven(z, m, false, o, b, xs));
+    lemma_view_tied(h, cfg, run, units, i, c);
+    assert(paths_met(h, cfg, l, b, e.now_state(), m0, true)) by {
+        reveal(view_grown);
+        assert(!midst(units, i, c));
+        assert(w.who.contains_key(c) && w.who[c] == j);
+        assert(slot_grown(h, cfg, ls, run, units, i, c));
+        reveal(slot_grown);
+    }
+    assert(all_grown(h, cfg, l, b)) by {
+        reveal(view_grown);
+    }
+    lemma_unit_unsent(h, cfg, run, units, i, j, n);
+    lemma_no_sent(h, xs);
+    lemma_woven_flights(h, z, m, false, o, b, xs);
+    assert(flights(h, g) =~= flights(h, b));
+    assert(ld_ok(z) && tied(sents(z.steps), flights(h, g), m)) by {
+        reveal(starts_at);
+    }
+    assert(crate::theorem::run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i + 1);
+    assert(crate::slot_paths::addrs_apart(m)) by {
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    assert(flights(h, b).is_prefix_of(flights(h, g)));
+    assert(sents(e.steps).len() == flights(h, b).len());
+    lemma_paths_widen(h, cfg, l, b, g, e, z, m0, m, true);
+    lemma_woven_goes(h, z, m, false, o, b, xs, g, false);
+    lemma_judged_woven(h, z, m, false, o, b, xs, m);
+    assert(all_judged(h, g));
+    assert(0 <= j < ls.len());
+    lemma_view_apart(h, cfg, ls, run, units, i + 1, j);
+    assert forall|q: PathId| #[trigger] m.contains_key(q) && lets_on(z.at(o), path_slot(q)) implies found_on(h, cfg, l, b, xs, m[q], false) by {
+        reveal(paths_met);
+    }
+    lemma_grown_on(h, cfg, l, b, g, xs, z, o, m, false);
+}
+
 /// A life that no open connection leads: nothing of recovery's more, but for the transmit that ended it.
 #[verifier::spinoff_prover]
 proof fn lemma_grown_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
@@ -702,6 +775,8 @@ proof fn lemma_grown_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             reveal(view_grown);
         }
         lemma_grown_ended(h, cfg, ls, run, units, i, c);
+    } else if crate::ending_heard::cuts_here(old, u, new, w2, j) {
+        lemma_grown_cut(h, cfg, ls, run, units, i, j);
     } else {
         assert(!cuts_at(run, units, i, j));
         lemma_put_shape(old, u, new, w, w2, fs, j);

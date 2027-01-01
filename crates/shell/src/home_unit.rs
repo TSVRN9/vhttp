@@ -92,7 +92,7 @@ pub open spec fn quiet_on(a: SpecSlot, b: SpecSlot) -> bool {
     &&& calm(a.q.h3s.conn.ld, b.q.h3s.conn.ld)
     &&& b.q.h3s.conn.ld.grew(a.q.h3s.conn.ld)
     &&& hushed(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int)
-    &&& lost_by(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, b.q.h3s.conn.now)
+    &&& lost_right(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, b.q.h3s.conn.now)
     &&& b.q.log == a.q.log && b.q.tls == a.q.tls
     &&& lone(a.q, 0) ==> lone(b.q, 0)
     &&& b.addrs == a.addrs
@@ -137,8 +137,10 @@ proof fn lemma_call_quiet(a: SpecSlot, b: SpecSlot)
         b.addrs == a.addrs,
     ensures
         quiet_on(a, b),
+        crate::home_look::loses_none(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int),
 {
     let (p, q) = (a.q, b.q);
+    reveal(crate::home_look::loses_none);
     lemma_call_rx(p, q);
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out) {
         let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(p, q, out);
@@ -147,6 +149,7 @@ proof fn lemma_call_quiet(a: SpecSlot, b: SpecSlot)
         lemma_went_retire(p, q, 0);
     } else if quictls::api::qs_count_step(p, q) {
         quictls::qsg::went::lemma_went_count(p, q, 0);
+        reveal(quic::api_spec::ld_late::lossless);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
             #[trigger] respond_step(p, id, resp, fin, q, ev, r);
@@ -164,8 +167,10 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
         b.q.log == a.q.log && b.q.tls == a.q.tls,
     ensures
         quiet_on(a, b),
+        crate::home_look::loses_none(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int),
 {
     let (p, q) = (a.q, b.q);
+    reveal(crate::home_look::loses_none);
     if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(p, q, ev) {
         let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(p, q, ev);
         lemma_went_goaway(p, q, ev, now);
@@ -186,7 +191,7 @@ pub proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecSe
             let (a, b) = (old.slots[c].q, chain[i]);
             &&& lone(a, 0) ==> lone(b, 0)
             &&& b.log == a.log && b.tls == a.tls
-            &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t)
+            &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_right(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t)
                 && unfired(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && !renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && mads_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
                 && unmarked(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
         }),
@@ -290,7 +295,9 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         quiet_on(old.slots[c], new.slots[c]),
+        crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int),
 {
+    reveal(crate::home_look::loses_none);
     lemma_quiet_refl(old.slots[c]);
     match shell_route(old, d, from) {
         SpecRoute::Reset(e) if e == c => {
@@ -310,6 +317,13 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
     }
 }
 
+/// RFC 9002 §6, §7.6: of the units that bring a slot nothing, only the timer and a poll give a packet of it up.
+#[verifier::opaque]
+pub open spec fn gives_none(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    !(u is Transmit && u->Transmit_slot == c) ==> crate::home_look::loses_none(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int)
+        || (u is Timer && exists|ev: Seq<AppEvent>| #[trigger] timeout_step(old.slots[c].q, u->Timer_now, u->Timer_rnd.conn, new.slots[c].q, ev))
+}
+
 /// Every other unit is quiet.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -320,7 +334,10 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         quiet_on(old.slots[c], new.slots[c]),
+        gives_none(old, u, new, c),
 {
+    reveal(gives_none);
+    reveal(crate::home_look::loses_none);
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     lemma_quiet_refl(old.slots[c]);
     reveal(hears);
@@ -455,6 +472,43 @@ pub open spec fn seen_at(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, f
     &&& crate::home_rtt::at_home(h, w, fs)
 }
 
+/// What TLS was told by the slot's log, the life's whole acts were told, wherever the client went.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        seen_at(h, cfg, s, w, fs),
+        world_ok(s, w),
+        s.hist.is_prefix_of(h),
+        w.who.contains_key(c),
+        l.tp == w.ls[w.who[c]].tp,
+    ensures
+        tls(h, cfg, l, fs[w.who[c]]) == tls_fold(cfg.chains, l.tp, s.slots[c].q.log),
+        s.slots[c].q.tls.cfg == cfg.chains && s.slots[c].q.tls.tp == l.tp,
+{
+    hide(tls::server::spec_on_crypto);
+    let j = w.who[c];
+    let (a, m, q) = (fs[j], w.ls[j], s.slots[c].q);
+    assert(strip(a) == strip(m.acts) && starts(a)) by {
+        reveal(wholes);
+    }
+    assert(starts(m.acts)) by {
+        assert(ticks_ok(s.hist, m));
+    }
+    lemma_blind(h, a);
+    lemma_blind(h, m.acts);
+    crate::numbers::lemma_numbers_rise(h, m);
+    assert(slot_told(s.hist, s.cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    assert(m.acts.is_prefix_of(m.acts)) by {
+        assert(m.acts.take(m.acts.len() as int) =~= m.acts);
+    }
+    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
+    crate::ran::lemma_tls_told(h, cfg, m, q.log);
+    lemma_blind_tls(h, cfg, l, m, a);
+    lemma_blind_tls(h, cfg, m, m, m.acts);
+}
+
 /// What the acts before a unit say: `a` the whole ones of the life of slot `c`.
 pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
@@ -475,7 +529,8 @@ pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServ
 {
     hide(tls::server::spec_on_crypto);
     let j = w.who[c];
-    let (a, m, q) = (fs[j], w.ls[j], s.slots[c].q);
+    let (a, m) = (fs[j], w.ls[j]);
+    lemma_told_log(h, cfg, l, s, w, fs, c);
     assert(strip(a) == strip(m.acts) && starts(a)) by {
         reveal(wholes);
     }
@@ -489,16 +544,6 @@ pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServ
     lemma_blind(h, a);
     lemma_blind(h, m.acts);
     crate::numbers::lemma_numbers_rise(h, m);
-    assert(slot_told(s.hist, s.cfg, m, q)) by {
-        reveal(heard_ok);
-    }
-    assert(m.acts.is_prefix_of(m.acts)) by {
-        assert(m.acts.take(m.acts.len() as int) =~= m.acts);
-    }
-    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
-    crate::ran::lemma_tls_told(h, cfg, m, q.log);
-    lemma_blind_tls(h, cfg, l, m, a);
-    lemma_blind_tls(h, cfg, m, m, m.acts);
 }
 
 /// `lemma_before_unit`'s TLS part: whatever addresses the client used.

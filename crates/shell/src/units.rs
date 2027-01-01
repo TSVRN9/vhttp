@@ -653,7 +653,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
             // the due slot's timers are then later than `now`
-            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
+            timer_ran(old(self).view(), now, r.0, final(self).view()),
             // slot `at`, if it is due
             slot_due(old(self).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
             // it is never put off: it issued from the pool's first four ranges alone, every range new to the table, or (no draw
@@ -680,7 +680,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             units_frame(old(self).view(), final(self).view(), Some(c)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             ring_grew(old(self).view().backlog, final(self).view().backlog),
-            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
+            timer_ran(old(self).view(), now, r.0, final(self).view()),
             // the connection keeps its place in the table, once none of its updates waited
             old(self).view().slots[c].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
                 find_key(old(self).view().route.cids, k) == Some(c) ==> find_key(final(self).view().route.cids, k) == Some(c),
@@ -867,6 +867,8 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
         quictls::api::qs_resets_with(q, cfg.reset_key),
         // ... and no record waits in its recovery's queue, as at `accept` (`Units::transmit`'s requires).
         crate::theorem::none_waiting(q),
+        // ... and keeps its own invariant (`QuicServerApi::lemma_wf`), with the handshake's deadline as `sat_hs` sets it.
+        quic::api::conn::conn_inv(sat_hs(q).v_conn_spec()),
     ensures
         ({
             let s0 = sat_boot_view(cfg, quic::api::route::route_empty());
@@ -1037,6 +1039,8 @@ pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, no
         units_inv(s),
         s.slots.contains_key(c),
         crate::theorem::none_waiting(s.slots[c].q),
+        // each connection's own (`QuicServerApi::lemma_wf`): a `ready` one stays so (`sends_chain`)
+        quic::api::conn::conn_inv(s.slots[c].q.v_conn_spec()),
         transmit_step(s.slots[c].q, now, q1, None, Seq::empty()),
         work_due(q1) ==> s.backlog.contains(c),
     ensures
@@ -1053,7 +1057,12 @@ pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, no
     assert(crate::theorem::none_waiting(q1)) by {
         reveal(transmit_step);
     }
-    assert(sends_chain(s, c, now, s2, seq![s.slots[c].q, q1], Seq::empty()));
+    let q0 = s.slots[c].q;
+    crate::wake::lemma_transmit_later(q0, now, q1, None, Seq::empty());
+    crate::order::lemma_chain_ready_one(q0, now);
+    crate::order::lemma_chain_ready_push(seq![q0], now, q1);
+    assert(seq![q0].push(q1) =~= seq![q0, q1]);
+    assert(sends_chain(s, c, now, s2, seq![q0, q1], Seq::empty()));
     lemma_sat_moved(s, c, q1);
     assert(units_inv(s2));
 }

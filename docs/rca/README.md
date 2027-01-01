@@ -51,6 +51,8 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-27-server-name-has-no-use.md`: RFC 8446 §9.2's server_name was met by a remark; now a ruling with a lemma behind it (C20).
 - `2026-12-26-ends-the-acts-do-not-show.md`: three lawful closes that `act_ok` refused: before an ACK behind the violation, to the path the client left, and one that could not be sent (C6).
 - `2026-12-28-starved-draw-drops-a-datagram.md`: a datagram of a connection was dropped uncounted when the draw had no fresh connection ID, which only issuing needs (C6).
+- `2026-12-28-loss-pass-not-due.md`: the loss timer ran the loss pass in every packet number space, due or not; a pass now needs news from an ACK or a loss time that is reached (C20).
+- `2026-12-30-evict-no-probe.md`: a poll gave packets up for a probe that could not go, and sent nothing (C20).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
@@ -231,7 +233,10 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-28-reverts-to-the-path-left.md`: a client that came back to a validated path was not the newest of the validation history there, so a copied packet from a false address had the server revert to the path the client had left (RFC 9000 §9.3.2); both statements read the order the same way (C6).
 - `2026-12-28-reply-in-the-turn.md`: a server that had read a request's stream error could answer it as a good one in the same turn, and then owed no RESET_STREAM (C12).
 - `2026-12-28-owed-answer-reset.md`: the statement let a RESET_STREAM stand for the 431, 421 or 501 owed, or cut it with H3_REQUEST_REJECTED; `frame_ok` and `resets_reasoned` narrowed (C12).
+- `2026-12-28-discard-dropped-losses.md`: a discard of a space between two pumps dropped the losses the controller had yet to take, so persistent congestion went undeclared and the window stayed open; mended: the controller takes them still (C6).
+- `2026-12-28-eviction-split-one-loss.md`: room was made a packet at a time, so two packets that one look for losses calls one loss could be counted as two, neither persistent; an eviction in an acknowledged space now takes three as one lot (C12).
 - `2026-12-28-quick-ignored-the-seed.md`: `scripts/quick.sh` ran seed 0 whatever `SEED` was, so some reported five-seed runs were one; it takes `SEED` as `dev.sh` does (C11).
+- `2026-12-29-delay-at-the-pump.md`: persistent congestion was judged by the client's `max_ack_delay` as at the pump, not as when the packets were declared lost, so transport parameters that came between kept the window open; a lost batch and its `Lost` acts carry the delay (C12).
 - `2026-12-28-reset-behind-an-opened-packet.md`: a Stateless Reset behind a packet that opened and was not processed was never looked for; the last 16 bytes are compared whatever the first packet did (C6).
 - `2026-12-28-a-deadline-that-moved.md`: a path validation was timed by the PTO as it was when the timer looked, so a late acknowledgement moved its end past the time at which `master::current_path` has the server back (C9).
 - `2026-12-29-merge-checked-by-cargo-check.md`: a merge resolved `act_ok.rs` to call a definition the other side had removed; `cargo check` passed, as it reads no spec code (C11).

@@ -114,17 +114,17 @@ pub(crate) proof fn lemma_sub_skip(e: Ents, n: int)
     }
 }
 
-/// An eviction: record `n` goes.
-pub(crate) proof fn lemma_sub_remove(e: Ents, n: int)
+/// An eviction: records `i..j` go.
+pub(crate) proof fn lemma_sub_hole(e: Ents, i: int, j: int)
     requires
-        0 <= n < e.len(),
+        0 <= i <= j <= e.len(),
     ensures
-        ents_sub(e, e.remove(n)),
+        ents_sub(e, e.subrange(0, i) + e.subrange(j, e.len() as int)),
 {
     reveal(ents_sub);
-    let f = e.remove(n);
+    let f = e.subrange(0, i) + e.subrange(j, e.len() as int);
     assert forall|m: int| #![trigger f[m]] 0 <= m < f.len() implies has_rec(e, f[m]) by {
-        assert(f[m] == e[if m < n { m } else { m + 1 }]);
+        assert(f[m] == e[if m < i { m } else { m - i + j }]);
     }
 }
 

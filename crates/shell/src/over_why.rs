@@ -771,6 +771,8 @@ pub proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         }),
     ensures
         end_told(h, b, run[k].hist.len() as int),
+        crate::gone_told::end_kept(h, b, run[k].hist.len() as int),
+        closed_by_us(h, b) is Some || last_close(frames_in(h, b)) is Some || token_came(h, b, run[k].hist.len() as int),
         peer_end(run[m].slots[c].q.h3s.conn) ==> last_close(frames_in(h, b)) is Some,
 {
     hide(server_ok_run);
@@ -783,10 +785,11 @@ pub proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_hist_on(h, cfg, run, units, m, k);
     crate::client_reset::lemma_view_told(h, cfg, run, units, m, c);
     lemma_logs_as(h, s, l, q);
+    crate::gone_told::lemma_tok_came(h, cfg, run, units, m, c);
     lemma_drain_gone(h, l.acts, b, s.hist.len() as int, run[k].hist.len() as int, q.h3s.conn);
 }
 
-proof fn lemma_hist_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int)
+pub(crate) proof fn lemma_hist_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= m <= k < run.len(),
@@ -877,7 +880,7 @@ proof fn lemma_logs_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, k).0.who.contains_key(c),
         ({
             let v = run[k].slots[c].q.h3s.conn;
-            closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log)
+            closed_sent(v) || peer_end(v) || tok_since(run, units, k, c) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log)
         }),
     ensures
         ({
@@ -892,6 +895,7 @@ proof fn lemma_logs_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     crate::taken::lemma_prefix(h, cfg, run, units, k);
     crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
     lemma_logs_as(h, s, l, q);
+    crate::gone_told::lemma_tok_came(h, cfg, run, units, k, c);
     lemma_logs_gone(h, l.acts, s.hist.len() as int, q.h3s.conn);
     reveal(end_known);
 }
@@ -917,7 +921,7 @@ pub proof fn lemma_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         ({
             let v = run[k].slots[c].q.h3s.conn;
-            &&& v.v_phase_spec() is Draining ==> peer_end(v) || token_end(run[k].hist, v)
+            &&& v.v_phase_spec() is Draining ==> peer_end(v) || tok_since(run, units, k, c)
             &&& v.v_phase_spec() is Closing && !closed_sent(v) ==> v.v_closes() == 0
             &&& v.v_phase_spec() is Closed ==> over_told(run[k].hist, run[k].last_now, since(run, units, k, c), v)
         }),
@@ -967,7 +971,7 @@ proof fn lemma_end_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing),
         ({
             let v = run[k].slots[c].q.h3s.conn;
-            !(closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log))
+            !(closed_sent(v) || peer_end(v) || tok_since(run, units, k, c) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log))
         }),
     ensures
         ({
@@ -1013,7 +1017,7 @@ pub proof fn lemma_end_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_state(h, cfg, run, units, ls, k, c);
     if v.v_phase_spec() is Closing && !closed_sent(v) {
         lemma_end_closing(h, cfg, run, units, ls, k, c);
-    } else if closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
+    } else if closed_sent(v) || peer_end(v) || tok_since(run, units, k, c) || retire_end(v) || quic::api_spec::numbered::spent_all(v.out_log) {
         lemma_logs_end(h, cfg, run, units, ls, k, c);
     } else {
         lemma_end_waited(h, cfg, run, units, ls, k, c);

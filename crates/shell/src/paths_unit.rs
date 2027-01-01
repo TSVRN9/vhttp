@@ -315,6 +315,7 @@ proof fn lemma_read_at(g: Dg, k: int)
 }
 
 /// What `qs_of`, `os_of` and `runs` say at entry `k`.
+#[verifier::spinoff_prover]
 proof fn lemma_read_parts(g: Dg, k: int)
     requires
         g.unit_runs(),

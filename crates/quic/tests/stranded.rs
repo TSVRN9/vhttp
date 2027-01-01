@@ -73,6 +73,8 @@ fn open_with(tp: &TransportParams, pp: &TransportParams) -> Client {
     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), true, Tracked::assume_new());
     c.on_peer_params(pp, 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+    // our IDs are drawn by the timer that the handshake arms, due at once
+    c.on_timeout_b(10, &rnd(2), Tracked::assume_new());
     let mut t = Client { c, pn: 0, ids: vec![], challenge: [None; 3] };
     t.drain(20);
     t

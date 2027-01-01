@@ -44,10 +44,10 @@ pub const LOCAL_CID_LEN: usize = 8;
 /// At most this many of our CIDs are active at once, whatever the peer's limit.
 pub const ISSUE_CAP_ACTIVE: u64 = 4;
 
-// Lifetime cap on CIDs issued (§5.1.1 MAY).
 /// How long after a draw that repeated an ID before the next (µs): the timer's own granularity (RFC 9002 §6.1.2).
 pub const REDRAW_WAIT: u64 = 1_000;
 
+// Lifetime cap on CIDs issued (§5.1.1 MAY).
 pub const ISSUE_CAP_LIFETIME: usize = 16;
 
 /// The highest local `active_connection_id_limit` that `local_tp_ok` allows.
@@ -214,6 +214,54 @@ pub open spec fn room_for_id(l: LocalCids, limit: u64) -> bool {
 pub open spec fn draw_refused(l: LocalCids, rand: Seq<u8>, n: int) -> bool {
     exists|j: int| 0 <= j < n && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
         || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))))
+}
+
+/// Draw `j` of `rand` holds the ID numbered `e`, or one with its reset token.
+pub open spec fn draw_clashes(l: LocalCids, rand: Seq<u8>, j: int, e: int) -> bool {
+    l.ever_spec()[e].0@ == rand.subrange(24 * j, 24 * j + 8)
+        || l.ever_spec()[e].1@ == rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))
+}
+
+/// One of `rand`'s four draws clashed with an ID issued before the first `m`, or with another draw of `rand`: a real repeat,
+/// not the ID that a draw itself became.
+pub open spec fn draw_repeated(l: LocalCids, m: int, rand: Seq<u8>) -> bool {
+    exists|j: int, e: int| 0 <= j < 4 && 0 <= e < l.ever_spec().len() && #[trigger] draw_clashes(l, rand, j, e) && (e < m
+        || exists|c: int| 0 <= c < 4 && c != j && l.ever_spec()[e].0@ == #[trigger] rand.subrange(24 * c, 24 * c + 8))
+}
+
+/// A draw refused before any was issued is a repeat.
+pub proof fn lemma_refused_repeated(l: LocalCids, rand: Seq<u8>)
+    requires
+        draw_refused(l, rand, 4),
+    ensures
+        draw_repeated(l, l.ever_spec().len() as int, rand),
+{
+    let j = choose|j: int| 0 <= j < 4 && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
+        || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))));
+    let c = rand.subrange(24 * j, 24 * j + 8);
+    let v = l.ever_spec();
+    let e = if ever_has_cid(v, c) {
+        choose|e: int| 0 <= e < v.len() && (#[trigger] v[e]).0@ == c
+    } else {
+        choose|e: int| 0 <= e < v.len() && (#[trigger] v[e]).1@ == rfc_reset_token(l.reset_key_spec(), c)
+    };
+    assert(draw_clashes(l, rand, j, e));
+}
+
+/// A repeat stands once one more ID is issued.
+pub proof fn lemma_repeated_on(l: LocalCids, l2: LocalCids, m: int, rand: Seq<u8>)
+    requires
+        draw_repeated(l, m, rand),
+        l2.reset_key_spec() == l.reset_key_spec(),
+        l2.ever_spec().len() == l.ever_spec().len() + 1,
+        l2.ever_spec().drop_last() == l.ever_spec(),
+    ensures
+        draw_repeated(l2, m, rand),
+{
+    let (j, e) = choose|j: int, e: int| 0 <= j < 4 && 0 <= e < l.ever_spec().len() && #[trigger] draw_clashes(l, rand, j, e) && (e < m
+        || exists|c: int| 0 <= c < 4 && c != j && l.ever_spec()[e].0@ == #[trigger] rand.subrange(24 * c, 24 * c + 8));
+    assert(l2.ever_spec()[e] == l2.ever_spec().drop_last()[e]);
+    assert(draw_clashes(l2, rand, j, e));
 }
 
 /// Every reset token of `v` is the one its CID has under the static key `key`. Opaque (rlimit): the
@@ -2016,6 +2064,8 @@ spec fn ev_past(ev: EvictedCids, rpt: u64) -> bool {
 spec fn ev_known(ev: EvictedCids, got: Map<u64, (Seq<u8>, Option<[u8; 16]>)>) -> bool {
     &&& forall|i: int| 0 <= i < ev.pending_spec().len() ==> got.dom().contains(#[trigger] ev.pending_spec()[i])
     &&& forall|i: int| 0 <= i < ev.unacked_spec().len() ==> got.dom().contains(#[trigger] ev.unacked_spec()[i])
+    // ... and each retired with such a path is one too.
+    &&& forall|s: u64| #[trigger] ev.gone_spec(s) ==> got.dom().contains(s)
 }
 
 /// `n` has `o`'s evicted CIDs, but for those below Retire Prior To.
@@ -2340,6 +2390,7 @@ impl PeerCids {
             self.zero_len_spec() ==> forall|i: int| 0 <= i < self.entries().len() ==> (#[trigger] self.entries()[i]).1@.len() == 0,
             // `evict_cid`'s.
             forall|s: u64| #[trigger] self.evicted(s) && s >= self.largest_rpt_spec() ==> !peer_has_seq(self.entries(), s),
+            forall|s: u64| #[trigger] self.evicted(s) ==> self.received_cids().dom().contains(s),
             self.evict_pending_spec().len() + self.evict_unacked_spec().len() <= crate::cid_evict::EVICT_RETIRE_CAP,
             forall|s: u64| s < self.largest_rpt_spec() ==> #[trigger] self.retired(s),
             entries_recv(self.entries(), self.received_cids()),
@@ -2825,6 +2876,8 @@ impl PeerCids {
                 | #[trigger]
                     peer_has_cid(old(self).entries(), c) ==> peer_has_cid(final(self).entries(), c)
                 &&& rpt_applied(*old(self), *final(self), seq, cid@, token@, rpt)
+                // An ID is left unused, unless the new one is the one now sent with.
+                &&& final(self).current_spec() != seq ==> exists|i: int| 0 <= i < final(self).entries().len() && !(#[trigger] final(self).entries()[i]).3
             },
     {
         proof { reveal(rings_of); }
@@ -3015,6 +3068,8 @@ impl PeerCids {
                 | #[trigger]
                     peer_has_cid(old(self).entries(), c) ==> peer_has_cid(final(self).entries(), c)
                 &&& rpt_applied(*old(self), *final(self), seq, cid@, token@, rpt)
+                // An ID is left unused, unless the new one is the one now sent with.
+                &&& final(self).current_spec() != seq ==> exists|i: int| 0 <= i < final(self).entries().len() && !(#[trigger] final(self).entries()[i]).3
             },
     {
         proof { reveal(rings_of); }
@@ -3080,6 +3135,8 @@ impl PeerCids {
             final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids().insert(seq, (cid@, Some(token))),
             !peer_has_seq(old(self).entries(), seq),
+            // An ID is left unused, unless the new one is the one now sent with.
+            final(self).current_spec() != seq ==> exists|i: int| 0 <= i < final(self).entries().len() && !(#[trigger] final(self).entries()[i]).3,
             cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
             final(self).entries().len() <= local_limit,
             final(self).largest_rpt_spec() == if rpt > old(self).largest_rpt_spec() {
@@ -3128,6 +3185,21 @@ impl PeerCids {
             let e3 = self.active@;
             let w = choose|w: int| 0 <= w < e2.len() && same_at(#[trigger] e2[w], seq, cid@, token@);
             assert(same_at(e3[w], seq, cid@, token@));
+            if self.current != seq {
+                assert(!peer_has_seq(e0, seq)) by {
+                    if peer_has_seq(e0, seq) {
+                        let x = choose|x: int| 0 <= x < e0.len() && (#[trigger] e0[x]).0 == seq;
+                        assert(same_at(e0[x], seq, cid@, token@) || clash_at(e0[x], seq, cid@, token@));
+                    }
+                }
+                assert(!peer_used(e1, seq)) by {
+                    if peer_used(e1, seq) {
+                        assert(peer_has_seq(e1, seq));
+                    }
+                }
+                assert(!peer_used(e3, seq));
+                assert(!e3[w].3);
+            }
             assert(peer_has_seq(e3, cur0) <==> peer_has_seq(e1, cur0));
             if k == 0 {
                 assert(e1 =~= e0);

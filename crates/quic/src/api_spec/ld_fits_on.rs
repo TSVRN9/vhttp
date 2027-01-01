@@ -44,7 +44,7 @@ proof fn lemma_poll_full(a: LdState, act: LdAct, b: LdState)
         ld_step(a, act, b),
         rec_inv(a.v),
         poll_act(act),
-        makes_room(act) ==> crowded(a),
+        makes_room(act) ==> scarce(act, a),
     ensures
         makes_room(act) || full(a.v) ==> full(b.v),
         (act matches LdAct::Sent { r, probe, .. } && !probe && r.size > 0 && !cc_gated(r.path_datagram, r.frames)) ==> !full(a.v),
@@ -85,7 +85,7 @@ proof fn lemma_at_poll(r: LdRun, i: int, v: int)
         ld_step(r.at(v), r.steps[v].act, r.at(v + 1)),
         rec_inv(r.at(v).v),
         poll_act(r.steps[v].act),
-        makes_room(r.steps[v].act) ==> crowded(r.at(v)),
+        makes_room(r.steps[v].act) ==> scarce(r.steps[v].act, r.at(v)),
 {
     reveal(polls_on);
     lemma_step_at(r, v);
@@ -208,7 +208,7 @@ pub proof fn lemma_cwnd_step_on(r: LdRun, i: int, q: PathId)
         ({
             let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
             let (p, c, d) = (takes(s, act), s.v.cc[q], t.v.cc[q]);
-            let e = if p.len() > 0 && live(s.v, p[0]) && p[0].r.path == q {
+            let e = if p.len() > 0 && (p[0].lost || live(s.v, p[0])) && p[0].r.path == q {
                 if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) }
             } else {
                 c
@@ -252,7 +252,7 @@ proof fn lemma_cwnd_pump_on(s: LdState, mad: u64, t: LdState, q: PathId)
         ({
             let act = LdAct::Pump { mad, now: s.clock };
             let (p, c, d) = (takes(s, act), s.v.cc[q], t.v.cc[q]);
-            let e = if p.len() > 0 && live(s.v, p[0]) && p[0].r.path == q {
+            let e = if p.len() > 0 && (p[0].lost || live(s.v, p[0])) && p[0].r.path == q {
                 if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) }
             } else {
                 c
@@ -267,11 +267,12 @@ proof fn lemma_cwnd_pump_on(s: LdState, mad: u64, t: LdState, q: PathId)
     if v.teardown == 0 && v.backlog.len() > 0 {
         let x = v.backlog[0];
         let r = x.records[x.next as int];
-        if x.gen == v.space_gen[x.space as int] && x.next + 1 >= x.records.len() && x.lost {
-            let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_account(v, x, r, s.clock) };
-            assert(t.v == pc_apply(done, x.records, x.floor, x.est, mad));
+        if x.lost && pc_due(v, x) {
+            let done = SpecRecovery { backlog: t.v.backlog, ..pump_mid(v, x, r, s.clock) };
+            assert(t.v == pc_apply(done, x));
             assert(done.cc.contains_key(q) && done.rtt == v.rtt);
-            super::ld_rtt::lemma_declared_same(x.records, q, done.cc[q], t.v.cc[q], pc_rtt(done.rtt[q], x.floor), pc_rtt(t.v.rtt[q], x.floor), est_dur(x.est, q, mad));
+            super::ld_rtt::lemma_declared_same(pc_upto(x), q, done.cc[q], t.v.cc[q], pc_rtt(done.rtt[q], x.floor), pc_rtt(t.v.rtt[q], x.floor), est_dur(x.est, q, x.mad));
+            super::ld_rtt::lemma_declared_same(pc_before(x, q), q, done.cc[q], t.v.cc[q], pc_rtt(done.rtt[q], x.floor), pc_rtt(t.v.rtt[q], x.floor), est_dur(x.est, q, x.mad));
         }
     }
 }

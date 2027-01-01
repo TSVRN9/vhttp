@@ -36,6 +36,12 @@ verus! {
 
 /// The table `pa` says of each path of `m` what the acts `a` do of its address: validated, and no challenge but one sent there.
 /// Its paths are those of `m`, and the handshake's is validated.
+/// Each data a path not yet validated takes counts for its address: it is one of the newest that the acts sent there.
+pub open spec fn takes_counted(h: Seq<Ev>, a: Seq<Act>, pa: Paths, m: Map<PathId, Addr>) -> bool {
+    forall|p: PathId, d: [u8; 8]| m.contains_key(p) && !(pa.state_spec(p) is Validated) && #[trigger] quic::path::takes(pa.path(p), d) ==> answer_counts(h, a, m[p],
+        d@, false)
+}
+
 pub open spec fn frame_agree(h: Seq<Ev>, a: Seq<Act>, pa: Paths, hs: PathId, m: Map<PathId, Addr>) -> bool {
     &&& forall|p: PathId| #[trigger] pa.has(p) <==> m.contains_key(p)
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> (pa.state_spec(p) is Validated <==> validated(h, a, m[p]))
@@ -128,6 +134,30 @@ pub proof fn lemma_recent_taken(pa: Paths, p: PathId, a: [u8; 8])
     let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && #[trigger] s[k] == a@;
     let b = lemma_newest_taken(x, k);
     assert(b =~= a);
+}
+
+/// The cut with one frame more answers, besides, what that frame does.
+pub(crate) proof fn lemma_cut_resp(o: Act, n: int, d: Seq<u8>)
+    requires
+        o is Opened,
+        0 <= n < o->Opened_p.frames.len(),
+    ensures
+        answered_by(cut_to(o, n + 1), d) <==> answered_by(cut_to(o, n), d) || o->Opened_p.frames[n] == SpecFrame::PathResponse(d),
+{
+    let fs = o->Opened_p.frames;
+    assert(fs.take(n + 1) =~= fs.take(n).push(fs[n]));
+    let y = SpecFrame::PathResponse(d);
+    if fs.take(n).contains(y) {
+        let i = choose|i: int| 0 <= i < n && fs.take(n)[i] == y;
+        assert(fs.take(n + 1)[i] == y);
+    }
+    if fs[n] == y {
+        assert(fs.take(n + 1)[n] == y);
+    }
+    if fs.take(n + 1).contains(y) {
+        let i = choose|i: int| 0 <= i < n + 1 && #[trigger] fs.take(n + 1)[i] == y;
+        assert(i < n ==> fs.take(n)[i] == y);
+    }
 }
 
 /// The acts with the first `n + 1` frames validate what they did with the first `n`, and where the frame is a PATH_RESPONSE, the

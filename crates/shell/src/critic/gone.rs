@@ -208,7 +208,7 @@ proof fn lemma_hasty_logs(r: Run)
         lemma_retire_frame(h, a, n);
     }
     if asked_path(h, a) {
-        let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+        let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x) && newest_ask(h, a, i, x);
         crate::asked_from::lemma_asks_frame(h, a, i, d, x);
     }
 }
@@ -250,17 +250,31 @@ pub proof fn lemma_retired_long_ago_rejects(a: Seq<Act>, m: int)
     }
 }
 
-/// Every PATH_CHALLENGE was answered, and no two addresses were sent the same data: that we asked once excuses no silence any more
-/// (docs/areas/cl-received.md, e4-end-wide).
+/// A NEW_CONNECTION_ID that asks to retire no more than a frame processed before it did, one sent again among them, is no
+/// reason: what it asks to retire is gone already (RFC 9000 §19.15; docs/areas/cl-asleep10.md).
+pub proof fn lemma_sent_again_rejects(a: Seq<Act>, n: int, j: int, m: int, i: int)
+    requires
+        0 <= n < a.len() && a[n] is Opened && 0 <= j < a[n]->Opened_p.frames.len(),
+        a[n]->Opened_p.frames[j] is NewConnectionId,
+        0 <= m && (m < n || m == n && i < j),
+        asked_below(a, m, i, a[n]->Opened_p.frames[j]->NewConnectionId_retire_prior_to),
+    ensures
+        !repeats_at(a, n, j),
+{
+}
+
+/// The newest PATH_CHALLENGE to each address was answered, and no two addresses were sent the same data: that we asked, or that an
+/// older one was lost, excuses no silence any more (docs/areas/cl-received.md, e4-end-wide; docs/areas/cl-asleep10.md).
 pub proof fn lemma_answered_path_rejects(h: Seq<Ev>, a: Seq<Act>)
     requires
-        forall|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_at(h, a, i, d, x) ==> answered_since(a, i, d) && !asks_else(h, a, d, x),
+        forall|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_at(h, a, i, d, x) && newest_ask(h, a, i, x) ==> answered_since(a, i, d)
+            && !asks_else(h, a, d, x),
     ensures
         !asked_path(h, a),
 {
-    assert forall|i: int, d: Seq<u8>, x: Addr| !#[trigger] asks_open(h, a, i, d, x) by {
-        if asks_at(h, a, i, d, x) {
-            assert(answered_since(a, i, d) && !asks_else(h, a, d, x));
+    assert forall|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x) implies !newest_ask(h, a, i, x) by {
+        if newest_ask(h, a, i, x) {
+            assert(asks_at(h, a, i, d, x));
         }
     }
 }

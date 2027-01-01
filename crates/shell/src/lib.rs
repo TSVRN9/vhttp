@@ -141,6 +141,8 @@ pub mod flushed;
 pub mod handler;
 pub mod fed;
 pub mod fed_once;
+#[cfg(verus_keep_ghost)]
+pub mod flags;
 pub mod tp_ids;
 pub mod story;
 pub mod strip;
@@ -256,6 +258,7 @@ pub mod paths_lasts;
 #[cfg(verus_keep_ghost)]
 pub mod paths_valid;
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
 pub mod paths_heard;
@@ -265,6 +268,8 @@ pub mod paths_cases;
 pub mod paths_fresh;
 #[cfg(verus_keep_ghost)]
 pub mod paths_pumped;
+#[cfg(verus_keep_ghost)]
+pub mod sent_persisted;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
@@ -294,6 +299,21 @@ pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
 #[cfg(verus_keep_ghost)]
+pub mod home_lots;
+#[cfg(verus_keep_ghost)]
+pub mod home_timed;
+#[cfg(verus_keep_ghost)]
+pub mod home_judged;
+#[cfg(verus_keep_ghost)]
+pub mod home_look;
+pub mod order;
+#[cfg(verus_keep_ghost)]
+pub mod home_excepted;
+#[cfg(verus_keep_ghost)]
+pub mod home_told;
+#[cfg(verus_keep_ghost)]
+pub mod home_judged_life;
+#[cfg(verus_keep_ghost)]
 pub mod linked_all;
 #[cfg(verus_keep_ghost)]
 pub mod home_room;
@@ -307,6 +327,8 @@ pub mod home_used;
 pub mod home_ack;
 #[cfg(verus_keep_ghost)]
 pub mod home_log;
+#[cfg(verus_keep_ghost)]
+pub mod home_tidy;
 #[cfg(verus_keep_ghost)]
 pub mod home_run;
 #[cfg(verus_keep_ghost)]
@@ -606,6 +628,10 @@ pub mod uses_close;
 #[cfg(verus_keep_ghost)]
 pub mod uses_held;
 #[cfg(verus_keep_ghost)]
+pub mod gone_free;
+#[cfg(verus_keep_ghost)]
+pub mod gone_left;
+#[cfg(verus_keep_ghost)]
 mod uses_initial;
 #[cfg(verus_keep_ghost)]
 mod ended_arms;
@@ -883,9 +909,20 @@ pub mod pathed_probe;
 pub mod roads;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
-pub mod redrawn;
+pub mod redue;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod new_ids;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod left_id;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod marks;
 #[cfg(verus_keep_ghost)]
 pub mod id_quiet;
+#[cfg(verus_keep_ghost)]
+pub mod moved_ids;
 #[cfg(verus_keep_ghost)]
 pub mod unreplied;
 pub mod woven;

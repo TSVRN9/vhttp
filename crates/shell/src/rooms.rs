@@ -8,7 +8,9 @@ use vstd::prelude::*;
 use crate::exact::*;
 use crate::home_unit::acts_as;
 use crate::home_end::lemma_transmit_acts;
-use crate::judged_run::{lemma_flights_cat, lemma_whole_flights};
+use crate::judged_run::{lemma_flights_cat, lemma_flights_marks, lemma_whole_flights};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::LdAct;
 use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
@@ -159,7 +161,7 @@ proof fn lemma_chain_logged(old: SpecServer, c: ConnId, now: u64, new: SpecServe
 
 /// What state `n` of the chain had sent: what the life had, with the first `n` of the unit's datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_count(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, x: Rec,
+pub(crate) proof fn lemma_chain_count(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, a: Seq<Act>, x: Rec,
     gs: Seq<Seq<nat>>, n: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
@@ -201,6 +203,158 @@ proof fn lemma_chain_count(old: SpecServer, c: ConnId, now: u64, new: SpecServer
         assert(chain_rec(chain, old.slots[c].addrs, a.len() as int, x, n) == Rec { r: chain[n].h3s.conn.ld, addrs: old.slots[c].addrs, n: a.len() + n });
         assert(tied(sents(chain[n].h3s.conn.ld.steps), flights(new.hist, b), old.slots[c].addrs));
         reveal(tied);
+    }
+}
+
+/// Step `v` of the history that state `top` of a transmit's chain left, `top` one of an open connection or one that sent
+/// more than closes: the poll that took it reports and fires nothing, and gives a lot up only where it sends a datagram,
+/// before the first of its packets (RFC 9002 §6.2.4).
+#[verifier::spinoff_prover]
+proof fn lemma_step_poll(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, top: int, v: int) -> (n: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        rec_at(old.slots[c].q.h3s.conn, now),
+        0 <= top <= new.hist.len() - old.hist.len() + 1,
+        top <= new.hist.len() - old.hist.len() ==> ran(chain, top),
+        top == new.hist.len() - old.hist.len() + 1 ==> chain[top].h3s.conn.v_phase_spec() is Open,
+        chain[0].h3s.conn.ld.steps.len() <= v,
+    ensures
+        chain[top].h3s.conn.ld.grew(chain[0].h3s.conn.ld),
+        v < chain[top].h3s.conn.ld.steps.len() ==> {
+            let r = chain[top].h3s.conn.ld;
+            &&& 0 <= n <= new.hist.len() - old.hist.len()
+            &&& ran(chain, n)
+            &&& !(r.steps[v].act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto)
+            &&& r.steps[v].act is Evicted ==> n < new.hist.len() - old.hist.len() && sents(r.steps.take(v)) == sents(chain[n].h3s.conn.ld.steps)
+        },
+    decreases top,
+{
+    let (n0, kk) = (old.hist.len() as int, new.hist.len() - old.hist.len());
+    if top == 0 {
+        quic::api_spec::ld_run::lemma_grew_refl(chain[0].h3s.conn.ld);
+        return 0;
+    }
+    let (m, p, q) = (top - 1, chain[top - 1], chain[top]);
+    assert(chain[0] == old.slots[c].q);
+    // the state before is an open one
+    if m < kk {
+        assert(sent_at(new.hist, n0, old.slots[c], now, paths, chain, m));
+    }
+    lemma_rooms_chain(old, c, now, new, chain, paths, m);
+    let out = if m < kk { ev_data(new.hist[n0 + m]) } else { Seq::empty() };
+    let path = if m < kk { Some(paths[m]) } else { None };
+    if m == kk && p == q {
+        assert(ran(chain, m));
+        return lemma_step_poll(old, c, now, new, chain, paths, m, v);
+    }
+    lemma_rec_transmit(p, now, q, path, out);
+    assert(ran(chain, m));
+    let n = lemma_step_poll(old, c, now, new, chain, paths, m, v);
+    quictls::qsg::polls::lemma_polls_transmit(p, now, q, path, out);
+    let (a, b) = (p.h3s.conn.ld, q.h3s.conn.ld);
+    assert(ld_polled(a, b, p.h3s.conn.v_peer_mad_spec(), path is None));
+    assert(b.grew(a) && forall|u: int| a.steps.len() <= u < b.steps.len() ==> !((#[trigger] b.steps[u]).act is Acked) && !(b.steps[u].act is Lost) && !(b.steps[u].act is Pto)
+        && (b.steps[u].act is Evicted ==> sents(b.steps.take(u)) == sents(a.steps) && path is Some)) by {
+        reveal(ld_polled);
+        reveal(quic::api_spec::ld_run::unevicted);
+    }
+    quic::api_spec::ld_run::lemma_grew_trans(chain[0].h3s.conn.ld, a, b);
+    if v < a.steps.len() {
+        assert(b.steps[v] == a.steps[v] && b.steps.take(v) =~= a.steps.take(v)) by {
+            reveal(LdRun::grew);
+            assert(b.steps.subrange(0, a.steps.len() as int) == a.steps);
+            assert(b.steps.subrange(0, a.steps.len() as int)[v] == b.steps[v]);
+        }
+        n
+    } else {
+        assert(a.steps.len() >= chain[0].h3s.conn.ld.steps.len()) by {
+            reveal(LdRun::grew);
+        }
+        m
+    }
+}
+
+/// RFC 9002 §6.2.4: the history that state `top` of an open connection's transmit left gives a lot up only before the first
+/// packet of a datagram sent.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_unit_lots(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, top: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ({
+            let (old, new) = (run[i], run[i + 1]);
+            let chain = chain_of(old, c, units[i]->Transmit_now, new).0;
+            &&& 0 <= top <= new.hist.len() - old.hist.len() + 1
+            &&& top <= new.hist.len() - old.hist.len() ==> ran(chain, top)
+            &&& top == new.hist.len() - old.hist.len() + 1 ==> chain[top].h3s.conn.v_phase_spec() is Open
+        }),
+    ensures
+        ({
+            let (old, new) = (run[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let (e, r) = (old.slots[c].q.h3s.conn.ld, chain_of(old, c, units[i]->Transmit_now, new).0[top].h3s.conn.ld);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            &&& r.grew(e)
+            &&& crate::home_fired::lots_between(r, e.steps.len() as int, xs)
+            &&& forall|v: int| e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let now = u->Transmit_now;
+    let j = w.who[c];
+    let (q0, n0, kk) = (old.slots[c].q, old.hist.len() as int, new.hist.len() - old.hist.len());
+    let o = q0.h3s.conn.ld.steps.len() as int;
+    let a = w.ls[j].acts;
+    crate::judged_run::lemma_unit_at(h, cfg, run, units, i);
+    assert(0 <= j < w.ls.len()) by {
+        reveal(crate::judged_run::unit_at);
+        assert(old.slots.dom().contains(c));
+    }
+    assert(world_ok(old, w) && unit_ok(old, u, new) && unit_turn(old, u) && old.hist.is_prefix_of(new.hist)) by {
+        reveal(crate::judged_run::unit_at);
+    }
+    lemma_transmit_acts(h, cfg, run, units, i, j);
+    lemma_recs_at(h, cfg, run, units, i, c);
+    let x = crate::recovered::recs_of(run, units, i)[j];
+    assert(sent_ok(old, c, now, new) && now == old.last_now);
+    assert(rec_at(q0.h3s.conn, now)) by {
+        reveal(conn_rec);
+    }
+    let (chain0, paths0) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    let x0 = (chain0, paths0);
+    assert(sends_chain(old, c, now, new, x0.0, x0.1));
+    let (chain, paths) = chain_of(old, c, now, new);
+    let gs = unit_gens(old, c, now, new);
+    let xs = sent_acts(n0, q0, new.slots[c].q, kk, gs);
+    lemma_unit_sent_acts(h, cfg, run, units, i, c);
+    assert(w2.ls[j].acts == a + xs);
+    assert(w2.ls[j].acts.skip(a.len() as int) =~= xs);
+    let r = chain[top].h3s.conn.ld;
+    assert(chain[0] == q0);
+    let _ = lemma_step_poll(old, c, now, new, chain, paths, top, o);
+    lemma_chain_count(old, c, now, new, chain, paths, a, x, gs, 0);
+    assert forall|v: int| o <= v < r.steps.len() implies {
+        &&& !((#[trigger] r.steps[v]).act is Acked) && !(r.steps[v].act is Lost) && !(r.steps[v].act is Pto)
+        &&& r.steps[v].act is Evicted ==> exists|m: int| 0 <= m < xs.len() && crate::home_fired::cnt(r, v) - crate::home_fired::cnt(r, o) == #[trigger] marks_in(xs, true, m)
+    } by {
+        let n = lemma_step_poll(old, c, now, new, chain, paths, top, v);
+        if r.steps[v].act is Evicted {
+            lemma_chain_count(old, c, now, new, chain, paths, a, x, gs, n);
+            lemma_flights_cat(new.hist, a, xs.take(n));
+            lemma_flights_marks(new.hist, xs, n);
+            assert(a + xs.take(0) =~= a);
+            assert(crate::home_fired::cnt(r, o) == sents(q0.h3s.conn.ld.steps).len()) by {
+                reveal(LdRun::grew);
+                assert(r.steps.take(o) =~= q0.h3s.conn.ld.steps);
+            }
+        }
     }
 }
 

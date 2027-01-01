@@ -184,6 +184,29 @@ impl Connection {
         }
     }
 
+    /// A poll that sent nothing fills no table (apart for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_unsent_stuck(o: Connection, c: Connection, now: u64, r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::poll_transmit_ensures(o, c, now, r),
+            crate::api_spec::echoes::echoes_out(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
+            r is None && c.view_spec().v_phase_spec() is Open ==> o.view_spec().v_phase_spec() is Open && (view_full(c.view_spec()) ==> view_full(o.view_spec())
+                && (super::done_owed(c.view_spec()) ==> super::done_owed(o.view_spec()))),
+        ensures
+            r is None && super::conn_table_stuck(c.view_spec()) ==> super::conn_table_stuck(o.view_spec()),
+    {
+        if r is None && super::conn_table_stuck(c.view_spec()) {
+            if !super::done_owed(c.view_spec()) {
+                let p = choose|p: PathId| #[trigger] super::owed_ch(c.view_spec(), p) > 0;
+                assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
+            }
+            Connection::lemma_counted(o);
+            assert(super::conn_table_stuck(o.view_spec()));
+        }
+    }
+
     /// A send leaves the active path.
     pub(super) proof fn lemma_active_kept(m: Connection, n: Connection, c: Connection)
         requires

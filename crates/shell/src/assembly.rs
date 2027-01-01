@@ -418,16 +418,16 @@ proof fn lemma_all_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 // =====================================================================================================================
 
 /// A wait that ends no later than the connection's own timer is allowed if the one until that timer is.
-proof fn lemma_asleep_sooner(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, t: Option<u64>)
+proof fn lemma_asleep_sooner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, a: Seq<Act>, until: Option<u64>, t: Option<u64>)
     requires
-        asleep_ok(h, cfg, l, a, t),
+        asleep_ok_in(h, cfg, ls, l, a, t),
         t matches Some(t) ==> until matches Some(u) && u <= t,
     ensures
-        asleep_ok(h, cfg, l, a, until),
+        asleep_ok_in(h, cfg, ls, l, a, until),
 {
-    assert forall|d: Duty| !#[trigger] owes(h, cfg, l, a, until, d) by {
+    assert forall|d: Duty| #[trigger] owes(h, cfg, l, a, until, d) implies may_leave(h, ls, a, d) by {
         lemma_debt_until(h, cfg, l, a, until, t, d);
-        assert(!owes(h, cfg, l, a, t, d));
+        assert(owes(h, cfg, l, a, t, d));
     }
 }
 
@@ -473,9 +473,9 @@ proof fn lemma_slept(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Se
         h[at] is Clock && h[at]->Clock_slept is Some,
         until_tick(ms[j], at) is Some,
     ensures
-        asleep_ok(h.take(at), cfg, ms[j], until_tick(ms[j], at)->0, h[at]->Clock_slept->0),
+        asleep_ok_in(h.take(at), cfg, ms, ms[j], until_tick(ms[j], at)->0, h[at]->Clock_slept->0),
 {
-    hide(asleep_ok);
+    hide(asleep_ok_in);
     assert(over_all(t.r, h)) by {
         reveal(told_ok);
     }
@@ -485,10 +485,10 @@ proof fn lemma_slept(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Se
     let v = t.r.views[k];
     let until = h[at]->Clock_slept->0;
     assert(!v.backlog.contains(c) && !slot_due(v, c, v.last_now));
-    assert(asleep_ok(h.take(at), cfg, ms[j], until_tick(ms[j], at)->0, timer_of(v, c))) by {
+    assert(asleep_ok_in(h.take(at), cfg, ms, ms[j], until_tick(ms[j], at)->0, timer_of(v, c))) by {
         reveal(lives_asleep);
     }
-    lemma_asleep_sooner(h.take(at), cfg, ms[j], until_tick(ms[j], at)->0, until, timer_of(v, c));
+    lemma_asleep_sooner(h.take(at), cfg, ms, ms[j], until_tick(ms[j], at)->0, until, timer_of(v, c));
 }
 
 /// Every wait of life `l` was allowed.
@@ -498,22 +498,22 @@ proof fn lemma_waits_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
         lives_asleep(t, h, cfg, ms),
         0 <= j < ms.len(),
     ensures
-        slept_well(h, cfg, ms[j]),
+        slept_well(h, cfg, ms, ms[j]),
 {
-    hide(asleep_ok);
+    hide(asleep_ok_in);
     reveal(slept_well);
     assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(ms[j], at)
-        matches Some(a) ==> asleep_ok(h.take(at), cfg, ms[j], a, until))) by {
+        matches Some(a) ==> asleep_ok_in(h.take(at), cfg, ms, ms[j], a, until))) by {
         if h[at] is Clock && h[at]->Clock_slept is Some && until_tick(ms[j], at) is Some {
             lemma_slept(t, h, cfg, ls, ms, j, at);
         }
     }
 }
 
-/// `life_ok` of every life.
+/// `life_ok_in` of every life.
 #[verifier::opaque]
 spec fn lives_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
+    forall|j: int| 0 <= j < ls.len() ==> life_ok_in(h, cfg, ls, #[trigger] ls[j])
 }
 
 proof fn lemma_run_clock(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
@@ -547,11 +547,11 @@ proof fn lemma_lives_named(h: Seq<Ev>, cfg: SpecConfig, y: Story)
         accounted_by(h, cfg, y),
         one_clock(h) && params_plain(cfg),
         acts_left(h, cfg, y.whole(), paths_held(h, cfg, y), |j: int| uncut(y.run, y.units, j)),
-        forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
+        forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, y.whole(), #[trigger] y.whole()[j]),
     ensures
         lives_fine(h, cfg, y.whole()),
 {
-    hide(life_ok);
+    hide(life_ok_in);
     lemma_lives_ok(h, cfg, y);
     reveal(lives_fine);
 }
@@ -567,7 +567,7 @@ proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, y: Story)
     ensures
         lives_fine(h, cfg, y.whole()),
 {
-    assert forall|j: int| 0 <= j < y.whole().len() implies slept_well(h, cfg, #[trigger] y.whole()[j]) by {
+    assert forall|j: int| 0 <= j < y.whole().len() implies slept_well(h, cfg, y.whole(), #[trigger] y.whole()[j]) by {
         lemma_waits_fine(t, h, cfg, y.ls, y.whole(), j);
     }
     lemma_one_clock_of(h, cfg, y);

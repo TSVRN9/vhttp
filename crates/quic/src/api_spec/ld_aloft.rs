@@ -167,7 +167,7 @@ proof fn lemma_detects_sent(r: LdRun, i: int, m: int) -> (x: int)
     lemma_at(r, i);
     lemma_shaped(r, i);
     lemma_picks(a, act, b);
-    let (k, x, y) = picks(act)->0;
+    let (k, x, y) = picks(a, act)->0;
     let lost = choose|lost: bool| detects(a, act) == #[trigger] super::ld_fold::fates(
         lost,
         sp(k) as nat,
@@ -517,7 +517,7 @@ pub proof fn lemma_not_aboard(r: LdRun, i: int, k: PacketKind)
 }
 
 /// Of a connection with one path, whose estimator never started again, every packet is on it and of its first epoch.
-proof fn lemma_sents_home(r: LdRun, i: int, z: PathId, x: int)
+pub proof fn lemma_sents_home(r: LdRun, i: int, z: PathId, x: int)
     requires
         ld_ok(r),
         homed(r, z),

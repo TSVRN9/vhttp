@@ -410,7 +410,7 @@ pub proof fn lemma_unsent_unasked(h: Seq<Ev>, a: Seq<Act>)
         !asked_path(h, a),
 {
     if asked_path(h, a) {
-        let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+        let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x) && newest_ask(h, a, i, x);
         let n = lemma_ask_sent(h, a, i, d, x);
         assert(frames_out(h, a)[n].f is PathChallenge);
     }

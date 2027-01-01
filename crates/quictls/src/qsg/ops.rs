@@ -1045,6 +1045,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_timeout(),
             // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
             !ids ==> final(self).view().h3s.conn.cids.issued_g == old(self).view().h3s.conn.cids.issued_g,
+            // RFC 9000 §5.1.1: with a draw, an ID still short was refused a real repeat, or was short before a redraw not due.
+            ids && final(self).view().h3s.conn.v_phase_spec() is Open ==> quic::api_spec::conn_paths::v_short_refused(old(self).view().h3s.conn, final(self).view().h3s.conn, rand@),
     {
         let ghost v0 = self.view();
         proof {
@@ -1789,10 +1791,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.discard_closed(Tracked(b));
             proof {
                 lemma_crypto_kept_trans(self.s.view().conn, c1, v0.h3s.conn);
-                // Closed connections want no ID (`v_armed`).
-                assert(quic::api_spec::conn_paths::v_armed(c1) && quic::api_spec::conn_paths::v_armed(self.s.view().conn)) by {
+                // a Closed connection is short of no ID, so both steps keep it armed and due (`conn_cids_by`)
+                assert(quic::api_spec::conn_paths::v_armed_kept(v0.h3s.conn, c1) && quic::api_spec::conn_paths::v_due_kept(v0.h3s.conn, c1)) by {
                     reveal(quic::api_spec::conn_paths::v_armed);
+                    reveal(quic::api_spec::conn_paths::v_due);
                 }
+                assert(quic::api_spec::conn_paths::v_armed_kept(c1, self.s.view().conn) && quic::api_spec::conn_paths::v_due_kept(
+                    c1, self.s.view().conn)) by {
+                    reveal(quic::api_spec::conn_paths::v_armed);
+                    reveal(quic::api_spec::conn_paths::v_due);
+                }
+                assert(quic::conn::conn_cids_by(v0.h3s.conn, c1, Seq::empty()));
+                assert(quic::conn::conn_cids_by(c1, self.s.view().conn, Seq::empty()));
                 quic::conn::lemma_cids_by_trans(v0.h3s.conn, c1, self.s.view().conn, Seq::empty());
                 if v0.h3s.conn.v_closed_retired() {
                     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_updates_spec(v0.h3s.conn);

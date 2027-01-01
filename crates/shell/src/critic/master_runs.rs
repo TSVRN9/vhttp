@@ -88,6 +88,7 @@ pub proof fn lemma_master_unprompted_send_rejects(h: Seq<Ev>, cfg: SpecConfig, l
     ensures
         !accounts(h, cfg, ls),
 {
+    hide(asleep_ok_in);
     if accounts(h, cfg, ls) {
         assert(sent_for(h, cfg, ls, i));
         if retry_ok(h, cfg, ls, i) {
@@ -138,7 +139,7 @@ proof fn lemma_reset_answers(h: Seq<Ev>, cfg: SpecConfig, i: int)
 
 proof fn lemma_life_begins(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, i: int)
     requires
-        life_ok(h, cfg, l),
+        life_acted(h, cfg, l),
         0 <= n < l.acts.len(),
         takes(l.acts[n], i),
         0 <= i < h.len(),

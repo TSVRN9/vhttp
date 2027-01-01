@@ -91,6 +91,8 @@ pub struct Run {
     pub w4: Seq<u8>,
     /// The round trip by which it is declared lost: the one its first 17 acts leave, which any run can be given (`calm::good_run`).
     pub est: SpecPathRtt,
+    /// The client's `max_ack_delay` when it is declared lost, which any run can be given too.
+    pub mad: u64,
 }
 
 /// The turn that ends with a Retry (RFC 9000 §8.1.2): its time and pool, the client's first Initial, and whether the socket took the Retry.
@@ -416,7 +418,7 @@ pub open spec fn act(r: Run, i: int) -> Act {
         if i == 16 {
             Act::Pto { k: PacketKind::OneRtt }
         } else if i == 17 {
-            Act::Lost { k: PacketKind::OneRtt, pn: 1, est: r.est }
+            Act::Lost { k: PacketKind::OneRtt, pn: 1, est: r.est, mad: r.mad }
         } else if i == 18 {
             Act::Counted { k: PacketKind::OneRtt, pn: 1, grow: false }
         } else {

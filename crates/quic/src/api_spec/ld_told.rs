@@ -218,6 +218,20 @@ pub proof fn lemma_told_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
     }
 }
 
+/// One step: the largest acknowledged stays below the next number, and only an ACK frame moves it.
+proof fn lemma_la_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        a.la.len() == 3 && a.next.len() == 3 && b.la.len() == 3 && b.next.len() == 3,
+        a.la[sp(k)] is Some ==> a.la[sp(k)]->0 < a.next[sp(k)],
+    ensures
+        b.la[sp(k)] is Some ==> b.la[sp(k)]->0 < b.next[sp(k)],
+        b.la[sp(k)] is Some && b.la[sp(k)] != a.la[sp(k)] ==> (act matches LdAct::Named { k: k2, largest } && k2 == k && b.la[sp(k)] == Some(largest)),
+        a.la[sp(k)] is Some && b.la[sp(k)] is Some && (act matches LdAct::Named { k: k2, largest } && k2 == k && a.la[sp(k)]->0 <= largest)
+            ==> b.la[sp(k)] == Some(act->Named_largest),
+{
+}
+
 /// The largest number acknowledged in space `k` after `n` steps is one of them's, and below the next number.
 proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
     requires
@@ -242,14 +256,26 @@ proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
         assert(ld_step(a, act, b));
         if a.la[sp(k)] is Some {
             let i = lemma_la_named(r, k, n - 1);
+            lemma_la_step(a, act, b, k);
             match act {
                 LdAct::Named { k: k2, largest } if k2 == k && a.la[sp(k)]->0 <= largest => n - 1,
                 _ => i,
             }
         } else {
+            lemma_la_step(a, act, b, k);
             n - 1
         }
     }
+}
+
+/// One step keeps the three spaces.
+proof fn lemma_len_step(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        a.la.len() == 3 && a.next.len() == 3,
+    ensures
+        b.la.len() == 3 && b.next.len() == 3,
+{
 }
 
 pub proof fn lemma_shape(r: LdRun, n: int)
@@ -264,6 +290,7 @@ pub proof fn lemma_shape(r: LdRun, n: int)
         lemma_shape(r, n - 1);
         reveal(ld_ok);
         assert(ld_step(r.at(n - 1), r.steps[n - 1].act, r.steps[n - 1].to));
+        lemma_len_step(r.at(n - 1), r.steps[n - 1].act, r.steps[n - 1].to);
     }
 }
 

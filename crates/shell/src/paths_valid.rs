@@ -668,6 +668,28 @@ proof fn lemma_no_asks(t: Seq<AmpEv>, y: Seq<u8>)
     }
 }
 
+/// An address answered was sent a challenge.
+proof fn lemma_answered_sent(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> (u: int)
+    requires
+        answered_in(h, a, to, false),
+    ensures
+        0 <= u < frames_out(h, a).len(),
+        frames_out(h, a)[u].peer == to,
+        frames_out(h, a)[u].f is PathChallenge,
+{
+    reveal(answered_in);
+    let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(h,
+        a.take(i), to, d, false);
+    let b = a.take(i);
+    let s = asks_sent_to(h, b, to);
+    let k = choose|k: int| 0 <= k < s.len() && s.len() - 1 - quic::path::MAX_PAST <= k && (#[trigger] s[k]).0 == d && (false ==> s[k].1);
+    crate::road_upto::lemma_asks_frames(h, b, to, k);
+    assert(b.is_prefix_of(a));
+    crate::amps::lemma_more_acts(h, b, a, to);
+    assert(crate::amps::asked_to(h, a, s[k].0, to));
+    choose|u: int| 0 <= u < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[u]).peer == to && frames_out(h, a)[u].f == SpecFrame::PathChallenge(s[k].0)
+}
+
 /// The view after the datagram that made the connection: every address the acts validate is validated.
 #[verifier::spinoff_prover]
 proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, to: Addr)

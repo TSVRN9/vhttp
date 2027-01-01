@@ -64,6 +64,8 @@ quic::lemma_request_stream_in_room	client lemma (QS-4b, G1) over ConnApi's relat
 quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's relations: nothing calls a witness
 quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
 quic::theorem_conn_life	theorem for review (RFC 9000 s8, s12.3; RFC 9002 s2, s5, s6, s7): every connection's loss recovery and paths kept to the RFCs over its whole life; it applies ld_thm's, ld_fold's, ld_heard's and path_run's theorems to conn_inv, and nothing composes with it
+quic::theorem_one_due_space_rfc9001_4_9	theorem of row mm-persist-all (RFC 9001 §4.9): at most one space of a connection has a packet that could be due; its caller is the shell's `swept` over a life, still to be written
+quic::theorem_one_pass_rfc9002_6_1	theorem of row mm-persist-all (RFC 9002 §6.1): a second loss pass finds nothing; the same caller, still to be written
 quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a stream receives does not depend on the order or duplication of its frames, deliveries included; the only statement of it for the frame path
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
@@ -96,3 +98,34 @@ shell::lemma_road_stop	an arm of gone_ok for a client that moved, over the road 
 shell::lemma_road_timer_at	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_views_rtts	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_moved_tls	gone_ok of a failed handshake of a client that moved; its caller waits for the road of tls_new_road and rtts_told at the views (row cl-gonemoved-tls-road)
+shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
+shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
+shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
+shell::lemma_data_fits_end	waits for its caller: act_ok, once the premises of paths_all are proved (row mm-rec-paths)
+shell::lemma_paths_grows_met	waits for its caller: act_ok::window_left's and verdict_left's grows_met, once told_views is proved (row mm-rec-paths)
+shell::lemma_paths_move	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::lemma_tab_pto	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::lemma_tab_step_lasting	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined
+shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
+shell::gone_held::lemma_moved_held	gone_ok of a held close of a client that moved; its caller needs took_whole over several paths (row e5-deadlines)
+shell::lemma_moved_ours	gone_ok after our close, of a client that moved; its caller needs gone_kept over several paths (row e5-deadlines)
+shell::lemma_moved_packet	gone_ok after a closing packet, of a client that moved; its caller needs took_whole over several paths (row e5-deadlines)
+shell::lemma_moved_waited	the timer arm of gone_ok of a client that moved; its caller needs paths_told at the views (row mm-rec-paths)
+shell::gone_paths::lemma_paths_kept	gone_kept of a client at any number of addresses; its caller needs the views' round trips and road (row mm-rec-paths)
+shell::lemma_road_rtts	the induction over the road step and the round-trip step, both still to prove (rows mm-path-act, mm-rec-paths)
+shell::lemma_road_observe	the road step of an observed event; road_step, still to prove for the other units, takes it (row mm-path-act)
+shell::lemma_road_stayed	the road of a client that stayed at one address; road_step, still to prove, takes it (row mm-path-act)
+shell::lemma_born_road	the road step of a new connection; road_step, still to prove, takes it (row mm-path-act)
+shell::lemma_held_bare	what never_held starts from: a held-back close has no reason (row mm-rec-paths)
+shell::lemma_first_active	the first path is the active one until the handshake is confirmed; its caller is the held close of a client that moved (row e5-deadlines)
+quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
+shell::lemma_road_shell	the road step of the shell's own calls and the minor units; road_step, still to prove, takes it (row mm-path-act)
+quic::lemma_wide_asked	a padded challenge out went out; the same caller (row mm-path-act)
+shell::lemma_came_strip	stripping keeps the frames that came; its caller, paths_wide, was dropped (cfb910c41) (row mm-rec-paths)
+quic::lemma_validated_wide	a path fact over several paths; its caller, paths_wide, was dropped (cfb910c41) (row mm-rec-paths)
+quic::lemma_wide_shown	the same
+shell::lemma_in_prefix	an answer in a prefix of the acts; its caller went with main's rule that only a recent answer counts (row mm-rec-paths)
+shell::lemma_count_why	why a packet count moved; its caller in shut_silent went when the two asleep branches joined (row e5-deadlines)
+shell::lemma_road_transmit	the road step of a transmit; road_step, still to prove, takes it (row mm-path-act)
+shell::lemma_rtts_step	the round-trip step, still to be composed (rows mm-path-act, mm-rec-paths)

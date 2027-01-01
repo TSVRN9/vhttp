@@ -118,6 +118,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
     // N9 (SCT-R10): the log's `Add`s are the unpolled original DCID's and the issued CIDs a poll has not taken.
     &&& crate::conn::v_cids_inv(v)
+    // N9: the ghost record of the IDs issued is the connection's own (`conn_cids_ok`), also while an update waits for a poll.
+    &&& v.cids.local_cids.issued() == v.cids.issued_g
     // RFC 9000 §5.1.1: the client holds no more of our connection IDs than it allows.
     &&& crate::api_spec::ids_held::ids_allowed(v.cids.local_cids, v.hs.peer_tp)
     // RFC 9000 §9.5: while anything may be sent, an ID of the client's that a path was given and that is not retired is still
@@ -560,6 +562,8 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
             // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
             !ids ==> final(self).view().cids.issued_g == old(self).view().cids.issued_g,
+            // RFC 9000 §5.1.1: with a draw, an ID still short was refused a real repeat, or was short before a redraw not due.
+            ids && final(self).view().v_phase_spec() is Open ==> crate::api_spec::conn_paths::v_short_refused(old(self).view(), final(self).view(), rand@),
     ;
 
     /// Moves `min(max, unread)` of `level`'s in-order CRYPTO bytes into the empty `out`, an exact buffer for them;

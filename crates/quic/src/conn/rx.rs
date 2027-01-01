@@ -948,7 +948,7 @@ impl Connection {
             o.paths.has(id),
             !(e is Sent),
             // The handshake's validation comes while its path is the only one.
-            e is Validated ==> id == o.hs_path && (!o.complete || forall|q: PathId| #[trigger] o.paths.has(q) ==> q == o.hs_path),
+            e is Validated ==> id == o.hs_path && !o.complete,
             self.paths.wf(),
             kept(o.paths, self.paths, id),
             self.paths.amp_trace(id) == o.paths.amp_trace(id).push(e),
@@ -970,6 +970,7 @@ impl Connection {
             self.wf_dcids(),
             self.wf_hist(),
             self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
+            self.complete == o.complete ==> self.wf_solo(),
     {
         reveal(parts::wf_parts);
         let t = o.paths.amp_trace(id);
@@ -978,12 +979,11 @@ impl Connection {
         self.lemma_path_edit(o, id);
         assert(super::hist::proof_kept(o.paths, self.paths, o.hs_path)) by {
             o.paths.lemma_wf();
-            if e is Validated && !o.complete {
+            if e is Validated {
                 assert(o.wf_solo());
                 reveal(parts::wf_solo);
                 assert forall|q: PathId| #[trigger] o.paths.has(q) implies q == o.hs_path by {
-                    let i = choose|i: int| 0 <= i < o.paths.ids().len() && o.paths.ids()[i] == q;
-                    assert(o.paths.ids()[i] == q);
+                    assert(o.paths.ever(q));
                 }
             }
             super::hist::lemma_proof_event(o.paths, self.paths, id, e, o.hs_path);
@@ -1040,7 +1040,11 @@ impl Connection {
             // QC6CUT6-R7: `id` kept validated if it was, `rs` alone.
             self.rs == o.rs && self.recv_h == o.recv_h && self.hs_path == o.hs_path && o.wf_epoch() && (o.paths.state_spec(id)
                 is Validated ==> self.paths.state_spec(id) is Validated) ==> self.wf_epoch(),
+            o.wf_solo() && self.complete == o.complete && self.hs_path == o.hs_path ==> self.wf_solo(),
     {
+        if o.wf_solo() && self.complete == o.complete && self.hs_path == o.hs_path {
+            self.lemma_solo_kept(o);
+        }
         if self.paths.amp_trace(id) == o.paths.amp_trace(id) {
             crate::api_spec::path_heard::lemma_tr_edit(o.paths, self.paths, id);
         }
@@ -1346,10 +1350,12 @@ impl Connection {
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             // Nothing is sent, a NEW_CONNECTION_ID neither.
             final(self).view_spec().cids.local_cids.sent_spec() == old(self).view_spec().cids.local_cids.sent_spec(),
+            // No connection ID is issued: only the timer draws (RFC 9000 §5.1.1).
+            final(self).view_spec().cids.issued_g == old(self).view_spec().cids.issued_g,
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             crate::rfc_conn::conn_rx_logged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
-            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).view_spec().redraw_at == crate::api_spec::conn_paths::v_at_once(final(self).view_spec().now),
     {
         hide(Connection::on_datagram_ensures_b);
         let ghost o_rk = *self;
@@ -1710,7 +1716,7 @@ impl Connection {
             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
             // RFC 9000 §5.1.1: an ID still short is drawn again at once (`arm_redraw`).
-            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).redraw_at == final(self).now,
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec()) ==> final(self).redraw_at == crate::api_spec::conn_paths::v_at_once(final(self).now),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1736,7 +1742,7 @@ impl Connection {
         self.on_arrived_b(path, datagram_len, packets, error, now, rand, first, Tracked(bud));
         let ghost m = *self;
         let now = self.now;
-        self.arm_redraw(now);
+        self.arm_due();
         proof {
             let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec(), at: old(self).paths.active_spec(), len: datagram_len as nat, rand: rand@ };
             Connection::lemma_armed(*old(self), m, *self, cx, crate::protect::error_view(e0), packets_frames(pv), first, e0, now0);
@@ -1892,6 +1898,20 @@ impl Connection {
         assert forall|q: PathId| #[trigger] o.paths.has(q) implies c.paths.has(q) by {
             assert(sc.paths.has(q));
         }
+    }
+
+    /// An ID still short is drawn again at once (`v_at_once`).
+    pub(super) fn arm_due(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            *final(self) == (Connection { redraw_at: final(self).redraw_at, ..*old(self) }),
+            final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
+                ==> final(self).redraw_at == crate::api_spec::conn_paths::v_at_once(old(self).now),
+            final(self).redraw_at == crate::api_spec::conn_paths::v_at_once(old(self).now) || final(self).redraw_at == old(self).redraw_at,
+    {
+        let at = if self.now < u64::MAX { self.now } else { u64::MAX - 1 };
+        self.arm_redraw(at);
     }
 
     /// `on_arrived_b` on a connection that takes no datagram (split from it for the rlimit): only the clock moved.
@@ -3542,7 +3562,12 @@ impl Connection {
             // T4: only the Initial level's judge moves (frame_stop.rs).
             packet_settles(PacketKind::Handshake, old(self).rxq(), final(self).rxq()),
     {
-        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_parts);
+            assert(self.wf_solo());
+            reveal(parts::wf_solo);
+            self.paths.lemma_lone_unasked(self.hs_path);
+        }
         let ghost s0 = *self;
         self.paths.set_validated(self.hs_path);
         proof {

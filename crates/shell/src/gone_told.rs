@@ -10,6 +10,10 @@ use crate::client_reset::{life_like, lemma_view_told};
 use crate::closing_frame::{lemma_took_last, took};
 use crate::exact::*;
 use crate::gone::*;
+#[cfg(verus_keep_ghost)]
+use crate::still::{all_within, within};
+#[cfg(verus_keep_ghost)]
+use crate::strip::strip;
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::home_rtt::*;
@@ -33,6 +37,8 @@ use quic::amp::AmpEv;
 use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
+use quic::rfc_conn::above_all;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::clamped;
@@ -52,6 +58,10 @@ use quic::path::{expired, timed};
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::rfc_conn::{pkt_closes, pkt_retires};
+#[cfg(verus_keep_ghost)]
+use quic::rfc_cids::gave;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_conn::{again_at, pkt_cut, pkt_retires_again, rx_of};
 #[cfg(verus_keep_ghost)]
 use quic::rfc_tokens::{token_at, token_told};
 use quic::route::{ConnId, SpecRoute};
@@ -106,6 +116,7 @@ pub proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int
         0 <= n < a.len(),
         a[n] matches Act::Opened { p, .. } && p == rx.last().p,
         forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened),
+        took(h, a.take(n), rx.drop_last()),
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -116,11 +127,13 @@ pub proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int
     } else {
         lemma_took_last(h, a, rx);
         if a.last() is Opened {
+            assert(a.take(a.len() - 1) =~= a.drop_last());
             a.len() - 1
         } else {
             let q = a.drop_last();
             let n = lemma_last_took(h, q, rx);
             assert(q[n] == a[n]);
+            assert(q.take(n) =~= a.take(n));
             assert forall|m: int| n < m < a.len() implies !((#[trigger] a[m]) is Opened) by {
                 if m < q.len() {
                     assert(q[m] == a[m]);
@@ -129,6 +142,115 @@ pub proof fn lemma_last_took(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>) -> (n: int
             n
         }
     }
+}
+
+/// The act that opened packet `x` of those the connection took.
+pub proof fn lemma_packet_came(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, x: int) -> (m: int)
+    requires
+        took(h, a, rx),
+        0 <= x < rx.len(),
+    ensures
+        0 <= m < a.len(),
+        a[m] matches Act::Opened { p, .. } && p == rx[x].p,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(rx.map_values(|x: RxPkt| x.p).len() == rx.len());
+        assert(raw(h, a) =~= Seq::<quictls::glue::TlsCall>::empty());
+        assert(false);
+        0
+    } else {
+        let q = a.drop_last();
+        lemma_took_last(h, a, rx);
+        if a.last() is Opened && x == rx.len() - 1 {
+            a.len() - 1
+        } else if a.last() is Opened {
+            assert(rx.drop_last()[x] == rx[x]);
+            let m = lemma_packet_came(h, q, rx.drop_last(), x);
+            assert(q[m] == a[m]);
+            m
+        } else {
+            let m = lemma_packet_came(h, q, rx, x);
+            assert(q[m] == a[m]);
+            m
+        }
+    }
+}
+
+/// Where frame `k` of those of the packets `l` stands.
+proof fn lemma_rx_place(l: Seq<RxPkt>, k: int) -> (r: (int, int))
+    requires
+        0 <= k < quic::rfc_conn::frames_of(rx_of(l)).len(),
+    ensures
+        0 <= r.0 < l.len(),
+        0 <= r.1 < l[r.0].p.frames.len(),
+        quic::rfc_conn::frames_of(rx_of(l))[k] == l[r.0].p.frames[r.1],
+    decreases l.len(),
+{
+    let b = rx_of(l.drop_last());
+    if k < b.len() {
+        assert(rx_of(l)[k] == b[k]);
+        let (x, i) = lemma_rx_place(l.drop_last(), k);
+        assert(l.drop_last()[x] == l[x]);
+        (x, i)
+    } else {
+        (l.len() - 1, k - b.len())
+    }
+}
+
+/// The last packet's frame that had us retire and gave nothing new is one of the acts'.
+pub proof fn lemma_again_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
+    requires
+        took(h, a, c.rx_log),
+        c.rx_log.len() > 0,
+        pkt_retires_again(c.hs.ids@.client_scid, c.rx_log),
+        first_scid(a) == c.hs.ids@.client_scid,
+    ensures
+        told_retire_again(a),
+{
+    let (rx, cs) = (c.rx_log, c.hs.ids@.client_scid);
+    let n = lemma_last_took(h, a, rx);
+    reveal(pkt_retires_again);
+    let j = choose|j: int| #[trigger] again_at(cs, rx, j);
+    let f = rx.last().p.frames[j];
+    let seq = f->NewConnectionId_seq;
+    let cid = f->NewConnectionId_cid;
+    let l2 = rx.drop_last().push(pkt_cut(rx.last(), j));
+    assert(above_all(l2, f));
+    let (s, x, t) = choose|s: u64, x: Seq<u8>, t: Option<Seq<u8>>| #[trigger] gave(cs, quic::rfc_conn::frames_of(rx_of(l2)), s, x, t) && (s == seq || x == cid);
+    if !(s == 0 && x == cs && t is None) {
+        let g = quic::rfc_conn::frames_of(rx_of(l2));
+        let k = choose|k: int| 0 <= k < g.len() && t is Some && quic::rfc_cids::gives(#[trigger] g[k], s, x, t->0);
+        let (y, i) = lemma_rx_place(l2, k);
+        if y < l2.len() - 1 {
+            assert(l2[y] == rx.drop_last()[y]);
+            let m = lemma_packet_came(h, a.take(n), rx.drop_last(), y);
+            assert(a.take(n)[m] == a[m]);
+            assert(given_at(a, m, i, seq, cid));
+        } else {
+            assert(l2[y] == pkt_cut(rx.last(), j));
+            assert(l2[y].p.frames[i] == rx.last().p.frames[i]);
+            assert(given_at(a, n, i, seq, cid));
+        }
+    }
+    let r = f->NewConnectionId_retire_prior_to;
+    assert forall|m: int, i: int| 0 <= m && (m < n || m == n && i < j) implies !#[trigger] asked_below(a, m, i, r) by {
+        if asked_below(a, m, i, r) {
+            if m < n {
+                assert(a.take(n)[m] == a[m]);
+                let y = lemma_took_act(h, a.take(n), rx.drop_last(), m, m);
+                assert(l2[y] == rx.drop_last()[y]);
+                assert(quic::conn::frame_retires_below(l2[y].p.frames[i], (r - 1) as u64));
+            } else {
+                let y = rx.len() - 1;
+                assert(l2[y] == pkt_cut(rx.last(), j));
+                assert(l2[y].p.frames[i] == rx.last().p.frames[i]);
+                assert(quic::conn::frame_retires_below(l2[y].p.frames[i], (r - 1) as u64));
+            }
+        }
+    }
+    assert(none_asked(a, n, j, r));
+    assert(repeats_at(a, n, j));
 }
 
 proof fn lemma_close_there(fs: Seq<Fr>, m: int)
@@ -308,22 +430,178 @@ pub proof fn lemma_peer_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
     lemma_close_there(frames_in(h, a), m);
 }
 
-/// So is the packet that gave the token.
-pub proof fn lemma_token_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
+/// The act that took packet `n` of what the connection took.
+pub proof fn lemma_frame_act(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, n: int) -> (k: int)
+    requires
+        took(h, a, rx),
+        0 <= n < rx.len(),
+    ensures
+        0 <= k < a.len(),
+        a[k] matches Act::Opened { p, .. } && p == rx[n].p,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(rx.map_values(|x: RxPkt| x.p).len() == rx.len());
+        assert(raw(h, a) =~= Seq::<quictls::glue::TlsCall>::empty());
+        assert(false);
+        0
+    } else {
+        let q = a.drop_last();
+        lemma_took_last(h, a, rx);
+        if a.last() is Opened && n == rx.len() - 1 {
+            a.len() - 1
+        } else if a.last() is Opened {
+            assert(rx.drop_last()[n] == rx[n]);
+            lemma_frame_act(h, q, rx.drop_last(), n)
+        } else {
+            lemma_frame_act(h, q, rx, n)
+        }
+    }
+}
+
+/// A datagram that ends in a token the connection has been given, when no act is of a later datagram.
+pub proof fn lemma_token_told(h: Seq<Ev>, a: Seq<Act>, n: int, x: Seq<u8>, c: SpecConn)
     requires
         logs_as(h, a, c),
-        0 <= at <= h.len(),
-        token_end(h.take(at), c),
+        0 <= n < h.len(),
+        ends_with(h[n], x),
+        token_told(c.rx_log, x),
+        all_within(a, n + 1),
     ensures
-        token_came(h, a, at),
+        token_came(h, a, n + 1),
 {
     reveal(logs_as);
     let rx = c.rx_log;
-    let (n, x) = choose|n: int, x: Seq<u8>| 0 <= n < h.take(at).len() && #[trigger] ends_with(h.take(at)[n], x) && #[trigger] token_told(rx, x);
     let (i, j) = choose|i: int, j: int| #[trigger] token_at(rx, i, j, x);
-    let m = lemma_frame_came(h, a, rx, i, j);
-    assert(h.take(at)[n] == h[n]);
-    assert(frames_in(h, a)[m].f is NewConnectionId);
+    let k = lemma_frame_act(h, a, rx, i);
+    assert(within(a[k], n + 1));
+    assert(a[k]->Opened_p.frames[j] == rx[i].p.frames[j]);
+    assert(token_given_by(h, a, k, n));
+}
+
+/// It is known still of more acts, at a later point.
+pub proof fn lemma_token_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int)
+    requires
+        a.is_prefix_of(b),
+        at <= at2,
+    ensures
+        token_came(h, a, at) ==> token_came(h, b, at2),
+{
+    if token_came(h, a, at) {
+        let (n, k) = choose|n: int, k: int| 0 <= n < at && n < h.len() && h[n] is Recv && #[trigger] token_given_by(h, a, k, n);
+        assert(b[k] == b.take(a.len() as int)[k]);
+        assert(token_given_by(h, b, k, n));
+    }
+}
+
+/// Nor does loss recovery's acts' being there change it.
+pub proof fn lemma_token_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        strip(a) == strip(b),
+    ensures
+        token_came(h, a, at) ==> token_came(h, b, at),
+{
+    if token_came(h, a, at) {
+        let (n, k) = choose|n: int, k: int| 0 <= n < at && n < h.len() && h[n] is Recv && #[trigger] token_given_by(h, a, k, n);
+        let m = crate::strip::lemma_place(b, a, k);
+        assert(token_given_by(h, b, m, n));
+    }
+}
+
+/// So it is of a slot's life once a datagram it took up ended in such a token (`gone::tok_unit`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_tok_came(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c) || led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        tok_since(run, units, k, c) ==> led_of(run, units, k).0.who.contains_key(c) && token_came(
+            h,
+            led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts,
+            run[k].hist.len() as int,
+        ),
+{
+    hide(server_ok_run);
+    lemma_led_heard(h, cfg, run, units, k);
+    assert(led_of(run, units, k).0.who.dom() == run[k].slots.dom());
+    assert(run[k].slots.dom().contains(c));
+    if tok_since(run, units, k, c) {
+        reveal(tok_since);
+        let i = choose|i: int| 0 <= i < k && stays(run, c, i, k) && #[trigger] tok_unit(run[i], units[i], run[i + 1], c);
+        assert(stays(run, c, i + 1, k));
+        lemma_who_back(h, cfg, run, units, i + 1, k, c);
+        let j = led_of(run, units, i + 1).0.who[c];
+        lemma_tok_at(h, cfg, run, units, i, c);
+        lemma_life_later(h, cfg, run, units, i + 1, k, j);
+        let a = led_of(run, units, i + 1).0.ls[j].acts;
+        let b = led_of(run, units, k).0.ls[j].acts;
+        crate::over_why::lemma_hist_on(h, cfg, run, units, i + 1, k);
+        lemma_token_later(h, a, b, run[i + 1].hist.len() as int, run[k].hist.len() as int);
+    }
+}
+
+/// ... at the view after that datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_tok_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i + 1].slots.contains_key(c),
+        tok_unit(run[i], units[i], run[i + 1], c),
+    ensures
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        token_came(h, led_of(run, units, i + 1).0.ls[led_of(run, units, i + 1).0.who[c]].acts, run[i + 1].hist.len() as int),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let new = run[i + 1];
+    let x = crate::gone::lemma_tok_end(run[i], units[i], new, c);
+    let n = new.hist.len() - 1;
+    lemma_tok_view(h, cfg, run, units, i + 1, c);
+    let w = led_of(run, units, i + 1).0;
+    assert(h[n] == new.hist[n]);
+    lemma_token_told(h, w.ls[w.who[c]].acts, n, x, new.slots[c].q.h3s.conn);
+}
+
+/// What `lemma_token_told` asks of a slot at a view.
+#[verifier::spinoff_prover]
+proof fn lemma_tok_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+    ensures
+        led_of(run, units, k).0.who.contains_key(c),
+        logs_as(h, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, run[k].slots[c].q.h3s.conn),
+        all_within(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, run[k].hist.len() as int),
+        run[k].hist.len() <= h.len(),
+        forall|n: int| 0 <= n < run[k].hist.len() ==> h[n] == #[trigger] run[k].hist[n],
+{
+    hide(server_ok_run);
+    lemma_led_heard(h, cfg, run, units, k);
+    assert(led_of(run, units, k).0.who.dom().contains(c));
+    let w = led_of(run, units, k).0;
+    lemma_view_told(h, cfg, run, units, k, c);
+    lemma_logs_as(h, run[k], w.ls[w.who[c]], run[k].slots[c].q);
+    crate::shut_silent::lemma_acts_in(h, cfg, run, units, k, c);
+    crate::taken::lemma_prefix(h, cfg, run, units, k);
+    assert forall|n: int| 0 <= n < run[k].hist.len() implies h[n] == #[trigger] run[k].hist[n] by {
+        assert(h.take(run[k].hist.len() as int)[n] == h[n]);
+    }
+}
+
+/// `master::end_told` without the client's asking us to retire connection IDs, which ends a connection only where it has two paths
+/// (`gone::retire_end`).
+pub open spec fn end_kept(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    ||| closed_by_us(h, a) is Some
+    ||| last_close(frames_in(h, a)) is Some
+    ||| token_came(h, a, at)
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+    ||| asked_path(h, a)
 }
 
 /// The reasons that a connection's logs give are the acts'.
@@ -331,11 +609,17 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     requires
         logs_as(h, a, c),
         0 <= at <= h.len(),
-        closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
+        closed_sent(c) || peer_end(c) || token_came(h, a, at) || retire_end(c) || spent_all(c.out_log),
     ensures
         end_told(h, a, at),
+        !retire_end(c) ==> end_kept(h, a, at),
+        retire_end(c) && first_scid(a) == c.hs.ids@.client_scid ==> told_retire_again(a) || end_kept(h, a, at),
+        // what a close of ours, one of the client's or a token shows is no number
+        closed_sent(c) || peer_end(c) || token_came(h, a, at) ==> closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || token_came(h, a, at),
+        retire_end(c) && first_scid(a) == c.hs.ids@.client_scid ==> told_retire_again(a) || closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some,
         // but for a token, what ends it is in the acts whatever came in a datagram
         closed_sent(c) || peer_end(c) || retire_end(c) || spent_all(c.out_log) ==> told_logs(h, a),
+        closed_sent(c) || peer_end(c) ==> closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some,
 {
     reveal(logs_as);
     reveal(end_told);
@@ -350,11 +634,12 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         assert(a[n]->Opened_p.frames[i] is NewConnectionId);
         assert(retires_at(a, n));
         assert(told_retire(a));
+        if first_scid(a) == c.hs.ids@.client_scid {
+            lemma_again_told(h, a, c);
+        }
     } else if spent_all(c.out_log) {
         lemma_unfold_v_out_log(c);
         lemma_spent_acts(h, a, c.out_log);
-    } else {
-        lemma_token_told(h, a, at, c);
     }
 }
 
@@ -414,9 +699,11 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
         a.is_prefix_of(b),
         !works_on(b, a.len() as int),
         0 <= at <= at2 <= h.len(),
-        closed_sent(c) || peer_end(c) || token_end(h.take(at), c),
+        closed_sent(c) || peer_end(c) || token_came(h, a, at),
     ensures
         end_told(h, b, at2),
+        end_kept(h, b, at2),
+        closed_by_us(h, b) is Some || last_close(frames_in(h, b)) is Some || token_came(h, b, at2),
         peer_end(c) ==> last_close(frames_in(h, b)) is Some,
 {
     lemma_in_quiet(h, a, b);
@@ -433,12 +720,7 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
         lemma_closed_told(h, a, c);
         lemma_closed_on(h, a, b);
     } else if !peer_end(c) {
-        let (n, x) = choose|n: int, x: Seq<u8>| 0 <= n < h.take(at).len() && #[trigger] ends_with(h.take(at)[n], x) && #[trigger] token_told(rx, x);
-        let (i, j) = choose|i: int, j: int| #[trigger] token_at(rx, i, j, x);
-        let m = lemma_frame_came(h, a, rx, i, j);
-        assert(h.take(at)[n] == h[n]);
-        assert(frames_in(h, b)[m].f is NewConnectionId);
-        assert(token_came(h, b, at2));
+        lemma_token_later(h, a, b, at, at2);
     }
 }
 
@@ -734,6 +1016,29 @@ proof fn lemma_path_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     reveal(crate::asked_from::waits_at);
     let i = choose|i: int| #[trigger] asks_open(h, a, i, d@, m[x]);
     assert(asks_open(h, a, i, d@, m[x]));
+    // the challenge that waits is the last that went, and so the newest that the acts sent to the address
+    let y = ps.path(x);
+    assert(quic::path::path_ok(y));
+    reveal(quic::api_spec::path_run::path_ran);
+    assert(tr(ps, x) == ps.amp_trace(x));
+    crate::asked_from::lemma_last_ask(y.amp_trace);
+    assert(crate::asked_from::newest_to(h, a, d@, m[x])) by {
+        reveal(amp_told);
+        reveal(crate::asked_from::newest_held);
+        assert(ps.has(x) && ps.ever(x));
+    }
+    let k = choose|k: int| #[trigger] asks_at(h, a, k, d@, m[x]) && newest_ask(h, a, k, m[x]);
+    assert(i <= k) by {
+        if k < i {
+            assert(asks_at(h, a, i, d@, m[x]));
+        }
+    }
+    assert(asks_open(h, a, k, d@, m[x])) by {
+        if answered_since(a, k, d@) {
+            let n = choose|n: int| k < n < a.len() && answered_by(#[trigger] a[n], d@);
+            assert(answered_since(a, i, d@));
+        }
+    }
 }
 
 proof fn lemma_path_ever(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64, p: u64)
@@ -782,7 +1087,7 @@ proof fn lemma_out_grown(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-proof fn lemma_asked_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_asked_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         !works_on(b, a.len() as int),
@@ -790,11 +1095,23 @@ proof fn lemma_asked_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         asked_path(h, b),
 {
-    let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+    let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x) && newest_ask(h, a, i, x);
     assert forall|n: int| a.len() <= n < b.len() implies !answered_by(#[trigger] b[n], d) by {
         assert(!live_act(b[n]));
     }
     crate::asked_from::lemma_open_more(h, a, b, i, d, x);
+    assert(newest_ask(h, b, i, x)) by {
+        assert forall|j: int, e: Seq<u8>| i < j implies !#[trigger] asks_at(h, b, j, e, x) by {
+            if asks_at(h, b, j, e, x) {
+                if j < a.len() {
+                    assert(b.take(a.len() as int)[j] == a[j]);
+                    assert(asks_at(h, a, j, e, x));
+                } else {
+                    assert(!live_act(b[j]));
+                }
+            }
+        }
+    }
 }
 
 pub(crate) proof fn lemma_ever_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
@@ -1475,7 +1792,7 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         reveal(crate::units::work_due);
     }
     lemma_over(h, cfg, run, units, i, c);
-    assert(quictls::shut::close_logged(q.h3s.conn) && (q.h3s.conn.v_phase_spec() is Draining ==> peer_end(q.h3s.conn) || token_end(s.hist, q.h3s.conn))) by {
+    assert(quictls::shut::close_logged(q.h3s.conn) && (q.h3s.conn.v_phase_spec() is Draining ==> peer_end(q.h3s.conn) || tok_since(run, units, i, c))) by {
         reveal(state_told);
     }
     crate::taken::lemma_prefix(h, cfg, run, units, i);
@@ -1488,6 +1805,7 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     } else {
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], q);
+        lemma_tok_came(h, cfg, run, units, i, c);
         lemma_logs_gone(h, a, at, q.h3s.conn);
         reveal(gone_else);
     }
@@ -1706,6 +2024,7 @@ pub proof fn lemma_gone_how_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     } else {
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], q);
+        lemma_tok_came(h, cfg, run, units, i, c);
         lemma_logs_gone(h, a, at, q.h3s.conn);
     }
 }

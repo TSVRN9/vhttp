@@ -316,7 +316,7 @@ pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq
     reveal(tr_same);
 }
 
-/// What a packet could start, the timer may (RFC 9000 §8.2.1's second validation).
+/// What a packet could start, the timer may (RFC 9000 §8.2.1's second validation), where it left every answer as it was (`chals_held`).
 pub proof fn lemma_step_timed(a: Paths, b: Paths, pto_us: u64, now: u64, rand: Seq<u8>, rand2: Seq<u8>)
     requires
         paths_step(a, b, PathWhy::Packet, now, rand),

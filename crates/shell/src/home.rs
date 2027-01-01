@@ -15,6 +15,7 @@ use crate::theorem::*;
 use crate::home_wait::*;
 use crate::home_near::*;
 use crate::woven::*;
+use quic::api::recovery::controller_takes;
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{rtt_init, sp};
@@ -325,7 +326,7 @@ pub proof fn lemma_persist_one(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs
         0 <= n <= b.records.len(),
         forall|i: int| 0 <= i < b.records.len() ==> (#[trigger] b.records[i]).path == z,
     ensures
-        persist_acts(v, b, mad, addrs, n) == if n > 0 && persists_on(v, b, mad, z) {
+        persist_acts(v, b, addrs, n) == if n > 0 && persists_on(v, b, z) {
             seq![Act::Persist { to: slot_addr(addrs, z) }]
         } else {
             Seq::empty()
@@ -352,7 +353,7 @@ proof fn lemma_no_acked(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, A
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            crate::decided::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
+            crate::decided::lemma_persist_idle(t.v, s.v.backlog[0], addrs, s.v.backlog[0].next + 1int);
         }
     }
 }
@@ -366,7 +367,7 @@ proof fn lemma_no_lost(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Ad
 {
     if let LdAct::Pump { mad, .. } = act {
         if s.v.backlog.len() > 0 {
-            crate::decided::lemma_persist_idle(t.v, s.v.backlog[0], mad, addrs, s.v.backlog[0].records.len() as int);
+            crate::decided::lemma_persist_idle(t.v, s.v.backlog[0], addrs, s.v.backlog[0].next + 1int);
         }
     }
 }
@@ -414,8 +415,9 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         }
         assert forall|m: int| 0 <= m < ys.len() implies is_rec(#[trigger] ys[m]) && !(ys[m] is Acked) && !(ys[m] is Lost) && (ys[m] matches Act::Counted {
             k,
+            grow,
             ..
-        } ==> !discarded(h, cfg, l, a, k)) by {
+        } ==> (grow ==> !discarded(h, cfg, l, a, k))) by {
             assert(is_rec(ys[m]));
             if ys[m] is Counted {
                 lemma_counted_live(h, cfg, l, a, r, i, addrs, m);
@@ -431,7 +433,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
 }
 
-/// What the controller takes is of a space in use.
+/// What the controller grows its window for is of a space in use.
 #[verifier::spinoff_prover]
 proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>, m: int)
     requires
@@ -440,29 +442,48 @@ proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         0 <= m < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs).len(),
         step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m] is Counted,
     ensures
-        !discarded(h, cfg, l, a, step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m]->Counted_k),
+        step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m]->grow ==> !discarded(h, cfg, l, a, step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m]->Counted_k),
 {
     let (s, act, w) = (r.at(i), r.steps[i].act, r.steps[i].to);
     assert(in_time(h, cfg, l, a, s, act)) by {
         reveal(timely);
     }
     if let LdAct::Pump { mad, .. } = act {
-        let b = s.v.backlog[0];
-        let ps = persist_acts(w.v, b, mad, addrs, b.records.len() as int);
-        lemma_persists_only(w.v, b, mad, addrs, b.records.len() as int);
-        if m > 0 {
-            assert(ps[m - 1] is Persist);
-        }
+        lemma_counted_first(s.v, w.v, mad, addrs, m);
     }
 }
 
-pub proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+/// A pump's one `Counted` is its first act, of the record the controller takes.
+proof fn lemma_counted_first(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Map<PathId, Addr>, m: int)
+    requires
+        0 <= m < crate::woven::pump_acts(v, w, mad, addrs).len(),
+        crate::woven::pump_acts(v, w, mad, addrs)[m] is Counted,
     ensures
-        forall|j: int| 0 <= j < persist_acts(v, b, mad, addrs, n).len() ==> (#[trigger] persist_acts(v, b, mad, addrs, n)[j]) is Persist,
+        controller_takes(v) is Some,
+        ({
+            let b = v.backlog[0];
+            let rec = b.records[b.next as int];
+            crate::woven::pump_acts(v, w, mad, addrs)[m] == (Act::Counted {
+                k: space_kind(b.space),
+                pn: rec.pn,
+                grow: !b.lost && v.cc.contains_key(rec.path) && !v.cc[rec.path].app_limited,
+            })
+        }),
+{
+    if controller_takes(v) is Some && m > 0 {
+        let b = v.backlog[0];
+        lemma_persists_only(w, b, addrs, b.next + 1int);
+        assert(persist_acts(w, b, addrs, b.next + 1int)[m - 1] is Persist);
+    }
+}
+
+pub proof fn lemma_persists_only(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
+    ensures
+        forall|j: int| 0 <= j < persist_acts(v, b, addrs, n).len() ==> (#[trigger] persist_acts(v, b, addrs, n)[j]) is Persist,
     decreases n,
 {
     if n > 0 {
-        lemma_persists_only(v, b, mad, addrs, n - 1);
+        lemma_persists_only(v, b, addrs, n - 1);
     }
 }
 
@@ -496,7 +517,7 @@ proof fn lemma_pump_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: L
         assert(s.v.cc.contains_key(b.records[i].path));
         assert(s.v.cc.dom().contains(b.records[i].path));
     }
-    lemma_persist_one(t.v, b, mad, addrs, b.records.len() as int, z);
+    lemma_persist_one(t.v, b, mad, addrs, b.next + 1int, z);
     let c = ys[0];
     lemma_mute_push(h, cfg, l, a, c, x);
     if declares(s, act, t.v, z) {

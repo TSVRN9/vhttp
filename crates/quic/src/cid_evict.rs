@@ -266,6 +266,8 @@ impl EvictedCids {
             final(self).unacked_spec() == old(self).unacked_spec(),
             old(self).room_spec() ==> final(self).room_spec(),
             forall|x: u64| x >= rpt ==> #[trigger] final(self).gone_spec(x) == old(self).gone_spec(x),
+            // It only forgets.
+            forall|x: u64| #[trigger] final(self).gone_spec(x) ==> old(self).gone_spec(x),
     {
         let ghost g0 = self.gone@;
         tick(Tracked(bud), EVICT_GONE_CAP as u64 + 3);
@@ -287,6 +289,7 @@ impl EvictedCids {
                 forall|j: int| i <= j < n ==> #[trigger] self.gone@[j] == g0[j],
                 forall|j: int| 0 <= j < w ==> (#[trigger] self.gone@[j]).0 < self.gone@[j].1 <= VARINT_MAX + 1,
                 forall|x: u64| x >= rpt ==> #[trigger] in_ranges(self.gone@.take(w as int), x) == in_ranges(g0.take(i as int), x),
+                forall|x: u64| #[trigger] in_ranges(self.gone@.take(w as int), x) ==> in_ranges(g0.take(i as int), x),
             decreases g0.len() - i,
         {
             let r = *self.gone.index(i);
@@ -306,6 +309,7 @@ impl EvictedCids {
         self.gone.cut(w);
         proof {
             assert(g0.take(g0.len() as int) =~= g0);
+            assert(self.gone@ =~= self.gone@.take(w as int));
         }
     }
 

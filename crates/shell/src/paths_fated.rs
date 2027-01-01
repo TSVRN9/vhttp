@@ -169,17 +169,10 @@ proof fn lemma_cut_more(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
     assert(c.drop_last() =~= e && d.drop_last() =~= e);
     assert(frames_out(h, c) =~= frames_out(h, e) && frames_out(h, d) =~= frames_out(h, e));
     let p = o->Opened_p;
-    let (f, g) = (frs(p.kind, p.pn, time_of(h, c), ev_peer(h[o->Opened_at]), p.frames.take(n)), frs(p.kind, p.pn, time_of(h, d), ev_peer(h[o->Opened_at]), p.frames.take(n + 1)));
-    assert(time_of(h, c) == time_of(h, d));
-    assert(frames_in(h, c) == frames_in(h, e) + f);
-    assert(frames_in(h, d) == frames_in(h, e) + g);
-    assert(g.take(n) =~= f);
-    let (u, v) = (frames_in(h, c), frames_in(h, d));
-    assert(u =~= v.take(u.len() as int));
-    assert forall|j: int| 0 <= j < v.len() && (#[trigger] v[j]).f is PathResponse implies j < u.len() && u[j] == v[j] by {
-        if j >= u.len() {
-            assert(v[j] == g[n]);
-        }
+    crate::road_upto::lemma_answered_push(h, e, cut_to(o, n), to, false);
+    crate::road_upto::lemma_answered_push(h, e, cut_to(o, n + 1), to, false);
+    assert forall|y: Seq<u8>| #[trigger] answered_by(cut_to(o, n + 1), y) <==> answered_by(cut_to(o, n), y) by {
+        crate::paths_resp::lemma_cut_resp(o, n, y);
     }
     assert(answered_in(h, c, to, false) == answered_in(h, d, to, false)) by {
         crate::counted::lemma_answered_push(h, e, cut_to(o, n), to, false);
@@ -188,6 +181,8 @@ proof fn lemma_cut_more(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int, to: Addr)
         crate::counted::lemma_contains_push(o->Opened_p.frames.take(n), o->Opened_p.frames[n]);
         assert forall|x: Seq<u8>| #![trigger answered_by(cut_to(o, n + 1), x)] #![trigger answered_by(cut_to(o, n), x)] answered_by(cut_to(o, n + 1), x) == answered_by(cut_to(o, n), x) by {}
     }
+    assert(answered_in(h, c, to, false) == answered_in(h, d, to, false));
+
 }
 
 /// A frame that is no PATH_RESPONSE confirms nothing (RFC 9000 §8.2.3).

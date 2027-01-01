@@ -1726,6 +1726,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         proof {
             reveal(quic::api_spec::conn_paths::v_armed);
+            reveal(quic::api_spec::conn_paths::v_due);
         }
         let ghost v0 = self.view();
         proof {

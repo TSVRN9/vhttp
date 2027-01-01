@@ -230,7 +230,7 @@ pub(super) proof fn lemma_born_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRa
 }
 
 /// ... and what that says of them.
-proof fn lemma_born_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_born_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
@@ -579,7 +579,7 @@ proof fn lemma_born_pto(c: SpecConn, path: PathId)
 
 /// What `accept_mid_kp` says of them.
 #[verifier::spinoff_prover]
-proof fn lemma_born_unpack(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_born_unpack(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
@@ -591,7 +591,7 @@ proof fn lemma_born_unpack(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: 
 
 /// ... and of the steps after it.
 #[verifier::spinoff_prover]
-proof fn lemma_born_step_side(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_born_step_side(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         born_told(d, path, now, r, tp, q, ev, k, c, s1, s2),

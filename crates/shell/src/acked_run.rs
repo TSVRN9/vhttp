@@ -16,6 +16,10 @@ use quictls::qsg::cuts::lemma_receive_cut;
 #[cfg(verus_keep_ghost)]
 use crate::h3_told::lemma_told_unit;
 use crate::heard::*;
+#[cfg(verus_keep_ghost)]
+use crate::home_judged::heard_to;
+#[cfg(verus_keep_ghost)]
+use crate::home_told::{ack_pkt, heard_ack};
 use crate::heard_step::*;
 use crate::judged_run::*;
 use crate::lives::*;
@@ -41,6 +45,10 @@ use quic::api::recovery::sp;
 use quic::api_spec::ld_frames::of_kind;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_named::{acked_by, acks, lemma_named_at, lemma_nameds_on, nameds};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_judged::names_at;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::calm;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::ld_ok;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdStep};
@@ -271,6 +279,305 @@ proof fn lemma_ack_at(k: PacketKind, fs: Seq<SpecFrame>, x: int) -> (i: int)
 }
 
 // =====================================================================================================================
+// Where the frames stand
+// =====================================================================================================================
+
+/// The acts `a` hold the ACK frames that recovery had taken before step `j`.
+#[verifier::opaque]
+pub open spec fn placed(a: Seq<Act>, r: LdRun, j: int) -> bool {
+    exists|ks: Seq<(PacketKind, SpecAck)>| #[trigger] acked_by(r, ks) && acks_agree(acks_in(a), ks) && nameds(r.steps.take(j)) <= acks_in(a).len()
+}
+
+/// One of the two lists of ACK frames begins the other: recovery's history took no more than it did, the acts may hold more.
+pub open spec fn acks_agree(a: Seq<(PacketKind, SpecAck)>, ks: Seq<(PacketKind, SpecAck)>) -> bool {
+    forall|x: int| 0 <= x < a.len() && x < ks.len() ==> #[trigger] a[x] == ks[x]
+}
+
+/// So they name what those steps read as acknowledged.
+pub proof fn lemma_placed_heard(a: Seq<Act>, r: LdRun, i: int, j: int)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        placed(a, r, j),
+    ensures
+        heard_to(a, r, i),
+{
+    reveal(placed);
+    let ks = choose|ks: Seq<(PacketKind, SpecAck)>| #[trigger] acked_by(r, ks) && acks_agree(acks_in(a), ks) && nameds(r.steps.take(j)) <= acks_in(a).len();
+    reveal(heard_to);
+    assert forall|v: int, k: PacketKind, pn: u64| v < i && #[trigger] names_at(r, v, k, pn) implies heard_ack(a, k, pn) by {
+        let x = lemma_named_at(r, ks, v, pn);
+        assert(r.steps.take(v) =~= r.steps.take(j).take(v));
+        lemma_nameds_on(r.steps, v, j);
+        assert(acks_in(a)[x] == ks[x]);
+        lemma_acks_opened(a, x, pn);
+    }
+}
+
+proof fn lemma_acks_opened(a: Seq<Act>, x: int, pn: u64)
+    requires
+        0 <= x < acks_in(a).len(),
+        ack_contains(acks_in(a)[x].1, pn),
+    ensures
+        heard_ack(a, acks_in(a)[x].0, pn),
+    decreases a.len(),
+{
+    let b = a.drop_last();
+    let k = acks_in(a)[x].0;
+    if x < acks_in(b).len() {
+        lemma_acks_opened(b, x, pn);
+        let n = choose|n: int| 0 <= n < b.len() && (#[trigger] b[n] matches Act::Opened { p, .. } && ack_pkt(p, k, pn));
+        assert(a[n] == b[n]);
+    } else {
+        let p = a.last()->Opened_p;
+        let i = lemma_ack_at(p.kind, p.frames, x - acks_in(b).len());
+        assert(p.frames[i] matches SpecFrame::Ack(y) && ack_contains(y, pn));
+        assert(a[a.len() - 1] == a.last());
+        assert(ack_pkt(p, k, pn));
+    }
+}
+
+pub proof fn lemma_placed_less(a: Seq<Act>, r: LdRun, i: int, j: int)
+    requires
+        placed(a, r, j),
+        0 <= i <= j <= r.steps.len(),
+    ensures
+        placed(a, r, i),
+{
+    reveal(placed);
+    assert(r.steps.take(i) =~= r.steps.take(j).take(i));
+    lemma_nameds_on(r.steps, i, j);
+}
+
+/// ... as the weave of a unit's acts puts them.
+pub proof fn lemma_weave_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        begins_at(h, r, tx, o, b, xs),
+        0 <= n <= xs.len(),
+    ensures
+        n == 0 ==> placed(b, r, stop(r, tx, o, xs, 0)),
+        n > 0 ==> placed(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), r, stop(r, tx, o, xs, n)),
+        n == xs.len() ==> placed(weave(r, addrs, tx, o, b, xs, n), r, r.steps.len() as int),
+{
+    if n == 0 {
+        lemma_first_placed(h, r, tx, o, b, xs);
+    } else {
+        lemma_put_placed(h, r, addrs, tx, o, b, xs, n);
+    }
+    if n == xs.len() {
+        lemma_end_placed(h, r, addrs, tx, o, b, xs);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_first_placed(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        begins_at(h, r, tx, o, b, xs),
+    ensures
+        placed(b, r, stop(r, tx, o, xs, 0)),
+{
+    let ks = acks_in(b) + acks_in(xs);
+    let got_by = ks.take(nameds(r.steps) as int);
+    assert(ld_ok(r) && nameds(r.steps) <= ks.len() && acked_by(r, got_by)) by {
+        reveal(begins_at);
+    }
+    lemma_far_acks(h, r, tx, o, b, xs, 0);
+    assert(xs.take(0) =~= Seq::<Act>::empty());
+    assert(acks_in(b) + acks_in(xs.take(0)) =~= acks_in(b));
+    assert(ks.take(acks_in(b).len() as int) =~= acks_in(b));
+    reveal(placed);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_put_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        begins_at(h, r, tx, o, b, xs),
+        0 < n <= xs.len(),
+    ensures
+        placed(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]), r, stop(r, tx, o, xs, n)),
+{
+    let ks = acks_in(b) + acks_in(xs);
+    let got_by = ks.take(nameds(r.steps) as int);
+    assert(ld_ok(r) && nameds(r.steps) <= ks.len() && acked_by(r, got_by)) by {
+        reveal(begins_at);
+    }
+    lemma_far_acks(h, r, tx, o, b, xs, n);
+    lemma_acks_marks(xs, n);
+    let got = acks_in(b) + acks_in(xs.take(n));
+    assert(got.is_prefix_of(ks)) by {
+        assert(ks.take(got.len() as int) =~= acks_in(b) + acks_in(xs).take(acks_in(xs.take(n)).len() as int));
+    }
+    lemma_named_weave(h, r, addrs, tx, o, b, xs, n - 1);
+    lemma_acks_marks(xs, n - 1);
+    lemma_acks_put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1]);
+    assert(acks_in(put(weave(r, addrs, tx, o, b, xs, n - 1), xs[n - 1])) =~= got);
+    reveal(placed);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_end_placed(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        begins_at(h, r, tx, o, b, xs),
+    ensures
+        placed(weave(r, addrs, tx, o, b, xs, xs.len() as int), r, r.steps.len() as int),
+{
+    let n = xs.len() as int;
+    let ks = acks_in(b) + acks_in(xs);
+    let got_by = ks.take(nameds(r.steps) as int);
+    assert(ld_ok(r) && nameds(r.steps) <= ks.len() && acked_by(r, got_by)) by {
+        reveal(begins_at);
+    }
+    lemma_named_weave(h, r, addrs, tx, o, b, xs, n);
+    assert(xs.take(n) =~= xs);
+    assert(acks_in(weave(r, addrs, tx, o, b, xs, n)) =~= ks);
+    assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+    reveal(placed);
+}
+
+/// ... of a life that the unit's datagram ended: the history before the ending packet.
+pub proof fn lemma_cut_unit_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let c = leader(w2, j);
+            let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
+            begins_at(h, cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c), false, o, whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_named_upto(h, cfg, run, units, i);
+    lemma_named_upto(h, cfg, run, units, i + 1);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_view_heard(h, cfg, run, units, i);
+    lemma_view_heard(h, cfg, run, units, i + 1);
+    assert(slots_acked(old) && forall|v: int| 0 <= v < fs.len() ==> all_named(h, #[trigger] fs[v])) by {
+        reveal(named_at);
+    }
+    assert(fs.len() == w.ls.len()) by {
+        reveal(wholes);
+    }
+    lemma_cut_begins(h, old, u, new, w, w2, fs, j);
+}
+
+/// Where the steps of the slot that a unit leaves open start.
+pub proof fn lemma_unit_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w2.who[c];
+            let (b, n) = if j < w.ls.len() { (whole_of(run, units, i)[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+            let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+            &&& begins_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, o, b, w2.ls[j].acts.skip(n))
+            &&& !w.who.contains_key(c) ==> j >= w.ls.len() && !old.slots.contains_key(c)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_named_upto(h, cfg, run, units, i);
+    lemma_named_upto(h, cfg, run, units, i + 1);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_view_heard(h, cfg, run, units, i);
+    lemma_view_heard(h, cfg, run, units, i + 1);
+    lemma_unit_heard(h, cfg, run, units, i);
+    assert(slots_acked(old) && slots_acked(new) && forall|j: int| 0 <= j < fs.len() ==> all_named(h, #[trigger] fs[j])) by {
+        reveal(named_at);
+    }
+    assert(u is Transmit ==> unopened(if w2.who[c] < w.ls.len() { w.ls[w2.who[c]].acts } else { Seq::empty() }, w2.ls[w2.who[c]].acts)) by {
+        reveal(none_opened);
+    }
+    lemma_open_begins(h, old, u, new, w, w2, fs, c);
+}
+
+/// ... and those of a history that stopped at a view, with no ACK frame after it.
+pub proof fn lemma_view_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, r: LdRun, xs: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i <= units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(r),
+        calm(run[i].slots[c].q.h3s.conn.ld, r),
+        r.grew(run[i].slots[c].q.h3s.conn.ld),
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+    ensures
+        begins_at(h, r, true, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, whole_of(run, units, i)[led_of(run, units, i).0.who[c]], xs),
+{
+    hide(server_ok_run);
+    let (s, w, fs) = (run[i], led_of(run, units, i).0, whole_of(run, units, i));
+    let (j, e) = (w.who[c], s.slots[c].q.h3s.conn.ld);
+    lemma_view_heard(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_named_upto(h, cfg, run, units, i);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, i);
+    let a = w.ls[j].acts;
+    assert(ld_ok(e) && acked_by(e, acks_in(a)) && 0 <= j < w.ls.len()) by {
+        reveal(named_at);
+        reveal(slots_acked);
+        lemma_told_last(h, s, w, c);
+        lemma_acks_life(s, w, c);
+    }
+    assert(all_named(h, fs[j])) by {
+        reveal(named_at);
+        assert(fs.len() == w.ls.len()) by {
+            reveal(wholes);
+        }
+    }
+    lemma_whole_acks(w.ls, fs, j);
+    assert(acks_in(xs) =~= Seq::<(PacketKind, SpecAck)>::empty()) by {
+        lemma_sent_no_acks(xs);
+    }
+    assert(acks_in(fs[j]) + acks_in(xs) =~= acks_in(fs[j]));
+    assert(r.steps.take(e.steps.len() as int) =~= e.steps && e.steps.len() <= r.steps.len() && forall|v: int|
+        e.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Named) && !quic::api_spec::ld_named::by_ack(r.steps[v].act)) by {
+        reveal(LdRun::grew);
+        reveal(calm);
+    }
+    quic::api_spec::ld_named::lemma_named_quiet(e, r, acks_in(fs[j]));
+    assert(e.steps.take(e.steps.len() as int) =~= e.steps);
+    assert(nameds(e.steps) == acks_in(fs[j]).len()) by {
+        reveal(acked_by);
+    }
+    assert(nameds(r.steps) == acks_in(fs[j]).len()) by {
+        reveal(acked_by);
+    }
+    assert(acks_in(fs[j]).take(nameds(r.steps) as int) =~= acks_in(fs[j]));
+    reveal(begins_at);
+}
+
+proof fn lemma_sent_no_acks(xs: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+    ensures
+        acks_in(xs).len() == 0,
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        let ys = xs.drop_last();
+        assert forall|v: int| 0 <= v < ys.len() implies (#[trigger] ys[v]) is Sent by {
+            assert(ys[v] == xs[v]);
+        }
+        lemma_sent_no_acks(ys);
+        assert(xs.last() == xs[xs.len() - 1]);
+    }
+}
+
+// =====================================================================================================================
 // Steps and acts
 // =====================================================================================================================
 
@@ -335,20 +642,20 @@ proof fn lemma_no_acked(s: quic::api_spec::ld_run::LdState, act: LdAct, t: quic:
     if let LdAct::Pump { mad, .. } = act {
         let b = s.v.backlog[0];
         if y > 0 {
-            lemma_persist_kind(t.v, b, mad, addrs, b.records.len() as int, y - 1);
+            lemma_persist_kind(t.v, b, addrs, b.next + 1int, y - 1);
         }
     }
 }
 
-proof fn lemma_persist_kind(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int, y: int)
+proof fn lemma_persist_kind(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int, y: int)
     requires
-        0 <= y < persist_acts(v, b, mad, addrs, n).len(),
+        0 <= y < persist_acts(v, b, addrs, n).len(),
     ensures
-        persist_acts(v, b, mad, addrs, n)[y] is Persist,
+        persist_acts(v, b, addrs, n)[y] is Persist,
     decreases n,
 {
-    if n > 0 && y < persist_acts(v, b, mad, addrs, n - 1).len() {
-        lemma_persist_kind(v, b, mad, addrs, n - 1, y);
+    if n > 0 && y < persist_acts(v, b, addrs, n - 1).len() {
+        lemma_persist_kind(v, b, addrs, n - 1, y);
     }
 }
 
@@ -814,7 +1121,8 @@ proof fn lemma_open_begins(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             let j = w2.who[c];
             let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
-            begins_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, o, b, w2.ls[j].acts.skip(n))
+            &&& begins_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, o, b, w2.ls[j].acts.skip(n))
+            &&& !w.who.contains_key(c) ==> j >= w.ls.len() && !old.slots.contains_key(c)
         }),
 {
     let (j, r) = (w2.who[c], new.slots[c].q.h3s.conn.ld);

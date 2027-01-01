@@ -81,7 +81,10 @@ proof fn lemma_fl_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
                     assert(same_pkt(s[y], t[x]));
                 },
                 LdAct::Lost { k: k2, n, .. } if sp(k2) == sp(k) => { assert(same_pkt(s[x + n], t[x])); },
-                LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => { assert(same_pkt(s[if x < 1 { x } else { x + 1 }], t[x])); },
+                LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
+                    lemma_evict_recs(s, evict_n(a, k2));
+                    assert(same_pkt(s[if x < 1 { x } else { x + evict_n(a, k2) }], t[x]));
+                },
                 _ => { assert(same_pkt(s[x], t[x])); },
             }
         }
@@ -207,8 +210,8 @@ proof fn lemma_end_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
             }
         },
         LdAct::Lost { k: k2, .. } if sp(k2) == sp(k) => { assert(t.last() == s.last()); },
-        LdAct::Evicted { k: k2 } if sp(k2) == sp(k) => {
-            lemma_evict_recs(s);
+        LdAct::Evicted { k: k2, .. } if sp(k2) == sp(k) => {
+            lemma_evict_recs(s, evict_n(a, k2));
             assert(t.last() == t[t.len() - 1]);
             assert(same_pkt(s.last(), t.last()));
         },

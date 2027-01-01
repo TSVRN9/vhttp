@@ -107,6 +107,149 @@ proof fn lemma_tick_frames(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     assert(frames_out(h, a) =~= frames_out(h, b));
 }
 
+/// What was answered stays so as the life goes on.
+pub(crate) proof fn lemma_answered_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr, full: bool)
+    requires
+        a.is_prefix_of(b),
+        answered_in(h, a, to, full),
+    ensures
+        answered_in(h, b, to, full),
+{
+    reveal(answered_in);
+    let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(h,
+        a.take(i), to, d, full);
+    assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+    assert(answered_by(b[i], d));
+}
+
+/// A data that counts as sent to `to` is in a PATH_CHALLENGE that went there.
+pub(crate) proof fn lemma_asks_frames(h: Seq<Ev>, a: Seq<Act>, to: Addr, k: int)
+    requires
+        0 <= k < asks_sent_to(h, a, to).len(),
+    ensures
+        crate::amps::asked_to(h, a, asks_sent_to(h, a, to)[k].0, to),
+    decreases a.len(),
+{
+    let q = a.drop_last();
+    let d = asks_sent_to(h, a, to)[k].0;
+    assert(q.is_prefix_of(a));
+    if k < asks_sent_to(h, q, to).len() {
+        assert(asks_sent_to(h, a, to)[k] == asks_sent_to(h, q, to)[k]);
+        lemma_asks_frames(h, q, to, k);
+        crate::amps::lemma_more_acts(h, q, a, to);
+    } else {
+        let at = a.last()->Sent_at;
+        let fs = frames_of(ev_now(h[at]), to, a.last()->Sent_ps);
+        let j = lemma_asks_from(fs, ev_data(h[at]).len() >= 1200, k - asks_sent_to(h, q, to).len());
+        lemma_frames_of_peer(ev_now(h[at]), to, a.last()->Sent_ps, j);
+        assert(frames_out(h, a) =~= frames_out(h, q) + fs);
+        let n = frames_out(h, q).len() + j;
+        assert(frames_out(h, a)[n] == fs[j]);
+    }
+}
+
+proof fn lemma_asks_from(fs: Seq<Fr>, full: bool, k: int) -> (j: int)
+    requires
+        0 <= k < asks_in(fs, full).len(),
+    ensures
+        0 <= j < fs.len(),
+        fs[j].f == quic::frame::SpecFrame::PathChallenge(asks_in(fs, full)[k].0),
+    decreases fs.len(),
+{
+    let q = fs.drop_last();
+    if k < asks_in(q, full).len() {
+        assert(asks_in(fs, full)[k] == asks_in(q, full)[k]);
+        let j = lemma_asks_from(q, full, k);
+        assert(fs[j] == q[j]);
+        j
+    } else {
+        fs.len() - 1
+    }
+}
+
+proof fn lemma_frames_of_peer(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, j: int)
+    requires
+        0 <= j < frames_of(now, to, ps).len(),
+    ensures
+        frames_of(now, to, ps)[j].peer == to,
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let q = ps.drop_last();
+        if j < frames_of(now, to, q).len() {
+            lemma_frames_of_peer(now, to, q, j);
+        }
+    }
+}
+
+/// An act that sends nothing adds no challenge.
+pub(crate) proof fn lemma_asks_flat(h: Seq<Ev>, a: Seq<Act>, e: Act)
+    requires
+        !(e is Sent),
+    ensures
+        forall|to: Addr| #[trigger] asks_sent_to(h, a.push(e), to) == asks_sent_to(h, a, to),
+{
+    assert(a.push(e).drop_last() =~= a);
+    assert forall|to: Addr| #[trigger] asks_sent_to(h, a.push(e), to) == asks_sent_to(h, a, to) by {
+        assert(asks_sent_to(h, a.push(e), to) =~= asks_sent_to(h, a, to));
+    }
+}
+
+/// An act more answers what was answered, and what it opened of its own that counted by then.
+pub(crate) proof fn lemma_answered_push(h: Seq<Ev>, a: Seq<Act>, e: Act, to: Addr, full: bool)
+    ensures
+        answered_in(h, a.push(e), to, full) <==> answered_in(h, a, to, full) || exists|d: Seq<u8>| #[trigger] answered_by(e, d) && answer_counts(h, a,
+            to, d, full),
+{
+    reveal(answered_in);
+    let b = a.push(e);
+    assert(b.take(a.len() as int) =~= a);
+    if answered_in(h, a, to, full) {
+        let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(h,
+            a.take(i), to, d, full);
+        assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+        assert(answered_by(b[i], d));
+    }
+    if exists|d: Seq<u8>| #[trigger] answered_by(e, d) && answer_counts(h, a, to, d, full) {
+        let d = choose|d: Seq<u8>| #[trigger] answered_by(e, d) && answer_counts(h, a, to, d, full);
+        assert(answered_by(b[a.len() as int], d));
+    }
+    if answered_in(h, b, to, full) {
+        let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(b[i], d)] 0 <= i < b.len() && answered_by(b[i], d) && answer_counts(h,
+            b.take(i), to, d, full);
+        if i < a.len() {
+            assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+            assert(answered_by(a[i], d));
+        } else {
+            assert(answered_by(e, d));
+        }
+    }
+}
+
+/// An act that opens nothing answers no challenge.
+pub(crate) proof fn lemma_answered_unopened(h: Seq<Ev>, a: Seq<Act>, e: Act, to: Addr, full: bool)
+    requires
+        !(e is Opened),
+    ensures
+        answered_in(h, a.push(e), to, full) == answered_in(h, a, to, full),
+{
+    reveal(answered_in);
+    let b = a.push(e);
+    if answered_in(h, a, to, full) {
+        let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(a[i], d)] 0 <= i < a.len() && answered_by(a[i], d) && answer_counts(h,
+            a.take(i), to, d, full);
+        assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+        assert(answered_by(b[i], d));
+    }
+    if answered_in(h, b, to, full) {
+        let (i, d) = choose|i: int, d: Seq<u8>| #![trigger answered_by(b[i], d)] 0 <= i < b.len() && answered_by(b[i], d) && answer_counts(h,
+            b.take(i), to, d, full);
+        assert(i < a.len());
+        assert(b[i] == a[i] && b.take(i) =~= a.take(i));
+        assert(answered_by(a[i], d));
+    }
+}
+
 /// Nor does it validate an address, or carry 1200 bytes to one.
 proof fn lemma_tick_valid(h: Seq<Ev>, b: Seq<Act>, at: int, x: Addr)
     ensures

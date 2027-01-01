@@ -165,6 +165,7 @@ pub open spec fn rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
     &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
     &&& rx_logged(v0, s1, d)
+
     &&& conn_moved(v0.h3s.conn, s1.h3s.conn, v0.log, s1.log, path)
     &&& young_first(v0, s1)
     &&& s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s1.h3s.conn)
@@ -185,6 +186,7 @@ pub open spec fn refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuic
     &&& rx_logged(s2, s2b, d)
     &&& conn_moved(s2.h3s.conn, s2b.h3s.conn, s2.log, s2b.log, path)
     &&& s2b.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(s2b.h3s.conn)
+
     &&& only_app(s2.log, s2b.log)
     &&& crate::api_spec::qs_taken::one_got(s2.log, s2b.log)
     &&& qs_kp_glue(s2b, v)
@@ -1174,6 +1176,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             only_app(old(self).view().log, final(self).view().log),
             conn_moved(old(self).view().h3s.conn, final(self).view().h3s.conn, old(self).view().log, final(self).view().log, path),
             crate::api_spec::qs_taken::one_got(old(self).view().log, final(self).view().log),
+
             final(self).view().h3s.conn == old(self).view().h3s.conn ==> final(self).view().log == old(self).view().log,
             h3s_step_refeed_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.refeed@, final(self).view().h3s, final(self).view().kp,

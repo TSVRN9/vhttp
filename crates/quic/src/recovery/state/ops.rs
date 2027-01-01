@@ -149,6 +149,7 @@ impl Recovery {
         }
     }
 
+    #[verifier::spinoff_prover]
     pub fn on_pto_fired(&mut self, k: PacketKind, others: [bool; 3], Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_r(),
@@ -593,7 +594,7 @@ impl Recovery {
                     lemma_smap_total(s0, nn, f_rtt(), q);
                     lemma_smap_total(s0, nn, f_cc(), q);
                 }
-                assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] c.bases@[m] == if m < self.n { est_base(c.est@, self.slots@[m].id) } else { u64::MAX } by {
+                assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] c.bases@[m] == if m < self.n { base_dur(est_base(c.est@, self.slots@[m].id), c.mad@) } else { u64::MAX } by {
                     if m < n {
                         assert(self.slots@[m] == s0[m]);
                     }

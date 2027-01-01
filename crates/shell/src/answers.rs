@@ -242,6 +242,66 @@ pub proof fn lemma_slot_alive(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     assert(!gone_by(m, n));
 }
 
+/// Slot `c`, there at view `k` and two units on, when the server has read the clock and drawn: its life is one alive at that draw.
+#[verifier::spinoff_prover]
+pub proof fn lemma_alive_at_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k && k + 2 < units.len(),
+        units[k] is Observe && units[k + 1] is Observe,
+        run[k].slots.contains_key(c) && run[k + 2].slots.contains_key(c),
+        run[k + 2].hist.len() == run[k].hist.len() + 2,
+    ensures
+        ({
+            let (w, n) = (led_of(run, units, k).0, run[k].hist.len() as int);
+            let j = w.who[c];
+            &&& w.who.contains_key(c)
+            &&& 0 <= j < w.ls.len()
+            &&& alive(h, ls, n + 1).contains(j)
+            &&& led_of(run, units, k + 2).0.who.contains_key(c) && led_of(run, units, k + 2).0.who[c] == j
+            &&& life_grows(w.ls[j], ls[j])
+        }),
+{
+    hide(server_ok_run);
+    let (s, r) = (run[k], led_of(run, units, k));
+    let (w, w2) = (r.0, led_of(run, units, k + 2).0);
+    let n = s.hist.len() as int;
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_led_step(h, cfg, run, units, k + 1);
+    lemma_later(h, cfg, run, units, k, units.len() as int);
+    lemma_later(h, cfg, run, units, k + 2, units.len() as int);
+    lemma_gone_later(h, cfg, run, units, k + 2, units.len() as int);
+    reveal(lives_are);
+    reveal(later);
+    assert(s.slots.dom().contains(c));
+    let j = w.who[c];
+    assert(w.who.contains_key(c));
+    let (l, m) = (w.ls[j], ls[j]);
+    assert(life_grows(l, m) && ticks_ok(s.hist, l));
+    assert(m.acts.take(l.acts.len() as int)[0] == l.acts[0]);
+    assert(born(m) < n);
+    let (s1, s2) = (run[k + 1], run[k + 2]);
+    assert(s1.slots.contains_key(c)) by {
+        assert(unit_ok(s, units[k], s1)) by {
+            reveal(server_ok_run);
+        }
+    }
+    assert forall|i: int| k <= i <= k + 2 implies (#[trigger] run[i]).slots.contains_key(c) by {
+        assert(i == k || i == k + 1 || i == k + 2);
+    }
+    crate::new_ids::lemma_life_along(h, cfg, run, units, k, k + 2, c);
+    assert(!over(w2.ls[j])) by {
+        assert(s2.slots.dom().contains(c));
+        assert(w2.who.contains_key(c));
+    }
+    if over(m) {
+        reveal(gone_later);
+        assert(life_grows(w2.ls[j], m));
+    }
+    assert(!gone_by(m, n + 1));
+}
+
 /// A datagram's unit adds it to the history.
 proof fn lemma_heard_more(old: SpecServer, u: Unit, new: SpecServer)
     requires

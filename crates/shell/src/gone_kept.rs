@@ -1105,12 +1105,13 @@ proof fn lemma_drained_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: C
         state_told(run[i + 1].hist, run[i + 1].last_now, drained(since_to(run, units, i + 1, c, t, n)), run[i + 1].slots[c].q.h3s.conn),
 {
     let y = drained(since_to(run, units, i, c, t, n));
-    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains };
+    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains,
+        tok: y.tok || tok_unit(run[i], units[i], run[i + 1], c) };
     let x = drained(since_to(run, units, i + 1, c, t, n));
     assert(state_told(run[i + 1].hist, run[i + 1].last_now, z, run[i + 1].slots[c].q.h3s.conn)) by {
         lemma_state_unit(run[i], units[i], run[i + 1], c, y);
     }
-    assert((z.held ==> x.held) && (z.timed ==> x.timed) && x.till == z.till && x.mute == z.mute && x.drains == z.drains) by {
+    assert((z.held ==> x.held) && (z.timed ==> x.timed) && (z.tok ==> x.tok) && x.till == z.till && x.mute == z.mute && x.drains == z.drains) by {
         lemma_since_next(run, units, i, c);
     }
     lemma_more_else(run[i + 1].hist, run[i + 1].last_now, z, x, run[i + 1].slots[c].q.h3s.conn);
@@ -1135,12 +1136,13 @@ proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
         lemma_drained_step(run, units, i, c, t, n);
     }
     let y = since_to(run, units, i, c, t, n);
-    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains };
+    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains,
+        tok: y.tok || tok_unit(run[i], units[i], run[i + 1], c) };
     let x = since_to(run, units, i + 1, c, t, n);
     assert(state_told(run[i + 1].hist, run[i + 1].last_now, z, run[i + 1].slots[c].q.h3s.conn)) by {
         lemma_state_unit(run[i], units[i], run[i + 1], c, y);
     }
-    assert((z.held ==> x.held) && (z.timed ==> x.timed) && x.till == z.till && x.mute == z.mute) by {
+    assert((z.held ==> x.held) && (z.timed ==> x.timed) && (z.tok ==> x.tok) && x.till == z.till && x.mute == z.mute) by {
         lemma_since_next(run, units, i, c);
     }
     lemma_more_else(run[i + 1].hist, run[i + 1].last_now, z, x, run[i + 1].slots[c].q.h3s.conn);
@@ -1151,6 +1153,7 @@ pub(crate) proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: S
         state_told(h, now, z, c),
         z.held ==> x.held,
         z.timed ==> x.timed,
+        z.tok ==> x.tok,
         x.till == z.till,
         x.mute == z.mute,
         x.drains == z.drains,
@@ -1947,7 +1950,7 @@ proof fn lemma_gots_grow(a: Seq<TlsCall>, b: Seq<TlsCall>)
 }
 
 /// A datagram that gave its life no packet opened had none taken.
-proof fn lemma_no_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_no_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),

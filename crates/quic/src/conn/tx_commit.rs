@@ -430,7 +430,11 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
             self.wf_hist(),
+            self.complete == o.complete ==> self.wf_solo(),
     {
+        if self.complete == o.complete {
+            self.lemma_solo_kept(o);
+        }
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
         let log = o.out_log@;
         let t = o.paths.amp_trace(q);

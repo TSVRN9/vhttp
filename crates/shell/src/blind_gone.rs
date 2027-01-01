@@ -124,6 +124,64 @@ pub proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
     assert(h[i] is Recv && h[n] is Recv);
 }
 
+/// The same of the frame that gave nothing new.
+pub proof fn lemma_again_blind(a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        starts(a) && starts(b),
+        told_retire_again(a),
+    ensures
+        told_retire_again(b),
+{
+    let (n, j) = choose|n: int, j: int| #[trigger] repeats_at(a, n, j) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened);
+    let k = lemma_place(b, a, n);
+    assert(blank(b[k]) == blank(a[n]));
+    assert(b[k]->Opened_p == a[n]->Opened_p);
+    assert(first_scid(a) == first_scid(b)) by {
+        let z = lemma_place(b, a, 0);
+        if z > 0 {
+            let y = lemma_place(a, b, 0);
+            lemma_place_order(a, b, 0, z, y, 0);
+        }
+        assert(blank(b[0]) == blank(a[0]));
+    }
+    let r = a[n]->Opened_p.frames[j]->NewConnectionId_retire_prior_to;
+    assert forall|m: int, i: int| 0 <= m && (m < k || m == k && i < j) implies !#[trigger] asked_below(b, m, i, r) by {
+        if asked_below(b, m, i, r) {
+            if m < k {
+                let y = lemma_place(a, b, m);
+                assert(blank(a[y]) == blank(b[m]));
+                lemma_place_order(a, b, m, k, y, n);
+                assert(asked_below(a, y, i, r));
+            } else {
+                assert(asked_below(a, n, i, r));
+            }
+        }
+    }
+    assert(repeats_at(b, k, j)) by {
+        let f = a[n]->Opened_p.frames[j];
+        let (seq, cid) = (f->NewConnectionId_seq, f->NewConnectionId_cid);
+        if !(seq == 0 || cid == first_scid(a)) {
+            let (m, i) = choose|m: int, i: int| #[trigger] given_at(a, m, i, seq, cid) && 0 <= m && (m < n || m == n && i < j);
+            if m < n {
+                let y = lemma_place(b, a, m);
+                assert(blank(b[y]) == blank(a[m]));
+                lemma_place_order(b, a, m, n, y, k);
+                assert(given_at(b, y, i, seq, cid));
+            } else {
+                assert(given_at(b, k, i, seq, cid));
+            }
+        }
+    }
+    assert forall|m: int| k < m < b.len() implies !((#[trigger] b[m]) is Opened) by {
+        if b[m] is Opened {
+            let x = lemma_place(a, b, m);
+            lemma_place_order(a, b, k, m, n, x);
+            assert(a[x] is Opened);
+        }
+    }
+}
+
 pub proof fn lemma_retire_blind(a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
@@ -166,10 +224,19 @@ pub proof fn lemma_asked_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     ensures
         asked_path(h, b),
 {
-    let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x);
+    let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, a, i, d, x) && newest_ask(h, a, i, x);
     let k = lemma_place(b, a, i);
     assert(blank(b[k]) == blank(a[i]));
     assert(asks_at(h, b, k, d, x));
+    assert forall|j: int, e: Seq<u8>| k < j implies !#[trigger] asks_at(h, b, j, e, x) by {
+        if asks_at(h, b, j, e, x) {
+            let m = lemma_place(a, b, j);
+            lemma_place_order(a, b, k, j, i, m);
+            assert(blank(a[m]) == blank(b[j]));
+            assert(asks_at(h, a, m, e, x));
+        }
+    }
+    assert(newest_ask(h, b, k, x));
     if answered_since(b, k, d) {
         let n = choose|n: int| k < n < b.len() && answered_by(#[trigger] b[n], d);
         let m = lemma_place(a, b, n);
@@ -191,11 +258,13 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
         end_told(h, a, at),
     ensures
         end_told(h, b, at),
+        crate::gone_told::end_kept(h, a, at) ==> crate::gone_told::end_kept(h, b, at),
 {
     lemma_blind(h, a);
     lemma_blind(h, b);
     lemma_blind_closed(h, a);
     lemma_blind_closed(h, b);
+    crate::gone_told::lemma_token_blind(h, a, b, at);
     reveal(end_told);
     if told_retire(a) {
         lemma_retire_blind(a, b);

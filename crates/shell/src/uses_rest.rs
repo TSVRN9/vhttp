@@ -32,6 +32,10 @@ use crate::uses_tls::tls_shut;
 use crate::uses_wake::closed_first;
 use crate::uses_held::{close_held, lemma_held_owes_none, lemma_space_owes_none, space_out};
 use crate::shut_silent::unshown;
+#[cfg(verus_keep_ghost)]
+use crate::gone_free::free_held;
+#[cfg(verus_keep_ghost)]
+use crate::gone_left::left_held;
 use crate::soon::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -89,10 +93,18 @@ pub open spec fn again_owed(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfi
     &&& until_tick(l, n) matches Some(a) && crate::resting::again_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
-/// A new connection ID where no redraw of one is armed: owed by no connection whose client had not moved, queued or not (`lemma_unarmed`).
-pub open spec fn unarmed_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
-    &&& d is NewId && crate::id_quiet::unarmed(v.slots[c].q.h3s.conn)
-    &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
+/// A new connection ID where the connection holds all it wants of them: owed by no connection that has none waiting to be sent,
+/// wherever its client went (`lemma_new_moved`), and by none whose client had not moved, queued or not (`lemma_full`). One whose
+/// client moved and that has one waiting: no tie says that where the acts find room the server's connection did too.
+pub open spec fn full_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
+    &&& d is NewId && !quic::api_spec::conn_paths::v_wants_id(v.slots[c].q.h3s.conn)
+    &&& v.slots[c].q.h3s.conn.cids.local_cids.pending_spec().len() == 0 || (until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x))
+}
+
+/// A new connection ID of a connection short of one: it has its ground (`redue::marked`), so a draw since it was last heard from was
+/// repeated or matched a live client's first ID (`lemma_grounded`).
+pub open spec fn short_duty(v: SpecServer, c: ConnId, d: Duty) -> bool {
+    d is NewId && crate::redue::short(v.slots[c].q)
 }
 
 /// Life `l` is ending, lapsed, or without a path, by its acts until the clock read `h[n]`.
@@ -101,7 +113,7 @@ pub open spec fn done_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 }
 
 /// What is left of `lives_asleep`: at every clock read, what is sent, `Control`, and what waits for time is owed only where the server has
-/// it in hand (`keeps`: a due timer), but for `Close` (`uses_close`), `settled_duty`, `uses_hs::hs_settled` and `queued_duty`, `again_owed` and `unarmed_duty` of an open connection and `rested_duty`
+/// it in hand (`keeps`: a due timer), but for `Close` (`uses_close`), `settled_duty`, `uses_hs::hs_settled` and `queued_duty`, `again_owed`, `full_duty` and `short_duty` of an open connection and `rested_duty`
 /// of one that is not queued either; no `Close` of a connection the client closed
 /// or reset (`gone::peer_end`, or draining, `shut_owes`), nor in a space where it logged one (`shut_owes::closed_in`), nor of a closing connection with no close whose client
 /// stayed at one address (`uses_held::close_held`: the amplification limit holds it back, or the state is not met), nor in a space the
@@ -111,7 +123,8 @@ pub open spec fn done_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// or that TLS ended with no CONNECTION_CLOSE of ours sent (`uses_tls`);
 /// and a connection that is no longer open, shows none of its end (`shut_owes::end_shown`) and is over for a
 /// reason that its acts do not make an end of (`shut_silent::unshown`) owes nothing of what it received. Of one that is no longer open and
-/// shows its end, is ending, lapsed or without a path by its acts (`done_for`), or is not `unshown`, only `Wake` and `Close` are asked for.
+/// shows its end, is ending, lapsed or without a path by its acts (`done_for`), is not `unshown`, or holds its close back for a reason that the
+/// server must or may close for (`gone_free::free_held`, `gone_left::left_held` once the slot has left Closing), only `Wake` and `Close` are asked for.
 /// Nor is `Wake` of a Closed one asked: its teardown is work, so it is on the backlog ring (`lemma_closed_queued`); nor of a Closing or
 /// Draining one that we closed before anything else ended it (`uses_wake::closed_first`): the period ends by the time the client may see it.
 #[verifier::opaque]
@@ -120,8 +133,9 @@ pub open spec fn lives_asleep_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
         &&& forall|d: Duty| !uses(d) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open && (d is Close || settled_duty(h, cfg, l, n, v.backlog.contains(c), d) || hs_settled(
-            h, cfg, l, n, v.slots[c].q, d) || queued_duty(h, cfg, l, n, d) || again_owed(v, c, h, cfg, l, n, d) || !v.backlog.contains(c) && rested_duty(h, cfg, l, n, d))) && !(d is Close && (crate::gone::peer_end(v.slots[c].q.h3s.conn) || v.slots[c].q.h3s.conn.v_phase_spec() is Draining || closed_in(v.slots[c].q.h3s.conn, d->Close_0))) && !(d is Close && (close_held(v.slots[c].q, h, cfg, l, n) || space_out(v.slots[c].q, d->Close_0))) && !(d is Close && quic::api_spec::held::has_close(v.slots[c].q.h3s.conn.out_log)) && !(d is Close && v.slots[c].q.h3s.conn.v_phase_spec() is Closed && (spoke_and_ended(h, cfg, l, n) || took_and_ended(h, cfg, l, n) || tls_shut(h, cfg, l, n))) && !(d is Wake && v.slots[c].q.h3s.conn.v_phase_spec() is Closed) && !(d is Wake && (v.slots[c].q.h3s.conn.v_phase_spec() is Closing || v.slots[c].q.h3s.conn.v_phase_spec() is Draining) && closed_first(h, cfg, l, n)) && !(!(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !(d is Wake || d is Close) && (end_shown(v.slots[c].q.h3s.conn) || !unshown(h, cfg, l, until_tick(l, n)->0, n) || done_for(h, cfg, l, n))) && #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
+            h, cfg, l, n, v.slots[c].q, d) || queued_duty(h, cfg, l, n, d) || again_owed(v, c, h, cfg, l, n, d) || full_duty(v, c, h, cfg, l, n, d) || short_duty(v, c, d) || !v.backlog.contains(c) && rested_duty(h, cfg, l, n, d))) && !(d is Close && (crate::gone::peer_end(v.slots[c].q.h3s.conn) || v.slots[c].q.h3s.conn.v_phase_spec() is Draining || closed_in(v.slots[c].q.h3s.conn, d->Close_0))) && !(d is Close && (close_held(v.slots[c].q, h, cfg, l, n) || space_out(v.slots[c].q, d->Close_0))) && !(d is Close && quic::api_spec::held::has_close(v.slots[c].q.h3s.conn.out_log)) && !(d is Close && v.slots[c].q.h3s.conn.v_phase_spec() is Closed && (spoke_and_ended(h, cfg, l, n) || took_and_ended(h, cfg, l, n) || tls_shut(h, cfg, l, n))) && !(d is Wake && v.slots[c].q.h3s.conn.v_phase_spec() is Closed) && !(d is Wake && (v.slots[c].q.h3s.conn.v_phase_spec() is Closing || v.slots[c].q.h3s.conn.v_phase_spec() is Draining) && closed_first(h, cfg, l, n)) && !(!(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !(d is Wake || d is Close) && (end_shown(v.slots[c].q.h3s.conn) || !unshown(h, cfg, l, until_tick(l, n)->0, n) || done_for(h, cfg, l, n) || free_held(v.slots[c].q, h, cfg, l, n) || left_held(v.slots[c].q, h, cfg, l, n))) && #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
         &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) && unshown(h, cfg, l, until_tick(l, n)->0, n)
+            && !free_held(v.slots[c].q, h, cfg, l, n) && !left_held(v.slots[c].q, h, cfg, l, n)
             ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(h, cfg, l, n, timer_of(v, c), d)
     }
 }
@@ -469,7 +483,7 @@ pub(crate) proof fn lemma_stayed_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 
 /// What the lives of the view are, as `resting::lemma_rested_told` asks it.
 #[verifier::spinoff_prover]
-proof fn lemma_view_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int)
+pub(crate) proof fn lemma_view_lives(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -723,6 +737,61 @@ proof fn lemma_unqueued_rested(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     lemma_rested_here(h, cfg, run, units, ls, ms, j, c, i, x, d);
 }
 
+/// An open connection short of an ID owes at a clock read none but what `may_leave` allows: by the ground its redraw has.
+#[verifier::spinoff_prover]
+proof fn lemma_short(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        reads_at(t.r, k),
+        leads(t.run, t.units, t.at[k], c, j),
+        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        short_duty(t.r.views[k], c, d),
+        owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
+    ensures
+        may_leave(h.take(pos(t.r, k)), ms, until_tick(ms[j], pos(t.r, k))->0, d),
+{
+    hide(server_ok_run);
+    let (v, n, i) = (t.r.views[k], pos(t.r, k), t.at[k]);
+    lemma_view_at(t, h, cfg, ls, ms, j, c, k);
+    let a = until_tick(ms[j], n)->0;
+    assert(server_ok_run(h, cfg, t.run, t.units) && lives_are(t.run, t.units, ls) && same_lives(ls, ms)) by {
+        reveal(told_ok);
+    }
+    assert(run_ok(h, cfg, t.run, t.units)) by {
+        reveal(server_ok_run);
+    }
+    assert(crate::redue::grounded(t.run, t.units, i, c)) by {
+        assert(crate::redue::marked(t.run, t.units, i)) by {
+            assert(woven_at_ok(t) && over_all(t.r, h)) by {
+                reveal(told_ok);
+            }
+            assert(t.r.views.len() == t.r.ts.len() + 1) by {
+                reveal(over_all);
+            }
+            assert(0 <= k < t.r.views.len()) by {
+                reveal(reads_at);
+            }
+            reveal(woven_at_ok);
+        }
+        reveal(crate::redue::marked);
+        assert(t.run[i].slots.contains_key(c));
+    }
+    assert(owed_new(h.take(n), cfg, ms[j], a, timer_of(v, c), d)) by {
+        reveal(owing);
+        reveal(owed_new);
+    }
+    if exists|x: int| #[trigger] crate::redue::unheard_since(t.run, t.units, x, i, c) {
+        let x = choose|x: int| #[trigger] crate::redue::unheard_since(t.run, t.units, x, i, c);
+        crate::new_ids::lemma_unheard_told(h, cfg, t.run, t.units, x, i, c, a);
+    } else {
+        let (k0, x) = choose|k0: int, x: int| #[trigger] crate::redue::left_by(t.run, t.units, k0, x, i, c);
+        crate::left_id::lemma_left_told(h, cfg, t.run, t.units, ls, ms, k0, x, i, c, a);
+    }
+    if crate::master::id_draw_repeated(h.take(n), cfg, a) {
+        lemma_new_unexcused(h.take(n), cfg, ms[j], a, timer_of(v, c), d);
+    }
+}
+
 /// A new connection ID owed.
 #[verifier::opaque]
 spec fn owed_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
@@ -734,6 +803,15 @@ proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
         owed_new(h, cfg, l, a, until, d),
     ensures
         hs_complete(h, cfg, l, a) && owes_id(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a),
+{
+    reveal(owed_new);
+}
+
+proof fn lemma_new_unexcused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+    requires
+        owed_new(h, cfg, l, a, until, d),
+    ensures
+        !crate::master::id_draw_repeated(h, cfg, a),
 {
     reveal(owed_new);
 }
@@ -767,9 +845,9 @@ proof fn lemma_new_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     crate::rest_held::lemma_again_at(h, cfg, run, units, ms, i, c, x);
 }
 
-/// An open connection, queued or not, with no redraw armed, owes no new connection ID at a clock read.
+/// An open connection, queued or not, that holds the IDs it wants owes no new one at a clock read.
 #[verifier::spinoff_prover]
-proof fn lemma_unarmed(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+proof fn lemma_full(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
         ms == whole(t.run, t.units, ls),
@@ -780,7 +858,7 @@ proof fn lemma_unarmed(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
         t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        unarmed_duty(t.r.views[k], c, h, cfg, ms[j], pos(t.r, k), d),
+        full_duty(t.r.views[k], c, h, cfg, ms[j], pos(t.r, k), d),
         owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
     ensures
         false,
@@ -798,10 +876,8 @@ proof fn lemma_unarmed(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     }
     lemma_acts_now(h, cfg, run, units, ls, ms, i, c, j);
     let a = whole_of(run, units, i)[j];
-    let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
     assert(run[i] == v && run[i].hist == h.take(n));
     lemma_led_longer(h, cfg, run, units, i, j);
-    lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
     let until = timer_of(v, c);
     assert(owed_new(h.take(n), cfg, ms[j], a, until, d)) by {
         reveal(owing);
@@ -809,6 +885,13 @@ proof fn lemma_unarmed(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     }
     lemma_new_owed(h.take(n), cfg, ms[j], a, until, d);
     lemma_sent_read(h, cfg, run, units, ls, i, c, j);
+    if v.slots[c].q.h3s.conn.cids.local_cids.pending_spec().len() == 0 {
+        lemma_view_lives(h, cfg, run, units, ls, ms, i);
+        crate::moved_ids::lemma_unwanted_at(h, cfg, run, units, ms, i, c);
+        return;
+    }
+    let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
+    lemma_stayed_here(h, cfg, run, units, ls, ms, i, j, x);
     lemma_new_here(h, cfg, run, units, ls, ms, j, c, i, x);
     reveal(crate::id_quiet::id_still);
 }
@@ -1072,15 +1155,17 @@ proof fn lemma_rest_here(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, c:
         !uses(d) && !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open && (d is Close || settled_duty(h, cfg, ls[j], pos(t.r, k), t.r.views[k].backlog.contains(c), d)
             || hs_settled(h, cfg, ls[j], pos(t.r, k), t.r.views[k].slots[c].q, d) || queued_duty(h, cfg, ls[j], pos(t.r, k), d)
             || again_owed(t.r.views[k], c, h, cfg, ls[j], pos(t.r, k), d)
-            || unarmed_duty(t.r.views[k], c, h, cfg, ls[j], pos(t.r, k), d)
-            || !t.r.views[k].backlog.contains(c) && rested_duty(h, cfg, ls[j], pos(t.r, k), d))) && !(d is Close && (crate::gone::peer_end(t.r.views[k].slots[c].q.h3s.conn) || t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Draining || closed_in(t.r.views[k].slots[c].q.h3s.conn, d->Close_0))) && !(d is Close && (close_held(t.r.views[k].slots[c].q, h, cfg, ls[j], pos(t.r, k)) || space_out(t.r.views[k].slots[c].q, d->Close_0))) && !(d is Close && quic::api_spec::held::has_close(t.r.views[k].slots[c].q.h3s.conn.out_log)) && !(d is Close && t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closed && (spoke_and_ended(h, cfg, ls[j], pos(t.r, k)) || took_and_ended(h, cfg, ls[j], pos(t.r, k)) || tls_shut(h, cfg, ls[j], pos(t.r, k)))) && !(d is Wake && t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closed) && !(d is Wake && (t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closing || t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Draining) && closed_first(h, cfg, ls[j], pos(t.r, k))) && !(!(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open) && !(d is Wake || d is Close) && (end_shown(t.r.views[k].slots[c].q.h3s.conn) || !unshown(h, cfg, ls[j], until_tick(ls[j], pos(t.r, k))->0, pos(t.r, k)) || done_for(h, cfg, ls[j], pos(t.r, k)))) ==> keeps(t.r.views[k], c, d),
+            || full_duty(t.r.views[k], c, h, cfg, ls[j], pos(t.r, k), d)
+            || short_duty(t.r.views[k], c, d)
+            || !t.r.views[k].backlog.contains(c) && rested_duty(h, cfg, ls[j], pos(t.r, k), d))) && !(d is Close && (crate::gone::peer_end(t.r.views[k].slots[c].q.h3s.conn) || t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Draining || closed_in(t.r.views[k].slots[c].q.h3s.conn, d->Close_0))) && !(d is Close && (close_held(t.r.views[k].slots[c].q, h, cfg, ls[j], pos(t.r, k)) || space_out(t.r.views[k].slots[c].q, d->Close_0))) && !(d is Close && quic::api_spec::held::has_close(t.r.views[k].slots[c].q.h3s.conn.out_log)) && !(d is Close && t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closed && (spoke_and_ended(h, cfg, ls[j], pos(t.r, k)) || took_and_ended(h, cfg, ls[j], pos(t.r, k)) || tls_shut(h, cfg, ls[j], pos(t.r, k)))) && !(d is Wake && t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closed) && !(d is Wake && (t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closing || t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Draining) && closed_first(h, cfg, ls[j], pos(t.r, k))) && !(!(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open) && !(d is Wake || d is Close) && (end_shown(t.r.views[k].slots[c].q.h3s.conn) || !unshown(h, cfg, ls[j], until_tick(ls[j], pos(t.r, k))->0, pos(t.r, k)) || done_for(h, cfg, ls[j], pos(t.r, k)) || free_held(t.r.views[k].slots[c].q, h, cfg, ls[j], pos(t.r, k)) || left_held(t.r.views[k].slots[c].q, h, cfg, ls[j], pos(t.r, k)))) ==> keeps(t.r.views[k], c, d),
         uses(d) ==> t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open || end_shown(t.r.views[k].slots[c].q.h3s.conn) || !unshown(
             h,
             cfg,
             ls[j],
             until_tick(ls[j], pos(t.r, k))->0,
             pos(t.r, k),
-        ),
+        ) || free_held(t.r.views[k].slots[c].q, h, cfg, ls[j], pos(t.r, k))
+            || left_held(t.r.views[k].slots[c].q, h, cfg, ls[j], pos(t.r, k)),
 {
     reveal(lives_asleep_rest);
     let (v, l) = (t.r.views[k], ls[j]);
@@ -1104,8 +1189,8 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
         !(d is Wake && t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closed),
     ensures
-        keeps(t.r.views[k], c, d),
-        uses(d) ==> t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        keeps(t.r.views[k], c, d) || may_leave(h.take(pos(t.r, k)), ms, until_tick(ms[j], pos(t.r, k))->0, d),
+        uses(d) ==> keeps(t.r.views[k], c, d) && t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
 {
     let v = t.r.views[k];
     let q = v.slots[c].q;
@@ -1147,6 +1232,15 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
             lemma_silent_owes_none(t, h, cfg, ls, ms, j, c, k, d);
         }
     }
+    if free_held(q, h, cfg, ms[j], pos(t.r, k)) {
+        crate::gone_free::lemma_free_held_done(t, h, cfg, ls, ms, j, c, k);
+    }
+    if left_held(q, h, cfg, ms[j], pos(t.r, k)) {
+        assert(one_clock(h)) by {
+            reveal(accounts_woven);
+        }
+        crate::gone_left::lemma_left_done(t, h, cfg, ls, ms, j, c, k);
+    }
     if !(q.h3s.conn.v_phase_spec() is Open) && !(d is Wake || d is Close) && done_for(h, cfg, ms[j], pos(t.r, k)) {
         let n = pos(t.r, k);
         crate::shut_silent::lemma_over_owes_none(h.take(n), cfg, ms[j], until_tick(ms[j], n)->0, timer_of(v, c), d);
@@ -1186,8 +1280,10 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         lemma_again_sent(t, h, cfg, ls, ms, j, c, k, d);
     } else if q.h3s.conn.v_phase_spec() is Open && !v.backlog.contains(c) && rested_duty(h, cfg, ms[j], pos(t.r, k), d) {
         lemma_unqueued_rested(t, h, cfg, ls, ms, j, c, k, d);
-    } else if q.h3s.conn.v_phase_spec() is Open && unarmed_duty(v, c, h, cfg, ms[j], pos(t.r, k), d) {
-        lemma_unarmed(t, h, cfg, ls, ms, j, c, k, d);
+    } else if q.h3s.conn.v_phase_spec() is Open && full_duty(v, c, h, cfg, ms[j], pos(t.r, k), d) {
+        lemma_full(t, h, cfg, ls, ms, j, c, k, d);
+    } else if q.h3s.conn.v_phase_spec() is Open && short_duty(v, c, d) {
+        lemma_short(t, h, cfg, ls, ms, j, c, k, d);
     }
     if q.h3s.conn.v_phase_spec() is Open && hs_settled(h, cfg, ms[j], pos(t.r, k), q, d) {
         lemma_hs_done(t, h, cfg, ls, ms, j, c, k, d);
@@ -1199,7 +1295,7 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
             }
         } else if end_shown(q.h3s.conn) {
             lemma_shut_owes_none(t, h, cfg, ls, ms, j, c, k, d);
-        } else {
+        } else if !free_held(q, h, cfg, ms[j], pos(t.r, k)) && !left_held(q, h, cfg, ms[j], pos(t.r, k)) {
             lemma_silent_owes_none(t, h, cfg, ls, ms, j, c, k, d);
         }
     }
@@ -1306,6 +1402,7 @@ proof fn lemma_silent_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         told_ok(t, h, cfg, ls, ms),
         lives_told(h, cfg, ls),
         accounts_woven(h, cfg, ls),
+        ms == whole(t.run, t.units, ls),
         reads_at(t.r, k),
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
@@ -1375,8 +1472,8 @@ pub proof fn lemma_lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         let (v, l) = (t.r.views[k], ms[j]);
         let n = v.hist.len() as int;
         &&& {
-            ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
-            ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
+            ||| asleep_ok_in(h.take(n), cfg, ms, l, until_tick(l, n)->0, timer_of(v, c))
+            ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, ms, l, v, c)
         }
         &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
             h, cfg, l, n, timer_of(v, c), d)
@@ -1384,14 +1481,15 @@ pub proof fn lemma_lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         lemma_view_at(t, h, cfg, ls, ms, j, c, k);
         let (v, l) = (t.r.views[k], ms[j]);
         let n = v.hist.len() as int;
-        assert(rests(h, cfg, l, v, c)) by {
+        assert(rests(h, cfg, ms, l, v, c)) by {
             reveal(rests);
-            assert forall|d: Duty| #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) implies keeps(v, c, d) by {
+            assert forall|d: Duty| #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) implies keeps(v, c, d) || may_leave(h.take(n), ms, until_tick(l, n)->0, d) by {
                 lemma_in_hand(t, h, cfg, ls, ms, j, c, k, d);
             }
         }
-        if !asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c)) {
-            let d = choose|d: Duty| #[trigger] owes(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c), d);
+        if !asleep_ok_in(h.take(n), cfg, ms, l, until_tick(l, n)->0, timer_of(v, c)) {
+            let d = choose|d: Duty| #[trigger] owes(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c), d) && !may_leave(
+                h.take(n), ms, until_tick(l, n)->0, d);
             assert(owing(h, cfg, l, n, timer_of(v, c), d)) by { reveal(owing) }
             lemma_in_hand(t, h, cfg, ls, ms, j, c, k, d);
         }

@@ -33,10 +33,10 @@ pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool 
     forall|held: bool, uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, held, uncut)
 }
 
-/// `life_ok`, by name alone: what is made of it must not unfold it.
+/// `life_acted`, what `life_ok` asks of the acts, by name alone: what is made of it must not unfold it.
 #[verifier::opaque]
 spec fn life_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    life_ok(h, cfg, l)
+    life_acted(h, cfg, l)
 }
 
 proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
@@ -68,10 +68,11 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 
 proof fn lemma_lives_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
-        forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> life_ok_in(h, cfg, ls, #[trigger] ls[j]),
     ensures
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
 {
+    hide(asleep_ok_in);
     reveal(life_fine);
 }
 
@@ -82,6 +83,7 @@ pub proof fn lemma_no_more_than_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     ensures
         of_history(h, cfg, ls),
 {
+    hide(asleep_ok_in);
     lemma_lives_fine(h, cfg, ls);
     lemma_acts_allowed(h, cfg, ls);
 }

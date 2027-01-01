@@ -217,4 +217,45 @@ pub proof fn lemma_ordered(cfg: Seq<SpecCertChain>, tp: Seq<u8>, q: SpecQuicServ
     }
 }
 
+/// The entries of a log leave the recovery owing nothing, whatever TLS made of them.
+pub proof fn lemma_ran_owed(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        ld_ok(n),
+        log_ran(o, n, b, i, now),
+        forall|k: int| i <= k < b.len() && (#[trigger] b[k]) is Got ==> no_answer(of_kind(b[k]->Got_p.kind, b[k]->Got_p.frames)),
+        quic::api_spec::ld_floor::kept_up(o),
+    ensures
+        n.grew(o),
+        quic::api_spec::ld_floor::kept_up(n),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() <= i {
+        lemma_idle_grew(o, n);
+        quic::api_spec::ld_floor::lemma_owed_idle(o, n);
+    } else {
+        let a = b.drop_last();
+        let e = b[b.len() - 1];
+        let m = choose|m: LdRun| log_ran(o, m, a, i, now) && #[trigger] entry_ran(m, n, a, b.last(), now);
+        assert forall|k: int| i <= k < a.len() && (#[trigger] a[k]) is Got implies no_answer(of_kind(a[k]->Got_p.kind, a[k]->Got_p.frames)) by {
+            assert(a[k] == b[k]);
+        }
+        if e is Got {
+            let p = e->Got_p;
+            let xs = of_kind(p.kind, p.frames);
+            let t = ack_tp_in(a.take(e->Got_seen as int));
+            lemma_frames_grew(m, n, xs, now, t);
+            lemma_ok_before(m, n);
+            lemma_ran_owed(o, m, a, i, now);
+            quic::api_spec::ld_floor::lemma_owed_frames(m, n, xs, now, t);
+        } else {
+            lemma_idle_grew(m, n);
+            lemma_ok_before(m, n);
+            lemma_ran_owed(o, m, a, i, now);
+            quic::api_spec::ld_floor::lemma_owed_idle(m, n);
+        }
+        lemma_grew_trans(o, m, n);
+    }
+}
+
 } // verus!

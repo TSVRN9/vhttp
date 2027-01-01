@@ -44,14 +44,14 @@ use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
-use crate::dropped::{lemma_pump_less, lemma_tail_left, pump_less, slot_fit, slot_sound, slots_sound, tail_left};
+use crate::dropped::{lemma_chain_calm, lemma_pump_less, lemma_tail_left, pump_less, slot_fit, slot_sound, slots_sound, tail_left};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use quictls::api::conn_ended;
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]
 use crate::timers::kle;
 #[cfg(verus_keep_ghost)]
-use crate::wake::{armed, lemma_not_due_ready, lemma_timeout_woken, ready, timer_ran, woken};
+use crate::wake::{armed, lemma_not_due_ready, lemma_timeout_calm, lemma_timeout_woken, ready, redraw_calm, served_calm, timer_ran, woken};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[allow(unused_imports)]
@@ -982,6 +982,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 tail_left(g.q.view(), q) && slot_sound(q) && (conn_ended(q) ==> q.v_conn_spec().v_closed_retired())
             },
             r.0 is Some ==> quictls::api_spec::qs_ensures::qs_swept(final(self).v@.slots[c as u64].q),
+            // nor does the tail leave a redraw due that was not
+            forall|t: u64|
+                r.0 is Some && #[trigger] redraw_calm(g.q.view(), t) ==> redraw_calm(final(self).v@.slots[c as u64].q, t),
             forall|t: u64|
                 t < u64::MAX && r.0 is Some && #[trigger] woken(g.q.view(), t)
                     ==> ready(final(self).v@.slots[c as u64].q, t),
@@ -1023,6 +1026,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_chain_hs(a.names@, qs, ts, cc);
             lemma_tail_left(a.names@, qs, ts, cc);
+            assert forall|t: u64| #[trigger] redraw_calm(qs[0], t) implies redraw_calm(qs.last(), t) by {
+                lemma_chain_calm(a.names@, qs, ts, cc, t, qs.len() - 1);
+            }
         }
         let ghost q1 = qs[0];
         let ghost t1 = ts.last();
@@ -1832,9 +1838,12 @@ proof fn lemma_timer_done(v0: SpecServer, s1: SpecServer, v3: SpecServer, cc: Co
         unit_ok(v0, Unit::Timer { now, rnd: rand_of(rnd) }, s1),
         cids_drawn(v0.route, v3.route, rnd, 4),
         now < u64::MAX ==> woken(s1.slots[cc].q, now),
+        served_calm(Some(cc), s1, now),
 {
     lemma_timer_end(v0, s1, cc, now, rand_of(rnd), ev);
     lemma_cids_drawn(v0.route, v3.route, rnd, 4);
+    lemma_timeout_calm(v0.slots[cc].q, now, rand_of(rnd).conn, s1.slots[cc].q, ev);
+    reveal(served_calm);
     if now < u64::MAX {
         lemma_timeout_woken(v0.slots[cc].q, now, rand_of(rnd).conn, s1.slots[cc].q, ev);
     }
@@ -1855,7 +1864,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             r.0 == Some(c as u64) && r.1@ == c as u64,
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
-            now < u64::MAX ==> timer_ran(old(self).v@, now, r.0, final(self).v@),
+            timer_ran(old(self).v@, now, r.0, final(self).v@),
             cids_drawn(old(self).v@.route, final(self).v@.route, rnd@, 4),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             tail_ok(r, final(self).v@),
@@ -1915,6 +1924,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_timer_done(v0, r.2@[0], self.v@, cc, now, rnd@, ev@);
             super::tail_view::lemma_slots_at(self.v@);
             super::routes::lemma_timer_route::<S>(v0, cc, now, rr@, ev@, r.2@);
+            reveal(served_calm);
         }
         r
     }

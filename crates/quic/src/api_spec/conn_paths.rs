@@ -250,6 +250,39 @@ pub open spec fn v_armed_kept(o: SpecConn, n: SpecConn) -> bool {
     v_armed(o) ==> v_armed(n)
 }
 
+/// When a redraw due at once is armed, at clock `now`: `u64::MAX` means none armed, so at the clock's last value one before it.
+pub open spec fn v_at_once(now: u64) -> u64 {
+    if now < u64::MAX {
+        now
+    } else {
+        (u64::MAX - 1) as u64
+    }
+}
+
+/// Open and short of an ID only with a redraw armed and due now.
+#[verifier::opaque]
+pub open spec fn v_due(v: SpecConn) -> bool {
+    v.v_phase_spec() is Open && v_wants_id(v) ==> v.redraw_at <= v.now && v.redraw_at < u64::MAX
+}
+
+/// What every call but `on_timeout` keeps: it issues no connection ID, leaves a connection due that was so before it, and
+/// leaves it due where it logged a packet. `on_timeout` claims neither: it draws, and a refused draw waits.
+pub open spec fn v_due_kept(o: SpecConn, n: SpecConn) -> bool {
+    &&& v_due(o) ==> v_due(n)
+    &&& n.rx_log.len() > o.rx_log.len() ==> v_due(n)
+    &&& n.cids.issued_g == o.cids.issued_g
+}
+
+/// An ID still short after `on_timeout`: where the redraw was due, one of `rand`'s draws was a real repeat
+/// (`crate::cid::draw_repeated`), of an ID issued before `o` or of another draw of `rand`; where it was not, the ID was short before.
+pub open spec fn v_short_refused(o: SpecConn, v: SpecConn, rand: Seq<u8>) -> bool {
+    v_wants_id(v) ==> if o.redraw_at <= v.now || o.redraw_at == u64::MAX {
+        crate::cid::draw_repeated(v.cids.local_cids, o.cids.local_cids.ever_spec().len() as int, rand)
+    } else {
+        v_wants_id(o)
+    }
+}
+
 /// And of any client: to stay on `b`, which has proved nothing, for want of the ID that `b` was given in place of the handshake's
 /// path `h`, where the packet came from.
 pub proof fn lemma_path_followed_robbed_rejects(c: crate::path::Paths, h: PathId, fs: Seq<SpecFrame>, ids: crate::cid::PeerCids, b: PathId, i: int)

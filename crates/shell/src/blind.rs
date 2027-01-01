@@ -926,6 +926,19 @@ pub proof fn lemma_came_in(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
+pub proof fn lemma_came_strip(a: Seq<Act>)
+    ensures
+        came_in(strip(a)) == came_in(a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = strip(a.drop_last());
+        lemma_came_strip(a.drop_last());
+        assert(b.push(blank(a.last())).drop_last() =~= b);
+        assert(came_in(a.drop_last()) + Seq::<SpecFrame>::empty() =~= came_in(a.drop_last()));
+    }
+}
+
 pub proof fn lemma_blind_asks(h: Seq<Ev>, a: Seq<Act>, to: Addr)
     ensures
         asks_sent_to(h, strip(a), to) == asks_sent_to(h, a, to),

@@ -797,6 +797,24 @@ Three splits moved nothing; `#[verifier::opaque]` on the `forall`, revealed at i
 The same day a new opaque conjunct of a bundle (`drops_by`'s `places_by`) showed as `rlimit exceeded` in callers, not as a failed assert:
 they needed the `reveal` or a `requires` that had not been passed down (`qs_met::lemma_met_here`, `offs == walk_offs`).
 
+
+## A tree in arrays (quic `route::owners`, 2026-12-29)
+- **The ghost shape of an arena tree: keep the in-order slot list as what rotations preserve.** The links hold the shape (`rep`), keys never move during a relink, so order and membership are facts about `ino(shape)` alone and balance about
+  heights alone; a write outside `ino(shape)` leaves `rep` (one lemma). Each arm's facts before and after the recursive call go to lemmas, and the relation the relinking ensures (`joined`, `removed`) is opaque: `ins`/`unlink` swung 71% to
+  150% over five seeds with the lemmas' `forall`s in the exec body, at most 77% after. A rotation that regroups four sequences: the `=~=` in a lemma of its own (`lemma_regroup`; `rot_r` over 150% to under 35%).
+- **textgate counts a ghost `Box::new` as an allocation site** (`MAX_ASKS` is full): a recursive ghost datatype holds its children in a `Seq` (`enum Sh { Nil, Node(Seq<Sh>, int) }`), not in `Box`es. It costs seed stability; see above.
+- **Disk full:** `DEVFAST_HOME=/dev/shm/x` moves dev.sh's copy to RAM, `CARGO_TARGET_DIR` does it for quick.sh (about 1 GB each for quic).
+
+## From cl-quicseeds
+- **An exec fn's closing clauses, whole crate at once.** When: probes show the fn cheap up to its last call and dear at its return. Move: a proof fn over the old and new states that takes the callees'
+  contracts and ensures EVERY clause, not the few that looked hard. `quic` `timeout_ends` 9.2M to 1.5M (`lemma_timeout_ended`, 1.7M); `on_datagram_body_b` 8.6M to 2.6M once `lemma_armed` said all of
+  them (8.5M in one lemma, so its `took_all` half went into a helper it calls; two lemmas called side by side from the fn left 6.9M).
+- **Seeds 1 to 4 of one seed-0 run, without rlimit-seeds.** Keep the logs (`--log smt --log smt-transcript --log-dir D` on the quick.sh command) and give each transcript to the pinned z3 with the seed line
+  changed, through `tools/rlreplay.py`'s `run` and `deltas`; sum per fn over its files. A module takes two minutes, five seeds. rlimit-seeds deletes its logs.
+- **`as nat` of a difference that may be negative says nothing**: a cost passed to a lemma goes as `int`.
+- **A pinned fn near the cap, or a file mutant patches touch.** `rfc-quantity` hashes a pinned fn with its attributes and callees. `#[verifier::spinoff_prover]` on an unpinned neighbour verified before it in the module changes its shared solver:
+  `quic` `recv_stream::lemma_recv_anchor` 8.2M to 4.7M by it on `lemma_polled_split`. Try two or three neighbours and keep one `scripts/rfc-quantity.sh` accepts. Written on the fn's own line, it moves no line (else `scripts/mutants.sh rekey`).
+
 ## From cl-recpaths
 - **Every obligation after some point fails, `assert` of an `ensures` just assumed included**: something assumed diverges, and `--profile` shows nothing (a few hundred
   cheap instantiations). Bisect with `assume(false)`, then with `assert(x); assume(false)`. In `shell::paths_counted` the ones found were a `reveal(accounts_woven)`
@@ -898,3 +916,16 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 ## From cl-asleep22
 - **A lemma spins when a plain fact it needs is inside an `opaque` predicate.** A bound like `0 <= s <= e` held by an opaque relation makes a later `d == z` over `take`s
   unprovable, and z3 runs out rather than saying which fact is missing (`took_read::lemma_packet_end`). Make the bounds plain `requires` beside the opaque name.
+## A lemma call with history hypotheses in an exec fn (cl-newid5)
+- **Find the dear statement by cutting the body**: `assume(false)` after each statement in turn, `dev.sh CRATE/MOD/FN` each time (in a second
+  worktree, never committed). `server::tell_sweep` stood at 87% and one call, `wire::lemma_tally_sent`, was 77 points of it: its
+  `h1.take(..) == h0` and `forall|i| h1[i] is Sent` were proved in the exec fn's context. A lemma of the case at hand with no such
+  hypothesis (`lemma_tally_quiet`, the history the same) took it to 64%.
+- **An exec fn with many postconditions over a big callee contract**: one proof fn that requires the callee's ensures and ensures the
+  fn's (`lemma_datagram_done`: 89% to 48% and 46%; `lemma_sweep_done`: 56% and 32%). `hide`s in the exec body made it worse (over 150%).
+- **A wrapper predicate over many conjuncts** can run out where each conjunct proves (`moved_ids`): state the requires directly.
+
+When the fn is dear after the calls' facts are all in hand, move the reasoning to a proof fn first. If proving that lemma's `requires`
+is then the dear part, wrap each call in an exec fn whose `ensures` is one opaque predicate of what the lemma needs, and have the lemma
+take and reveal the predicates (`server::part_work`, cl-newid5: over 8M to 2.4M). One wrapper around both calls does not do it: their facts
+meet again in its own context (15M).

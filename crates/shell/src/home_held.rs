@@ -237,10 +237,24 @@ pub proof fn lemma_record_told(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId,
     ensures
         told_in(h, a, k, r.at(i).fl[sp(k)][y].pn, g),
 {
-    let p = r.at(i).fl[sp(k)][y];
     assert(ld_ok(r) && tied(sents(r.steps), flights(h, a), m)) by {
         reveal(stands);
     }
+    lemma_record_tied(h, a, r, m, k, i, y, g);
+}
+
+/// The same of a client wherever it went: the tie alone says it.
+pub proof fn lemma_record_tied(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, k: PacketKind, i: int, y: int, g: RecFrame)
+    requires
+        ld_ok(r),
+        tied(sents(r.steps), flights(h, a), m),
+        0 <= i <= r.steps.len(),
+        0 <= y < r.at(i).fl[sp(k)].len(),
+        r.at(i).fl[sp(k)][y].frames.contains(g),
+    ensures
+        told_in(h, a, k, r.at(i).fl[sp(k)][y].pn, g),
+{
+    let p = r.at(i).fl[sp(k)][y];
     assert(holds(r.at(i).fl[sp(k)], p.pn));
     let n = lemma_flying_sent(r, i, k, p.pn);
     let s = sents(r.steps)[n];

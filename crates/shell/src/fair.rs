@@ -24,6 +24,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::flushed::{flushed, lemma_flushed_prefix};
 #[cfg(verus_keep_ghost)]
+use crate::redue::marked;
+#[cfg(verus_keep_ghost)]
 use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, none_new, pump_less, pump_quick, queued, slot_fit, slot_sound, slots_sound};
 #[cfg(verus_keep_ghost)]
 use crate::compose::{
@@ -1214,6 +1216,9 @@ pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Se
     &&& forall|k: int| 0 <= k < r.ts.len() ==> stretch(run, units, at[k], at[k + 1], Some(#[trigger] r.ts[k]))
     &&& forall|k: int| 0 <= k < at.len() ==> flushed(run, units, #[trigger] at[k])
     &&& forall|k: int| 0 <= k < r.ts.len() ==> clock_first(#[trigger] r.ts[k], units, at[k], at[k + 1])
+    // RFC 9000 §5.1.1: at each of them a connection short of a connection ID has its ground (`redue::marked`); at the last
+    // clock value no timer says a wait is over
+    &&& forall|k: int| 0 <= k < at.len() ==> marked(run, units, #[trigger] at[k])
 }
 
 /// A step of the units `m` to `n` begins with its clock read, but for an aside that records the operator's stop, or does nothing.
@@ -1300,6 +1305,7 @@ pub proof fn lemma_woven_new(v: SpecServer, next: bool, run: Seq<SpecServer>, un
         view_sound(v),
         flushed(run, units, run.len() - 1),
         forall|i: int| 0 <= i < units.len() ==> !opens_acts(#[trigger] units[i]),
+        marked(run, units, run.len() - 1),
     ensures
         woven(run_new(v, next), run, units),
         sched_real(run_new(v, next), v),
@@ -1402,6 +1408,44 @@ proof fn lemma_woven_clocked(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<
     }
 }
 
+/// The grounds at a schedule's views stand in a longer run, and the new view has its own.
+#[verifier::spinoff_prover]
+proof fn lemma_woven_marked(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, v: SpecServer, at0: Seq<int>)
+    requires
+        woven_at(r, run0, units0, at0),
+        crate::marks::goes(run0, units0, run, units),
+        q.views == r.views.push(v),
+        marked(run, units, run.len() - 1),
+    ensures
+        ({
+            let at = at0.push(run.len() - 1);
+            forall|k: int| 0 <= k < at.len() ==> marked(run, units, #[trigger] at[k])
+        }),
+{
+    let at = at0.push(run.len() - 1);
+    assert forall|k: int| 0 <= k < at.len() implies marked(run, units, #[trigger] at[k]) by {
+        if k < at0.len() {
+            assert(at[k] == at0[k] && q.views[k] == r.views[k]);
+            crate::marks::lemma_marked_longer(run0, units0, run, units, at0[k]);
+        }
+    }
+}
+
+/// Where a schedule stands, its grounds are there.
+pub proof fn lemma_woven_last(r: Run, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        woven(r, run, units),
+    ensures
+        run.len() > 0 && r.views.len() > 0 && run.last() == r.views.last(),
+        marked(run, units, run.len() - 1),
+{
+    reveal(woven);
+    let at = choose|at: Seq<int>| #[trigger] woven_at(r, run, units, at);
+    let n = at.len() - 1;
+    assert(at.last() == at[n]);
+    assert(run[at[n]] == r.views[n]);
+}
+
 /// One more step of the schedule, over a longer run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_woven_push(
@@ -1423,6 +1467,7 @@ pub proof fn lemma_woven_push(
         view_sound(v),
         flushed(run, units, run.len() - 1),
         clock_first(t, units, units0.len() as int, units.len() as int),
+        marked(run, units, run.len() - 1),
     ensures
         woven(q, run, units),
         sched_real(q, v),
@@ -1445,6 +1490,7 @@ proof fn lemma_woven_longer(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<U
         view_sound(v),
         flushed(run, units, run.len() - 1),
         clock_first(t, units, units0.len() as int, units.len() as int),
+        marked(run, units, run.len() - 1),
     ensures
         woven(q, run, units),
 {
@@ -1475,6 +1521,7 @@ proof fn lemma_woven_longer(r: Run, q: Run, run0: Seq<SpecServer>, units0: Seq<U
     }
     lemma_woven_stretch(r, q, run0, units0, run, units, t, at0);
     lemma_woven_flushed(r, run0, units0, run, units, at0);
+    lemma_woven_marked(r, q, run0, units0, run, units, v, at0);
     lemma_woven_clocked(r, q, run0, units0, run, units, t, at0);
     assert(at.len() == q.views.len() && at.len() == q.ts.len() + 1);
     assert(woven_at(q, run, units, at));
@@ -1737,6 +1784,8 @@ pub proof fn lemma_sched_turn(
         timer_due(v0, now) && now < u64::MAX ==> woke_ok(v0, v4),
         t.late || slot_looked(v0, v4, slot_at(r.ts)),
         t.late ==> starved(p, v2.route, None),
+        run2.len() == run0.len() + 2 && run2.last() == v2,
+        crate::redue::turn_left(run4, units4, run0.len() - 1, units4.len() as int, v4.last_now),
     ensures
         run_at(q, v4, zn),
         run_step(r, q, timer_due(v0, now)),
@@ -1771,6 +1820,23 @@ pub proof fn lemma_sched_turn(
         assert(run4.len() == units4.len() + 1 && units0.len() < units4.len()) by {
             reveal(explained);
         }
+    }
+    assert(marked(run4, units4, run4.len() - 1)) by {
+        lemma_woven_last(r, run0, units0);
+        assert(r.views.last() == v0) by {
+            reveal(run_at);
+        }
+        assert(crate::marks::goes(run0, units0, run4, units4) && stretch(run4, units4, run0.len() - 1, run4.len() - 1, Some(t))) by {
+            reveal(ran);
+            reveal(crate::compose::ran_part);
+        }
+        assert(run4[run2.len() - 1] == v2 && run4.len() >= run2.len()) by {
+            lemma_ran_trans(run2, units2, runt, unitst, run4, units4, None, Some(t));
+            reveal(ran);
+            reveal(crate::compose::ran_part);
+            assert(run4.take(run2.len() as int)[run2.len() - 1] == run4[run2.len() - 1]);
+        }
+        crate::marks::lemma_turn_marked(run0, units0, run4, units4, v0, v2, v4, run2.len() - 1, e1, e2, t);
     }
     lemma_woven_push(r, q, run0, units0, run4, units4, v4, t);
     if placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) {
@@ -1847,6 +1913,7 @@ pub proof fn lemma_sched_part(
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
         !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1),
         ended_ok(v0, v1),
+        crate::redue::no_issue(run4, units4, units0.len() as int, units4.len() as int),
     ensures
         run_at(q, v1, an),
         run_aside(r, q),
@@ -1865,6 +1932,18 @@ pub proof fn lemma_sched_part(
     }
     lemma_ran_trans(run0, units0, run3, units3, run4, units4, Some(aside()), None);
     lemma_ran_aside(run0, units0, run4, units4, aside(), q.ts.last());
+    assert(marked(run4, units4, run4.len() - 1)) by {
+        lemma_woven_last(r, run0, units0);
+        assert(run0.last() == v0) by {
+            reveal(run_at);
+        }
+        lemma_ran_trans(run0, units0, run3, units3, run4, units4, Some(aside()), None);
+        assert(crate::marks::goes(run0, units0, run4, units4) && stretch(run4, units4, run0.len() - 1, run4.len() - 1, Some(aside()))) by {
+            reveal(ran);
+            reveal(crate::compose::ran_part);
+        }
+        crate::marks::lemma_asided_marked(run0, units0, run4, units4, v0, v1);
+    }
     lemma_woven_push(r, q, run0, units0, run4, units4, v1, q.ts.last());
     if placed(r) {
         reveal(run_aside);

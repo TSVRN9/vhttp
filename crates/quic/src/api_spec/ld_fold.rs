@@ -80,9 +80,9 @@ pub open spec fn rtt_run(es: Seq<RecEv>, q: PathId) -> SpecPathRtt
     if es.len() == 0 { rtt_init() } else { rtt_ev(rtt_run(es.drop_last(), q), q, es.last()) }
 }
 
-/// The paths on which the batch `b`, its last packet declared in `v`, shows persistent congestion (§7.6.2).
-pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch, mad: u64) -> Set<PathId> {
-    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, mad)))
+/// The paths on which the take of the next record of the lost batch `b`, in `v`, shows persistent congestion (§7.6.2).
+pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch) -> Set<PathId> {
+    v.cc.dom().filter(|q: PathId| pc_hit(pc_before(b, q), pc_upto(b), q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad)))
 }
 
 /// The events of step `act` from `v`.
@@ -95,12 +95,12 @@ pub open spec fn act_evs(v: SpecRecovery, act: LdAct) -> Seq<RecEv> {
         LdAct::Sample { k, r, ack_delay, mad, now } => seq![
             RecEv::Sample { q: r.path, latest: sub0(now, r.time), delay: rtt_ack_delay(k, ack_delay, mad), now },
         ],
-        LdAct::Pump { mad, now } => match pump_report(v) {
+        LdAct::Pump { mad, now } => match controller_takes(v) {
             Some((lost, r)) => {
                 let b = v.backlog[0];
                 let e = if lost { RecEv::Lost { r, now } } else { RecEv::Acked { r } };
-                if lost && b.next + 1 >= b.records.len() {
-                    seq![e, RecEv::Persist { hit: persists(pump_account(v, b, r, now), b, mad) }]
+                if lost {
+                    seq![e, RecEv::Persist { hit: if pc_due(v, b) { persists(pump_mid(v, b, r, now), b) } else { Set::empty() } }]
                 } else {
                     seq![e]
                 }
@@ -188,31 +188,31 @@ proof fn lemma_account_ev(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: 
 }
 
 /// A lost batch done, from `m`: the window of path `q` moves by the persistent congestion found.
-proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, mad: u64, q: PathId)
+proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, q: PathId)
     requires
         m.cc.contains_key(q),
         done == (SpecRecovery { backlog: done.backlog, ..m }),
     ensures
-        pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() == m.cc.dom(),
-        window(pc_apply(done, b.records, b.floor, b.est, mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b, mad) }),
+        pc_apply(done, b).cc.dom() == m.cc.dom(),
+        window(pc_apply(done, b).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b) }),
 {
     hide(pc_declared);
-    assert(pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() =~= m.cc.dom());
+    assert(pc_apply(done, b).cc.dom() =~= m.cc.dom());
 }
 
-proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch, mad: u64)
+proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch)
     ensures
-        pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() =~= done.cc.dom(),
+        pc_apply(done, b).cc.dom() =~= done.cc.dom(),
 {
 }
 
-/// `lemma_pump_window` where the packet `r` of the front batch `b` is accounted.
+/// `lemma_pump_window` where the packet `r` of the front batch `b` is the controller's.
 proof fn lemma_pump_live(v: SpecRecovery, w: SpecRecovery, b: SpecRecBatch, r: SpecRecord, mad: u64, now: u64, q: PathId)
     requires
         rec_step_pump(v, w, mad, now),
         v.teardown == 0 && v.backlog.len() > 0,
         b == v.backlog[0] && r == b.records[b.next as int],
-        b.gen == v.space_gen[b.space as int],
+        b.lost || b.gen == v.space_gen[b.space as int],
         v.cc.contains_key(r.path),
     ensures
         w.cc.contains_key(q) == v.cc.contains_key(q),
@@ -221,13 +221,40 @@ proof fn lemma_pump_live(v: SpecRecovery, w: SpecRecovery, b: SpecRecBatch, r: S
     hide(pc_apply);
     hide(window_ev);
     hide(persists);
-    let m = pump_account(v, b, r, now);
-    let done = SpecRecovery { backlog: v.backlog.skip(1), ..m };
+    hide(pump_mid);
+    let m = pump_mid(v, b, r, now);
+    let done = SpecRecovery {
+        backlog: if b.next + 1 >= b.records.len() {
+            v.backlog.skip(1)
+        } else {
+            v.backlog.update(0, SpecRecBatch { next: b.next + 1, ..b })
+        },
+        ..m
+    };
+    lemma_mid_ev(v, b, r, now, q);
     if v.cc.contains_key(q) {
-        lemma_account_ev(v, b, r, now, q);
-        lemma_persist_ev(m, done, b, mad, q);
+        lemma_persist_ev(m, done, b, q);
+        assert(window_ev(window(m.cc[q]), q, RecEv::Persist { hit: Set::empty() }) == window(m.cc[q])) by {
+            reveal(window_ev);
+        }
     } else {
-        lemma_persist_dom(done, b, mad);
+        lemma_persist_dom(done, b);
+    }
+}
+
+/// The front record the controller takes: the window of path `q` moves by its event.
+proof fn lemma_mid_ev(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: u64, q: PathId)
+    requires
+        b.lost || b.gen == v.space_gen[b.space as int],
+        v.cc.contains_key(r.path),
+    ensures
+        pump_mid(v, b, r, now).cc.dom() =~= v.cc.dom(),
+        v.cc.contains_key(q) ==> window(pump_mid(v, b, r, now).cc[q]) == window_ev(window(v.cc[q]), q, if b.lost { RecEv::Lost { r, now } } else {
+            RecEv::Acked { r }
+        }),
+{
+    if v.cc.contains_key(q) && b.gen == v.space_gen[b.space as int] {
+        lemma_account_ev(v, b, r, now, q);
     }
 }
 
@@ -244,7 +271,7 @@ proof fn lemma_pump_window(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64,
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         assert(v.cc.contains_key(r.path));
-        if b.gen == v.space_gen[b.space as int] {
+        if b.lost || b.gen == v.space_gen[b.space as int] {
             lemma_pump_live(v, w, b, r, mad, now, q);
         }
     }
@@ -491,7 +518,7 @@ pub open spec fn detects(a: LdState, act: LdAct) -> Seq<Fate> {
     match act {
         LdAct::Acked { k, i, j, .. } => fates(false, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(i, j)),
         LdAct::Lost { k, n, .. } => fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].take(n)),
-        LdAct::Evicted { k } => fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(1, 2)),
+        LdAct::Evicted { k, .. } => fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(1, 1 + evict_n(a, k))),
         _ => Seq::empty(),
     }
 }
@@ -697,8 +724,8 @@ pub proof fn lemma_waiting_in(b: Seq<SpecRecBatch>, x: int)
 //# window MUST be reduced to the minimum congestion window
 //# (kMinimumWindow), similar to a TCP sender's response on an RTO
 //# [RFC5681].
-/// No packet but an owed probe is sent by a window that a loss has ended: whatever was detected lost before it is declared, unless
-/// its space's keys were discarded (§6.4). With `theorem_declared_in_order`, the window it went by is `window_run` over every loss.
+/// No packet but an owed probe is sent by a window that a loss has ended: whatever was detected lost before it is declared, also
+/// in a space whose keys were discarded since (§6.4). With `theorem_declared_in_order`, the window it went by is `window_run` over every loss.
 pub proof fn theorem_none_on_stale_window_rfc9002_7_3_2(r: LdRun, i: int, k: PacketKind, p: SpecRecord, x: int)
     requires
         ld_ok(r),
@@ -707,10 +734,7 @@ pub proof fn theorem_none_on_stale_window_rfc9002_7_3_2(r: LdRun, i: int, k: Pac
         p.size > 0,
         0 <= x < waiting(r.at(i).v.backlog).len(),
     ensures
-        ({
-            let w = waiting(r.at(i).v.backlog)[x];
-            w.lost ==> w.gen != r.at(i).v.space_gen[w.space as int]
-        }),
+        !waiting(r.at(i).v.backlog)[x].lost,
 {
     lemma_at(r, i);
     lemma_waiting_in(r.at(i).v.backlog, x);

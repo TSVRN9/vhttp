@@ -581,7 +581,7 @@ proof fn lemma_detected_tagged(h: Seq<Ev>, b: Seq<Act>, r: LdRun, cc: Map<PathId
             assert(detects(s, act)[z].r == s.fl[sp(k)][z]);
             assert(space_kind(sp(k) as nat) == k);
         },
-        LdAct::Evicted { k } => {
+        LdAct::Evicted { k, .. } => {
             // the second packet of the flight
             assert(3 <= s.fl[sp(k)].len() && sp(k) == detects(s, act)[z].space);
             assert(detects(s, act)[z].r == s.fl[sp(k)][z + 1]);

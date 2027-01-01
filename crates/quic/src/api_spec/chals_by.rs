@@ -14,7 +14,7 @@ use super::path_run::{run_may, started_n, val_run, PathVal};
 #[cfg(verus_keep_ghost)]
 use crate::amp::validated_in;
 #[cfg(verus_keep_ghost)]
-use crate::path::{past_has, past_push, past_trim, SpecPath, MAX_PAST, PAST_CAP};
+use crate::path::{past_has, past_push, past_trim, MAX_PAST, PAST_CAP};
 #[cfg(verus_keep_ghost)]
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
@@ -25,6 +25,10 @@ use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::path::Paths;
+#[cfg(verus_keep_ghost)]
+use super::path_run::path_ran;
+#[cfg(verus_keep_ghost)]
+use crate::path::{takes, SpecPath};
 
 verus! {
 

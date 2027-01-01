@@ -399,7 +399,29 @@ proof fn lemma_flown_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 {
     if !run[k].slots.contains_key(c) {
         lemma_new_conn(h, cfg, run, units, k, c, n);
-    } else if n < life_at(run, units, k, c).acts.len() {
+    } else {
+        lemma_flown_had(h, cfg, run, units, k, c, n);
+    }
+}
+
+/// `lemma_flown_one` of a connection that was there before the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_flown_had(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k + 1].slots.contains_key(c),
+        flown_ok(run[k], cfg, led_of(run, units, k).0),
+        hello_sent(run[k + 1].hist, cfg, life_at(run, units, k + 1, c), n),
+        run[k].slots.contains_key(c),
+    ensures
+        slot_shown(run[k + 1], c),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    if n < life_at(run, units, k, c).acts.len() {
         lemma_old_act(h, cfg, run, units, k, c, n);
     } else {
         lemma_new_act(h, cfg, run, units, k, c, n);

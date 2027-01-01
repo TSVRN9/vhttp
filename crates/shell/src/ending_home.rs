@@ -168,6 +168,11 @@ pub proof fn lemma_ending_home(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
     let n = slot_at(s, chain, k);
     let t = chain[k].h3s.conn.now;
     lemma_ending_sent(h, cfg, ls, run, units, i, c, x, y);
+    assert(crate::late::delays_as(h, cfg, l, b, n.q.h3s.conn.ld, o, n.q.h3s.conn.ld.steps.len() as int)) by {
+        lemma_ending_mad(h, cfg, ls, run, units, i, c, x);
+        lemma_chain_quiet(old, c, now, new, chain, paths, k, t);
+        crate::late::lemma_delays_by(h, cfg, l, b, n.q.h3s.conn.ld, o, n.q.h3s.conn.ld.steps.len() as int, ack_tp_in(s.q.log).mad);
+    }
     lemma_quiet_slot(h, cfg, l, s, n, b, zs, true, old.last_now, x);
 }
 
@@ -735,7 +740,6 @@ pub proof fn lemma_ending_split(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         }),
 {
     hide(server_ok_run);
-    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let y = lemma_transmit_ends(h, cfg, run, units, i, c);
@@ -1068,7 +1072,7 @@ pub proof fn lemma_ending_stays(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
 
 /// What `home_lasting::lemma_lasting_woven` asks of the steps up to the last open datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_ending_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
+pub(crate) proof fn lemma_ending_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1156,6 +1160,7 @@ pub proof fn lemma_ending_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
             let zs = w2.ls[j].acts.skip(m).take(y.n - m);
             let n = slot_at(s, chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0, y.n - m);
             &&& quiet_on(s, n) && n.q.h3s.conn.ld == y.r && homed(y.r, 0)
+            &&& n.q.h3s.conn.v_phase_spec() is Open
             &&& sync(h, cfg, l, b, s.q.h3s.conn.ld.now_state(), 0, x)
             &&& forall|v: int| 0 <= v < zs.len() ==> even_act(#[trigger] zs[v])
         }),

@@ -348,18 +348,43 @@ pub proof fn lemma_pipe_grown(w: PassCx, c0: SpecConn, rx: SpecRx, kp: Option<Sp
         assert(c1 == m);
     }
     if rx.reset_tail is Some {
-        lemma_tp_kept_of(c2, c1);
-        lemma_kept_g_then(c2, c1, c0, dgram_g(d));
-        if none {
-            lemma_kept_g_then(c2, c1, c0, 0);
-        }
-        lemma_unfold_v_crypto_kept(c2, c1);
-        lemma_none_kept(c2, c1);
-        lemma_unfold_v_events_spec(c1);
-        lemma_unfold_v_events_spec(c2);
-        lemma_unfold_v_client_scid_spec(c2);
-        lemma_unfold_v_client_scid_spec(c1);
+        lemma_pipe_grown_tail(w, c0, c1, c2, rx.reset_tail->Some_0, none);
     }
+}
+
+/// `lemma_pipe_grown`'s step over a Stateless Reset tail: what the passes kept, it keeps (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_pipe_grown_tail(w: PassCx, c0: SpecConn, c1: SpecConn, c2: SpecConn, t: Seq<u8>, none: bool)
+    requires
+        conn_step_on_reset_candidate(c1, c2, t, w.now),
+        c1.v_crypto_kept_g(c0, dgram_g(w.d)),
+        tp_base(c1, c0),
+        done_kept(c1, c0),
+        w.keys.len() == 3,
+        w.keys[1] is None ==> quiet_kept(c1, c0) && hs_none_kept(c1, c0),
+        ev_load(c1) <= ev_load(c0) + w.d.len(),
+        c1.v_client_scid_spec() == c0.v_client_scid_spec(),
+        none ==> c1.v_crypto_kept_g(c0, 0),
+    ensures
+        c2.v_crypto_kept_g(c0, dgram_g(w.d)),
+        tp_base(c2, c0),
+        done_kept(c2, c0),
+        w.keys[1] is None ==> quiet_kept(c2, c0) && hs_none_kept(c2, c0),
+        ev_load(c2) <= ev_load(c0) + w.d.len(),
+        c2.v_client_scid_spec() == c0.v_client_scid_spec(),
+        none ==> c2.v_crypto_kept_g(c0, 0),
+{
+    lemma_tp_kept_of(c2, c1);
+    lemma_kept_g_then(c2, c1, c0, dgram_g(w.d));
+    if none {
+        lemma_kept_g_then(c2, c1, c0, 0);
+    }
+    lemma_unfold_v_crypto_kept(c2, c1);
+    lemma_none_kept(c2, c1);
+    lemma_unfold_v_events_spec(c1);
+    lemma_unfold_v_events_spec(c2);
+    lemma_unfold_v_client_scid_spec(c2);
+    lemma_unfold_v_client_scid_spec(c1);
 }
 
 /// `pipeline::receive`'s step with the key phase.

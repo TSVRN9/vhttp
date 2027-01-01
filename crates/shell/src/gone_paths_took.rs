@@ -630,6 +630,64 @@ pub open spec fn took_or_retires(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     took_or_why(h, cfg, l, a, s) || asks_retire(a[s])
 }
 
+/// ... of the acts the run has (apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_any_why_ran(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, m: int, i: int, c: ConnId, j: int, v: int,
+    a: Seq<Act>)
+    requires
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed ==> times_out(run[m], units[m], run[m + 1], c),
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        a == led_of(run, units, i).0.ls[j].acts,
+        ended_first(h, cfg, run, units, l, m, c, j, a[v]),
+        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+    ensures
+        ({
+            ||| end_of(run, m, c) <= run[i].last_now
+            ||| asked_ever(h, a)
+            ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
+        }),
+{
+    hide(server_ok_run);
+    lemma_told_run(h, cfg, run, units, ts);
+    lemma_first_kept(h, cfg, run, units, l, m, i, c, j, a[v]);
+    crate::gone_lift::lemma_why_state(h, cfg, run, units, m, i, c, a);
+    lemma_why_told(h, cfg, run, units, ts, m, i, c, a);
+}
+
+/// ... of one its numbers closed at once.
+#[verifier::spinoff_prover]
+proof fn lemma_any_why_dry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, m: int, i: int, c: ConnId, j: int,
+    a: Seq<Act>, g: Seq<Act>)
+    requires
+        one_clock(h),
+        run_told(h, cfg, run, units, ts),
+        same_life(ts[j], l),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        !times_out(run[m], units[m], run[m + 1], c),
+        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        led_of(run, units, i).0.who[c] == j,
+        a == led_of(run, units, i).0.ls[j].acts,
+        ts[j] == ts[led_of(run, units, i).0.who[c]],
+        strip(a) == strip(g),
+        starts(a) && starts(g),
+    ensures
+        spent(h, cfg, l, g) && exists|k: PacketKind| #[trigger] count_of(pkts(h, g), k) >= quic::api_spec::numbered::spent_count(k),
+{
+    crate::gone_lift::lemma_dry_why(h, cfg, run, units, ts, m, i, c, a);
+    lemma_why_blind(h, a, g, run[i].hist.len() as int);
+    reveal(crate::strip::same_life);
+    crate::gone_pn::lemma_rest_is_spent(h, cfg, ts[j], l, a, g);
+}
+
 /// Why its state went, if the packet had us retire none.
 #[verifier::spinoff_prover]
 proof fn lemma_any_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, m: int, i: int, c: ConnId, j: int, v: int,
@@ -898,6 +956,62 @@ pub(crate) proof fn lemma_held_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
 }
 
+/// ... of a packet that had us retire none (apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_any_else_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
+    l: Seq<Act>, g: Seq<Act>, s: int)
+    requires
+        one_clock(h),
+        run_told(h, cfg, run, units, ts),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        l.len() > 0 && l.last() is Gone && l.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(l) && strip(g.drop_last()) == strip(l.drop_last()),
+        starts(l.drop_last()) && starts(g.drop_last()),
+        took_last(l.drop_last(), v),
+        took_last(g.drop_last(), s),
+        strip(l.drop_last().take(v)) == strip(g.drop_last().take(s)),
+        blank(l.drop_last()[v]) == blank(g.drop_last()[s]),
+        led_of(run, units, m).0.ls[j].acts.len() <= v,
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        same_life(ts[j], ls[j]),
+        0 <= j < ls.len(),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        cuts_told(h, cfg, ls, run, units),
+        moved_about(h, ts[j]) ==> never_held(run, units, j),
+        g.len() > 0,
+        j < ts.len(),
+        ended_first(h, cfg, run, units, ls[j], m, c, j, l.drop_last()[v]),
+        led_of(run, units, m).0.ls[j].acts.len() == v,
+        run[m + 1].slots.contains_key(c),
+        led_of(run, units, m + 1).0.ls[j].acts.is_prefix_of(l.drop_last()),
+        !last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+    ensures
+        took_or_retires(h, cfg, ls[j], g.drop_last(), s),
+{
+    hide(server_ok_run);
+    lemma_told_run(h, cfg, run, units, ts);
+    let n = units.len() as int;
+    let (a, e) = (l.drop_last(), g.drop_last());
+    lemma_any_why(h, cfg, run, units, ts, ls[j], m, i, c, j, v, a, e);
+    if spent(h, cfg, ls[j], e) && exists|k: PacketKind| #[trigger] count_of(pkts(h, e), k) >= quic::api_spec::numbered::spent_count(k) {
+        return;
+    }
+    if end_of(run, m, c) <= run[i].last_now {
+        lemma_any_lasts(h, cfg, run, units, ts, ls[j], m, i, c, v, j, l, g, s);
+    } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
+        let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
+        lemma_paths_timed(h, cfg, run, units, ts, ls, k, i, c, j, l, g);
+    }
+}
+
 /// A life whose connection unit `m` ended for the packet.
 #[verifier::spinoff_prover]
 proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int,
@@ -925,6 +1039,7 @@ proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, m).0.ls[j].acts.len() <= v,
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
+        same_life(ts[j], ls[j]),
         0 <= j < ls.len(),
         rtts_told(h, cfg, ls, run, units),
         ends_road(h, cfg, ls, run, units),
@@ -948,14 +1063,46 @@ proof fn lemma_any_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     if last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) {
         assert(a[v] is Opened && a[v]->Opened_p == e[s]->Opened_p);
     } else {
-        lemma_any_why(h, cfg, run, units, ts, ls[j], m, i, c, j, v, a, e);
-        if end_of(run, m, c) <= run[i].last_now {
-            lemma_any_lasts(h, cfg, run, units, ts, ls[j], m, i, c, v, j, l, g, s);
-        } else if exists|k: int| #[trigger] timed_slot(run, units, k, i, c) {
-            let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
-            lemma_paths_timed(h, cfg, run, units, ts, ls, k, i, c, j, l, g);
-        }
+        lemma_any_else_kept(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g, s);
     }
+}
+
+/// ... a packet the run had seen (apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_any_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, v: int, j: int, l: Seq<Act>,
+    g: Seq<Act>, s: int)
+    requires
+        same_life(ts[j], ls[j]),
+        one_clock(h),
+        run_told(h, cfg, run, units, ts),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        l.len() > 0 && l.last() is Gone && l.drop_last() == led_of(run, units, i).0.ls[j].acts,
+        g == whole_of(run, units, units.len() as int)[j],
+        strip(g) == strip(l) && strip(g.drop_last()) == strip(l.drop_last()),
+        starts(l.drop_last()) && starts(g.drop_last()),
+        took_last(g.drop_last(), s),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        0 <= j < ls.len(),
+        rtts_told(h, cfg, ls, run, units),
+        ends_road(h, cfg, ls, run, units),
+        cuts_told(h, cfg, ls, run, units),
+        moved_about(h, ts[j]) ==> never_held(run, units, j),
+        g.len() > 0,
+        j < ts.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        took_last(l.drop_last(), v),
+        v < led_of(run, units, m).0.ls[j].acts.len(),
+        strip(l.drop_last().take(v)) == strip(g.drop_last().take(s)),
+        blank(l.drop_last()[v]) == blank(g.drop_last()[s]),
+    ensures
+        took_or_retires(h, cfg, ls[j], g.drop_last(), s),
+{
+    lemma_paths_else(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
 }
 
 /// One packet, the last.
@@ -1001,7 +1148,7 @@ proof fn lemma_any_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_last_far(a, v);
     lemma_not_born(h, cfg, run, units, m, i, c, v);
     if v < led_of(run, units, m).0.ls[j].acts.len() {
-        lemma_paths_else(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g);
+        lemma_any_view(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g, s);
     } else {
         lemma_any_else(h, cfg, run, units, ts, ls, m, i, c, v, j, l, g, s);
     }

@@ -195,16 +195,16 @@ pub proof fn lemma_ack_waits_counted(v: SpecRecovery)
 }
 
 /// Detected records join the backlog: they are counted there, and what waited waits.
-proof fn lemma_push_count(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+proof fn lemma_push_count(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64)
     requires
-        detected(v, w, k, lost, recs),
+        detected(v, w, k, lost, recs, mad),
     ensures
         done_waiting(w.backlog) == done_waiting(v.backlog) + if k is OneRtt { done_in(recs) } else { 0nat },
         ack_waits(v) ==> ack_waits(w),
         !lost && k is OneRtt && done_in(recs) > 0 ==> ack_waits(w),
 {
     if recs.len() > 0 {
-        let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k), est: v.rtt };
+        let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(v, k, recs), est: v.rtt, mad };
         assert(w.backlog == v.backlog.push(x));
         lemma_waiting_push(v.backlog, x);
         assert(recs.skip(0) =~= recs);
@@ -262,7 +262,7 @@ proof fn lemma_count_acked(a: LdState, b: LdState, k: PacketKind, lo: u64, hi: u
 {
     let s = a.fl[sp(k)];
     let (x, y, z) = (s.subrange(0, i), s.subrange(i, j), s.subrange(j, s.len() as int));
-    lemma_push_count(a.v, b.v, k, false, y);
+    lemma_push_count(a.v, b.v, k, false, y, 0);
     if k is OneRtt {
         let z2 = first_after_acked(z);
         assert forall|q: int| 0 <= q < z2.len() implies (#[trigger] z2[q]).frames == z[q].frames by {}
@@ -279,18 +279,18 @@ proof fn lemma_count_acked(a: LdState, b: LdState, k: PacketKind, lo: u64, hi: u
 
 /// The first `n` in flight go to the backlog as lost (`Lost`).
 #[verifier::spinoff_prover]
-proof fn lemma_count_lost(a: LdState, b: LdState, k: PacketKind, n: int)
+proof fn lemma_count_lost(a: LdState, b: LdState, k: PacketKind, n: int, mad: u64)
     requires
         a.fl.len() == 3,
         0 <= n <= a.fl[sp(k)].len(),
-        detected(a.v, b.v, k, true, a.fl[sp(k)].take(n)),
+        detected(a.v, b.v, k, true, a.fl[sp(k)].take(n), mad),
         b.fl == a.fl.update(sp(k), a.fl[sp(k)].skip(n)),
     ensures
         done_held(b) == done_held(a),
         ack_waits(a.v) ==> ack_waits(b.v),
 {
     let s = a.fl[sp(k)];
-    lemma_push_count(a.v, b.v, k, true, s.take(n));
+    lemma_push_count(a.v, b.v, k, true, s.take(n), mad);
     if k is OneRtt {
         assert(s =~= s.take(n) + s.skip(n));
         lemma_done_in_add(s.take(n), s.skip(n));
@@ -299,20 +299,21 @@ proof fn lemma_count_lost(a: LdState, b: LdState, k: PacketKind, n: int)
     }
 }
 
-/// The second in flight goes there (`Evicted`).
+/// The lot after the oldest in flight goes there (`Evicted`).
 #[verifier::spinoff_prover]
-proof fn lemma_count_evicted(a: LdState, b: LdState, k: PacketKind)
+proof fn lemma_count_evicted(a: LdState, b: LdState, k: PacketKind, mad: u64)
     requires
         a.fl.len() == 3,
-        evicted_step(a, b, k),
+        evicted_step(a, b, k, mad),
     ensures
         done_held(b) == done_held(a),
         ack_waits(a.v) ==> ack_waits(b.v),
 {
     let s = a.fl[sp(k)];
-    let (x, y, z) = (s.take(1), s.subrange(1, 2), s.skip(2));
-    lemma_evict_recs(s);
-    lemma_push_count(a.v, b.v, k, true, y);
+    let m = evict_n(a, k);
+    let (x, y, z) = (s.take(1), s.subrange(1, 1 + m), s.skip(1 + m));
+    lemma_evict_recs(s, m);
+    lemma_push_count(a.v, b.v, k, true, y, mad);
     if k is OneRtt {
         let t = b.fl[2];
         assert forall|q: int| 0 <= q < t.len() implies (#[trigger] t[q]).frames == (x + z)[q].frames by {}
@@ -366,12 +367,12 @@ proof fn lemma_count_step(a: LdState, act: LdAct, b: LdState)
     match act {
         LdAct::Sent { k, r, probe } => lemma_count_sent(a, b, k, r, probe),
         LdAct::Acked { k, lo, hi, i, j } => lemma_count_acked(a, b, k, lo, hi, i, j),
-        LdAct::Lost { k, now, q, n } => {
+        LdAct::Lost { k, now, q, n, mad } => {
             assert(b.fl == a.fl.update(sp(k), a.fl[sp(k)].skip(n)));
-            lemma_count_lost(a, b, k, n);
+            lemma_count_lost(a, b, k, n, mad);
         },
-        LdAct::Evicted { k } => {
-            lemma_count_evicted(a, b, k);
+        LdAct::Evicted { k, mad } => {
+            lemma_count_evicted(a, b, k, mad);
         },
         _ => {
             assert(b.fl[2] == a.fl[2] && b.v.backlog == a.v.backlog);

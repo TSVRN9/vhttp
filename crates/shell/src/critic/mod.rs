@@ -53,6 +53,7 @@ pub mod lawful;
 #[cfg(verus_keep_ghost)]
 pub mod left;
 pub mod master_rejects;
+pub mod order;
 pub mod received;
 #[cfg(verus_keep_ghost)]
 pub mod refusals;
@@ -168,25 +169,7 @@ pub proof fn lemma_open_findings(
     w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket, Life),
     r: get::run::Run,
 ) {
-    hide(crate::theorem::shell_route);
-    if get::calm::good_run(r) && get::built::sized(r) && get::built::wired_up(r) {
-        get::probe::lemma_good_pto(r);
-        if r.upd && get::lost::waited(r) {
-            get::built::lemma_good_get_updated(r);
-        }
-        if r.asked is Some && get::lost::waited(r) {
-            get::built::lemma_good_get_retried(r);
-        }
-        if get::run::lossy(r) && r.t3 + 5 * get::idle::slowest(r) + quic::api::recovery::K_GRANULARITY_US + r.tp.max_ack_delay * 1000 <= r.t4 && r.w4
-            == quic::protect::rfc_protect_g(get::run::o_again(r), get::run::late_keys(r).tx, r.upd) {
-            get::built::lemma_good_get_resent(r);
-        }
-    }
-    if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
-        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) && (get::run::lossy(r) ==> r.est
-        == crate::master::rtt(crate::critic::get::run::hist(r), r.cfg, get::run::life(r), get::run::upto(r, 17), r.from)) {
-        get::built::lemma_good_get_page(r);
-    }
+    lemma_open_get_findings(r);
     lemma_open_asked_findings(h, cfg, from, y.6, w);
     asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
     debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
@@ -216,6 +199,64 @@ pub proof fn lemma_open_findings(
     cost::lemma_turn_bound_is_a_constant();
     if d.len() <= MAX_RECV && g.len() <= MAX_POLLS * MAX_DATAGRAM {
         cost::lemma_quadratic_turn_fits(d.len(), g.len(), v.size);
+    }
+}
+
+/// `lemma_open_findings` for the good runs of a GET.
+proof fn lemma_open_get_findings(r: get::run::Run) {
+    if get::calm::good_run(r) && get::built::sized(r) && get::built::wired_up(r) {
+        get::probe::lemma_good_pto(r);
+        lemma_open_get_updated(r);
+        lemma_open_get_retried(r);
+        lemma_open_get_resent(r);
+    }
+    lemma_open_get_page(r);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_open_get_updated(r: get::run::Run)
+    requires
+        get::calm::good_run(r),
+        get::built::sized(r),
+        get::built::wired_up(r),
+{
+    if r.upd && get::lost::waited(r) {
+        get::built::lemma_good_get_updated(r);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_open_get_retried(r: get::run::Run)
+    requires
+        get::calm::good_run(r),
+        get::built::sized(r),
+        get::built::wired_up(r),
+{
+    if r.asked is Some && get::lost::waited(r) {
+        get::built::lemma_good_get_retried(r);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_open_get_resent(r: get::run::Run)
+    requires
+        get::calm::good_run(r),
+        get::built::sized(r),
+        get::built::wired_up(r),
+{
+    if get::run::lossy(r) && r.t3 + 5 * get::idle::slowest(r) + quic::api::recovery::K_GRANULARITY_US + r.tp.max_ack_delay * 1000 <= r.t4 && r.w4
+        == quic::protect::rfc_protect_g(get::run::o_again(r), get::run::late_keys(r).tx, r.upd) {
+        get::built::lemma_good_get_resent(r);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_open_get_page(r: get::run::Run) {
+    if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
+        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) && (get::run::lossy(r) ==> r.est
+        == crate::master::rtt(crate::critic::get::run::hist(r), r.cfg, get::run::life(r), get::run::upto(r, 17), r.from)) && (get::run::lossy(r)
+        ==> r.mad == crate::master::their_mad(crate::master::tls(get::run::hist(r), r.cfg, get::run::life(r), get::run::upto(r, 17)).1)) {
+        get::built::lemma_good_get_page(r);
     }
 }
 

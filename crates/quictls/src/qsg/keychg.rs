@@ -522,6 +522,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     super::out::lemma_tp_taken(c, c0, v0.tls, tp, t@);
                     // TLS still waits for the Finished, so no ID is owed yet (`v_armed`).
                     reveal(quic::api_spec::conn_paths::v_armed);
+                    reveal(quic::api_spec::conn_paths::v_due);
                     assert(dv[i] is PeerParams);
                     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c0, quic::payload::PacketKind::OneRtt);
                     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c, quic::payload::PacketKind::OneRtt);

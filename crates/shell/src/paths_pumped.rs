@@ -258,7 +258,7 @@ pub open spec fn counted_only(t: Seq<Act>) -> bool {
 
 proof fn lemma_persists(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
-        counted_only(persist_acts(v, b, mad, addrs, n)),
+        counted_only(persist_acts(v, b, addrs, n)),
     decreases n,
 {
     if n > 0 {
@@ -327,10 +327,10 @@ proof fn lemma_pg_decided(e: LdRun, x: LdRun, r: LdRun, m: Map<PathId, Addr>)
         assert(run_acts(x, m, o, n) =~= ys);
         assert(run_acts(r, m, o, n) =~= ys);
         let (v, w, mad) = (x.at(o).v, s.to.v, s.act->Pump_mad);
-        if !(v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
+        if !(v.teardown > 0 || v.backlog.len() == 0 || !v.backlog[0].lost && v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
             let bt = v.backlog[0];
-            lemma_persists(w, bt, mad, m, bt.records.len() as int);
-            let ps = persist_acts(w, bt, mad, m, bt.records.len() as int);
+            lemma_persists(w, bt, mad, m, bt.next + 1int);
+            let ps = persist_acts(w, bt, m, bt.next + 1int);
             assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]) is Counted || ys[i] is Persist by {
                 if i > 0 {
                     assert(ys[i] == ps[i - 1]);

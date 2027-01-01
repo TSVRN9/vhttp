@@ -9,6 +9,8 @@ use quictls::qsg::feds::{lemma_feds_reset, lemma_feds_shell};
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 
+use quictls::api_spec::qs_view::qs_paths_same;
+#[cfg(verus_keep_ghost)]
 use crate::exact::*;
 use crate::gone_idle::lemma_strip_head;
 use crate::gone_paths::{open_one, rtts_at};
@@ -243,6 +245,21 @@ proof fn lemma_hold_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServ
         lemma_transmit_active(chain[k], now, chain[k + 1], None, Seq::empty());
     }
     lemma_hold_one(old, new, c);
+}
+
+/// Telling a connection of a reset token moves no path (`Unit::Told`).
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_reset_paths(a: SpecQuicServer, tail: Seq<u8>, now: u64, b: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        quictls::api::qs_reset_step(a, tail, now, b, ev),
+    ensures
+        b.h3s.conn.paths.paths == a.h3s.conn.paths.paths,
+        qs_paths_same(a, b),
+{
+    reveal(quictls::api::qs_reset_step);
+    let m = choose|m: quic::api_spec::h3s_view::SpecH3Server| #[trigger] quic::api_spec::conn_step::conn_step_on_reset_candidate(a.h3s.conn, m.conn, tail, now)
+        && quic::api_spec::h3s_compose::h3s_conn_only(a.h3s, m) && quic::api_spec::h3s_compose::h3s_step_pump(m, b.h3s, Seq::empty(), ev);
+    reveal(quic::api_spec::h3s_compose::h3s_step_pump);
 }
 
 /// One unit of the server's work.

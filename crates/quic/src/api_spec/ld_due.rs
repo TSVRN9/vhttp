@@ -64,18 +64,19 @@ proof fn lemma_sorted_skip(s: Seq<SpecRecord>, n: int, c: u64)
 {
 }
 
-proof fn lemma_sorted_evicted(s: Seq<SpecRecord>, c: u64)
+proof fn lemma_sorted_evicted(s: Seq<SpecRecord>, n: int, c: u64)
     requires
         sorted(s, c),
-        s.len() >= 3,
+        0 <= n,
+        s.len() >= n + 2,
     ensures
-        sorted(evict_recs(s), c),
+        sorted(evict_recs(s, n), c),
 {
-    let t = evict_recs(s);
-    lemma_evict_recs(s);
-    assert forall|x: int| 0 <= x < t.len() implies (#[trigger] t[x]).time == s[if x < 1 { x } else { x + 1 }].time by {}
+    let t = evict_recs(s, n);
+    lemma_evict_recs(s, n);
+    assert forall|x: int| 0 <= x < t.len() implies (#[trigger] t[x]).time == s[if x < 1 { x } else { x + n }].time by {}
     assert forall|x: int, y: int| 0 <= x < y < t.len() implies (#[trigger] t[x]).time <= (#[trigger] t[y]).time by {
-        assert(s[if x < 1 { x } else { x + 1 }].time <= s[if y < 1 { y } else { y + 1 }].time);
+        assert(s[if x < 1 { x } else { x + n }].time <= s[if y < 1 { y } else { y + n }].time);
     }
 }
 
@@ -93,7 +94,7 @@ proof fn lemma_flight_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
             ||| act matches LdAct::Sent { r, .. } && t == s.push(r) && a.clock <= r.time && b.clock == r.time
             ||| act matches LdAct::Acked { i, j: n, .. } && 0 <= i <= n <= s.len() && t == s.subrange(0, i) + first_after_acked(s.subrange(n, s.len() as int))
             ||| act matches LdAct::Lost { n, .. } && 0 <= n <= s.len() && t == s.skip(n)
-            ||| act is Evicted && s.len() >= 3 && t == evict_recs(s)
+            ||| act matches LdAct::Evicted { k: j, .. } && s.len() >= evict_n(a, j) + 2 && t == evict_recs(s, evict_n(a, j))
         }),
 {
 }
@@ -116,7 +117,8 @@ proof fn lemma_aged_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
             LdAct::Sent { r, .. } => { assert(t == s.push(r)); },
             LdAct::Acked { i, j: n, .. } => { lemma_sorted_acked(s, i, n, a.clock); },
             LdAct::Lost { n, .. } => { lemma_sorted_skip(s, n, a.clock); },
-            _ => { lemma_sorted_evicted(s, a.clock); },
+            LdAct::Evicted { k: j, .. } => { lemma_sorted_evicted(s, evict_n(a, j), a.clock); },
+            _ => {},
         }
     }
     assert(sorted(t, b.clock));
@@ -139,6 +141,19 @@ pub proof fn lemma_aged(r: LdRun, i: int, k: PacketKind)
 }
 
 /// What a step makes of the loss time of `k`, and of what is in flight there.
+/// What is in flight left in order (RFC 9000 §12.3).
+pub proof fn lemma_times_rise(r: LdRun, i: int, k: PacketKind, x: int, y: int)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        0 <= x <= y < r.at(i).fl[sp(k)].len(),
+    ensures
+        r.at(i).fl[sp(k)][x].time <= r.at(i).fl[sp(k)][y].time,
+{
+    lemma_aged(r, i, k);
+    assert(sorted(r.at(i).fl[sp(k)], r.at(i).clock));
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_near_step(a: LdState, act: LdAct, b: LdState, k: PacketKind, d: u64)
     requires
@@ -160,9 +175,9 @@ proof fn lemma_near_step(a: LdState, act: LdAct, b: LdState, k: PacketKind, d: u
         LdAct::Lost { k: j, n, .. } if sp(j) == sp(k) => {
             assert forall|x: int| 0 <= x < t.len() implies #[trigger] t[x] == s[x + n] by {}
         },
-        LdAct::Evicted { k: j } if sp(j) == sp(k) => {
-            lemma_evict_recs(s);
-            assert forall|x: int| 0 <= x < t.len() implies (#[trigger] t[x]).time == s[if x < 1 { x } else { x + 1 }].time by {}
+        LdAct::Evicted { k: j, .. } if sp(j) == sp(k) => {
+            lemma_evict_recs(s, evict_n(a, j));
+            assert forall|x: int| 0 <= x < t.len() implies (#[trigger] t[x]).time == s[if x < 1 { x } else { x + evict_n(a, j) }].time by {}
         },
         _ => {},
     }

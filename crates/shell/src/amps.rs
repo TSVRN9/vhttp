@@ -38,7 +38,9 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::conn_api::route_spec;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::path_heard::{paths_sent, tr, tr_grew};
+use quic::api_spec::path_heard::{path_frame, path_frames, paths_sent, tr, tr_grew};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_run::asks_wide;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::out_datagram_len;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
@@ -126,6 +128,17 @@ pub open spec fn asked_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool
     exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).peer == to && frames_out(h, a)[i].f == SpecFrame::PathChallenge(d)
 }
 
+/// Act `x` sent a PATH_CHALLENGE with the data `d` to `to`, in a datagram of at least 1200 bytes.
+pub open spec fn asks_in(h: Seq<Ev>, x: Act, d: Seq<u8>, to: Addr) -> bool {
+    x matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == to && ev_data(h[at]).len() >= 1200 && exists|i: int| 0 <= i < frames_of(0, to, ps).len()
+        && (#[trigger] frames_of(0, to, ps)[i]).f == SpecFrame::PathChallenge(d)
+}
+
+/// ... some act of `a` did.
+pub open spec fn asked_full(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    exists|i: int| 0 <= i < a.len() && asks_in(h, #[trigger] a[i], d, to)
+}
+
 pub open spec fn no_drop(a: Seq<Act>) -> bool {
     forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Dropped)
 }
@@ -161,7 +174,12 @@ pub proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
         forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) ==> used_by(h, b, d, to),
         forall|d: Seq<u8>| #[trigger] asked_to(h, a, d, to) ==> asked_to(h, b, d, to),
         forall|d: Seq<u8>| #[trigger] full_to(h, a, d, to) ==> full_to(h, b, d, to),
+        forall|d: Seq<u8>| #[trigger] asked_full(h, a, d, to) ==> asked_full(h, b, d, to),
 {
+    assert forall|d: Seq<u8>| #[trigger] asked_full(h, a, d, to) implies asked_full(h, b, d, to) by {
+        let i = choose|i: int| 0 <= i < a.len() && asks_in(h, #[trigger] a[i], d, to);
+        assert(b[i] == a[i]);
+    }
     if hs_from(h, a, to) {
         let i = choose|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], to);
         assert(b[i] == a[i]);
@@ -251,10 +269,10 @@ pub open spec fn full_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool 
     exists|i: int| #[trigger] asks_at(h, a, i, d, to) && ev_data(h[a[i]->Sent_at]).len() >= 1200
 }
 
-/// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address.
+/// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address, a padded one in 1200 bytes.
 pub open spec fn ev_at(h: Seq<Ev>, a: Seq<Act>, l: Seq<RxPkt>, p: PathId, e: AmpEv, m: Map<PathId, Addr>) -> bool {
     match e {
-        AmpEv::Asked { data, padded, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]) && (padded ==> full_to(h, a, data@, m[p])),
+        AmpEv::Asked { data, padded, .. } => m.contains_key(p) && asked_to(h, a, data@, m[p]) && (padded ==> full_to(h, a, data@, m[p]) && asked_full(h, a, data@, m[p])),
         _ => backed(l, p, e),
     }
 }
@@ -390,6 +408,122 @@ pub proof fn lemma_sent_holds(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: S
     reveal(sent_held);
 }
 
+/// Act `x` sent `to` a PATH_CHALLENGE in a datagram of less than 1200 bytes.
+pub open spec fn asks_narrow(h: Seq<Ev>, x: Act, to: Addr) -> bool {
+    x matches Act::Sent { at, ps, .. } && ev_peer(h[at]) == to && ev_data(h[at]).len() < 1200 && exists|i: int| 0 <= i < frames_of(0, to, ps).len()
+        && (#[trigger] frames_of(0, to, ps)[i]).f is PathChallenge
+}
+
+/// Each narrow challenge an address was sent is one that its path's history has so (§8.2.1).
+#[verifier::opaque]
+pub open spec fn narrow_held(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
+    forall|i: int, to: Addr| 0 <= i < a.len() && #[trigger] asks_narrow(h, a[i], to) ==> exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == to
+        && !asks_wide(tr(c.paths.paths, p))
+}
+
+/// Acts that send nothing, at paths that keep their addresses and their histories.
+proof fn lemma_narrow_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
+    requires
+        narrow_held(h, a, c, m),
+        a.is_prefix_of(b),
+        unsent_from(b, a.len() as int),
+        crate::recs::addrs_grew(m, m2),
+        forall|p: PathId| #[trigger] m.contains_key(p) ==> tr_grew(tr(c.paths.paths, p), tr(c2.paths.paths, p)),
+    ensures
+        narrow_held(h, b, c2, m2),
+{
+    reveal(narrow_held);
+    assert forall|i: int, to: Addr| 0 <= i < b.len() && #[trigger] asks_narrow(h, b[i], to) implies exists|p: PathId| #[trigger] m2.contains_key(p)
+        && m2[p] == to && !asks_wide(tr(c2.paths.paths, p)) by {
+        assert(i < a.len() && b.take(a.len() as int)[i] == a[i]);
+        assert(asks_narrow(h, a[i], to));
+        let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && !asks_wide(tr(c.paths.paths, p));
+        lemma_wide_back(tr(c.paths.paths, p), tr(c2.paths.paths, p));
+        assert(m2.contains_key(p) && m2[p] == to);
+    }
+}
+
+proof fn lemma_wide_back(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        tr_grew(t, u),
+        !asks_wide(t),
+    ensures
+        !asks_wide(u),
+{
+    let i = choose|i: int| 0 <= i < t.len() && (#[trigger] t[i]) is Asked && !t[i]->Asked_padded;
+    assert(u[i] == t[i]);
+}
+
+/// One datagram more, on path `p`: a challenge in it that is narrow is in the history so (`path_heard::frame_out`).
+proof fn lemma_narrow_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>, dg: SpecOutDatagram, now: u64)
+    requires
+        narrow_held(h, a, c, m),
+        paths_sent(c.paths.paths, c2.paths.paths, Some(dg), now),
+        x is Sent,
+        x->Sent_ps == dg.packets,
+        ev_data(h[x->Sent_at]).len() == out_datagram_len(dg),
+        m.contains_key(dg.path),
+        ev_peer(h[x->Sent_at]) == m[dg.path],
+    ensures
+        narrow_held(h, a.push(x), c2, m),
+{
+    reveal(narrow_held);
+    reveal(paths_sent);
+    let b = a.push(x);
+    let (y, z) = (c.paths.paths, c2.paths.paths);
+    assert forall|i: int, to: Addr| 0 <= i < b.len() && #[trigger] asks_narrow(h, b[i], to) implies exists|p: PathId| #[trigger] m.contains_key(p)
+        && m[p] == to && !asks_wide(tr(z, p)) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+            let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && !asks_wide(tr(y, p));
+            if p != dg.path {
+                assert(tr(z, p) == tr(y, p));
+            } else {
+                lemma_wide_back(tr(y, p), tr(z, p));
+            }
+        } else {
+            let (ps, fs, n) = (dg.packets, path_frames(dg), out_datagram_len(dg));
+            let k = choose|k: int| 0 <= k < frames_of(0, to, ps).len() && (#[trigger] frames_of(0, to, ps)[k]).f is PathChallenge;
+            if fs.len() == 0 {
+                lemma_no_path_frames(0, to, ps, k);
+            }
+            assert(ps.drop_last() =~= Seq::empty() && ps.last() == ps[0]);
+            assert(frames_of(0, to, ps.drop_last()) =~= Seq::<Fr>::empty());
+            assert(frames_of(0, to, ps) =~= frs(ps[0].kind, ps[0].pn, 0, to, fs));
+            assert(frames_of(0, to, ps)[k].f == fs[k]);
+            let (t, u) = (tr(y, dg.path), tr(z, dg.path));
+            assert(quic::api_spec::path_heard::frame_out(u[t.len() + k], fs[k], now, n));
+            assert(!asks_wide(u)) by {
+                assert(u[t.len() + k] is Asked && !u[t.len() + k]->Asked_padded);
+            }
+        }
+    }
+}
+
+/// A frame of a datagram's packets is one of one of them.
+proof fn lemma_no_path_frames(now: u64, to: Addr, ps: Seq<SpecOutPacket>, k: int)
+    requires
+        0 <= k < frames_of(now, to, ps).len(),
+        forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> !path_frame(#[trigger] ps[i].frames[j]),
+    ensures
+        !(frames_of(now, to, ps)[k].f is PathChallenge),
+    decreases ps.len(),
+{
+    let q = ps.drop_last();
+    let p = ps.last();
+    assert(frames_of(now, to, ps) == frames_of(now, to, q) + frs(p.kind, p.pn, now, to, p.frames));
+    if k < frames_of(now, to, q).len() {
+        assert forall|i: int, j: int| 0 <= i < q.len() && 0 <= j < q[i].frames.len() implies !path_frame(#[trigger] q[i].frames[j]) by {
+            assert(q[i] == ps[i]);
+        }
+        lemma_no_path_frames(now, to, q, k);
+    } else {
+        let j = k - frames_of(now, to, q).len();
+        assert(frames_of(now, to, ps)[k].f == p.frames[j]);
+        assert(!path_frame(ps[ps.len() - 1].frames[j]));
+    }
+}
+
 /// The paths of connection `q`, whose life `j` did `a`, by their addresses `m`, the first `n` events being there.
 #[verifier::opaque]
 pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
@@ -399,6 +533,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& no_drop(a)
     &&& addrs_apart(m)
     &&& sent_held(h, a, m)
+    // §8.2.1: a narrow challenge it sent is in its path's history so
+    &&& narrow_held(h, a, c, m)
     &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> m.contains_key(p)
     // no path is forgotten
     &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> c.paths.paths.has(p)
@@ -421,6 +557,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& crate::heard_again::owes_again(h, o, j, n, a, c)
     // §8.2.3: each challenge it waits on is one that its acts sent, and none of them opened the answer
     &&& crate::asked_from::asks_by(h, a, c, m)
+    // §8.2.4: the last challenge in a path's history is the newest that went to its address
+    &&& crate::asked_from::newest_held(h, a, c, m)
     // §9: the addresses it holds are where packets opened from
     &&& crate::opened_from::heard_from(h, a, c, m)
     // §9.5: each datagram it sent went to the address of the path the log has it on
@@ -555,9 +693,23 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     let (x, y) = (c.paths.paths, c2.paths.paths);
     lemma_out_idle(h, a, a2);
     lemma_held_idle(h, a, a2, m, m2);
+    assert(narrow_held(h, a2, c2, m2)) by {
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies tr_grew(tr(x, p), tr(y, p)) by {}
+        lemma_narrow_idle(h, a, a2, c, c2, m, m2);
+    }
     crate::echo_from::lemma_by_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::heard_again::lemma_again_fed(h, o, o2, j, n, n2, a, a2, c, c2, path, len);
     crate::asked_from::lemma_asks_on(h, a, a2, c, c2, path, len, m, m2);
+    assert(crate::asked_from::newest_held(h, a2, c2, m2)) by {
+        assert forall|p: PathId| #[trigger] m2.contains_key(p) && !m.contains_key(p) implies tr(x, p).len() == 0 by {
+            assert(!x.ever(p));
+        }
+        assert forall|p: PathId, i: int| tr(x, p).len() <= i < tr(y, p).len() implies !((#[trigger] tr(y, p)[i]) is Asked) by {
+            assert(!of_send(tr(y, p)[i]));
+        }
+        assert forall|p: PathId| tr_grew(tr(x, p), #[trigger] tr(y, p)) by {}
+        crate::asked_from::lemma_newest_on(h, a, a2, c, c2, m, m2);
+    }
     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::went::lemma_went_fed(h, a, a2, c, c2, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
@@ -1016,6 +1168,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         reveal(amp_told);
         crate::asked_from::lemma_asks_sent(h, a, x, c, c2, dg, m);
     }
+    assert(crate::asked_from::newest_held(h, b, c2, m)) by {
+        reveal(amp_told);
+        crate::asked_from::lemma_newest_sent(h, a, x, c, c2, m, dg, c2.now);
+    }
     assert(crate::opened_from::heard_from(h, b, c2, m)) by {
         reveal(amp_told);
         crate::opened_from::lemma_from_sent(h, a, x, c, c2, m);
@@ -1060,6 +1216,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         }
         lemma_expired_sent(c, c2, dg);
     }
+    assert(narrow_held(h, b, c2, m)) by {
+        reveal(amp_told);
+        lemma_narrow_sent(h, a, x, c, c2, m, dg, c2.now);
+    }
     reveal(amp_told);
     reveal(paths_sent);
     assert(c2.rs is Some) by {
@@ -1094,6 +1254,11 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
             if tr(z, r)[i]->Asked_padded {
                 lemma_full_now(h, a, x, tr(z, r)[i]->Asked_data@);
             }
+            // the event says whether the datagram was padded (`path_heard::frame_out`)
+            let k = i - tr(y, r).len();
+            assert(tr(z, r).last() is Sent);
+            assert(quic::api_spec::path_heard::frame_out(tr(z, r)[tr(y, r).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now, out_datagram_len(dg)));
+            assert(tr(z, r)[i]->Asked_padded ==> out_datagram_len(dg) == 1200);
         } else if i < tr(z, r).len() - 1 {
             let k = i - tr(y, r).len();
             assert(quic::api_spec::path_heard::frame_out(tr(z, r)[tr(y, r).len() + k], quic::api_spec::path_heard::path_frames(dg)[k], c2.now, out_datagram_len(dg)));
@@ -1129,6 +1294,7 @@ proof fn lemma_asked_now(h: Seq<Ev>, a: Seq<Act>, x: Act, d: Seq<u8>)
         x->Sent_ps[0].frames.contains(SpecFrame::PathChallenge(d)),
     ensures
         asked_to(h, a.push(x), d, ev_peer(h[x->Sent_at])),
+        ev_data(h[x->Sent_at]).len() >= 1200 ==> asked_full(h, a.push(x), d, ev_peer(h[x->Sent_at])),
 {
     let (at, ps) = (x->Sent_at, x->Sent_ps);
     let p = ps[0];
@@ -1142,6 +1308,13 @@ proof fn lemma_asked_now(h: Seq<Ev>, a: Seq<Act>, x: Act, d: Seq<u8>)
     assert(b.drop_last() =~= a);
     let k = frames_out(h, a).len() + i;
     assert(frames_out(h, b)[k] == f[i]);
+    if ev_data(h[at]).len() >= 1200 {
+        let g = frs(p.kind, p.pn, 0, to, p.frames);
+        assert(frames_of(0, to, ps.drop_last()) =~= Seq::empty());
+        assert(frames_of(0, to, ps) =~= g);
+        assert(g[i].f == SpecFrame::PathChallenge(d));
+        assert(asks_in(h, b[a.len() as int], d, to));
+    }
 }
 
 /// A step with no datagram and no new acts but such as received and sent nothing.
@@ -1947,6 +2120,9 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     assert(sent_held(h, e, m)) by {
         reveal(sent_held);
     }
+    assert(narrow_held(h, e, c0, m)) by {
+        reveal(narrow_held);
+    }
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);
         assert forall|p: PathId, i: int| 0 <= i < tr(c0.paths.paths, p).len() implies ev_at(h, e, c0.rx_log, p, #[trigger] tr(c0.paths.paths, p)[i], m) by {
@@ -1954,6 +2130,10 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
         assert forall|p: PathId| #[trigger] m.contains_key(p) implies path_counts(h, o, j, n, e, tr(c0.paths.paths, p), m[p]) by {
             assert(tr(c0.paths.paths, p).len() == 0);
         }
+        assert forall|p: PathId| #[trigger] m.contains_key(p) implies crate::asked_from::last_ask(tr(c0.paths.paths, p)) is None by {
+            assert(tr(c0.paths.paths, p).len() == 0);
+        }
+        crate::asked_from::lemma_newest_none(h, e, c0, m);
         lemma_replies_none(h, c0, m);
         lemma_asks_none(h, c0, m);
     }
