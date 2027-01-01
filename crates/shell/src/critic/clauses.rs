@@ -295,10 +295,12 @@ pub proof fn lemma_reset_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 {
 }
 
-/// The state goes while the connection lives: no end, no idle timeout, a path left, and a handshake that is done.
+/// The state goes while the connection lives: no end, no idle timeout, a path left, and a handshake that is done. No datagram ended it and had
+/// more packets behind (`datagram_period_over`, which a lawful server may go by).
 pub proof fn lemma_gone_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         end_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        !datagram_period_over(h, cfg, l, a),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         !spent(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
         forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),

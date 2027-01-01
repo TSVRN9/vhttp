@@ -1100,9 +1100,35 @@ pub open spec fn no_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
         !#[trigger] cid_for(h, a, c, x)
 }
 
+/// Acts `s` and `m - 1` of `a` took packets of one datagram, the latter the last that the connection took of it. The connection was not ending
+/// before the datagram, and was by some act before that last packet.
+pub open spec fn ended_in_datagram(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int, m: int) -> bool {
+    &&& 0 <= s < m <= a.len() && a[s] is Opened && a[m - 1] is Opened && dgram_of(a[m - 1]) == dgram_of(a[s])
+    &&& forall|i: int| m <= i < a.len() && (#[trigger] a[i]) is Opened ==> dgram_of(a[i]) != dgram_of(a[s])
+    &&& !ending(h, cfg, l, a.take(s))
+    &&& exists|n: int| s < n < m && #[trigger] ending(h, cfg, l, a.take(n))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# These states SHOULD persist for at least three times the current PTO
+//# interval as defined in [QUIC-RECOVERY].
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# The receiver of coalesced QUIC packets MUST
+//# individually process each QUIC packet and separately acknowledge
+//# them, as if they were received as the payload of different UDP
+//# datagrams.
+/// The datagram whose packet ended the connection had more behind that packet, and the period by the PTO that the last of them left is over. A
+/// server that closes once the datagram is through has that PTO as the current one: an ACK frame in a later packet may have shortened it.
+pub open spec fn datagram_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|s: int, m: int| #[trigger] ended_in_datagram(h, cfg, l, a, s, m) && time_of(h, a.take(m)) + kept_for(h, cfg, l, a.take(m), false)
+        <= time_of(h, a)
+}
+
 /// The state is dropped only once the connection's end is over, it has been idle too long, or it can send nothing.
 pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     ||| end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)
+    ||| datagram_period_over(h, cfg, l, a)
     ||| idle_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)
     ||| spent(h, cfg, l, a) || no_path(h, cfg, l, a)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-21.6
