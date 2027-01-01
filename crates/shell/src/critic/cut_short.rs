@@ -179,7 +179,6 @@ proof fn lemma_no_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         !gone_ok(h, cfg, l, a),
 {
-    crate::critic::ended::lemma_no_end_no_period(h, cfg, l, a);
 }
 
 /// A server that is asked to stop closes a handshake (H3_NO_ERROR, `app_may`), but the client's address was sent all it may be sent

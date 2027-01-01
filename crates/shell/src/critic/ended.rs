@@ -13,8 +13,6 @@ use quic::api::recovery::{rtt_base, rtt_init};
 #[cfg(verus_keep_ghost)]
 use quic::codes::AEAD_LIMIT_REACHED;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::hs_deadline;
-#[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
@@ -297,74 +295,6 @@ proof fn lemma_cut_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: i
     lemma_longest_one(h, cfg, l, c);
     assert(a.last() == a[0] && q.push(c).len() == 1);
     reveal(kept_cut);
-}
-
-/// An end that no act brought leaves no datagram whose later packets could have shortened its period.
-pub proof fn lemma_no_end_no_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        end_at(h, cfg, l, a, false) is None,
-    ensures
-        !datagram_period_over(h, cfg, l, a),
-{
-    assert forall|s: int, m: int| !#[trigger] ended_in_datagram(h, cfg, l, a, s, m) by {
-        if ended_in_datagram(h, cfg, l, a, s, m) {
-            let n = choose|n: int| s < n < m && #[trigger] ending(h, cfg, l, a.take(n));
-            lemma_ending_has_end(h, cfg, l, a, n);
-        }
-    }
-}
-
-proof fn lemma_ending_has_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
-    requires
-        0 < n <= a.len(),
-        ending(h, cfg, l, a.take(n)),
-    ensures
-        end_at(h, cfg, l, a, false) is Some,
-    decreases a.len(),
-{
-    if n == a.len() {
-        assert(a.take(n) =~= a);
-    } else {
-        assert(a.drop_last().take(n) =~= a.take(n));
-        lemma_ending_has_end(h, cfg, l, a.drop_last(), n);
-    }
-}
-
-/// Named after the old rule, which measured the end at the first packet that brought it. A datagram's first packet ends the connection and an ACK
-/// frame in its second shortens the PTO: the server, which closes once the datagram is through, may drop the state three of the shorter PTOs later
-/// (crates/quictls/tests/server_g.rs, `an_ack_behind_a_superseded_byte_shortens_the_period`).
-pub proof fn lemma_end_before_the_datagrams_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int, m: int)
-    requires
-        ended_in_datagram(h, cfg, l, a, s, m),
-        time_of(h, a.take(m)) + kept_for(h, cfg, l, a.take(m), false) <= time_of(h, a),
-    ensures
-        gone_ok(h, cfg, l, a),
-{
-}
-
-/// The near case: the end did not begin within a datagram before that datagram's last packet, as when the packets behind it came in later
-/// datagrams. Then the end measured where it began still stands, and a state gone sooner, not idle and with no other ground, is refused.
-pub proof fn lemma_end_in_no_datagram_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
-    requires
-        end_at(h, cfg, l, a, false) == Some(t) && time_of(h, a) < t,
-        forall|s: int, n: int|
-            0 <= s < n < a.len() && a[s] is Opened && #[trigger] ending(h, cfg, l, a.take(n)) && !(#[trigger] ending(h, cfg, l, a.take(s)))
-                ==> forall|i: int| n <= i < a.len() && (#[trigger] a[i]) is Opened ==> dgram_of(a[i]) != dgram_of(a[s]),
-        !(idle_at(h, cfg, l, a, false) matches Some(d) && d <= time_of(h, a)),
-        !spent(h, cfg, l, a) && !no_path(h, cfg, l, a),
-        hs_complete(h, cfg, l, a) || time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
-        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
-    ensures
-        !gone_ok(h, cfg, l, a),
-{
-    assert(!datagram_period_over(h, cfg, l, a)) by {
-        assert forall|s: int, m: int| !#[trigger] ended_in_datagram(h, cfg, l, a, s, m) by {
-            if ended_in_datagram(h, cfg, l, a, s, m) {
-                let n = choose|n: int| s < n < m && #[trigger] ending(h, cfg, l, a.take(n));
-                assert(a[m - 1] is Opened);
-            }
-        }
-    }
 }
 
 } // verus!

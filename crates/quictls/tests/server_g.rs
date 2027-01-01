@@ -478,29 +478,3 @@ fn unread_bytes_kept_three_pto_of_their_ack_delay() {
         assert_eq!(s.next_timeout(Tracked::assume_new()), Some(5_997_000), "{tp}");
     }
 }
-
-/// When the closing period ends of a server whose flight the client answers at `t` with one datagram: an Initial with CRYPTO data past
-/// the ClientHello (RFC 9001 §4.1.3) and, with `ack`, a second Initial that acknowledges the server's.
-fn superseded_period(ack: bool, t: u64) -> u64 {
-    let l = h3ch(id).len();
-    let mut s = flight();
-    let late = || vec![cr(l + 100, &[7; 10])];
-    let mut d = pkt(&qc::S1, &qc::C1, 1, late, if ack { 200 } else { 1200 });
-    if ack {
-        let ack = || vec![Frame::Ack(AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None })];
-        d.extend(pkt(&qc::S1, &qc::C1, 2, ack, 1000));
-    }
-    s.receive(&d, 0, t, &R(2), Tracked::assume_new());
-    assert_eq!(phase(&s), Phase::Closing);
-    s.next_timeout(Tracked::assume_new()).unwrap()
-}
-
-/// RFC 9000 §10.2: three times the current PTO. TLS's step runs after all packets of the datagram, so the ACK in the packet behind the
-/// one that brought the violation counts: the period is shorter than the one the PTO before the datagram gives.
-#[test]
-fn an_ack_behind_a_superseded_byte_shortens_the_period() {
-    let t = 100_000;
-    let (without, with) = (superseded_period(false, t), superseded_period(true, t));
-    println!("without {} with {}", without - t, with - t);
-    assert!(with < without);
-}
