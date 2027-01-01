@@ -4175,7 +4175,6 @@ impl Connection {
                 now == old(self).now,
                 cx.tp == old(self).peer_ack_tp_spec(),
                 self.now == old(self).now,
-                Connection::rw_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
                 Connection::onto_ok(*old(self), *self, frames_view(fs), it.index() as int, rand@, packets_frames(cx.packets)),
                 self.wf(),
@@ -4273,6 +4272,7 @@ impl Connection {
         &&& Connection::streams_rx(a, c, src)
         &&& Connection::ev_load(a, c) <= frames_load(fs.take(x))
         &&& c.frames_marked_g(a, frames_crypto(fs.take(x)))
+        &&& Connection::rw_kept(a, c)
     }
 
     proof fn lemma_onto_start(a: Connection, c: Connection, fs: Seq<SpecFrame>, rand: Seq<u8>, src: ISet<SpecFrame>)
@@ -4282,6 +4282,7 @@ impl Connection {
             Connection::streams_rx(a, c, src),
             Connection::ev_load(a, c) == 0,
             c.frames_marked_g(a, 0),
+            Connection::rw_kept(a, c),
         ensures
             Connection::onto_ok(a, c, fs, 0, rand, src),
     {
@@ -4309,6 +4310,7 @@ impl Connection {
             Connection::streams_rx(b, c, src),
             Connection::ev_load(b, c) <= frame_load(fs[x]),
             c.frames_marked_g(b, frame_crypto(fs[x])),
+            Connection::rw_kept(b, c),
         ensures
             Connection::onto_ok(a, c, fs, x + 1, rand, src),
     {
@@ -4321,6 +4323,7 @@ impl Connection {
             Connection::onto_ok(a, c, fs, x, rand, src),
             0 <= x <= fs.len(),
         ensures
+            Connection::rw_kept(a, c),
             Connection::n9_from(a, c, rand),
             Connection::dgram_frame(a, c),
             Connection::streams_rx(a, c, src),
