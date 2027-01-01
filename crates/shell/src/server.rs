@@ -5996,6 +5996,90 @@ proof fn lemma_work_end(
     lemma_rest_two(vt, v4, now, served, due, again, sizes, (din, out, grown(v3.hist, v4.hist)), left, asked, capped, ahead);
 }
 
+/// `work_rest` past what it served again (from `v3` to `vm`): the transmit, and what the two together keep. `at`: the budget
+/// and what was asked for at `v3`.
+#[verifier::spinoff_prover]
+fn rest_sent<'a, U: Units<'a>, I: Io>(
+    u: &mut U,
+    now: u64,
+    touched: Option<ConnId>,
+    served: Option<ConnId>,
+    Ghost(q0): Ghost<Seq<u8>>,
+    Ghost(v2): Ghost<SpecServer>,
+    Ghost(vt): Ghost<SpecServer>,
+    Ghost(v3): Ghost<SpecServer>,
+    Ghost(tn): Ghost<Turn>,
+    Ghost(din): Ghost<nat>,
+    ahead: bool,
+    again: bool,
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    runm: Ghost<Seq<SpecServer>>,
+    unitsm: Ghost<Seq<Unit>>,
+    at: Ghost<(nat, nat)>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
+    requires
+        old(u).wf(),
+        explained(old(u).view(), runm@, unitsm@),
+        old(u).view().last_now == now,
+        clock_read(old(u).view().hist),
+        old(b).n() >= x_drain() + x_transmit(out_max(), n_max()),
+        old(u).view().size <= n_max(),
+        now < u64::MAX ==> (touched matches Some(c) ==> may_send(old(u).view().slots[c].q, now)),
+        touched matches Some(c) ==> old(u).view().slots.contains_key(c) && v3.slots.contains_key(c),
+        ahead ==> !again,
+        unit_tied(vt, now, q0, tn, touched, v3),
+        unit_hist(vt.hist, v3.hist, din),
+        timer_kept(vt, now, touched, v3),
+        v3.size <= vt.size + size_step(),
+        old(u).view().size <= v3.size + if again { size_step() } else { 0 },
+        told_kept(v3, old(u).view()),
+        ran(run@, units@, runm@, unitsm@, None),
+        ring_kept(v3.backlog, old(u).view().backlog),
+        none_new(v3, old(u).view()),
+        old(u).view().hist == v3.hist,
+        old(u).view().cfg == v3.cfg,
+        old(u).view().last_now == v3.last_now,
+        again ==> (touched matches Some(c) && slot_due(v3, c, now)) && units_frame(v3, old(u).view(), touched),
+        !again ==> old(u).view() == v3 && (served is Some && touched == served ==> !slot_due(v3, served->Some_0, now)),
+        again && now < u64::MAX ==> ready(old(u).view().slots[touched->Some_0].q, now),
+        at@.0 - old(b).n() <= if ahead { 0 } else { x_spare() + if again { x_timer(v3.size) } else { 0 } },
+        U::capped() ==> old(b).asked() <= at@.1 + if ahead { 0 } else { m_timer() },
+    ensures
+        kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).seen(), v3.hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
+        final(u).wf(),
+        explained(final(u).view(), r.0@, r.1@),
+        ran(run@, units@, r.0@, r.1@, None),
+        told_kept(v3, final(u).view()),
+        final(u).view().cfg == v3.cfg,
+        final(u).view().last_now == v3.last_now,
+        ring_kept(v3.backlog, final(u).view().backlog),
+        rest_two(vt, final(u).view(), now, served, timer_due(v2, now), (din, r.2@), (at@.0, final(b).n()), (at@.1, final(b).asked()), U::capped(), ahead),
+        r.2@ == grown(v3.hist, final(u).view().hist),
+        work_at(vt, final(u).view(), now, q0, tn, timer_due(v2, now)),
+        others_kept(v3, touched, final(u).view()),
+        none_new(v3, final(u).view()),
+        touched matches Some(c) ==> r.1@.len() > 1 && swept_at(r.0@, r.1@, r.1@.len() - 2, c),
+{
+    let ghost vm = u.view();
+    proof {
+        lemma_wf_sized(u);
+        lemma_x_mono(vm.size, n_max());
+    }
+    let (Ghost(run4), Ghost(units4), Ghost(out), Ghost(vd)) = transmit_touched(u, touched, now, io, runm, unitsm, Tracked(b));
+    let ghost v4 = u.view();
+    proof {
+        lemma_wf_sized(u);
+        lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm@, unitsm@, run4, units4, (v3.size, vm.size), out, (at@.0, b.n()), (at@.1, b.asked()), U::capped(), ahead);
+    }
+    (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
+}
+
 /// The work after its unit (from `vt`, with labels `tn`): its connection's timer once more if the first half served it and it is
 /// due again, then the transmit.
 #[verifier::spinoff_prover]
@@ -6075,13 +6159,8 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
         lemma_x_mono(vm.size, n_max());
         lemma_rest_may(u, v3, touched, now, ahead, again);
     }
-    let (Ghost(run4), Ghost(units4), Ghost(out), Ghost(vd)) = transmit_touched(u, touched, now, io, Ghost(runm), Ghost(unitsm), Tracked(b));
-    let ghost v4 = u.view();
-    proof {
-        lemma_wf_sized(u);
-        lemma_work_end(vt, v3, vm, vd, v4, now, q0, tn, touched, served, timer_due(v2, now), again, din, run@, units@, runm, unitsm, run4, units4, (v3.size, vm.size), out, (b3, b.n()), (a3, b.asked()), U::capped(), ahead);
-    }
-    (Ghost(run4), Ghost(units4), Ghost(grown(v3.hist, v4.hist)))
+    rest_sent(u, now, touched, served, Ghost(q0), Ghost(v2), Ghost(vt), Ghost(v3), Ghost(tn), Ghost(din), ahead, again, io, run, units, Ghost(runm), Ghost(unitsm),
+        Ghost((b3, a3)), Tracked(b))
 }
 
 /// What `work_rest`'s transmit is of may be sent from: it was before (`ahead`), or its timers were served again, or none was due.
