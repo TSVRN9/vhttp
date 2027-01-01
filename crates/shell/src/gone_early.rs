@@ -74,7 +74,7 @@ pub proof fn lemma_end_exact(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// The period of a connection that a unit ended, as `ended_in` has it.
-proof fn lemma_end_deadline(a: quic::api_spec::conn_view::SpecConn, b: quic::api_spec::conn_view::SpecConn, now: u64, timed: bool)
+pub(crate) proof fn lemma_end_deadline(a: quic::api_spec::conn_view::SpecConn, b: quic::api_spec::conn_view::SpecConn, now: u64, timed: bool)
     requires
         ended_in(a, b, now, timed),
     ensures

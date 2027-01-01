@@ -262,7 +262,7 @@ pub(crate) proof fn lemma_took_not_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<
 
 /// The view's acts stand first in the later ones, and in the final life's.
 #[verifier::spinoff_prover]
-proof fn lemma_took_places(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, m: int, j: int, v: int)
+pub(crate) proof fn lemma_took_places(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, m: int, j: int, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -288,7 +288,7 @@ proof fn lemma_took_places(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_grew_life(h, cfg, run, units, ls, m, j);
 }
 
-proof fn lemma_took_alike(z: Life, t: Life, a: Seq<Act>, b: Seq<Act>, y: Seq<Act>, s: int, v: int)
+pub(crate) proof fn lemma_took_alike(z: Life, t: Life, a: Seq<Act>, b: Seq<Act>, y: Seq<Act>, s: int, v: int)
     requires
         same_life(t, z),
         starts(a) && starts(b),
@@ -311,7 +311,7 @@ proof fn lemma_took_alike(z: Life, t: Life, a: Seq<Act>, b: Seq<Act>, y: Seq<Act
 
 /// The arms, each said of the acts until `s`, which say what the first `v` of the view's `y` do.
 #[verifier::spinoff_prover]
-proof fn lemma_rest(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, t: Life, a: Seq<Act>, y: Seq<Act>, s: int, v: int)
+pub(crate) proof fn lemma_rest(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, t: Life, a: Seq<Act>, y: Seq<Act>, s: int, v: int)
     requires
         g == h.take(g.len() as int),
         g.len() <= h.len(),

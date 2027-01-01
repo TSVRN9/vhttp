@@ -609,7 +609,7 @@ pub open spec fn heard_at(old: SpecServer, u: Unit, w: World, c: ConnId) -> int 
 
 /// A unit that ended the connection and has no act that takes something in: the connection's log has none either, and all the unit's acts are
 /// datagrams sent, packets refused, and what HTTP/3 read and answered.
-proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub(crate) proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         went_on(h, old, u, new, w, w2),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -807,6 +807,11 @@ pub proof fn lemma_born_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             let log = run[m + 1].slots[c].q.log;
             let b = log_acts(log, 1, log.len() as int, run[m].hist.len() as int, draw_ix(run[m].hist), 0) + ss;
             v < b.len() && b.is_prefix_of(a)
+        }),
+        ({
+            let log = run[m + 1].slots[c].q.log;
+            log_acts(log, 1, log.len() as int, run[m].hist.len() as int, draw_ix(run[m].hist), 0) + ss
+                == led_of(run, units, m + 1).0.ls[led_of(run, units, m + 1).0.who[c]].acts
         }),
         forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
 {

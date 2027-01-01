@@ -644,7 +644,7 @@ proof fn lemma_drain_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// At view `i` it is closing or draining still, and its timer is due within the period.
 #[verifier::spinoff_prover]
-proof fn lemma_drain_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, s: int) -> (u: u64)
+pub(crate) proof fn lemma_drain_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, s: int) -> (u: u64)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

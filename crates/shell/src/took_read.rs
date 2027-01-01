@@ -158,7 +158,6 @@ pub(crate) proof fn lemma_home_till(h: Seq<Ev>, l: Life, a: Seq<Act>, g: Seq<Ev>
 }
 
 /// The acts from the `p`th on take nothing and read no clock: the connection is kept as long as before them, from the same time.
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_calm_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: int, x: Addr)
     requires
         homebody(h, a, x),
@@ -168,6 +167,43 @@ pub(crate) proof fn lemma_calm_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         kept_for(h, cfg, l, a, false) == kept_for(h, cfg, l, a.take(p), false),
         time_of(h, a) == time_of(h, a.take(p)),
+{
+    assert forall|k: int| p <= k < a.len() implies !((#[trigger] a[k]) is Opened) && !(a[k] is Tls) by {}
+    lemma_calm_pto(h, cfg, l, a, p, x);
+    lemma_calm_time(h, a, p);
+}
+
+proof fn lemma_calm_time(h: Seq<Ev>, a: Seq<Act>, p: int)
+    requires
+        0 < p <= a.len(),
+        forall|k: int| p <= k < a.len() ==> !((#[trigger] a[k]) is Tick),
+    ensures
+        time_of(h, a) == time_of(h, a.take(p)),
+    decreases a.len(),
+{
+    if a.len() == p {
+        assert(a.take(p) =~= a);
+    } else {
+        let q = a.drop_last();
+        assert forall|k: int| p <= k < q.len() implies !((#[trigger] q[k]) is Tick) by {
+            assert(q[k] == a[k]);
+        }
+        lemma_calm_time(h, q, p);
+        assert(q.take(p) =~= a.take(p));
+        assert(a.last() == a[a.len() - 1]);
+    }
+}
+
+/// The acts from the `p`th on take nothing, whatever clock they read: the connection is kept as long as before them.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_calm_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: int, x: Addr)
+    requires
+        homebody(h, a, x),
+        0 < p <= a.len(),
+        a[0] is Opened || a[0] is Refused,
+        forall|k: int| p <= k < a.len() ==> !((#[trigger] a[k]) is Opened) && !(a[k] is Tls),
+    ensures
+        kept_for(h, cfg, l, a, false) == kept_for(h, cfg, l, a.take(p), false),
     decreases a.len(),
 {
     if a.len() == p {
@@ -176,11 +212,11 @@ pub(crate) proof fn lemma_calm_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         let (q, y) = (a.drop_last(), a.last());
         assert(q.push(y) =~= a);
         lemma_home_push(h, q, y, x);
-        assert forall|k: int| p <= k < q.len() implies !((#[trigger] q[k]) is Opened) && !(q[k] is Tls) && !(q[k] is Tick) by {
+        assert forall|k: int| p <= k < q.len() implies !((#[trigger] q[k]) is Opened) && !(q[k] is Tls) by {
             assert(q[k] == a[k]);
         }
         assert(q[0] == a[0]);
-        lemma_calm_kept(h, cfg, l, q, p, x);
+        lemma_calm_pto(h, cfg, l, q, p, x);
         assert(q.take(p) =~= a.take(p));
         assert(y == a[a.len() - 1]);
         lemma_home_path(h, cfg, l, q, x);
