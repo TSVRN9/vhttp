@@ -152,6 +152,7 @@ pub proof fn lemma_room_at_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         }
     }
     lemma_from_mono(h, cfg, l, t as nat, t0 as nat, to);
+    crate::later_room::lemma_close_no_more(h, cfg, l, a, t as nat, t0 as nat, to);
 }
 
 /// ... of the acts of a life that is over, but for its last.
