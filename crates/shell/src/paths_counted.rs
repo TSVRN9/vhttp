@@ -1093,6 +1093,73 @@ proof fn lemma_life_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_held_strayed(h, cfg, l, old, u, new, c, pathed(new.hist, a, b.len() as int, road(old, c), road(new, c)));
 }
 
+/// The history before the ending packet goes on from the view's, and any step of the backlog's there comes before the first mark.
+#[verifier::spinoff_prover]
+proof fn lemma_first_pumps(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        u is Datagram && cut_there(old, u->Datagram_now, new, c) || u is Pump && crate::woven::pump_there(old, u->Pump_now, new, c),
+    ensures
+        ({
+            let (e, z) = (old.slots[c].q.h3s.conn.ld, weave_ld(old, u, new, c));
+            z.grew(e) && pumps_first(z, false, e.steps.len() as int)
+        }),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let e = p.h3s.conn.ld;
+    let z = weave_ld(old, u, new, c);
+    if u is Datagram {
+        let now = u->Datagram_now;
+        assert(cut_history(old, now, new, c, z));
+        let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+        lemma_log_untaken(e, z, q.log.take(k), p.log.len(), clamped(now, p.h3s.conn.now));
+        reveal(pumps_first);
+        reveal(LdRun::grew);
+    } else {
+        let now = u->Pump_now;
+        assert(crate::woven::pump_history(old, now, new, c, z));
+        let t = clamped(now, p.h3s.conn.now);
+        let (k, f, m, v) = choose|k: int, f: int, m: LdRun, v: quictls::api_spec::qs_view::SpecQuicServer|
+            quictls::qsg::fed_one::last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] quictls::qsg::fed_one::fed_cut(p, q, k, f, m, z, v, t);
+        assert(quictls::qsg::fed_one::fed_cut(p, q, k, f, m, z, v, t));
+        lemma_pumps_then(e, m, z, q.log.take(k), p.log.len(), t);
+    }
+}
+
+/// The backlog's steps, then a log's entries.
+#[verifier::spinoff_prover]
+proof fn lemma_pumps_then(e: LdRun, m: LdRun, z: LdRun, log: Seq<TlsCall>, i: nat, t: u64)
+    requires
+        quic::api_spec::ld_path::calm(e, m),
+        quictls::qsg::fed_one::pumps_alone(e, m),
+        log_ran(m, z, log, i, t),
+    ensures
+        z.grew(e),
+        pumps_first(z, false, e.steps.len() as int),
+{
+    lemma_log_untaken(m, z, log, i, t);
+    assert(m.grew(e)) by {
+        reveal(quic::api_spec::ld_path::calm);
+    }
+    let o = e.steps.len() as int;
+    assert(z.grew(e) && e.steps.len() <= m.steps.len() <= z.steps.len() && forall|v: int| 0 <= v < m.steps.len() ==> #[trigger] z.steps[v] == m.steps[v]) by {
+        reveal(LdRun::grew);
+        assert(z.steps.subrange(0, e.steps.len() as int) =~= e.steps);
+        assert(z.steps.subrange(0, m.steps.len() as int) == m.steps);
+        assert forall|v: int| 0 <= v < m.steps.len() implies #[trigger] z.steps[v] == m.steps[v] by {
+            assert(z.steps.subrange(0, m.steps.len() as int)[v] == z.steps[v]);
+        }
+    }
+    assert(pumps_first(z, false, o)) by {
+        reveal(pumps_first);
+        assert forall|a: int, b: int| o <= a <= b < z.steps.len() && (#[trigger] z.steps[b]).act is Pump implies !marks((#[trigger] z.steps[a]).act, false) by {
+            if b < m.steps.len() {
+                assert(z.steps[a] == m.steps[a]);
+                assert(m.steps[a].act is Pump);
+            }
+        }
+    }
+}
+
 /// Life `j` after the datagram that ended its connection: its packets in front of the ending one, woven by the history before that one.
 #[verifier::spinoff_prover]
 proof fn lemma_life_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, b: Seq<Act>, xs: Seq<Act>, n: int)
@@ -1122,27 +1189,21 @@ proof fn lemma_life_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     }
     lemma_counted_of(h, cfg, ls, fs, j);
     let e = old.slots[c].q.h3s.conn.ld;
-    let now = u->Datagram_now;
-    let z = cut_ld(old, now, new, c);
+    let z = weave_ld(old, u, new, c);
     let o = e.steps.len() as int;
     assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open) by {
         reveal(ending_unit);
     }
     lemma_tps_prev(h, cfg, ls, run, units, i);
     crate::home_tally::lemma_home_tally(h, cfg, ls, run, units, i, c);
+    assert(ending_unit(old, new, c) && (u is Datagram && cut_there(old, u->Datagram_now, new, c) || u is Pump && crate::woven::pump_there(old, u->Pump_now,
+        new, c)));
+    lemma_first_pumps(old, u, new, c);
     assert(z.at(o) == e.now_state()) by {
         reveal(LdRun::grew);
     }
     assert(given_too(h, cfg, ls[j], b, z.at(o))) by {
         reveal(given_too);
-    }
-    assert(pumps_first(z, false, o)) by {
-        assert(cut_history(old, now, new, c, z));
-        let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
-        let (p, q) = (old.slots[c].q, new.slots[c].q);
-        lemma_log_untaken(e, z, q.log.take(k), p.log.len(), clamped(now, p.h3s.conn.now));
-        reveal(pumps_first);
-        reveal(LdRun::grew);
     }
     lemma_may(h, cfg, ls[j], z, false, o, b, xs);
     lemma_held_woven(h, cfg, ls[j], z, new.slots[c].addrs, false, o, b, xs);
