@@ -151,6 +151,8 @@ pub proof fn lemma_conn_inv(c: Connection)
     lemma_bridge_close_spec();
     assert(crate::api_spec::conn_crypt::ctx_sound(v)) by {
         super::helpers::lemma_ctx_both(c);
+        reveal(parts::wf_written);
+        assert(c.wf_written());
     }
     c.lc.lemma_close_owed();
     c.lc.lemma_open_no_close();

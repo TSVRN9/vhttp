@@ -4,6 +4,8 @@
 //! until nothing more goes (`flushed::polls_end`) and reads the clock after that (`settled::clocked_ok`), so it holds of a connection in the
 //! backlog too.
 //!
+//! Before that packet, at the server's first flight, the same of the Initial level's CRYPTO data (`first_flight`).
+//!
 //! What `byte_free` leaves out, `lives_asleep_rest` still asks for: data that never went may wait behind short pieces unacknowledged
 //! (`byte_lets`), and no packet goes but a probe while the table of packets is full (`rec_free`).
 #![allow(unused_imports)]
@@ -12,7 +14,7 @@ use vstd::prelude::*;
 use crate::cut_run::{cut, lemma_cut, lemma_cut_lives};
 use crate::exact::*;
 use crate::flushed::{moves_one, poll_goes_on, polls_end, spent_at, work_ends, work_served};
-use crate::home_crypto::{byte_lets, crypto_rests, lemma_byte_paid, lemma_byte_quiet, rec_free, rec_lets};
+use crate::home_crypto::{byte_lets, crypto_now, crypto_rests, first_level, lemma_byte_paid, lemma_byte_quiet, lemma_empty_free, lemma_initial_paid, rec_free, rec_lets};
 use crate::home_road::slot_waits;
 use crate::home_rtt::{stayed, tps_as};
 use crate::lives::ticks_ok;
@@ -27,6 +29,8 @@ use crate::uses_rest::lemma_acts_now;
 use crate::wake::timer_of;
 use crate::woven::{whole, whole_of};
 use quic::api_spec::conn_api::SpecRecovery;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::rec_has_backlog;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_view::SpecQuicServer;
@@ -43,12 +47,18 @@ pub open spec fn byte_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v:
     d matches Duty::Crypto(k, o) ==> rec_free(v) && byte_lets(h, cfg, l, a, v, k, o)
 }
 
+/// Of the Initial level's CRYPTO data before the client's first Handshake packet, where TLS wrote its Handshake flight too: a byte sent,
+/// or any while none is out, or while nothing can hold it back (`home_crypto::crypto_now`), and what came from the client leaves room.
+pub open spec fn first_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    d matches Duty::Crypto(k, o) && k is Initial && first_level(h, cfg, l, a) && crypto_now(h, cfg, l, a, k, o)
+}
+
 /// What the flushed output of a clock read settles of the handshake under way, of an open connection whose client had not moved: the probes of
-/// its packets, and their CRYPTO data unless loss recovery keeps it back.
+/// its packets, and their CRYPTO data unless loss recovery keeps it back; and of the server's first flight (`first_flight`).
 pub open spec fn hs_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, q: SpecQuicServer, d: Duty) -> bool {
-    until_tick(l, n) matches Some(a) && under_way(h.take(n), cfg, l, a, d) && unmoved(h, l, a, n) && byte_free(
+    until_tick(l, n) matches Some(a) && unmoved(h, l, a, n) && (under_way(h.take(n), cfg, l, a, d) && byte_free(
         h.take(n), cfg, l, a, q.h3s.conn.ld.now_state().v, d,
-    )
+    ) || first_flight(h.take(n), cfg, l, a, d))
 }
 
 /// The polls before view `n` ended before it, and so they did in the run cut there.
@@ -93,10 +103,11 @@ proof fn lemma_read_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         slot_waits(run[i].slots[c].q),
         run[i].slots[c].q.h3s.conn.v_crypto_out(),
         crate::slot_paths::slot_on_paths(run[i].slots[c]),
+        !rec_has_backlog(run[i].slots[c].q.h3s.conn.ld.now_state().v),
 {
     let q = run[i].slots[c].q;
     assert(unit_ok(run[i], units[i], run[i + 1]));
-    assert(crate::settled::owes_none(q)) by {
+    assert(crate::settled::owes_none(q) && none_waiting(q)) by {
         reveal(crate::settled::clocked_ok);
     }
     reveal(crate::settled::owes_none);
@@ -157,19 +168,31 @@ proof fn lemma_hs_cut(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         run[i].slots[c].q.h3s.conn.v_crypto_out(),
         crate::dropped::slot_sound(run[i].slots[c].q),
         crate::slot_paths::slot_on_paths(run[i].slots[c]),
-        byte_free(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state().v, d),
-        under_way(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], d),
+        !rec_has_backlog(run[i].slots[c].q.h3s.conn.ld.now_state().v),
+        under_way(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], d) && byte_free(g, cfg,
+            ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state().v, d)
+            || first_flight(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], d),
     ensures
         !owes(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, d),
 {
     hide(server_ok_run);
     let j = led_of(run, units, i).0.who[c];
     let (l, a) = (ms[j], whole_of(run, units, i)[j]);
+    if first_flight(g, cfg, l, a, d) {
+        let o = d->Crypto_1;
+        if may_go(g, cfg, l, a) {
+            lemma_empty_free(run[i].slots[c].q.h3s.conn.ld.now_state().v);
+            assert(crypto_rests(g, cfg, ms, run, units, i, c, x));
+            lemma_byte_quiet(g, cfg, ms, run, units, i, c, x, PacketKind::Initial, o);
+        }
+        lemma_initial_paid(g, cfg, l, a, until, o);
+        return;
+    }
     match d {
         Duty::Crypto(k, o) => {
             if may_go(g, cfg, l, a) && k is Handshake {
                 assert(crypto_rests(g, cfg, ms, run, units, i, c, x));
-                lemma_byte_quiet(g, cfg, ms, run, units, i, c, x, o);
+                lemma_byte_quiet(g, cfg, ms, run, units, i, c, x, PacketKind::Handshake, o);
             }
             lemma_byte_paid(g, cfg, l, a, until, k, o);
         },
@@ -209,9 +232,9 @@ proof fn lemma_hs_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         leads(run, units, i, c, j),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
         crate::dropped::slot_sound(run[i].slots[c].q),
-        under_way(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], d),
         unmoved(h, ms[j], whole_of(run, units, i)[j], run[i].hist.len() as int),
-        byte_free(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state().v, d),
+        under_way(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], d) && byte_free(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j],
+            run[i].slots[c].q.h3s.conn.ld.now_state().v, d) || first_flight(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], d),
     ensures
         !owes(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], until, d),
 {

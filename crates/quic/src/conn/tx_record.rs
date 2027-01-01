@@ -307,39 +307,54 @@ impl Connection {
         &&& packets_len(s) <= MAX_DATAGRAM
     }
 
-    /// RFC 9000 §19.6: a built Handshake packet's CRYPTO frames hold bytes `ctx_h` counts as sent.
+    /// RFC 9000 §19.6: a built Initial or Handshake packet's CRYPTO frames hold bytes its level's context counts as sent.
     pub(super) proof fn lemma_unrec_below(&self, s: Seq<SpecOutPacket>)
         requires
             self.wf(),
             self.unrec(s),
         ensures
             forall|i: int|
+                0 <= i < s.len() && (#[trigger] s[i]).kind == PacketKind::Initial ==> crate::api_spec::crypto_log::frames_below(
+                    s[i].frames,
+                    self.ctx_i.sent_end_spec() as nat,
+                ),
+            forall|i: int|
                 0 <= i < s.len() && (#[trigger] s[i]).kind == PacketKind::Handshake ==> crate::api_spec::crypto_log::frames_below(
                     s[i].frames,
                     self.ctx_h.sent_end_spec() as nat,
                 ),
     {
+        assert forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == PacketKind::Initial implies crate::api_spec::crypto_log::frames_below(
+            s[i].frames,
+            self.ctx_i.sent_end_spec() as nat,
+        ) by {
+            reveal(Connection::unrec);
+            assert(self.unrec_at(s, i));
+            self.lemma_pend_below(s[i].frames, PacketKind::Initial);
+        }
         assert forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]).kind == PacketKind::Handshake implies crate::api_spec::crypto_log::frames_below(
             s[i].frames,
             self.ctx_h.sent_end_spec() as nat,
         ) by {
             reveal(Connection::unrec);
             assert(self.unrec_at(s, i));
-            self.lemma_pend_below(s[i].frames);
+            self.lemma_pend_below(s[i].frames, PacketKind::Handshake);
         }
     }
 
-    /// Frames whose pieces are Handshake's pending ones: each CRYPTO frame's piece is in flight on `ctx_h`.
-    proof fn lemma_pend_below(&self, fs: Seq<SpecFrame>)
+    /// Frames whose pieces are a handshake level's pending ones: each CRYPTO frame's piece is in flight on its context.
+    proof fn lemma_pend_below(&self, fs: Seq<SpecFrame>, k: PacketKind)
         requires
             self.wf(),
-            pend_of(self.pend@, PacketKind::Handshake) == frame_pieces(fs),
+            !(k is OneRtt),
+            pend_of(self.pend@, k) == frame_pieces(fs),
         ensures
-            crate::api_spec::crypto_log::frames_below(fs, self.ctx_h.sent_end_spec() as nat),
+            crate::api_spec::crypto_log::frames_below(fs, if k is Initial { self.ctx_i.sent_end_spec() as nat } else { self.ctx_h.sent_end_spec() as nat }),
     {
         broadcast use vstd::multiset::group_multiset_axioms;
+        let c = if k is Initial { self.ctx_i } else { self.ctx_h };
         assert forall|j: int| 0 <= j < fs.len() implies (#[trigger] fs[j] matches SpecFrame::Crypto { offset, data } ==> (data.len() > 0
-            ==> offset + data.len() <= self.ctx_h.sent_end_spec())) by {
+            ==> offset + data.len() <= c.sent_end_spec())) by {
           if fs[j] matches SpecFrame::Crypto { offset, data } && data.len() > 0 {
             let p = piece_of(fs[j])->0;
             assert(fs =~= fs.take(j).push(fs[j]) + fs.skip(j + 1));
@@ -347,16 +362,17 @@ impl Connection {
             lemma_frame_pieces_push(fs.take(j), fs[j]);
             assert(frame_pieces(fs).count(p) > 0);
             let all = padd(self.pend@, self.rs_pend());
-            lemma_padd(self.pend@, self.rs_pend(), PacketKind::Handshake, Multiset::empty());
-            assert(all.h.count(p) > 0);
+            lemma_padd(self.pend@, self.rs_pend(), k, Multiset::empty());
+            let m = pend_of(all, k);
+            assert(m.count(p) > 0);
             reveal(parts::wf_pieces);
             reveal(pieces_ok);
             reveal(parts::wf_parts);
             assert(self.wf_parts());
             assert(self.wf_pieces());
-            assert(crypto_exact(rec_pieces(Seq::<SentPacket>::empty()).add(all.h), self.ctx_h.flight_spec()));
-            assert(rec_pieces(Seq::<SentPacket>::empty()).add(all.h).count((p.0, p.1)) > 0);
-            self.ctx_h.lemma_flight_low(p.1);
+            assert(crypto_exact(rec_pieces(Seq::<SentPacket>::empty()).add(m), c.flight_spec()));
+            assert(rec_pieces(Seq::<SentPacket>::empty()).add(m).count((p.0, p.1)) > 0);
+            c.lemma_flight_low(p.1);
           }
         }
     }
@@ -1001,6 +1017,7 @@ impl Connection {
             recorded(final(self).rs, d@.packets, i + 1),
             old(bud).n() - final(bud).n() <= c_tx_com(),
             final(self).ctx_h == old(self).ctx_h,
+            final(self).ctx_i == old(self).ctx_i,
     {
         hide(Connection::streams_tx_in);
         let ghost s = d@.packets;
@@ -1096,7 +1113,7 @@ impl Connection {
             built_sizes(final(self).rs, d@.packets),
             Connection::flight_counted(*old(self), *final(self), d@.packets, now),
             old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
-            crate::api_spec::crypto_log::dgram_below(d@, final(self).ctx_h.sent_end_spec() as nat),
+            crate::api_spec::crypto_log::dgram_below(d@, final(self).ctx_i.sent_end_spec() as nat, final(self).ctx_h.sent_end_spec() as nat),
     {
         hide(Connection::streams_tx_in);
         let ghost o = *self;
@@ -1122,6 +1139,7 @@ impl Connection {
                 Connection::rec_mid(o, *self, d@.packets, i as int, now),
                 Connection::pass_kept(o, *self, now),
                 self.ctx_h == o.ctx_h,
+                self.ctx_i == o.ctx_i,
                 built_sizes(self.rs, d@.packets),
                 recorded(self.rs, d@.packets, i as int),
                 old(bud).n() >= 3 * c_tx_com(),

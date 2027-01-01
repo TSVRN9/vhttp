@@ -274,7 +274,7 @@ impl Connection {
             // RFC 9001 §4.1.2.
             crate::api_spec::crypto_log::dgram_done(d@, old(self).complete),
             // RFC 9000 §19.6.
-            crate::api_spec::crypto_log::dgram_below(d@, old(self).ctx_h.sent_end_spec() as nat),
+            crate::api_spec::crypto_log::dgram_below(d@, old(self).ctx_i.sent_end_spec() as nat, old(self).ctx_h.sent_end_spec() as nat),
         ensures
             Connection::shut_on(*old(self), *final(self)),
             final(self).peer_cids == old(self).peer_cids,
@@ -308,7 +308,8 @@ impl Connection {
             lemma_log_push(s0.out_log@, s0.tls_out@, d@);
             super::hist::lemma_went_push(s0.peer_cids.entries(), s0.out_log@, d@, s0.spin);
             crate::api_spec::crypto_log::lemma_done_push(s0.out_log@, s0.complete, d@);
-            crate::api_spec::crypto_log::lemma_below_push(s0.out_log@, s0.ctx_h.sent_end_spec() as nat, d@, self.ctx_h.sent_end_spec() as nat);
+            crate::api_spec::crypto_log::lemma_below_push(s0.out_log@, s0.ctx_i.sent_end_spec() as nat, s0.ctx_h.sent_end_spec() as nat, d@,
+                self.ctx_i.sent_end_spec() as nat, self.ctx_h.sent_end_spec() as nat);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
             assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
             Connection::lemma_validated_grew(s0.paths, self.paths, q);
@@ -1589,6 +1590,7 @@ impl Connection {
             rec_left(final(self).rs.view()) < rec_left(old(self).rs.view()),
             old(bud).n() - final(bud).n() <= c_tx_com(),
             final(self).ctx_h == old(self).ctx_h,
+            final(self).ctx_i == old(self).ctx_i,
     {
         let ghost c0 = *self;
         let k = p.kind;

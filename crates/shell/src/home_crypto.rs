@@ -209,29 +209,35 @@ use quic::api_spec::crypt_kept::*;
 
 verus! {
 
-/// A byte of the Handshake level's CRYPTO data that `under_way` or `early` speaks of.
-pub open spec fn crypto_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: nat) -> bool {
-    let k = PacketKind::Handshake;
+/// A byte of the CRYPTO data of the level `k` that may go: of the Handshake level's, what `under_way` or `early` speaks of.
+pub open spec fn crypto_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, o: nat) -> bool {
     hs_open(h, cfg, l, a) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o) || crypto_unheld(h, cfg, l, a, k))
+}
+
+/// Of the Initial level, before the client's first Handshake packet: TLS wrote the Handshake level's bytes too, so the connection has those
+/// keys (`v_hs_keyed`), and no probe of them waits before the Initial level's data.
+pub open spec fn first_level(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    !discarded(h, cfg, l, a, PacketKind::Initial) && tls_messages(tls(h, cfg, l, a).1, Level::Handshake).len() > 0
 }
 
 /// None of it is owed.
 #[verifier::opaque]
 pub open spec fn hs_crypto_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    forall|o: nat| crypto_now(h, cfg, l, a, o) ==> !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o)
+    forall|o: nat| crypto_now(h, cfg, l, a, PacketKind::Handshake, o) ==> !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o)
 }
 
 /// A record in flight with CRYPTO data: the acts have its packet out.
-proof fn lemma_flies_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, y: int)
+proof fn lemma_flies_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, kd: PacketKind, y: int)
     requires
+        !(kd is OneRtt),
         seen_all(h, cfg, l, a, r, m, x),
-        !given_up(r.now_state(), PacketKind::Handshake),
-        flies_crypto(r, y),
+        !given_up(r.now_state(), kd),
+        flies_crypto(r, sp(kd), y),
     ensures
-        crypto_out(h, a, PacketKind::Handshake),
+        crypto_out(h, a, kd),
 {
-    let (k, n) = (PacketKind::Handshake, r.steps.len() as int);
-    let f = r.now_state().fl[1];
+    let (k, n) = (kd, r.steps.len() as int);
+    let f = r.now_state().fl[sp(kd)];
     let g = choose|g: RecFrame| #[trigger] f[y].frames.contains(g) && says_crypto(g);
     assert(r.at(n) == r.now_state());
     assert(stands(h, a, r, n, m, 0, x)) by {
@@ -248,16 +254,17 @@ proof fn lemma_flies_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 
 /// A record in flight with byte `o`: the acts have its packet out, not lost.
 #[verifier::spinoff_prover]
-proof fn lemma_flies_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, y: int, g: RecFrame, o: nat)
+proof fn lemma_flies_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, kd: PacketKind, y: int, g: RecFrame, o: nat)
     requires
+        !(kd is OneRtt),
         seen_all(h, cfg, l, a, r, m, x),
-        !given_up(r.now_state(), PacketKind::Handshake),
-        flies_low(r, y, g, o),
+        !given_up(r.now_state(), kd),
+        flies_low(r, sp(kd), y, g, o),
     ensures
-        carried_by(h, a, |x: Fr| x.k == PacketKind::Handshake && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len())),
+        carried_by(h, a, |x: Fr| x.k == kd && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len())),
 {
-    let (k, n) = (PacketKind::Handshake, r.steps.len() as int);
-    let f = r.now_state().fl[1];
+    let (k, n) = (kd, r.steps.len() as int);
+    let f = r.now_state().fl[sp(kd)];
     assert(r.at(n) == r.now_state());
     assert(stands(h, a, r, n, m, 0, x)) by {
         reveal(seen_all);
@@ -268,7 +275,7 @@ proof fn lemma_flies_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     reveal(told_in);
     let fo = frames_out(h, a);
     let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == k && fo[i].pn == f[y].pn && desc_spec(fo[i].f) == Some(g);
-    let p = |x: Fr| x.k == PacketKind::Handshake && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len());
+    let p = |x: Fr| x.k == kd && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len());
     assert(p(fo[i]));
     assert(!missing(h, a, fo[i].k, fo[i].pn));
 }
@@ -322,58 +329,59 @@ pub proof fn lemma_frame_sent(h: Seq<Ev>, a: Seq<Act>, i: int) -> (r: (int, int)
 
 /// RFC 9000 §19.6: a byte that the acts have sent is one the connection's context counts as sent.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_low(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, q: SpecQuicServer, o: nat)
+proof fn lemma_sent_low(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, q: SpecQuicServer, kd: PacketKind, o: nat)
     requires
+        !(kd is OneRtt),
         crate::outs::sents(m.acts) == sent_log(q),
-        quic::api_spec::crypto_log::crypto_below(q.h3s.conn.out_log, q.h3s.conn.crypto.ctx_h.sent_end_spec() as nat),
+        quic::api_spec::crypto_log::crypto_below(q.h3s.conn.out_log, q.h3s.conn.crypto.ctx_i.sent_end_spec() as nat, q.h3s.conn.crypto.ctx_h.sent_end_spec() as nat),
         strip(a) == strip(m.acts),
         starts(a) && starts(m.acts),
-        crypto_sent(h, a, PacketKind::Handshake, o),
+        crypto_sent(h, a, kd, o),
     ensures
-        o < q.h3s.conn.crypto.ctx_h.sent_end_spec(),
+        o < hs_ctx(q.h3s.conn, kd).sent_end_spec(),
 {
     let v = q.h3s.conn;
     crate::blind_rest::lemma_folds(h, cfg, m, m, a, m.acts);
     let fo = frames_out(h, m.acts);
-    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == PacketKind::Handshake && (fo[i].f matches SpecFrame::Crypto { offset, data }
+    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == kd && (fo[i].f matches SpecFrame::Crypto { offset, data }
         && offset <= o < offset + data.len());
     let (j, n) = lemma_frame_sent(h, m.acts, i);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
     assert(crate::outs::sents(m.acts) == sent_log(q));
     let d = v.out_log[j];
     assert(sent_log(q)[j] == d.packets);
-    assert(quic::api_spec::crypto_log::dgram_below(d, v.crypto.ctx_h.sent_end_spec() as nat)) by {
-        assert(quic::api_spec::crypto_log::crypto_below(v.out_log, v.crypto.ctx_h.sent_end_spec() as nat));
+    assert(quic::api_spec::crypto_log::dgram_below(d, v.crypto.ctx_i.sent_end_spec() as nat, v.crypto.ctx_h.sent_end_spec() as nat)) by {
+        assert(quic::api_spec::crypto_log::crypto_below(v.out_log, v.crypto.ctx_i.sent_end_spec() as nat, v.crypto.ctx_h.sent_end_spec() as nat));
     }
     let p = d.packets[n];
-    assert(p.kind is Handshake);
-    assert(quic::api_spec::crypto_log::frames_below(p.frames, v.crypto.ctx_h.sent_end_spec() as nat));
+    assert(p.kind == kd);
+    assert(quic::api_spec::crypto_log::frames_below(p.frames, hs_ctx(v, kd).sent_end_spec() as nat));
     let w = choose|w: int| 0 <= w < p.frames.len() && p.frames[w] == fo[i].f;
     assert(p.frames[w] is Crypto);
 }
 
 /// What the client acknowledged of it is in a packet not missing.
 #[verifier::spinoff_prover]
-proof fn lemma_low_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, t: int, y: int,
+proof fn lemma_low_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind, t: int, y: int,
     g: RecFrame, o: nat)
     requires
+        !(kd is OneRtt),
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         seen_all(h, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs, x),
-        got_low(run[k].slots[c].q.h3s.conn.ld, t, y, g, o),
+        got_low(run[k].slots[c].q.h3s.conn.ld, sp(kd), t, y, g, o),
     ensures
         carried_by(
             h,
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
-            |x: Fr| x.k == PacketKind::Handshake && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len()),
+            |x: Fr| x.k == kd && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len()),
         ),
 {
     hide(server_ok_run);
     let r = run[k].slots[c].q.h3s.conn.ld;
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
-    let kd = PacketKind::Handshake;
     assert(r.steps[t].act->Acked_k == kd);
     assert(stands(h, a, r, r.steps.len() as int, run[k].slots[c].addrs, 0, x) && ld_ok(r)) by {
         reveal(seen_all);
@@ -384,24 +392,25 @@ proof fn lemma_low_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServe
     lemma_record_told(h, a, r, run[k].slots[c].addrs, x, kd, t, y, g);
     reveal(told_in);
     let fo = frames_out(h, a);
-    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == kd && fo[i].pn == r.at(t).fl[1][y].pn && desc_spec(fo[i].f) == Some(g);
-    let p = |x: Fr| x.k == PacketKind::Handshake && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len());
+    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == kd && fo[i].pn == r.at(t).fl[sp(kd)][y].pn && desc_spec(fo[i].f) == Some(g);
+    let p = |x: Fr| x.k == kd && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len());
     assert(p(fo[i]));
     assert(!missing(h, a, fo[i].k, fo[i].pn));
 }
 
 /// What TLS wrote by the acts of `m` is what it wrote by `a` of `l`.
-proof fn lemma_written_life(s: SpecServer, l: Life, m: Life, a: Seq<Act>, q: SpecQuicServer)
+proof fn lemma_written_life(s: SpecServer, l: Life, m: Life, a: Seq<Act>, q: SpecQuicServer, kd: PacketKind)
     requires
+        !(kd is OneRtt),
         known(s.hist, s.cfg, m, q),
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,
-        q.h3s.conn.v_live(PacketKind::Handshake),
+        q.h3s.conn.v_live(kd),
         l.tp == m.tp,
         strip(a) == strip(m.acts),
         starts(a) && starts(m.acts),
     ensures
-        q.h3s.conn.v_crypto_written_spec(PacketKind::Handshake) == tls_messages(tls(s.hist, s.cfg, l, a).1, level_of(PacketKind::Handshake)),
+        q.h3s.conn.v_crypto_written_spec(kd) == tls_messages(tls(s.hist, s.cfg, l, a).1, level_of(kd)),
 {
     lemma_tls_queued(s, m, q);
     crate::sealed::lemma_tls_life(s.hist, s.cfg, m, l, a);
@@ -433,8 +442,9 @@ pub proof fn lemma_acts_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// What TLS wrote is what the connection has of the level.
 #[verifier::spinoff_prover]
-proof fn lemma_view_written(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+proof fn lemma_view_written(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, kd: PacketKind)
     requires
+        !(kd is OneRtt),
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         run[k].hist == h,
@@ -442,11 +452,11 @@ proof fn lemma_view_written(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         crate::dropped::slot_sound(run[k].slots[c].q),
-        run[k].slots[c].q.h3s.conn.v_live(PacketKind::Handshake),
+        run[k].slots[c].q.h3s.conn.v_live(kd),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
-            run[k].slots[c].q.h3s.conn.v_crypto_written_spec(PacketKind::Handshake) == tls_messages(tls(h, cfg, ls[j], whole_of(run, units, k)[j]).1, Level::Handshake)
+            run[k].slots[c].q.h3s.conn.v_crypto_written_spec(kd) == tls_messages(tls(h, cfg, ls[j], whole_of(run, units, k)[j]).1, level_of(kd))
         }),
 {
     hide(server_ok_run);
@@ -457,21 +467,22 @@ proof fn lemma_view_written(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_slot_known(h, cfg, run, units, k, c);
     lemma_acts_whole(h, cfg, run, units, k, c);
     lemma_cfg_upto(h, cfg, run, units, k);
-    lemma_written_life(run[k], ls[j], w.ls[j], a, q);
+    lemma_written_life(run[k], ls[j], w.ls[j], a, q, kd);
 }
 
 /// A byte the acts of a view sent, its connection counts as sent.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_below(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, o: nat)
+proof fn lemma_sent_below(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, kd: PacketKind, o: nat)
     requires
+        !(kd is OneRtt),
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         crate::dropped::slot_sound(run[k].slots[c].q),
-        crypto_sent(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake, o),
+        crypto_sent(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], kd, o),
     ensures
-        o < run[k].slots[c].q.h3s.conn.crypto.ctx_h.sent_end_spec(),
+        o < hs_ctx(run[k].slots[c].q.h3s.conn, kd).sent_end_spec(),
 {
     hide(server_ok_run);
     let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
@@ -483,18 +494,20 @@ proof fn lemma_sent_below(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(known);
     }
     lemma_acts_whole(h, cfg, run, units, k, c);
-    assert(quic::api_spec::crypto_log::crypto_below(v.out_log, v.crypto.ctx_h.sent_end_spec() as nat)) by {
+    assert(quic::api_spec::crypto_log::crypto_below(v.out_log, v.crypto.ctx_i.sent_end_spec() as nat, v.crypto.ctx_h.sent_end_spec() as nat)) by {
         assert(quic::api::conn::conn_inv(v)) by {
             reveal(crate::dropped::slot_sound);
         }
     }
-    lemma_sent_low(h, cfg, w.ls[j], a, q, o);
+    lemma_sent_low(h, cfg, w.ls[j], a, q, kd, o);
 }
 
 /// A byte the acts sent is in a packet of theirs not lost.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, o: nat)
+proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind, o: nat)
     requires
+        !(kd is OneRtt),
+        kd is Initial ==> first_level(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
         crypto_rests(h, cfg, ls, run, units, k, c, x),
         hs_open(
             h,
@@ -502,7 +515,7 @@ proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
         ),
-        crypto_sent(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake, o),
+        crypto_sent(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], kd, o),
         discarded(
             h,
             cfg,
@@ -514,51 +527,52 @@ proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         carried_by(
             h,
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
-            |x: Fr| x.k == PacketKind::Handshake && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len()),
+            |x: Fr| x.k == kd && (x.f matches SpecFrame::Crypto { offset, data } && offset <= o < offset + data.len()),
         ),
 {
     hide(server_ok_run);
     let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
     let j = w.who[c];
     let (l, a, v) = (ls[j], whole_of(run, units, k)[j], q.h3s.conn);
-    lemma_hs_free(h, cfg, ls, run, units, k, c, x);
+    lemma_hs_free(h, cfg, ls, run, units, k, c, x, kd);
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    lemma_sent_below(h, cfg, run, units, k, c, o);
+    lemma_sent_below(h, cfg, run, units, k, c, kd, o);
     assert(quic::api::conn::conn_inv(v)) by {
         reveal(crate::dropped::slot_sound);
     }
-    lemma_unlost(h, cfg, l, a, run[k].slots[c], x);
-    let (t, y, g) = lemma_hs_sent(v, o);
-    if flies_low(v.ld, y, g, o) {
-        lemma_flies_byte(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, y, g, o);
+    lemma_unlost(h, cfg, l, a, run[k].slots[c], x, kd);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, kd);
+    let (t, y, g) = lemma_hs_sent(v, kd, o);
+    if flies_low(v.ld, sp(kd), y, g, o) {
+        lemma_flies_byte(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, kd, y, g, o);
     } else {
-        lemma_low_kept(h, cfg, l, run, units, k, c, x, t, y, g, o);
+        lemma_low_kept(h, cfg, l, run, units, k, c, x, kd, t, y, g, o);
     }
 }
 
 /// What the client acknowledged of it, an ACK frame that came names.
 #[verifier::spinoff_prover]
-proof fn lemma_low_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, t: int, y: int,
+proof fn lemma_low_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind, t: int, y: int,
     g: RecFrame, o: nat) -> (i: int)
     requires
+        !(kd is OneRtt),
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         seen_all(h, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs, x),
-        got_low(run[k].slots[c].q.h3s.conn.ld, t, y, g, o),
+        got_low(run[k].slots[c].q.h3s.conn.ld, sp(kd), t, y, g, o),
     ensures
         ({
             let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
             let fo = frames_out(h, a);
-            &&& 0 <= i < fo.len() && fo[i].k == PacketKind::Handshake && ack_got(h, a, PacketKind::Handshake, fo[i].pn)
+            &&& 0 <= i < fo.len() && fo[i].k == kd && ack_got(h, a, kd, fo[i].pn)
             &&& fo[i].f matches SpecFrame::Crypto { data, .. } && data.len() > 0
         }),
 {
     hide(server_ok_run);
     let r = run[k].slots[c].q.h3s.conn.ld;
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
-    let kd = PacketKind::Handshake;
     assert(r.steps[t].act->Acked_k == kd);
     assert(stands(h, a, r, r.steps.len() as int, run[k].slots[c].addrs, 0, x) && ld_ok(r)) by {
         reveal(seen_all);
@@ -569,7 +583,7 @@ proof fn lemma_low_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServ
     lemma_record_told(h, a, r, run[k].slots[c].addrs, x, kd, t, y, g);
     reveal(told_in);
     let fo = frames_out(h, a);
-    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == kd && fo[i].pn == r.at(t).fl[1][y].pn && desc_spec(fo[i].f) == Some(g);
+    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == kd && fo[i].pn == r.at(t).fl[sp(kd)][y].pn && desc_spec(fo[i].f) == Some(g);
     assert(fo[i].f is Crypto);
     i
 }
@@ -577,8 +591,10 @@ proof fn lemma_low_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServ
 /// RFC 9000 §13: it has nothing that `crypto_unheld` speaks of. Each byte short of the sent mark was sent, so `FLOOR` bytes or more are
 /// still to go, and with nothing due only a full record of acknowledged ranges holds them, so that a CRYPTO packet was acknowledged.
 #[verifier::spinoff_prover]
-proof fn lemma_byte_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+proof fn lemma_byte_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind)
     requires
+        !(kd is OneRtt),
+        kd is Initial ==> first_level(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
         crypto_rests(h, cfg, ls, run, units, k, c, x),
         hs_open(
             h,
@@ -594,33 +610,34 @@ proof fn lemma_byte_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             PacketKind::Initial,
         ) || !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
-        !crypto_unheld(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake),
+        !crypto_unheld(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], kd),
 {
     hide(server_ok_run);
     let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
     let j = w.who[c];
-    let (l, a, kd, v) = (ls[j], whole_of(run, units, k)[j], PacketKind::Handshake, q.h3s.conn);
+    let (l, a, v) = (ls[j], whole_of(run, units, k)[j], q.h3s.conn);
     if crypto_unheld(h, cfg, l, a, kd) {
-        lemma_hs_free(h, cfg, ls, run, units, k, c, x);
-        lemma_view_written(h, cfg, ls, run, units, k, c);
+        lemma_hs_free(h, cfg, ls, run, units, k, c, x, kd);
+        lemma_view_written(h, cfg, ls, run, units, k, c, kd);
         lemma_seen_all(h, cfg, ls, run, units, k, c, x);
         assert(quic::api::conn::conn_inv(v)) by {
             reveal(crate::dropped::slot_sound);
         }
         let n = v.v_crypto_written_spec(kd).len();
         let o = (n - quic::ranges::FLOOR) as nat;
-        if o < v.crypto.ctx_h.sent_end_spec() {
-            lemma_unlost(h, cfg, l, a, run[k].slots[c], x);
-            let (t, y, g) = lemma_hs_sent(v, o);
-            if flies_low(v.ld, y, g, o) {
-                lemma_flies_byte(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, y, g, o);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, kd);
+        if o < hs_ctx(v, kd).sent_end_spec() {
+            lemma_unlost(h, cfg, l, a, run[k].slots[c], x, kd);
+            let (t, y, g) = lemma_hs_sent(v, kd, o);
+            if flies_low(v.ld, sp(kd), y, g, o) {
+                lemma_flies_byte(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, kd, y, g, o);
             } else {
-                lemma_low_kept(h, cfg, l, run, units, k, c, x, t, y, g, o);
+                lemma_low_kept(h, cfg, l, run, units, k, c, x, kd, t, y, g, o);
             }
             assert(crypto_sent(h, a, kd, o));
         } else {
-            let (t, y, g, o2) = lemma_hs_fresh(v);
-            let i = lemma_low_named(h, cfg, l, run, units, k, c, x, t, y, g, o2);
+            let (t, y, g, o2) = lemma_hs_fresh(v, kd);
+            let i = lemma_low_named(h, cfg, l, run, units, k, c, x, kd, t, y, g, o2);
         }
     }
 }
@@ -633,14 +650,17 @@ pub open spec fn byte_lets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v:
 
 /// At a view whose slot has sent all it could.
 #[verifier::spinoff_prover]
-pub proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, o: nat)
+pub proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind, o: nat)
     requires
+        !(kd is OneRtt),
+        kd is Initial ==> first_level(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
         crypto_rests(h, cfg, ls, run, units, k, c, x),
         crypto_now(
             h,
             cfg,
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            kd,
             o,
         ),
         byte_lets(
@@ -649,7 +669,7 @@ pub proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
             run[k].slots[c].q.h3s.conn.ld.now_state().v,
-            PacketKind::Handshake,
+            kd,
             o,
         ),
         // Before the first Handshake packet the queue is empty (`quic::api_spec::road_early`).
@@ -661,29 +681,30 @@ pub proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             PacketKind::Initial,
         ) || !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
-        !owes_crypto(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake, o),
+        !owes_crypto(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], kd, o),
 {
     hide(server_ok_run);
     let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
     let j = w.who[c];
-    let (l, a, kd, v) = (ls[j], whole_of(run, units, k)[j], PacketKind::Handshake, q.h3s.conn);
+    let (l, a, v) = (ls[j], whole_of(run, units, k)[j], q.h3s.conn);
     if owes_crypto(h, cfg, l, a, kd, o) {
-        lemma_hs_free(h, cfg, ls, run, units, k, c, x);
-        lemma_view_written(h, cfg, ls, run, units, k, c);
+        lemma_hs_free(h, cfg, ls, run, units, k, c, x, kd);
+        lemma_view_written(h, cfg, ls, run, units, k, c, kd);
         lemma_seen_all(h, cfg, ls, run, units, k, c, x);
         assert(quic::api::conn::conn_inv(v)) by {
             reveal(crate::dropped::slot_sound);
         }
-        lemma_byte_unheld(h, cfg, ls, run, units, k, c, x);
+        lemma_byte_unheld(h, cfg, ls, run, units, k, c, x, kd);
         if crypto_sent(h, a, kd, o) {
-            lemma_sent_carried(h, cfg, ls, run, units, k, c, x, o);
+            lemma_sent_carried(h, cfg, ls, run, units, k, c, x, kd, o);
         } else {
             // `under_way` has it while none are out, and then the queue is empty.
-            let (t, y, g) = lemma_hs_got(v, o);
-            if flies_crypto(v.ld, y) {
-                lemma_flies_out(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, y);
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, kd);
+            let (t, y, g) = lemma_hs_got(v, kd, o);
+            if flies_crypto(v.ld, sp(kd), y) {
+                lemma_flies_out(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, kd, y);
             } else {
-                lemma_low_kept(h, cfg, l, run, units, k, c, x, t, y, g, o);
+                lemma_low_kept(h, cfg, l, run, units, k, c, x, kd, t, y, g, o);
             }
         }
     }
@@ -713,13 +734,14 @@ pub proof fn lemma_empty_free(v: SpecRecovery)
 }
 
 /// No packet of the Handshake space that recovery found lost waits.
-proof fn lemma_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot, x: Addr)
+proof fn lemma_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot, x: Addr, kd: PacketKind)
     requires
+        !(kd is OneRtt),
         rec_lets(s.q),
         seen_all(h, cfg, l, a, s.q.h3s.conn.ld, s.addrs, x),
-        !given_up(s.q.h3s.conn.ld.now_state(), PacketKind::Handshake),
+        !given_up(s.q.h3s.conn.ld.now_state(), kd),
     ensures
-        hs_unlost(s.q.h3s.conn.ld),
+        hs_unlost(s.q.h3s.conn.ld, sp(kd)),
 {
     reveal(rec_free);
     reveal(seen_all);
@@ -786,8 +808,10 @@ proof fn lemma_view_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 
 /// Its Handshake space has no CRYPTO data to send.
 #[verifier::spinoff_prover]
-proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind)
     requires
+        !(kd is OneRtt),
+        kd is Initial ==> first_level(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
         crypto_rests(h, cfg, ls, run, units, k, c, x),
         hs_open(
             h,
@@ -804,10 +828,9 @@ proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
             PacketKind::Initial,
         ) || !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
-        !run[k].slots[c].q.h3s.conn.v_crypto_due(PacketKind::Handshake),
-        run[k].slots[c].q.h3s.conn.live.live_h,
-        run[k].slots[c].q.h3s.conn.v_live(PacketKind::Handshake),
-        !given_up(run[k].slots[c].q.h3s.conn.ld.now_state(), PacketKind::Handshake),
+        !run[k].slots[c].q.h3s.conn.v_crypto_due(kd),
+        run[k].slots[c].q.h3s.conn.v_live(kd),
+        !given_up(run[k].slots[c].q.h3s.conn.ld.now_state(), kd),
 {
     hide(server_ok_run);
     lemma_view_unheld(h, cfg, ls, run, units, k, c, x);
@@ -826,35 +849,69 @@ proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
             reveal(crate::dropped::slot_sound);
         }
-        lemma_hs_kept_of(q.h3s.conn);
+        lemma_hs_kept_of(q.h3s.conn, PacketKind::Handshake);
         lemma_hs_crypto_gone(q.h3s.conn);
     } else {
-        crate::home_first::lemma_first_view(h, cfg, ls, run, units, k, c, x);
-        lemma_slot_zero();
-        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, PacketKind::Handshake);
-        // the drained connection is open, so its Initial space has a packet number left
-        assert(q.h3s.conn.v_sent(PacketKind::Initial).next_pn_spec() < AEAD_CONF_LIMIT) by {
-            reveal(crate::settled::hs_numbers_left);
-        }
-        assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
-            reveal(crate::dropped::slot_sound);
-        }
-        lemma_hs_kept_of(q.h3s.conn);
-        quic::api_spec::road_early::lemma_early_crypto_gone(q.h3s.conn, PacketKind::Handshake);
+        lemma_first_gone(h, cfg, ls, run, units, k, c, x, kd);
     }
+}
+
+/// So before the client's first Handshake packet: nothing but loss recovery holds a packet of the handshake back (`road_early`).
+#[verifier::spinoff_prover]
+proof fn lemma_first_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind)
+    requires
+        !(kd is OneRtt),
+        kd is Initial ==> first_level(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+        crypto_rests(h, cfg, ls, run, units, k, c, x),
+        !hs_complete(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+        !discarded(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Initial),
+        heard_room(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], current_path(h, cfg, ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]])),
+        !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
+        hs_unheld(run[k].slots[c].q.h3s.conn.ld.now_state().v, 0),
+        quic::api_spec::road::unheld(run[k].slots[c].q.h3s.conn.ld.now_state().v, 0),
+    ensures
+        !run[k].slots[c].q.h3s.conn.v_crypto_due(kd),
+        run[k].slots[c].q.h3s.conn.v_live(kd),
+        !given_up(run[k].slots[c].q.h3s.conn.ld.now_state(), kd),
+{
+    hide(server_ok_run);
+    let q = run[k].slots[c].q;
+    let v = q.h3s.conn;
+    crate::home_first::lemma_first_view(h, cfg, ls, run, units, k, c, x);
+    lemma_slot_zero();
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::Initial);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::Handshake);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, kd);
+    // the drained connection is open, so each space of the handshake has a packet number left
+    assert(v.v_sent(PacketKind::Initial).next_pn_spec() < AEAD_CONF_LIMIT && v.v_sent(PacketKind::Handshake).next_pn_spec() < AEAD_CONF_LIMIT) by {
+        reveal(crate::settled::hs_numbers_left);
+    }
+    assert(quic::api::conn::conn_inv(v)) by {
+        reveal(crate::dropped::slot_sound);
+    }
+    lemma_hs_kept_of(v, kd);
+    if kd is Initial {
+        lemma_view_written(h, cfg, ls, run, units, k, c, PacketKind::Handshake);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_written_spec(v, PacketKind::Handshake);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_keyed(v);
+        assert(v.v_hs_keyed());
+    }
+    quic::api_spec::road_early::lemma_early_crypto_gone(v, kd);
 }
 
 /// Its loss recovery is the one its logs tell, and has not given the Handshake space up.
 #[verifier::spinoff_prover]
-proof fn lemma_hs_kept_of(v: SpecConn)
+proof fn lemma_hs_kept_of(v: SpecConn, kd: PacketKind)
     requires
+        !(kd is OneRtt),
         quic::api::conn::conn_inv(v),
         v.v_phase_spec() is Open,
-        !given_up(v.ld.now_state(), PacketKind::Handshake),
+        !given_up(v.ld.now_state(), kd),
     ensures
         quic::conn::conn_ld_ok(v),
         v.rs == Some(v.ld.now_state().v),
-        v.rs->0.space_gen[1] == 0,
+        v.rs->0.space_gen[sp(kd)] == 0,
 {
     reveal(quic::conn::conn_ld_ok);
 }
@@ -870,8 +927,8 @@ pub proof fn lemma_hs_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     let j = led_of(run, units, k).0.who[c];
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     reveal(hs_crypto_quiet);
-    assert forall|o: nat| crypto_now(h, cfg, l, a, o) implies !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o) by {
-        lemma_byte_quiet(h, cfg, ls, run, units, k, c, x, o);
+    assert forall|o: nat| crypto_now(h, cfg, l, a, PacketKind::Handshake, o) implies !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o) by {
+        lemma_byte_quiet(h, cfg, ls, run, units, k, c, x, PacketKind::Handshake, o);
     }
 }
 
@@ -902,6 +959,22 @@ proof fn lemma_crypto_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     hide(spent);
 }
 
+/// A byte of the Initial level's CRYPTO data before the client's first Handshake packet (the server's first flight), owed only where the
+/// connection may send.
+pub proof fn lemma_initial_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, o: nat)
+    requires
+        may_go(h, cfg, l, a) ==> !owes_crypto(h, cfg, l, a, PacketKind::Initial, o),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Crypto(PacketKind::Initial, o)),
+{
+    hide(owes);
+    hide(may_go);
+    hide(owes_crypto);
+    if owes(h, cfg, l, a, until, Duty::Crypto(PacketKind::Initial, o)) {
+        lemma_crypto_owed(h, cfg, l, a, until, PacketKind::Initial, o);
+    }
+}
+
 /// ... of one byte.
 pub proof fn lemma_byte_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
     requires
@@ -928,7 +1001,7 @@ proof fn lemma_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketK
         owes_crypto(h, cfg, l, a, k, o),
     ensures
         k is Handshake,
-        crypto_now(h, cfg, l, a, o),
+        crypto_now(h, cfg, l, a, PacketKind::Handshake, o),
 {
     hide(hs_complete);
     hide(tls);

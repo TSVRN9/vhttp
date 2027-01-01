@@ -99,46 +99,54 @@ pub open spec fn frames_below(fs: Seq<SpecFrame>, end: nat) -> bool {
     forall|j: int| 0 <= j < fs.len() ==> (#[trigger] fs[j] matches SpecFrame::Crypto { offset, data } ==> (data.len() > 0 ==> offset + data.len() <= end))
 }
 
-/// `frames_below` each Handshake packet of `d`.
-pub open spec fn dgram_below(d: SpecOutDatagram, end: nat) -> bool {
-    forall|a: int| 0 <= a < d.packets.len() ==> ((#[trigger] d.packets[a]).kind is Handshake ==> frames_below(d.packets[a].frames, end))
+/// `frames_below` each Initial packet of `d` of `end_i`, and each Handshake packet of `end_h`.
+pub open spec fn dgram_below(d: SpecOutDatagram, end_i: nat, end_h: nat) -> bool {
+    forall|a: int| 0 <= a < d.packets.len() ==> {
+        &&& (#[trigger] d.packets[a]).kind is Initial ==> frames_below(d.packets[a].frames, end_i)
+        &&& d.packets[a].kind is Handshake ==> frames_below(d.packets[a].frames, end_h)
+    }
 }
 
-/// No Handshake CRYPTO frame ever sent goes past `end`, the bytes its context counts as sent (`conn_inv`): so a byte that was sent
-/// and lost is told from one never sent.
-pub open spec fn crypto_below(log: Seq<SpecOutDatagram>, end: nat) -> bool {
-    forall|i: int| 0 <= i < log.len() ==> dgram_below(#[trigger] log[i], end)
+/// No CRYPTO frame of the handshake ever sent goes past the bytes its level's context counts as sent, `end_i` for Initial and
+/// `end_h` for Handshake (`conn_inv`): so a byte that was sent and lost is told from one never sent.
+pub open spec fn crypto_below(log: Seq<SpecOutDatagram>, end_i: nat, end_h: nat) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> dgram_below(#[trigger] log[i], end_i, end_h)
 }
 
-/// A later end, and one more datagram within it.
-pub proof fn lemma_below_push(log: Seq<SpecOutDatagram>, end: nat, d: SpecOutDatagram, end2: nat)
+/// A later end of each, and one more datagram within them.
+pub proof fn lemma_below_push(log: Seq<SpecOutDatagram>, end_i: nat, end_h: nat, d: SpecOutDatagram, end_i2: nat, end_h2: nat)
     requires
-        crypto_below(log, end),
-        end <= end2,
-        dgram_below(d, end2),
+        crypto_below(log, end_i, end_h),
+        end_i <= end_i2,
+        end_h <= end_h2,
+        dgram_below(d, end_i2, end_h2),
     ensures
-        crypto_below(log.push(d), end2),
+        crypto_below(log.push(d), end_i2, end_h2),
 {
-    lemma_below_grew(log, end, end2);
-    assert forall|i: int| 0 <= i < log.push(d).len() implies dgram_below(#[trigger] log.push(d)[i], end2) by {
+    lemma_below_grew(log, end_i, end_h, end_i2, end_h2);
+    assert forall|i: int| 0 <= i < log.push(d).len() implies dgram_below(#[trigger] log.push(d)[i], end_i2, end_h2) by {
         if i < log.len() {
-            assert(dgram_below(log[i], end2));
+            assert(dgram_below(log[i], end_i2, end_h2));
         }
     }
 }
 
-pub proof fn lemma_below_grew(log: Seq<SpecOutDatagram>, end: nat, end2: nat)
+pub proof fn lemma_below_grew(log: Seq<SpecOutDatagram>, end_i: nat, end_h: nat, end_i2: nat, end_h2: nat)
     requires
-        crypto_below(log, end),
-        end <= end2,
+        crypto_below(log, end_i, end_h),
+        end_i <= end_i2,
+        end_h <= end_h2,
     ensures
-        crypto_below(log, end2),
+        crypto_below(log, end_i2, end_h2),
 {
-    assert forall|i: int| 0 <= i < log.len() implies dgram_below(#[trigger] log[i], end2) by {
+    assert forall|i: int| 0 <= i < log.len() implies dgram_below(#[trigger] log[i], end_i2, end_h2) by {
         let d = log[i];
-        assert(dgram_below(d, end));
-        assert forall|a: int| 0 <= a < d.packets.len() && (#[trigger] d.packets[a]).kind is Handshake implies frames_below(d.packets[a].frames, end2) by {
-            assert(frames_below(d.packets[a].frames, end));
+        assert(dgram_below(d, end_i, end_h));
+        assert forall|a: int| 0 <= a < d.packets.len() implies {
+            &&& (#[trigger] d.packets[a]).kind is Initial ==> frames_below(d.packets[a].frames, end_i2)
+            &&& d.packets[a].kind is Handshake ==> frames_below(d.packets[a].frames, end_h2)
+        } by {
+            assert(d.packets[a].kind is Initial ==> frames_below(d.packets[a].frames, end_i));
         }
     }
 }

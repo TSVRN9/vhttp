@@ -157,7 +157,7 @@ pub proof fn lemma_early_ack_timed(v: SpecConn, j: int)
     lemma_answer_timed(v, j);
 }
 
-/// A poll that found nothing more to send left no CRYPTO data of the Handshake space that could go: the Initial space's probe,
+/// A poll that found nothing more to send left no CRYPTO data of a handshake space that could go: the Initial space's probe,
 /// which would go before it, has gone.
 pub proof fn lemma_early_crypto_gone(v: SpecConn, k: PacketKind)
     requires
@@ -167,8 +167,10 @@ pub proof fn lemma_early_crypto_gone(v: SpecConn, k: PacketKind)
         v.rs matches Some(r) && r.space_gen[0] == 0,
         road_ok(v),
         early_road(v),
-        k is Handshake,
+        !(k is OneRtt),
         v.v_live(k),
+        // a Handshake probe owed would go first
+        k is Initial ==> may_seal(v, PacketKind::Handshake),
         v.v_phase_spec() is Open,
         v.v_crypto_out(),
         v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())) && r.space_gen[sp(k)] == 0,
@@ -179,6 +181,9 @@ pub proof fn lemma_early_crypto_gone(v: SpecConn, k: PacketKind)
     let r = v.rs->0;
     lemma_early_left(v, k);
     lemma_early_probe_gone(v, PacketKind::Initial);
+    if k is Initial {
+        lemma_early_probe_gone(v, PacketKind::Handshake);
+    }
     reveal(crate::conn::conn_ld_ok);
     super::ld_out::lemma_owes_apart(v.ld, v.ld.steps.len() as int);
     reveal(super::ld_out::owes_apart);

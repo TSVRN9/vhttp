@@ -1,5 +1,5 @@
-//! RFC 9000 §13.3: with no CRYPTO data of the Handshake space to send and none in flight, every byte TLS wrote there was in a packet the
-//! client acknowledged (`lemma_hs_got`).
+//! RFC 9000 §13.3: with no CRYPTO data of a handshake level to send and none in flight, every byte TLS wrote there was in a packet the
+//! client acknowledged (`lemma_hs_got`). `s` is the level's space, 0 for Initial and 1 for Handshake (`sp`), and `hs_ctx` its send context.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -22,6 +22,8 @@ use crate::payload::PacketKind;
 use crate::recovery::riding::{piece_in, rides};
 #[cfg(verus_keep_ghost)]
 use crate::recovery::spaces::desc_piece;
+#[cfg(verus_keep_ghost)]
+use crate::send_stream::SendStream;
 use crate::sent::RecFrame;
 
 verus! {
@@ -31,28 +33,34 @@ pub open spec fn says_crypto(g: RecFrame) -> bool {
     g matches RecFrame::Crypto { len, .. } && len > 0
 }
 
-/// Record `y` in flight in the Handshake space is of a packet with CRYPTO data.
-pub open spec fn flies_crypto(r: LdRun, y: int) -> bool {
-    0 <= y < r.now_state().fl[1].len() && exists|g: RecFrame| #[trigger] r.now_state().fl[1][y].frames.contains(g) && says_crypto(g)
+/// The CRYPTO send context of a level of the handshake.
+pub open spec fn hs_ctx(v: SpecConn, k: PacketKind) -> SendStream {
+    if k is Initial { v.crypto.ctx_i } else { v.crypto.ctx_h }
+}
+
+/// Record `y` in flight in space `s` is of a packet with CRYPTO data.
+pub open spec fn flies_crypto(r: LdRun, s: int, y: int) -> bool {
+    0 <= y < r.now_state().fl[s].len() && exists|g: RecFrame| #[trigger] r.now_state().fl[s][y].frames.contains(g) && says_crypto(g)
 }
 
 /// Byte `o` was in the frame `g` of record `y`, which step `t` acknowledged.
-pub open spec fn got_low(r: LdRun, t: int, y: int, g: RecFrame, o: nat) -> bool {
-    &&& 0 <= t < r.steps.len() && acks_low(r, t, 1, y) && r.at(t).fl[1][y].frames.contains(g)
+pub open spec fn got_low(r: LdRun, s: int, t: int, y: int, g: RecFrame, o: nat) -> bool {
+    &&& 0 <= t < r.steps.len() && acks_low(r, t, s, y) && r.at(t).fl[s][y].frames.contains(g)
     &&& g matches RecFrame::Crypto { off, len } && off <= o < off + len
 }
 
-proof fn lemma_flies(r: LdRun, p: (u64, u64)) -> (y: int)
+proof fn lemma_flies(r: LdRun, sd: int, p: (u64, u64)) -> (y: int)
     requires
-        rides(r.now_state(), 1, (None, p)),
+        0 <= sd < 2,
+        rides(r.now_state(), sd, (None, p)),
         !rec_has_backlog(r.now_state().v),
     ensures
-        flies_crypto(r, y),
+        flies_crypto(r, sd, y),
 {
     reveal(rides);
     let s = r.now_state();
-    let y = choose|y: int| 0 <= y < s.fl[1].len() && piece_in(#[trigger] s.fl[1][y], (None, p));
-    let fs = s.fl[1][y].frames;
+    let y = choose|y: int| 0 <= y < s.fl[sd].len() && piece_in(#[trigger] s.fl[sd][y], (None, p));
+    let fs = s.fl[sd][y].frames;
     let i = choose|i: int| 0 <= i < fs.len() && desc_piece(#[trigger] fs[i]) == Some((None::<u64>, p));
     assert(fs.contains(fs[i]) && says_crypto(fs[i]));
     y
@@ -146,34 +154,35 @@ proof fn lemma_batch_waits(bs: Seq<SpecRecBatch>, b: int, j: int) -> (n: int)
     }
 }
 
-/// Loss recovery's queue has no packet of the Handshake space that was lost, and the space's keys are there.
-pub open spec fn hs_unlost(r: LdRun) -> bool {
-    ld_ok(r) && !lost_pending(r.now_state().v) && r.now_state().v.space_gen[1] == 0
+/// Loss recovery's queue has no packet of the space `s` that was lost, and the space's keys are there.
+pub open spec fn hs_unlost(r: LdRun, s: int) -> bool {
+    ld_ok(r) && !lost_pending(r.now_state().v) && r.now_state().v.space_gen[s] == 0
 }
 
 /// The packet that carried a piece is in flight, or a step acknowledged it, though its report waits.
 #[verifier::spinoff_prover]
-proof fn lemma_rides_on(r: LdRun, p: (u64, u64)) -> (z: (int, int, RecFrame))
+proof fn lemma_rides_on(r: LdRun, sd: int, p: (u64, u64)) -> (z: (int, int, RecFrame))
     requires
-        rides(r.now_state(), 1, (None, p)),
-        hs_unlost(r),
+        0 <= sd < 2,
+        rides(r.now_state(), sd, (None, p)),
+        hs_unlost(r, sd),
     ensures
         desc_piece(z.2) == Some((None::<u64>, p)),
-        0 <= z.1 < r.now_state().fl[1].len() && r.now_state().fl[1][z.1].frames.contains(z.2) || 0 <= z.0 < r.steps.len() && acks_low(r, z.0, 1, z.1)
-            && r.at(z.0).fl[1][z.1].frames.contains(z.2),
+        0 <= z.1 < r.now_state().fl[sd].len() && r.now_state().fl[sd][z.1].frames.contains(z.2) || 0 <= z.0 < r.steps.len() && acks_low(r, z.0, sd, z.1)
+            && r.at(z.0).fl[sd][z.1].frames.contains(z.2),
 {
     reveal(rides);
     let s = r.now_state();
-    if exists|y: int| 0 <= y < s.fl[1].len() && piece_in(#[trigger] s.fl[1][y], (None, p)) {
-        let y = choose|y: int| 0 <= y < s.fl[1].len() && piece_in(#[trigger] s.fl[1][y], (None, p));
-        let fs = s.fl[1][y].frames;
+    if exists|y: int| 0 <= y < s.fl[sd].len() && piece_in(#[trigger] s.fl[sd][y], (None, p)) {
+        let y = choose|y: int| 0 <= y < s.fl[sd].len() && piece_in(#[trigger] s.fl[sd][y], (None, p));
+        let fs = s.fl[sd][y].frames;
         let i = choose|i: int| 0 <= i < fs.len() && desc_piece(#[trigger] fs[i]) == Some((None::<u64>, p));
         assert(fs.contains(fs[i]));
         (0, y, fs[i])
     } else {
         let bs = s.v.backlog;
         let (b, j) = choose|b: int, j: int|
-            0 <= b < bs.len() && bs[b].space == 1 && bs[b].next <= j < bs[b].records.len() && piece_in(#[trigger] bs[b].records[j], (None, p));
+            0 <= b < bs.len() && bs[b].space == sd && bs[b].next <= j < bs[b].records.len() && piece_in(#[trigger] bs[b].records[j], (None, p));
         assert(rec_inv(s.v)) by {
             super::ld_fate::lemma_fit(r, r.steps.len() - 1);
         }
@@ -193,115 +202,118 @@ proof fn lemma_rides_on(r: LdRun, p: (u64, u64)) -> (z: (int, int, RecFrame))
 }
 
 /// A step acknowledged byte `o`, or a packet in flight has CRYPTO data.
-pub proof fn lemma_hs_got(v: SpecConn, o: nat) -> (r: (int, int, RecFrame))
+pub proof fn lemma_hs_got(v: SpecConn, k: PacketKind, o: nat) -> (r: (int, int, RecFrame))
     requires
+        !(k is OneRtt),
         conn_crypt(v),
         ctx_sound(v),
         flown(v),
-        v.live.live_h,
-        !v.v_crypto_due(PacketKind::Handshake),
+        (if k is Initial { v.live.live_i } else { v.live.live_h }),
+        !v.v_crypto_due(k),
         !rec_has_backlog(v.ld.now_state().v),
-        o < v.v_crypto_written_spec(PacketKind::Handshake).len(),
+        o < v.v_crypto_written_spec(k).len(),
     ensures
-        flies_crypto(v.ld, r.1) || got_low(v.ld, r.0, r.1, r.2, o),
+        flies_crypto(v.ld, sp(k), r.1) || got_low(v.ld, sp(k), r.0, r.1, r.2, o),
 {
-    let (c, r, k) = (v.crypto.ctx_h, v.ld, PacketKind::Handshake);
+    let (c, r) = (hs_ctx(v, k), v.ld);
     super::conn_vocab::unfold::lemma_unfold_v_crypto_due(v, k);
     super::conn_vocab::unfold::lemma_unfold_v_crypto_written_spec(v, k);
     if exists|p: (u64, u64)| #[trigger] c.flight_spec().contains(p) {
         let p = choose|p: (u64, u64)| #[trigger] c.flight_spec().contains(p);
         c.lemma_flight_low(p);
-        assert(rides(r.now_state(), 1, (None, p))) by {
+        assert(rides(r.now_state(), sp(k), (None, p))) by {
             reveal(flown);
         }
-        (0, lemma_flies(r, p), RecFrame::HandshakeDone)
+        (0, lemma_flies(r, sp(k), p), RecFrame::HandshakeDone)
     } else {
         assert(c.flight_spec() =~= Set::<(u64, u64)>::empty());
         c.lemma_all_got();
         assert(c.ackd(o));
-        assert(took_low(r, r.steps.len() as int, 1, o)) by {
+        assert(took_low(r, r.steps.len() as int, sp(k), o)) by {
             reveal(crypt);
         }
         reveal(took_low);
-        let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, 1, y) && bears(r.at(t).fl[1][y].frames, Claim::Crypto { at: o as int });
-        let fs = r.at(t).fl[1][y].frames;
+        let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, sp(k), y) && bears(r.at(t).fl[sp(k)][y].frames, Claim::Crypto { at: o as int });
+        let fs = r.at(t).fl[sp(k)][y].frames;
         let i = choose|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Crypto { off, len } && off <= o < off + len);
         assert(fs.contains(fs[i]));
         (t, y, fs[i])
     }
 }
 
-/// Byte `o` is in the frame `g` of record `y`, which is in flight in the Handshake space.
-pub open spec fn flies_low(r: LdRun, y: int, g: RecFrame, o: nat) -> bool {
-    &&& 0 <= y < r.now_state().fl[1].len() && r.now_state().fl[1][y].frames.contains(g)
+/// Byte `o` is in the frame `g` of record `y`, which is in flight in the space `s`.
+pub open spec fn flies_low(r: LdRun, s: int, y: int, g: RecFrame, o: nat) -> bool {
+    &&& 0 <= y < r.now_state().fl[s].len() && r.now_state().fl[s][y].frames.contains(g)
     &&& g matches RecFrame::Crypto { off, len } && off <= o < off + len
 }
 
 /// RFC 9000 §13.3: a byte already sent, with nothing due to send again, was acknowledged or is in a packet in flight.
 #[verifier::spinoff_prover]
-pub proof fn lemma_hs_sent(v: SpecConn, o: nat) -> (r: (int, int, RecFrame))
+pub proof fn lemma_hs_sent(v: SpecConn, k: PacketKind, o: nat) -> (r: (int, int, RecFrame))
     requires
+        !(k is OneRtt),
         conn_crypt(v),
         ctx_sound(v),
         flown(v),
-        v.live.live_h,
-        !v.v_crypto_due(PacketKind::Handshake),
-        o < v.crypto.ctx_h.sent_end_spec(),
-        hs_unlost(v.ld),
+        (if k is Initial { v.live.live_i } else { v.live.live_h }),
+        !v.v_crypto_due(k),
+        o < hs_ctx(v, k).sent_end_spec(),
+        hs_unlost(v.ld, sp(k)),
     ensures
-        flies_low(v.ld, r.1, r.2, o) || got_low(v.ld, r.0, r.1, r.2, o),
+        flies_low(v.ld, sp(k), r.1, r.2, o) || got_low(v.ld, sp(k), r.0, r.1, r.2, o),
 {
-    let (c, r, k) = (v.crypto.ctx_h, v.ld, PacketKind::Handshake);
+    let (c, r) = (hs_ctx(v, k), v.ld);
     super::conn_vocab::unfold::lemma_unfold_v_crypto_due(v, k);
     c.lemma_wf();
     c.lemma_byte_at(o);
     if c.ackd(o) {
-        assert(took_low(r, r.steps.len() as int, 1, o)) by {
+        assert(took_low(r, r.steps.len() as int, sp(k), o)) by {
             reveal(crypt);
         }
         reveal(took_low);
-        let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, 1, y) && bears(r.at(t).fl[1][y].frames, Claim::Crypto { at: o as int });
-        let fs = r.at(t).fl[1][y].frames;
+        let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, sp(k), y) && bears(r.at(t).fl[sp(k)][y].frames, Claim::Crypto { at: o as int });
+        let fs = r.at(t).fl[sp(k)][y].frames;
         let i = choose|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Crypto { off, len } && off <= o < off + len);
         assert(fs.contains(fs[i]));
         (t, y, fs[i])
     } else {
         let p = choose|p: (u64, u64)| #[trigger] c.flight_spec().contains(p) && p.0 <= o < p.1;
-        assert(rides(r.now_state(), 1, (None, p))) by {
+        assert(rides(r.now_state(), sp(k), (None, p))) by {
             reveal(flown);
         }
-        lemma_rides_on(r, p)
+        lemma_rides_on(r, sp(k), p)
     }
 }
 
 /// RFC 9000 §13: with nothing due, at least `FLOOR` bytes that were never sent wait only while the record of the ranges acknowledged is full
 /// (`SendStream::lemma_new_held`), so the client acknowledged some byte (`r.3`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_hs_fresh(v: SpecConn) -> (r: (int, int, RecFrame, nat))
+pub proof fn lemma_hs_fresh(v: SpecConn, k: PacketKind) -> (r: (int, int, RecFrame, nat))
     requires
+        !(k is OneRtt),
         conn_crypt(v),
         ctx_sound(v),
-        v.live.live_h,
-        !v.v_crypto_due(PacketKind::Handshake),
-        v.crypto.ctx_h.sent_end_spec() + crate::ranges::FLOOR <= v.v_crypto_written_spec(PacketKind::Handshake).len(),
+        (if k is Initial { v.live.live_i } else { v.live.live_h }),
+        !v.v_crypto_due(k),
+        hs_ctx(v, k).sent_end_spec() + crate::ranges::FLOOR <= v.v_crypto_written_spec(k).len(),
     ensures
-        got_low(v.ld, r.0, r.1, r.2, r.3),
+        got_low(v.ld, sp(k), r.0, r.1, r.2, r.3),
 {
-    let (c, r) = (v.crypto.ctx_h, v.ld);
-    super::conn_vocab::unfold::lemma_unfold_v_crypto_due(v, PacketKind::Handshake);
-    super::conn_vocab::unfold::lemma_unfold_v_crypto_written_spec(v, PacketKind::Handshake);
+    let (c, r) = (hs_ctx(v, k), v.ld);
+    super::conn_vocab::unfold::lemma_unfold_v_crypto_due(v, k);
+    super::conn_vocab::unfold::lemma_unfold_v_crypto_written_spec(v, k);
     let av = crate::ranges::FLOOR;
     assert(!c.dat_goes(av));
     let s = c.lemma_new_held(av);
     assert(c.gaps_full(s));
     let o = s[0];
     assert(c.ackd(o));
-    assert(took_low(r, r.steps.len() as int, 1, o)) by {
+    assert(took_low(r, r.steps.len() as int, sp(k), o)) by {
         reveal(crypt);
     }
     reveal(took_low);
-    let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, 1, y) && bears(r.at(t).fl[1][y].frames, Claim::Crypto { at: o as int });
-    let fs = r.at(t).fl[1][y].frames;
+    let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, sp(k), y) && bears(r.at(t).fl[sp(k)][y].frames, Claim::Crypto { at: o as int });
+    let fs = r.at(t).fl[sp(k)][y].frames;
     let i = choose|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Crypto { off, len } && off <= o < off + len);
     assert(fs.contains(fs[i]));
     (t, y, fs[i], o)
