@@ -40,6 +40,9 @@ A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_pro
 - Put what every lemma of the induction takes of the run into one opaque predicate (`gone_told::run_told`) and make each conclusion opaque. The lemma that joins them then has only atoms.
 - "Dropped with a ground" as a disjunction: show with a history that none of its arms is always there (`critic::gone::lemma_hasty_rejects`).
 
+- A clause "at every clock read" must hold between two bounded steps. Ask what each bounded call leaves behind (`flush`, `B_PUMP`) and
+  run that state in a test before proving toward the clause (docs/areas/cl-asleep29.md).
+
 ## Three ways a statement says too little
 - **None missing.** "Every entry is right" is met by leaving entries out. Say that each thing that happened has its entry, too.
   "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
