@@ -47,3 +47,11 @@ text gates. Not run: a whole crate, ct-check, `mutants`.
 **Over 8M, not mended**: `shell::gone_brought::lemma_from_packet`, about 130% of 8M on seed 0. It is the accepted text of `phase-cl-shutrest2`
 unchanged, passes under `--rlimit 4` on seeds 0 to 4, and `quick.sh` does not hold `shell` to 8M. Its cost is the quantifiers over prefixes of
 the acts (`brought_at`, the times of `a.take(i)`, `a.take(j)`) in one context; splitting it left each part over 8M, so it was left as it was.
+
+## Where this stops
+
+Cases 1 (the reset token), 2 (`fed_kept`) and 4 (failed handshakes) of "Still open" are not proved: no new fact for any of them was attempted
+here beyond reading what each needs. `gone_excused` is not yet false at one address, so that arm of `acts_allowed` stays.
+
+The merge brings `phase-cl-shutrest2`'s changes to `master/progress.rs` (`shut_unsaid`, `ended_for`) to this branch; nothing else under
+`master/` was changed.
