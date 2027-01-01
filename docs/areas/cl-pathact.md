@@ -438,3 +438,11 @@ of `gone_ok` that fits is `no_path`, and it asks more than `no_id_for`: for each
 client gave was sent, last to an address other than `x` and sharing no ID of ours with it: of an ID held by a path that nothing went
 under at the close, this is not shown; (2) the client's side (`never_rebound`), which `lemma_road_timed` does not have and must not be
 given, so the shared-ID cases of item (d) have to be proved or shown false by a run; (3) `too_small`'s four facts.
+
+**`lemma_too_small`'s four facts (cl-pathact4).** (2) is now `chal_wait::chal_told`, which also says that a challenge the history has as
+sent in 1200 bytes went in an act of that size; (3) is proved (`mtu_acts::lemma_now_by`: an open connection's clock is not after its acts').
+Left: (4) and (5). Both ask the converse of `validated_in` => `validated`: an answer that the acts count, to a challenge sent in 1200 bytes,
+left the path's `mtu_ok` set. Per step `quic` has it (`api_spec::conn_fed::takes_fed`); no invariant of a run carries it. `chal_told` itself
+is proved of runs only under `chal_run::sends_settled` (row mm-rec-paths), so `too_small` of a run is no better than that premise. By
+reading, not proved: the shorter form is one run invariant, `mtu_failed` => `too_small`, set where the challenge expires
+(`chal_live::lemma_live_failed` gives `path_failed`, and with `validated` that is `too_small`), in place of the facts at the last view.
