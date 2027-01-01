@@ -143,6 +143,24 @@ proof fn lemma_after(t: Seq<AmpEv>, u: Seq<AmpEv>, n: nat)
     lemma_sum_grew(v, u);
 }
 
+/// ... of an open one.
+#[verifier::spinoff_prover]
+proof fn lemma_path_phase(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, v, now, Some(d)),
+        crate::conn::carries_path_frame(d),
+    ensures
+        o.v_phase_spec() is Open,
+{
+    let (i, j) = choose|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j] is PathChallenge
+            || d.packets[i].frames[j] is PathResponse);
+    assert(!crate::conn::only_close(d));
+    super::conn_vocab::unfold::lemma_unfold_v_phase_spec(o);
+    assert(out_packet_wf(d.packets[i], v.v_sent(d.packets[i].kind).largest_acked_spec()));
+    assert(d.packets[i].kind is OneRtt);
+}
+
 /// `lemma_path_sized`'s first half (split for the rlimit): such a datagram is of an open connection, on a path it holds.
 #[verifier::spinoff_prover]
 proof fn lemma_path_open(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
@@ -153,13 +171,10 @@ proof fn lemma_path_open(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
         o.v_phase_spec() is Open,
         o.paths.paths.has(d.path),
 {
+    lemma_path_phase(o, v, now, d);
     let (i, j) = choose|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j] is PathChallenge
             || d.packets[i].frames[j] is PathResponse);
-    assert(!crate::conn::only_close(d));
-    super::conn_vocab::unfold::lemma_unfold_v_phase_spec(o);
-    assert(out_packet_wf(d.packets[i], v.v_sent(d.packets[i].kind).largest_acked_spec()));
-    assert(d.packets[i].kind is OneRtt);
     // Of P14 only that the path is held: its clause about the other holders stays out of the query (rlimit).
     assert(v.paths.paths.has(d.path)) by {
         super::conn_vocab::unfold::lemma_unfold_v_dcid_unshared(v, d);
