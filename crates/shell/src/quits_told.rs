@@ -1715,7 +1715,49 @@ proof fn lemma_done_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs
     }
 }
 
-/// So a unit after which no open connection leads the life keeps it, if it transmits or none led it before either.
+/// A timer gives a life only what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_deaf(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Timer,
+        0 <= j < led_of(run, units, i).0.ls.len(),
+    ensures
+        deaf(gained(run, units, i, j)),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    assert(moved_next(old, u, new, w) == w) by {
+        reveal(moved_next);
+    }
+    assert(acts_next(old, u, new, w) == said_next(old, u, new, w)) by {
+        reveal(acts_next);
+    }
+    let n = w.ls[j].acts.len() as int;
+    let xs = gained(run, units, i, j);
+    reveal(gained);
+    reveal(said_next);
+    reveal(deaf);
+    assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
+        if led(w, j) {
+            let c = leader(w, j);
+            let t = said_acts(conn_in(old, c), new.slots[c].q, w.ls[j].acts, taken_up(old, u, new));
+            crate::h3_told::lemma_said_kind(conn_in(old, c), new.slots[c].q, w.ls[j].acts, taken_up(old, u, new));
+            assert(w2.ls[j].acts == w.ls[j].acts + t);
+            assert(xs[v] == t[v]);
+            assert(is_said(t[v]));
+        } else {
+            assert(w2.ls[j].acts == w.ls[j].acts);
+        }
+    }
+}
+
+/// So a unit after which no open connection leads the life keeps it, if it transmits or times, or none led it before either.
 #[verifier::spinoff_prover]
 pub proof fn lemma_done_dead(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
     requires
@@ -1726,7 +1768,7 @@ pub proof fn lemma_done_dead(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         0 <= j < led_of(run, units, i).0.ls.len(),
         j < led_of(run, units, i + 1).0.ls.len(),
         !up(run, units, i + 1, j),
-        units[i] is Transmit || !up(run, units, i, j),
+        units[i] is Transmit || units[i] is Timer || !up(run, units, i, j),
         crate::order_done::done(h, cfg, ls[j], whole_of(run, units, i)[j]),
     ensures
         crate::order_done::done(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
@@ -1762,11 +1804,15 @@ pub proof fn lemma_done_dead(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
                 reveal(ending_unit);
             }
         }
-        let ts = led_of(run, units, units.len() as int).0.ls;
-        assert(lives_are(run, units, ts)) by {
-            reveal(lives_are);
+        if u is Timer {
+            lemma_timer_deaf(h, cfg, run, units, i, j);
+        } else {
+            let ts = led_of(run, units, units.len() as int).0.ls;
+            assert(lives_are(run, units, ts)) by {
+                reveal(lives_are);
+            }
+            lemma_unit_deaf_on(h, cfg, run, units, ts, i, j);
         }
-        lemma_unit_deaf_on(h, cfg, run, units, ts, i, j);
         assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) && !is_rx(xs[v]) && !(xs[v] is Sent) by {
             reveal(quitting);
             reveal(unsaid);

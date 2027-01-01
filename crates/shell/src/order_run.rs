@@ -248,13 +248,13 @@ pub proof fn lemma_done_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     }
 }
 
-/// Unit `i` is not one that, no transmit, leaves no open connection leading life `j` where one did before it.
+/// Unit `i` is not one that, neither a transmit nor a timer, leaves no open connection leading life `j` where one did before it.
 pub open spec fn keeps_done(run: Seq<SpecServer>, units: Seq<Unit>, j: int, i: int) -> bool {
-    !(units[i] is Transmit) && up(run, units, i, j) ==> up(run, units, i + 1, j)
+    !(units[i] is Transmit) && !(units[i] is Timer) && up(run, units, i, j) ==> up(run, units, i + 1, j)
 }
 
-/// View `k` shows act `n` of life `j`: its slot `c` was open at view `k0`, and since then only a transmit has closed the connection, if
-/// anything has.
+/// View `k` shows act `n` of life `j`: its slot `c` was open at view `k0`, and since then only a transmit or a timer has closed the
+/// connection, if anything has.
 pub open spec fn viewed_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int, k0: int, k: int, c: ConnId) -> bool {
     &&& 0 <= k0 <= k <= units.len()
     &&& open_led(run, units, k0, c)
