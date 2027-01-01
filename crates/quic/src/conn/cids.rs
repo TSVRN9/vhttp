@@ -158,6 +158,24 @@ proof fn lemma_current_used(e: Seq<crate::cid::PeerEntry>, rpt: u64, s: u64, cur
     }
 }
 
+/// The current ID `cur` is the only entry of its sequence number (`rewrite_active`, split for the rlimit).
+proof fn lemma_current_alone(e: Seq<crate::cid::PeerEntry>, rpt: u64, now: u64, cur: Seq<u8>)
+    requires
+        crate::cid::peer_sorted(e),
+        exists|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == now && e[w].3 && cur == e[w].1@,
+    ensures
+        forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == now ==> e[i].1@ == cur,
+{
+    let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == now && e[w].3 && cur == e[w].1@;
+    assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == now implies e[i].1@ == cur by {
+        if i < w {
+            assert(e[i].0 < e[w].0);
+        } else if w < i {
+            assert(e[w].0 < e[i].0);
+        }
+    }
+}
+
 impl Connection {
     /// `wf` without `wf_dcids`.
     pub(super) open(super) spec fn wf_rest(&self) -> bool {
@@ -3455,6 +3473,7 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
+        hide(Connection::rx_quiet_any);
         proof { assert(self.paths.wf()) by { reveal(parts::wf_parts); } self.paths.lemma_wf(); }
         let ghost s0 = *self;
         let a = self.paths.active();
@@ -4606,18 +4625,8 @@ impl Connection {
             self.peer_cids.lemma_wf();
         }
         let cur = self.peer_cids.current(Tracked(bud));
-        // The current one is the only entry of its sequence number.
         proof {
-            let (e, now) = (self.peer_cids.entries(), self.peer_cids.current_spec());
-            assert(crate::cid::peer_sorted(e));
-            let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == now && e[w].3 && cur@ == e[w].1@;
-            assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == now implies e[i].1@ == cur@ by {
-                if i < w {
-                    assert(e[i].0 < e[w].0);
-                } else if w < i {
-                    assert(e[w].0 < e[i].0);
-                }
-            }
+            lemma_current_alone(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
         }
         let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
         let taken = self.cur_taken(a, cur.as_slice(), Tracked(bud));
