@@ -653,6 +653,7 @@ impl Connection {
                 0 <= i < old(self).peer_cids.entries().len() && !(#[trigger] old(self).peer_cids.entries()[i]).3
                     ==> old(self).peer_cids.entries()[i].1@ != cur@,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             old(bud).n() - final(bud).n() <= c_path_walk(),
             final(bud).asked() <= old(bud).asked() + m_cid(),
             final(self).lc == old(self).lc,
@@ -3485,6 +3486,7 @@ impl Connection {
             forall|q: PathId| #[trigger] old(self).paths.has(q) && !old(self).pair_ok(q, path)
                 ==> Connection::rank_of(old(self).paths.path(q)) <= Connection::rank_of(old(self).paths.path(g)),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_path_walk() + crate::cid::c_pc_walk(),
             final(self).wf_rest(),
@@ -3588,7 +3590,7 @@ impl Connection {
         requires
             o.paths.has(o.paths.active_spec()),
             wins ==> Connection::yielded(o, m, path),
-            !wins ==> forall|q: PathId| q != path ==> #[trigger] m.paths.path(q) == o.paths.path(q),
+            !wins ==> forall|q: PathId| q != path ==> lone_off(o.paths.path(q), #[trigger] m.paths.path(q)),
             !wins ==> Connection::same_proof(o.paths.path(path), m.paths.path(path)),
             forall|q: PathId| #[trigger] c.paths.has(q) == o.paths.has(q),
             forall|q: PathId| #[trigger] Connection::same_proof(m.paths.path(q), c.paths.path(q)),
@@ -4640,7 +4642,6 @@ impl Connection {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
         hide(kept_lone);
-        hide(Connection::stranded);  // opened where it is proved (rlimit)
         hide(crate::path::stays_home);  // each branch's callee states it whole (rlimit)
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -4959,6 +4960,7 @@ impl Connection {
             !old(self).not_stale(a),
             old(self).stranded_open(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= 3 * c_home() + c_path_walk() + 2 * crate::cid::c_pc_walk(),
             r is None ==> *final(self) == *old(self) && final(bud).asked() <= old(bud).asked(),
@@ -5052,6 +5054,7 @@ impl Connection {
             forall|i: int| 0 <= i < old(self).peer_cids.entries().len() && (#[trigger] old(self).peer_cids.entries()[i]).0 == old(self).peer_cids.current_spec()
                 ==> old(self).peer_cids.entries()[i].1@ == cur@,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= 3 * c_home() + 3 * c_path_walk() + 2 * crate::cid::c_pc_walk(),
             final(self).lc == old(self).lc,
@@ -5409,6 +5412,7 @@ impl Connection {
             !old(self).not_stale(old(self).paths.active_spec()),
             !(old(self).phase_spec() is Closed),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).hs_path == old(self).hs_path,
             final(self).chal_used == old(self).chal_used,
             final(self).local_tp == old(self).local_tp,
@@ -5429,6 +5433,7 @@ impl Connection {
     {
         hide(Connection::rx_quiet);
         hide(Connection::stranded);
+        hide(crate::path::stays_home);
         proof {
             // Fresh, home, closed or not, and the walk after: within `c_owed`.
             assert(2 * crate::cid::c_pc_walk() + c_home() + c_path_walk() + c_path_walk() + c_path_walk() * (1 + c_rw_path()) <= c_owed()) by (compute);
@@ -5448,6 +5453,7 @@ impl Connection {
         }
         self.rewrite_walk(b, Tracked(bud));
         proof {
+            crate::path::lemma_stays_trans(s1.paths, s2.paths, self.paths);
             self.lemma_all_fresh(self.paths.ids());
             Connection::lemma_rx_quiet_then(s1, s2, *self);
         }
@@ -5464,6 +5470,7 @@ impl Connection {
             !old(self).not_stale(old(self).paths.active_spec()),
             !(old(self).phase_spec() is Closed),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).hs_path == old(self).hs_path,
             final(self).chal_used == old(self).chal_used,
             final(self).local_tp == old(self).local_tp,
@@ -5518,6 +5525,7 @@ impl Connection {
             !(old(self).phase_spec() is Closed),
             crate::api_spec::p10a::all_used(old(self).peer_cids.entries()),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).hs_path == old(self).hs_path,
             final(self).chal_used == old(self).chal_used,
             final(self).local_tp == old(self).local_tp,
@@ -5588,6 +5596,7 @@ impl Connection {
                 ==> old(self).peer_cids.entries()[i].1@ == cur@,
             exists|q: PathId| #[trigger] old(self).paths.has(q) && old(self).paths.path(q).dcid == Some(cur@),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).stranded(),
             final(self).hs_path == old(self).hs_path,
             final(self).chal_used == old(self).chal_used,

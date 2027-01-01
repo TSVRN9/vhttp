@@ -735,6 +735,15 @@ pub open spec fn stays_home(a: Paths, b: Paths) -> bool {
     b.active_spec() != a.active_spec() || usable(a.path(a.active_spec())) ==> usable(b.path(b.active_spec()))
 }
 
+pub proof fn lemma_stays_trans(a: Paths, b: Paths, c: Paths)
+    requires
+        stays_home(a, b),
+        stays_home(b, c),
+    ensures
+        stays_home(a, c),
+{
+}
+
 /// A path that has proved all a validation asks (RFC 9000 §8.2, §8.2.1): its address, and that it carries 1200 bytes. It stays so.
 pub open spec fn proven(p: SpecPath) -> bool {
     p.state is Validated && p.mtu_ok

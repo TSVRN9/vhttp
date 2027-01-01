@@ -4652,6 +4652,7 @@ impl Connection {
             b.wf(),
             b2.wf(),
             b2.ids() == b.ids(),
+            crate::path::stays_home(b, b2),
             paths_idle(b, b2),
             forall|q: PathId| #[trigger] b.has(q) ==> (b2.state_spec(q) is Validated <==> b.state_spec(q) is Validated),
         ensures
@@ -4766,6 +4767,7 @@ impl Connection {
             Connection::rs_kept(s1, c),
             Connection::n9_kept(s1, c),
             c.amp_grew(s1),
+            crate::path::stays_home(s1.paths, c.paths),
             Connection::streams_settled(s1, c),
             Connection::rx_quiet_any(s1, c),
             Connection::crx_kept(s1, c),
