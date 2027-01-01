@@ -56,17 +56,22 @@ pub open spec fn silent_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// Act `s` of `a`, the last thing an open connection did, opened a packet with a reason that the server may close for, the first of its datagram
-/// (`took_last`). No datagram went since, the close none at all; nothing else had ended the connection; the client never proved the address the
+/// (`gone_first::took_far`). No datagram went since, the close none at all; nothing else had ended the connection; the client never proved the address the
 /// connection is on (`current_path`, the one address of a client that stayed) and sent nothing more from there. The packet's frames give no shorter period than the whole packet (`ended_for`).
 pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_last(a, s)
+    &&& unsent_at(h, cfg, l, a, at, s)
+    &&& !validated(h, a, current_path(h, cfg, l, a))
+    &&& silent_after(h, cfg, l, a, s, current_path(h, cfg, l, a))
+}
+
+/// `held_close_at` but for what the client did and was.
+pub open spec fn unsent_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
+    &&& crate::gone_first::took_far(a, s)
     &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(s + 1), app, c)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told(h, a, at) && !asked_ever(h, a)
     &&& ended_for(h, cfg, l, a.take(s + 1), false) >= kept_for(h, cfg, l, a.take(s + 1), false)
     &&& time_of(h, a) < u64::MAX
-    &&& !validated(h, a, current_path(h, cfg, l, a))
-    &&& silent_after(h, cfg, l, a, s, current_path(h, cfg, l, a))
 }
 
 /// A close of ours that the limit of §8.1 held back from a client that had yet to prove its address, and no other ground of a drop
@@ -214,7 +219,7 @@ pub(crate) proof fn lemma_only_path(v: SpecConn, m: Map<PathId, Addr>, x: Addr)
 
 /// Every path of the slot goes to where the life stayed: so there is but one, the first, and the server sends on it.
 #[verifier::spinoff_prover]
-proof fn lemma_one_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, p: int, c: ConnId, j: int, x: Addr)
+pub(crate) proof fn lemma_one_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, p: int, c: ConnId, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -721,7 +726,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 0 && l.acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, l),
-        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        unsent_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
     ensures
         ({
             let a = l.acts.drop_last();
@@ -731,7 +736,6 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         }),
 {
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
-    assert(took_last(a, s));
     assert(crate::gone_first::took_far(a, s));
     reveal(end_told);
 }
@@ -757,10 +761,10 @@ pub(crate) proof fn lemma_held_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int
     assert(a.take(n) =~= l.acts.take(n));
 }
 
-/// What `took_last` leaves after the packet.
+/// What `gone_first::took_far` leaves after the packet.
 pub(crate) proof fn lemma_quiet_after(a: Seq<Act>, s: int)
     requires
-        took_last(a, s),
+        crate::gone_fed::last_taken(a, s),
         forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent),
     ensures
         forall|v: int| s + 1 <= v < a.len() ==> !live_act(#[trigger] a[v]) && !(a[v] is Tls),
@@ -784,14 +788,14 @@ pub(crate) proof fn lemma_quiet_after(a: Seq<Act>, s: int)
 /// With the close found not to fit where the connection is, and the road from the packet on, the three ways `gone_took` leaves it give the
 /// clause.
 #[verifier::spinoff_prover]
-proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
+pub(crate) proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, l),
-        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        unsent_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, current_path(h, cfg, l, l.acts.drop_last())),
     ensures
         gone_ok(h, cfg, l, l.acts.drop_last()),
@@ -808,14 +812,14 @@ proof fn lemma_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
 
 /// Where the client was not waited out, a period as long as the whole packet's was over, from the packet on.
 #[verifier::spinoff_prover]
-proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
+pub(crate) proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         one_clock(h),
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
         crate::gone_first::took_whole(h, cfg, l),
-        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        unsent_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
         !exists|n: int| #[trigger] waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
         l.acts.len() > 1,
@@ -828,7 +832,7 @@ proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     let a = l.acts.drop_last();
     lemma_held_took(h, cfg, l, s);
-    assert(took_last(a, s) && 0 < s < a.len());
+    assert(crate::gone_first::took_far(a, s) && 0 < s < a.len());
     lemma_quiet_after(a, s);
     if exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n) {
         let n = choose|n: int| #[trigger] lasted_at(h, cfg, l, a, n);
@@ -847,7 +851,7 @@ pub(crate) proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: i
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        took_last(l.acts.drop_last(), s),
+        crate::gone_first::took_far(l.acts.drop_last(), s),
         forall|i: int| s < i < l.acts.drop_last().len() ==> !((#[trigger] l.acts.drop_last()[i]) is Sent),
         waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
@@ -863,6 +867,7 @@ pub(crate) proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: i
 pub(crate) proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     requires
         l.acts.len() > 1,
+        crate::gone_idle::clocked(h, l),
         0 < s < l.acts.drop_last().len(),
         exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, l.acts.drop_last().take(s + 1), app, c),
         forall|v: int| s + 1 <= v < l.acts.len() - 1 ==> !((#[trigger] l.acts.drop_last()[v]) is Opened) && !(l.acts.drop_last()[v] is Sent),
@@ -872,6 +877,8 @@ pub(crate) proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: i
         gone_ok(h, cfg, l, l.acts.drop_last()),
 {
     let a = l.acts.drop_last();
+    crate::late_room::lemma_clocked_ordered(h, l);
+    crate::late_room::lemma_room_at_read(h, cfg, l, a, time_of(h, a.take(s + 1)) + kept_for(h, cfg, l, a.take(s + 1), false), current_path(h, cfg, l, a));
     assert(shut_unsaid(h, cfg, l, a, s + 1)) by {
         reveal(shut_unsaid);
     }
@@ -910,7 +917,6 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     hide(server_ok_run);
     let l = ls[j];
     let a = l.acts.drop_last();
-    assert(took_last(a, s));
     crate::gone_closed::lemma_before(h, l, x);
     assert(current_path(h, cfg, l, a) == x) by {
         crate::home::lemma_home_path(h, cfg, l, a, x);
@@ -967,7 +973,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let a0 = led_of(run, units, i).0.ls[j].acts;
     assert(at == run[i].hist.len() as int);
     assert(strip(a) == strip(a0) && starts(a) && starts(a0));
-    assert(took_last(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(crate::gone_first::took_far(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
     assert(j < led_of(run, units, i).0.ls.len()) by {
         lemma_led_heard(h, cfg, run, units, i);
         reveal(world_ok);
@@ -983,7 +989,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// An open connection whose timer ran out had waited in full.
 #[verifier::spinoff_prover]
-proof fn lemma_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
+pub(crate) proof fn lemma_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
     c: ConnId, m: int, s: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -991,7 +997,7 @@ proof fn lemma_held_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         one_address(h, ls[j], x),
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
-        took_last(ls[j].acts.drop_last(), s),
+        crate::gone_fed::last_taken(ls[j].acts.drop_last(), s),
         forall|v: int| s < v < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[v]) is Sent),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),

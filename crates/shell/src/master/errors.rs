@@ -21,6 +21,7 @@ use h3::request::rfc_request_stream;
 use h3::uni::kind_of_bytes;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
+use quic::api::recovery::MAX_RECORDS;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::{conf_limit, integ_limit, ku_close_at};
 #[allow(unused_imports)]
@@ -375,8 +376,42 @@ pub open spec fn first_scid(a: Seq<Act>) -> Seq<u8> {
     }
 }
 
+/// At some act before, with a table of `MAX_RECORDS` packets outstanding, a PATH_RESPONSE or the HANDSHAKE_DONE was owed
+/// (`done_dropped`), and every datagram since has been of CONNECTION_CLOSE alone. No record is free for the frame until the
+/// client acknowledges a packet, and RFC 9000 §8.2.2 lets only congestion control delay a response: a server that cannot send what
+/// it must ends the connection (§20.1; ruled 2026-12-28 and 2026-12-30).
+pub open spec fn full_table(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|n: int| #[trigger] full_at(h, cfg, l, a, n)
+}
+
+/// The act `n` of `full_table`.
+pub open spec fn full_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    &&& 0 <= n <= a.len()
+    &&& tracked(h, cfg, l, a.take(n)) >= MAX_RECORDS
+    &&& (exists|x: Addr| #[trigger] echoes_due(h, a.take(n), x) > 0) || done_dropped(h, cfg, l, a.take(n))
+    &&& forall|i: int| n <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { ps, .. } ==> only_closes(ps))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a
+//# HANDSHAKE_DONE frame as soon as the handshake is complete.
+/// The handshake is complete, and every packet sent with a HANDSHAKE_DONE, if any, was declared lost: it is to be sent. One never
+/// sent is owed. An ACK that names a lost one later changes nothing, as the server has dropped its record.
+#[verifier::opaque]
+pub open spec fn done_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let out = frames_out(h, a);
+    &&& hs_complete(h, cfg, l, a)
+    &&& forall|i: int| 0 <= i < out.len() && (#[trigger] out[i]).f is HandshakeDone ==> is_lost(a, out[i].k, out[i].pn)
+}
+
 /// An error an RFC lets us, but does not make us, end the connection with.
 pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
+    ||| may_close_read(h, cfg, l, a, app, c)
+    ||| !app && c == INTERNAL_ERROR && full_table(h, cfg, l, a)
+}
+
+/// Those of `may_close`'s grounds that read no act of loss recovery's but the ones `blind_rest` names.
+pub open spec fn may_close_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
     //# Endpoints are not required to compare new values
     //# against all previous values, but a duplicate value MAY be treated as
@@ -774,6 +809,19 @@ pub open spec fn is_held_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bo
 
 pub open spec fn reset_ok(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     0 <= at < h.len() && h[at] is Recv && exists|to: Addr| #[trigger] is_reset_to(h, a, ev_data(h[at]), to)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// `reset_ok` for a connection that had ended: it gave a reason to close, did nothing that an open connection does from then on (`shut_from`),
+/// and the ID was not retired before that end (`is_held_to`). The packet that ended it may have asked for the ID to be retired behind the
+/// error, where the server read no further.
+pub open spec fn reset_shut_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    &&& 0 <= at < h.len() && h[at] is Recv
+    &&& exists|m: int| #[trigger] shut_from(h, cfg, l, a, m)
+    &&& exists|to: Addr| #[trigger] is_held_to(h, a, ev_data(h[at]), to)
 }
 
 /// Packets sent under the key of kind `k` and generation `g`.

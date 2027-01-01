@@ -37,7 +37,9 @@ use quictls::closing::{
 #[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
 use quictls::{api_spec::qs_kp::qs_updated, closing_why::lemma_transmit_why};
 #[allow(unused_imports)]
-use quic::{codes::AEAD_LIMIT_REACHED, datagram::SpecOutDatagram};
+use quic::{codes::AEAD_LIMIT_REACHED, codes::INTERNAL_ERROR, datagram::SpecOutDatagram};
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_table_stuck;
 #[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
 use quictls::closing_h3::{
     h3_accept_ok, h3_backlog_ok, h3_receive_ok, h3_reset_ok, h3_timeout_ok, lemma_accept_h3_closes,
@@ -65,12 +67,29 @@ pub open spec fn only_close_sent(old: SpecServer, slot: ConnId, now: u64, new: S
         && forall|j: int| 0 <= j < paths.len() ==> #[trigger] close_at(new.hist, old.hist.len() as int, j, chain[j], now, x)
 }
 
-/// Send `j` of a transmit unit closed the connection, from `q` to `q2`: the datagram it sent is that close, for the AEAD's
-/// limits (RFC 9001 §6.6).
-pub open spec fn closing_sent(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer) -> bool {
-    let a = (false, AEAD_LIMIT_REACHED, Seq::<u8>::empty());
+/// Send `j` of a transmit unit closed the connection, from `q` to `q2`, with the close `a`: the datagram it sent is that
+/// close.
+pub open spec fn closed_by(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer, a: (bool, u64, Seq<u8>)) -> bool {
     has_ended(q2, a) && (h[n0 + j] matches Ev::Sent { bytes, .. } && exists|l: SpecOutDatagram| #[trigger] close_dgram_ok(
         qs_updated(q, now, true), l, a, bytes))
+}
+
+/// A send closes the connection for the AEAD's limits (RFC 9001 §6.6), or, its table of packets sent full
+/// (`conn_table_stuck`), as an error of ours that leaves it unable to continue: "INTERNAL_ERROR (0x01): The endpoint
+/// encountered an internal error and cannot continue with the connection" (RFC 9000 §20.1).
+pub open spec fn closing_sent(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer) -> bool {
+    closed_by(h, n0, j, q, now, q2, (false, AEAD_LIMIT_REACHED, Seq::<u8>::empty())) || conn_table_stuck(q.h3s.conn)
+        && closed_by(h, n0, j, q, now, q2, (false, INTERNAL_ERROR, Seq::<u8>::empty()))
+}
+
+/// The near case is refused: with its table not full, a send closes for the AEAD's limits only.
+pub proof fn lemma_closing_sent_narrow_rejects(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, q2: SpecQuicServer)
+    requires
+        closing_sent(h, n0, j, q, now, q2),
+        !conn_table_stuck(q.h3s.conn),
+    ensures
+        q2.v_conn_spec().v_close_spec() == Some((false, AEAD_LIMIT_REACHED, Seq::<u8>::empty())),
+{
 }
 
 /// A transmit unit, its connection open or ended when it began: from the send that closed it on, every datagram is the
@@ -193,11 +212,18 @@ pub open spec fn close_kept(old: SpecServer, new: SpecServer, c: ConnId) -> bool
 //# in the closing state sends a packet containing a CONNECTION_CLOSE
 //# frame in response to any incoming packet that it attributes to the
 //# connection.
+/// No unit unwrites what TLS wrote: keys that have shown stay shown.
+pub open spec fn shown_kept(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    old.slots.contains_key(c) && new.slots.contains_key(c) && quic::conn::keys_shown(old.slots[c].q.h3s.conn)
+        ==> quic::conn::keys_shown(new.slots[c].q.h3s.conn)
+}
+
 /// T4 over the run: for every slot and unit, the close recorded is kept and (in a transmit) is all that is sent; a
 /// packet in error ends its connection.
 #[verifier::opaque]
 pub open spec fn closes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     &&& forall|i: int, c: ConnId| 0 <= i < units.len() ==> #[trigger] close_kept(run[i], run[i + 1], c)
+    &&& forall|i: int, c: ConnId| 0 <= i < units.len() ==> #[trigger] shown_kept(run[i], run[i + 1], c)
     &&& forall|i: int| 0 <= i < units.len() ==> unit_closes(run[i], #[trigger] units[i], run[i + 1])
     // and it closes for no other reason (D1)
     &&& forall|i: int| 0 <= i < units.len() ==> closes_said(run[i], #[trigger] units[i], run[i + 1])
@@ -209,6 +235,7 @@ pub proof fn lemma_moved_close(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQu
         conn_moved(names, a, b),
     ensures
         conn_close_kept(a.v_conn_spec(), b.v_conn_spec()),
+        quic::conn::keys_shown(a.h3s.conn) ==> quic::conn::keys_shown(b.h3s.conn),
 {
     lemma_close_kept(a, b);
 }
@@ -454,6 +481,13 @@ pub proof fn lemma_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 {
     reveal(closes_ok);
     assert forall|i: int, c: ConnId| 0 <= i < units.len() implies #[trigger] close_kept(run[i], run[i + 1], c) by {
+        assert(conn_ok(run, c));
+        reveal(conn_ok);
+        if run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) {
+            lemma_moved_close(cert_names(run[i].cfg), run[i].slots[c].q, run[i + 1].slots[c].q);
+        }
+    }
+    assert forall|i: int, c: ConnId| 0 <= i < units.len() implies #[trigger] shown_kept(run[i], run[i + 1], c) by {
         assert(conn_ok(run, c));
         reveal(conn_ok);
         if run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) {

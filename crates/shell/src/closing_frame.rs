@@ -225,7 +225,7 @@ pub proof fn lemma_none_start(h: Seq<Ev>, a: Seq<Act>, n: int)
 /// A close with code `c` after `a` is for a violation, or by a permission that our server uses.
 #[verifier::opaque]
 pub open spec fn acts_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64) -> bool {
-    broken(h, cfg, l, a, false, c) || c != CONNECTION_ID_LIMIT_ERROR && may_close(h, cfg, l, a, false, c)
+    broken(h, cfg, l, a, false, c) || c != CONNECTION_ID_LIMIT_ERROR && may_close_read(h, cfg, l, a, false, c)
 }
 
 /// Frame `j` of act `n`'s packet retires the ID that the packet went to.

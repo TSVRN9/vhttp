@@ -290,6 +290,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     #[verifier::spinoff_prover]
     fn close_unread(&mut self, code: u64, done: bool, ev: &CapVec<TlsEvent>, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
         requires
+            !(old(self).view().tls.hs.phase is Failed),
             // The call brought the clock to `now` already.
             now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
@@ -366,6 +367,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn close_told(&mut self, code: u64, done: bool, ev: &CapVec<TlsEvent>, Ghost(dv): Ghost<Seq<SpecTlsEvent>>,
         Ghost(v0): Ghost<SpecQuicServer>, Ghost(m): Ghost<int>, Ghost(ks): Ghost<Seq<Seq<u8>>>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            !(old(self).view().tls.hs.phase is Failed),
             now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             old(self).tls.wf(),
@@ -553,6 +555,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok:
         bool)
         requires
+            !(old(self).view().tls.hs.phase is Failed),
             // The call brought the clock to `now` already.
             now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),

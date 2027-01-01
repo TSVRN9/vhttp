@@ -2,7 +2,7 @@
 
 RFC 9000 §10.3.1; docs/rca/2026-12-28-reset-token-behind-another-connections-id.md ("Without diverting"). The statement does not change.
 
-**State: specs and signatures only.** `crates/shell/src/told_token.rs` type-checks; nothing is wired in and nothing is proved of it.
+**State: wired, proved both ways, and joined to `reset_seen` ("Step 5" below). Open: the residuals listed there.**
 
 ## Design
 
@@ -96,7 +96,7 @@ Left: the exec, the completeness conjunct and `reset_corner`.
 
 ## Step 3, wiring the server: what the budgets say (2026-12-29)
 
-Done since step 2: the connection told drains and sends nothing after it (`told_token::silent`, `lemma_silent_sends_none`), so the
+Done since step 2: the connection told drains and sends nothing after it (`told_token::silent`), so the
 turn can poll it once more for `flushed` and no byte goes. Not done: `server::datagram_step` does not call `on_told` yet.
 
 The turn must, beside the datagram's own unit: tell `j`, poll `j`'s transmit (else `flushed` is false at the turn's end), and keep
@@ -112,3 +112,75 @@ The turn must, beside the datagram's own unit: tell `j`, poll `j`'s transmit (el
 
 `docs/wip/told-wiring-budgets.patch` holds the unfinished first try (does not verify): `x_datagram` with room for `j`, and the
 transmit of a silent connection for a small budget (`x_silent`), which either way can use.
+
+## Step 4, state (2026-12-30): wired
+
+The server calls `on_told` (`server::datagram_step`, `told_half`) and `a_reset_behind_another_connections_id_is_heard` runs. It took the
+second way of "Step 3": `TURN_MEM` and `x_turn` are as they were, and `j` has a path of its own (`on_reset_quiet`, no HTTP/3 pump; then a
+silent transmit), within the 707,344 (`mem_ask::lemma_m_told_room`). `docs/wip/told-wiring-budgets.patch` is superseded. The server tells
+`j` only if it also holds no stream events and nothing waits in its queue (`units_g::dgram`, `owner_to_tell`).
+
+Open: the run says that each `Told` follows its datagram (`told_token::all_follow`), not that each due datagram is followed by one. So
+`resets_left::reset_corner` is as wide as before and `assembly::resets_answered` stays a premise. The missing proof has to meet each
+condition of `tell_due` and of `owner_to_tell` or name it in `reset_corner`; `j`'s empty events and queue need an invariant between
+turns. A datagram that `b` keeps and opens later has no act to say so yet. `Act::Refused` stays in the corner by name.
+
+## Step 5: the run says both ways, and the premise narrows (cl-toldrun)
+
+Run: `told_token::all_told`: each datagram unit that leaves a connection due (`left_due`) is followed, with only `Slot` units between, by its
+`Told` (`told_follows_at`, which also says that the `Told` reset the connection). The server carries it through the units, the turn and the
+run (`Server`'s invariant). `left_due` is `tell_due` without `qs_inv`/`conn_inv` of the datagram's connection after its unit, which the run
+says of no view; the exec has them.
+
+Join: `own_reset::all_behind_heard` (in `story::accounted_by`): a reset-token datagram that names another connection than the token's
+own is heard by that connection (`own_heard`) unless it was given to another life too (`given_to_another`, the client's fault, §10.3.1) or
+`own_reset::told_left`. So `assembly::resets_answered` asks only of `resets_left::reset_corner` (the datagrams whose first ID names another
+connection) where `told_left` holds too. The premise is strictly weaker than before.
+
+What `told_left` leaves out (`own_reset::left_at`): the token's first owner is another connection than the named one, and the server does not tell it,
+because
+- the named connection processed or refused a packet of the datagram, began to drain or close (`took_none` fails), or is gone after its unit;
+- it keeps the datagram for later (D13's stash), so a later `Pump` may open it;
+- the token's connection has not started HTTP/3 and has stream events waiting.
+
+RFC 9000 §10.3.1 lets an endpoint skip the check when a packet of the datagram was processed; quinn and ngtcp2 check the token after the
+datagram fails to decrypt, so the first item is what they do too. The other two are deferrals a lawful client does not reach: it sends a
+reset for one connection, behind another's ID only by copying.
+
+
+Checked at 51818da17: the modules changed and those that read their statements, on Z3 seeds 0 to 4, each fn under 8,000,000; `cargo test`. No crate
+was run whole on seeds 1 to 4.
+
+Merged with phase-srv-int at 73abe3cd5 and checked at 53bd8a61b: the shell whole on seed 0 (four fns over the cap, then split or cut), the
+modules of those four and of the conflicts on seeds 0 to 4, and `cargo test`.
+
+## Emptying `told_left`: where it stands (2026-12-31)
+
+Done:
+
+- The server tells `c` unless `b` took or refused a packet of the datagram or began to drain by it (`told_token::took_none`, read off `receive`'s `shut` and the marks).
+  A close of `b`'s own that no packet caused hides nothing (docs/rca/2026-12-31-silent-close-hid-the-reset.md).
+- A `b` that keeps a datagram no longer hides it: the glue drops it (`receive`'s `spare`), and what a `b` with no path for the datagram holds is not counted
+  (`theorem::shut_out`).
+- `c` not started with stream events waiting cannot be: a connection that looks for a token is complete and has started.
+- `b` processed or refused a packet: no premise is needed (`own_reset::lemma_behind_took`; the statement's `opened_by_one`).
+
+- `b` is still there after its unit (`theorem::dispatch_ok` of `Existing`: the table names only slots there are).
+- `b` began to drain and processed no packet: then it was given the token too (`given_to_another`), for such a drain follows only a token it looked for on
+  the datagram's path (`quictls::resets::lemma_receive_token`, `own_reset::lemma_drained_takes`). For a closing `b` this needed quic to say that a connection
+  not open keeps its peer's IDs (`conn_frames_judged`).
+
+Left (`own_reset::left_at`, row reset-told-left): `b` refuses with KEY_UPDATE_ERROR. It needs a change of the server, which does not tell `c` then: `receive`'s
+`shut` false for that close where no packet was processed, `took_none` to allow that `Bad` entry, and that the refusal leaves the packet numbers received as
+they were (a clause of `quic::conn::frame_stop::packets_from`'s close by error).
+
+## `told_left` is empty (cl-toldrun, 2026-12-31)
+
+The last case is closed (docs/rca/2026-12-31-key-update-refusal-hid-the-reset.md). `told_token::took_none` is "the log gained no entry that the life keeps, and the
+connection did not begin to drain"; the gate passes a KEY_UPDATE_ERROR of this datagram that counted no packet number (`TakenMark::update`). `own_reset::lemma_none_left`
+says that no unit leaves a connection that took nothing without telling the token's one, so `own_reset::all_behind_heard` has no exception and
+`assembly::resets_answered` is deleted: `received_ok`'s `reset_seen` is proved of every datagram.
+
+Choice: RFC 9000 §10.3.1 lets the check be skipped only where "any packet from a datagram is successfully processed". A packet refused for a key update is not, though it
+authenticated, so the check is made. quinn compares the token only where decryption fails, and so would not reset `c`; our reading is the stricter one, and no lawful
+client can tell (the datagram needs a forged AEAD tag).

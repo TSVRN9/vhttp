@@ -1418,6 +1418,10 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
     reveal(crate::conn::conn_marked);
     reveal(conn_frames_judged);
     let (sent, t0) = (old.out_log.len(), rx_time(old, now));
+    assert forall|l: Seq<RxPkt>| new.v_pns_same(old) implies #[trigger] (SpecConn { rx_log: l, ..new }).v_pns_same(old) by {
+        unfold::lemma_unfold_v_pns_same(new, old);
+        unfold::lemma_unfold_v_pns_same(SpecConn { rx_log: l, ..new }, old);
+    }
     assert forall|l: Seq<RxPkt>| #[trigger] (SpecConn { rx_log: l, ..new }).v_peer_ack_tp_spec() == new.v_peer_ack_tp_spec() by {
         unfold::lemma_unfold_v_peer_ack_tp_spec(new);
         unfold::lemma_unfold_v_peer_ack_tp_spec(SpecConn { rx_log: l, ..new });
@@ -1456,6 +1460,8 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         lemma_log_unread(new, new2, path, len);
         assert(packets_from(v0, path, len, ps, n, v, new2, err)) by {
             crate::conn::lemma_pns_chain(new2, new, v);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(new, v);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(new2, v);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(new2, new);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_keyed_same(new2, new);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(new);

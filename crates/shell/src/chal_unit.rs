@@ -61,7 +61,7 @@ pub open spec fn all_sent(h: Seq<Ev>, xs: Seq<Act>, now: u64) -> bool {
 
 /// What the view a unit starts from says of the connection alone.
 #[verifier::spinoff_prover]
-proof fn lemma_starts_conn(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, q0: SpecQuicServer, m: Map<PathId, Addr>, now: u64)
+pub(crate) proof fn lemma_starts_conn(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, q0: SpecQuicServer, m: Map<PathId, Addr>, now: u64)
     requires
         starts(h, cfg, l, b, q0, m, now),
     ensures
@@ -79,7 +79,7 @@ proof fn lemma_starts_conn(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, q0
 
 /// The two waits of a challenge asked at chain state `q`, after acts `a`, are one: they are so at the view the unit starts from.
 #[verifier::spinoff_prover]
-proof fn lemma_send_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Seq<Act>, q0: SpecQuicServer, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, now: u64)
+pub(crate) proof fn lemma_send_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Seq<Act>, q0: SpecQuicServer, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, now: u64)
     requires
         settled_on(h, cfg, l, b, now, current_path(h, cfg, l, b)),
         went(h, b, a, now),
@@ -104,7 +104,7 @@ proof fn lemma_send_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: S
 }
 
 /// The acts of the unit up to its `i`th datagram are such as do not move the wait.
-proof fn lemma_went_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, i: int, now: u64)
+pub(crate) proof fn lemma_went_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, i: int, now: u64)
     requires
         b.len() > 0,
         0 <= i <= xs.len(),
@@ -132,7 +132,7 @@ proof fn lemma_went_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b:
 }
 
 /// The acts of the unit up to its `i + 1`st datagram begin with those up to the `i`th and that datagram.
-proof fn lemma_weave_next(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, i: int)
+pub(crate) proof fn lemma_weave_next(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, i: int)
     requires
         0 <= i < xs.len(),
         xs[i] is Sent,
@@ -201,7 +201,7 @@ proof fn lemma_chal_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Se
 
 /// The chain after `i` sends.
 #[verifier::spinoff_prover]
-proof fn lemma_chal_chain(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, s0: SpecSlot, now: u64, n0: int,
+pub(crate) proof fn lemma_chal_chain(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, s0: SpecSlot, now: u64, n0: int,
     chain: Seq<SpecQuicServer>, paths: Seq<PathId>, xs: Seq<Act>, r: LdRun, o: int, i: int)
     requires
         starts(h, cfg, l, b, s0.q, s0.addrs, now),
@@ -241,7 +241,7 @@ proof fn lemma_chal_chain(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, s0:
     assert(told_at(h, cfg, l, weave(r, s0.addrs, true, o, b, xs, i), s0.q, chain[i], s0.addrs, now));
 }
 
-proof fn lemma_weave_start(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>)
+pub(crate) proof fn lemma_weave_start(r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         b.len() > 0,
     ensures
@@ -292,6 +292,8 @@ pub proof fn lemma_chal_transmit(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Ac
         starts(h, cfg, l, b, old.slots[c].q, old.slots[c].addrs, now),
     ensures
         chal_told(h, cfg, l, woven(r, new.slots[c].addrs, true, o, b, xs), new.slots[c].q.h3s.conn.paths.paths, new.slots[c].addrs),
+        // nor do they open a packet
+        went(h, b, woven(r, new.slots[c].addrs, true, o, b, xs), now),
 {
     let s0 = old.slots[c];
     let m = s0.addrs;
@@ -314,6 +316,9 @@ pub proof fn lemma_chal_transmit(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Ac
         assert(w == a + run_acts(r, m, stop(r, true, o, xs, k), r.steps.len() as int));
         assert(w.take(a.len() as int) =~= a);
     }
+    let s = stop(r, true, o, xs, k);
+    crate::chal_went::lemma_run_sendish(h, r, m, s, r.steps.len() as int, now);
+    crate::chal_went::lemma_went_add(h, b, a, run_acts(r, m, s, r.steps.len() as int), now);
     let q = new.slots[c].q;
     assert(chain.last() == q);
     assert(chal_told(h, cfg, l, a, chain[k].h3s.conn.paths.paths, m)) by {
@@ -325,7 +330,7 @@ pub proof fn lemma_chal_transmit(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Ac
 
 /// The sends of a unit, against the whole history.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_sent(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, xs: Seq<Act>)
+pub(crate) proof fn lemma_unit_sent(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, xs: Seq<Act>)
     requires
         sends_chain(old, c, now, new, chain, paths),
         new.hist.is_prefix_of(h),

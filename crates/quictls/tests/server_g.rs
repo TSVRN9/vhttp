@@ -160,7 +160,7 @@ fn accept(d: &[u8]) -> QuicServer {
 }
 /// A datagram, then the shell's loop (D13): `pump_backlog` until no backlog is left, as before the next datagram.
 fn receive(s: &mut QuicServer, d: &[u8], n: u8) {
-    s.receive(d, 0, 10, &R(n), Tracked::assume_new());
+    s.receive(d, 0, 10, &R(n), false, Tracked::assume_new());
     let mut k = 0u8;
     while backlog(s) {
         assert!(k < 32, "backlog left after 32 pumps");
@@ -196,9 +196,9 @@ fn refused_first_datagram_kept_three_pto() {
         }
         let t = s.next_timeout(Tracked::assume_new()).expect("the closing period's end");
         assert!(t >= 2_997_000, "{t}"); // three times the initial PTO, 999 ms (RFC 9002 §6.2.2)
-        s.on_timeout(t - 1, &R(2).conn, Tracked::assume_new());
+        s.on_timeout(t - 1, &R(2).conn, true, Tracked::assume_new());
         assert!(!s.is_closed(Tracked::assume_new()));
-        s.on_timeout(t, &R(3).conn, Tracked::assume_new());
+        s.on_timeout(t, &R(3).conn, true, Tracked::assume_new());
         assert!(s.is_closed(Tracked::assume_new()));
     }
 }
@@ -381,6 +381,25 @@ fn trailing_bytes_before_bad_tp_pv() {
     ch.push(0x01);
     let mut s = accept(&ini(&qc::S1, 0, || vec![cr(0, &ch)]));
     assert_eq!(close_code(&mut s), 0x0a);
+}
+
+/// Transport parameters we refuse (a duplicate active_connection_id_limit, 0x08), after TLS derived the Handshake secrets in the
+/// same call: no ServerHello goes, we install no Handshake keys, and the close is one Initial packet (`open_pkts` refuses any
+/// other). RFC 9000 §10.2.3 asks for a Handshake one only where the client may have those keys; it cannot here. The master
+/// statement still counts one as owed (`close_wanted`; docs/areas/cl-asleep4.md).
+#[test]
+fn bad_tp_closes_in_initial_only() {
+    let ch = h3ch(|e| {
+        for (t, d) in e.iter_mut() {
+            if *t == 0x39 {
+                *d = qc::hex("0f08c1c1c1c1c1c1c1c1 0e0104 0e0104");
+            }
+        }
+    });
+    let mut s = accept(&ini(&qc::S1, 0, || vec![cr(0, &ch)]));
+    assert_eq!(key_slots(&s), [true, false, false]);
+    assert_eq!(close_code(&mut s), 0x08);
+    assert!(tx(&mut s, 20).is_none());
 }
 
 /// The ClientHello and, in the same datagram, an out-of-order Initial CRYPTO frame past it: at the

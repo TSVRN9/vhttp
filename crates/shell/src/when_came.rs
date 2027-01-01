@@ -1202,6 +1202,24 @@ proof fn lemma_first_time(h: Seq<Ev>, a: Seq<Act>, n: int)
     lemma_time_still(h, g, a);
 }
 
+/// What `lemma_born_time` takes from the turn.
+#[verifier::spinoff_prover]
+proof fn lemma_born_turn(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        turn_at(h, cfg, old, u, new, w, w2),
+        w2.who.contains_key(c),
+    ensures
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        new.hist.is_prefix_of(h),
+        ticks_ok(new.hist, w2.ls[w2.who[c]]),
+{
+    assert(world_ok(new, w2) && unit_ok(old, u, new) && new.hist.is_prefix_of(h) && unit_turn(old, u)) by {
+        reveal(turn_at);
+        reveal(unit_at);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
@@ -1213,15 +1231,11 @@ proof fn lemma_born_time(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         w2.ls[w2.who[c]].acts.len() > 0,
         time_of(h, w2.ls[w2.who[c]].acts) == new.last_now,
 {
-    assert(world_ok(new, w2) && unit_ok(old, u, new) && new.hist.is_prefix_of(h) && unit_turn(old, u)) by {
-        reveal(turn_at);
-        reveal(unit_at);
-    }
+    lemma_born_turn(h, cfg, old, u, new, w, w2, c);
     crate::home_rtt::lemma_quiet_now(old, u, new);
     lemma_born_acts(old, u, new, w, c);
     let (j, n) = (w2.who[c], old.hist.len() as int);
     let a = w2.ls[j].acts;
-    assert(ticks_ok(new.hist, w2.ls[j]));
     assert(h[n] == new.hist[n]);
     let log = new.slots[new_slot(old, new)].q.log;
     lemma_log_at(log, 1, log.len() as int, n, draw_ix(old.hist), 0);

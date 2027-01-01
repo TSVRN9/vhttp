@@ -68,10 +68,18 @@ quic::theorem_recv_frame_order_free	theorem for review (RFC 9000 §2.2): what a 
 quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for STREAM-only traces, where "Data Recvd" alone is order-free too (false once deliveries interleave)
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
-shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
+quictls::lemma_fed_pump	staged: the server half of narrowing gone_idle::gone_excused (docs/areas/cl-goneshut.md); shell's half is missing, so no caller yet
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
 shell::theorem_every_step_gated	theorem for review (catalog C10): over every run, what a stranger can make the server keep grows only on a packet that opened; the statement itself, so no caller
+shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
+shell::lemma_history_counted	staged (row mm-late-answer): an answer in the history is one the acts count; for the induction of sends_settled, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_lives_upto	staged (row mm-late-answer): live_told at every view; waits for sends_settled, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_road_strayed	staged (row mm-rec-paths): a timer's unit that writes where it went keeps the road; for the timer's road step, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_told_failed	staged (row mm-late-answer): a challenge timed past the clock has failed by the acts; for the failed arms of dg_left, no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_wait_over	staged (row mm-rec-paths): the converse of chal_told, for the failed arms of dg_left; no caller yet (docs/areas/cl-recpaths.md)
+shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
+shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow (and token_lives::lemma_tokens_given, closed row aud-s5); no caller by design
 tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
 tls::sat_TlsApi	spec sanity witness: TlsApi is satisfiable from every view and input (design s7.3), no caller by design
 tls::theorem_ch_fields_canonical	the only statement that a parsed ClientHello body is the canonical encoding of its fields (the parse drops nothing); a theorem about rfc_ch_fields, no caller
@@ -81,31 +89,10 @@ tls::theorem_hs_roundtrip	the only statement that rfc_next_message frames every 
 tls::theorem_no_unsolicited	the only statement that negotiation succeeds only on a ClientHello with key_share, so no unsolicited extension (RFC 8446 s4.2; docs/requirements.md cites it); a theorem about rfc_negotiate, no caller
 tls::theorem_run_rfc8446	clause C over any run of spec_on_crypto, for the master theorem's fold (crates/shell/src/master.rs, phase-cl-live), which will call it; the shipped server's own is TlsApi::lemma_wf
 tls::theorem_server_no_second_hrr	the only statement that the server never sends a second HelloRetryRequest, by phase or by random (RFC 8446 s4.1.4); a theorem about spec_step, no caller
-shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
-shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow; no caller by design
-shell::lemma_chal_transmit	open work (row mm-rec-paths): the road step of chal_told over a transmit; the joint induction that calls it is not written yet (docs/areas/cl-recpaths.md), so no caller
-shell::lemma_data_fits_end	waits for its caller: act_ok, once the premises of paths_all are proved (row mm-rec-paths)
-shell::lemma_paths_grows_met	waits for its caller: act_ok::window_left's and verdict_left's grows_met, once told_views is proved (row mm-rec-paths)
-shell::paths_view::lemma_view_told	row mm-rec-paths: the walk of recpaths, not yet joined
-shell::lemma_views_told	told_views at every view, waits for its caller: act_ok's window clauses, once the premises of paths_all are proved (row mm-rec-paths)
-shell::gone_held::lemma_moved_held	gone_ok of a held close of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
-shell::lemma_moved_packet	gone_ok after a closing packet, of a client that moved; its caller needs gone_took over several paths (row e5-deadlines)
-shell::lemma_moved_waited	the timer arm of gone_ok of a client that moved; its caller needs paths_told at the views (row mm-rec-paths)
-shell::lemma_road_rtts	the induction over the road step and the round-trip step, both still to prove (rows mm-path-act, mm-rec-paths)
-shell::lemma_road_observe	the road step of an observed event; road_step, still to prove for the other units, takes it (row mm-path-act)
-shell::lemma_road_stayed	the road of a client that stayed at one address; road_step, still to prove, takes it (row mm-path-act)
-shell::lemma_born_road	the road step of a new connection; road_step, still to prove, takes it (row mm-path-act)
-shell::lemma_held_bare	what never_held starts from: a held-back close has no reason (row mm-rec-paths)
 shell::lemma_paths_took	gone_took of a client at any number of addresses; its caller needs the views' round trips, the road and the cuts (row mm-rec-paths)
-shell::lemma_paths_move	round trips over several paths, for the step 4 induction (row mm-rec-paths)
-shell::lemma_tab_pto	pto_at over several paths; waits for paths_told at the views (row mm-rec-paths)
-quictls::lemma_moved_ran	row mm-rec-paths (cl-recpaths-walk): the recovery history of log_moved, for the run induction
-shell::lemma_road_shell	the road step of the shell's own calls and the minor units; road_step, still to prove, takes it (row mm-path-act)
 shell::lemma_road_held	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_road_ours	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_road_stop	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_road_timer_at	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_views_rtts	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
-shell::lemma_road_transmit	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
-shell::lemma_rtts_step	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
+shell::lemma_moved_tls	gone_ok of a failed handshake of a client that moved; its caller waits for the road of tls_new_road and rtts_told at the views (row cl-gonemoved-tls-road)

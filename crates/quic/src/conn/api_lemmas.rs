@@ -46,7 +46,7 @@ pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
         c.view_spec().v_phase_spec() is Open && o.streams is Some ==> c.streams is Some,
         c.hs_done is Sent ==> o.hs_done is Sent,
         c.hs_done is Acked ==> o.hs_done is Acked,
-        c.hs_done is Pending || c.hs_done == o.hs_done && c.complete == o.complete,
+        c.hs_done == o.hs_done && c.complete == o.complete || c.hs_done is Pending && c.complete && !o.complete,
         ({
             let (a, b) = (o.view_spec(), c.view_spec());
             ||| b.ld == a.ld
@@ -67,6 +67,174 @@ pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
 }
 
 /// `ConnApi::lemma_wf`'s view invariant (§9.1): what `wf` gives callers of the view (G4).
+/// `held::hs_logged`'s step of a poll: the closes it sends are the closing connection's (`p9c::close_carries`), with one in an Initial packet
+/// while that space is in use and the handshake not complete.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_hs_polled(o: Connection, c: Connection, r: Option<crate::datagram::SpecOutDatagram>, now: u64)
+    requires
+        o.wf() && c.wf() && c.settled(),
+        c.hs_path == o.hs_path,
+        crate::api_spec::path_heard::paths_sent(o.view_spec().paths.paths, c.view_spec().paths.paths, r, c.view_spec().now),
+        crate::api::conn::conn_inv(o.view_spec()),
+        crate::api_spec::conn_step::conn_step_poll_transmit(o.view_spec(), c.view_spec(), now, r),
+        crate::api_spec::p9c::close_tx_ok(o.view_spec(), r),
+        o.view_spec().live.complete ==> c.view_spec().live.complete,
+        o.view_spec().rx_log.is_prefix_of(c.view_spec().rx_log),
+        !(o.view_spec().v_phase_spec() is Open) ==> !(c.view_spec().v_phase_spec() is Open) && (crate::conn::keys_shown(c.view_spec())
+            ==> crate::conn::keys_shown(o.view_spec())),
+        crate::conn::keys_shown(o.view_spec()) ==> crate::conn::keys_shown(c.view_spec()),
+        c.view_spec().v_phase_spec() is Closing ==> {
+            &&& o.view_spec().v_phase_spec() is Open || o.view_spec().v_phase_spec() is Closing
+            &&& c.view_spec().rx_log == o.view_spec().rx_log
+            &&& c.view_spec().spaces.recv_h.received_pns() == o.view_spec().spaces.recv_h.received_pns()
+            &&& !c.view_spec().live.complete ==> (o.view_spec().live.live_i ==> c.view_spec().live.live_i)
+        },
+    ensures
+        crate::api_spec::held::hs_logged(c.view_spec()),
+{
+    let (a, b) = (o.view_spec(), c.view_spec());
+    Connection::lemma_hs_sent(o, c, r, c.view_spec().now);
+    lemma_polled_closes(a, b, now, r);
+    assert(crate::api_spec::crypto_log::spaces_kept(a) && crate::api_spec::held::hs_logged(a) && (a.v_phase_spec() is Open
+        ==> crate::api_spec::refusals::rec_tied(a)));
+    crate::api_spec::held::lemma_hs_kept(a, b);
+}
+
+/// The closes a poll sends.
+#[verifier::spinoff_prover]
+proof fn lemma_polled_closes(a: SpecConn, b: SpecConn, now: u64, r: Option<crate::datagram::SpecOutDatagram>)
+    requires
+        crate::api_spec::crypto_log::spaces_kept(a),
+        crate::api_spec::held::hs_logged(a),
+        crate::api_spec::conn_step::conn_step_poll_transmit(a, b, now, r),
+        crate::api_spec::p9c::close_tx_ok(a, r),
+    ensures
+        crate::api_spec::held::initial_closed(a.out_log) ==> crate::api_spec::held::initial_closed(b.out_log),
+        crate::api_spec::held::has_close(b.out_log) ==> crate::api_spec::held::has_close(a.out_log)
+            || crate::api_spec::held::initial_closed(b.out_log) || a.live.complete || a.v_phase_spec() is Closing && !a.live.live_i,
+        crate::api_spec::held::handshake_closed(a.out_log) ==> crate::api_spec::held::handshake_closed(b.out_log),
+        crate::api_spec::held::onertt_closed(a.out_log) ==> crate::api_spec::held::onertt_closed(b.out_log),
+        crate::api_spec::held::has_close(b.out_log) && !crate::api_spec::held::has_close(a.out_log) && b.live.complete
+            ==> crate::api_spec::held::onertt_closed(b.out_log),
+        crate::api_spec::held::has_close(b.out_log) ==> crate::api_spec::held::has_close(a.out_log) || a.v_phase_spec() is Closing && (
+            crate::api_spec::held::handshake_closed(b.out_log) || a.live.complete || !crate::conn::keys_shown(a)
+            && !crate::api_spec::held::handshake_sent(b.out_log)),
+        crate::api_spec::held::handshake_sent(b.out_log) ==> crate::api_spec::held::handshake_sent(a.out_log)
+            || crate::conn::keys_shown(a) || !a.live.live_i,
+        !(a.v_phase_spec() is Open) && crate::api_spec::held::handshake_sent(b.out_log)
+            ==> crate::api_spec::held::handshake_sent(a.out_log) || crate::api_spec::held::handshake_closed(b.out_log),
+{
+    use crate::api_spec::held::{handshake_closed, handshake_sent, has_close, initial_closed};
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(a);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(b);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(a, PacketKind::Initial);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(a, PacketKind::OneRtt);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(a, PacketKind::Handshake);
+    let (x, y) = (a.out_log, b.out_log);
+    assert(x.is_prefix_of(y));
+    if initial_closed(x) {
+        let (n, j, m) = choose|n: int, j: int, m: int| #![trigger x[n].packets[j].frames[m]]
+            0 <= n < x.len() && 0 <= j < x[n].packets.len() && x[n].packets[j].kind is Initial && 0 <= m < x[n].packets[j].frames.len()
+                && x[n].packets[j].frames[m] is ConnectionClose;
+        assert(y[n] == x[n]);
+        assert(y[n].packets[j].frames[m] is ConnectionClose);
+    }
+    assert(crate::api_spec::held::hs_sent(a)) by {
+        reveal(crate::api_spec::held::hs_logged);
+    }
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_keyed(a);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(a);
+    if handshake_sent(y) && !handshake_sent(x) {
+        let (n, j) = choose|n: int, j: int| #![trigger y[n].packets[j]]
+            0 <= n < y.len() && 0 <= j < y[n].packets.len() && y[n].packets[j].kind is Handshake;
+        if n < x.len() {
+            assert(y[n] == x[n]);
+            assert(x[n].packets[j].kind is Handshake);
+        }
+        assert(r is Some && n == x.len() && y[n] == r->0);
+        assert(a.v_tx_keyed(r->0.packets[j].kind) || (r->0.packets[j].kind is OneRtt && b.v_tx_open()));
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_keyed(a, PacketKind::Handshake);
+        if !(a.v_phase_spec() is Open) {
+            let d = r->0;
+            assert(crate::api_spec::p9c::close_carries(a, d));
+            let c = a.v_close_spec()->0;
+            assert(d.packets[j].frames.len() > 0);
+            assert(d.packets[j].frames[0] == crate::api_spec::p9c::close_frame_spec(c.0, c.1, c.2, d.packets[j].kind));
+            assert(y[n].packets[j].frames[0] is ConnectionClose);
+        }
+    }
+    if handshake_closed(x) {
+        let (n, j, m) = choose|n: int, j: int, m: int| #![trigger x[n].packets[j].frames[m]]
+            0 <= n < x.len() && 0 <= j < x[n].packets.len() && x[n].packets[j].kind is Handshake && 0 <= m < x[n].packets[j].frames.len()
+                && x[n].packets[j].frames[m] is ConnectionClose;
+        assert(y[n] == x[n]);
+        assert(y[n].packets[j].frames[m] is ConnectionClose);
+    }
+    if crate::api_spec::held::onertt_closed(x) {
+        let (n, j, m) = choose|n: int, j: int, m: int| #![trigger x[n].packets[j].frames[m]]
+            0 <= n < x.len() && 0 <= j < x[n].packets.len() && x[n].packets[j].kind is OneRtt && 0 <= m < x[n].packets[j].frames.len()
+                && x[n].packets[j].frames[m] is ConnectionClose;
+        assert(y[n] == x[n]);
+        assert(y[n].packets[j].frames[m] is ConnectionClose);
+    }
+    if has_close(y) && !has_close(x) {
+        let (n, j, m) = choose|n: int, j: int, m: int| #![trigger y[n].packets[j].frames[m]]
+            0 <= n < y.len() && 0 <= j < y[n].packets.len() && 0 <= m < y[n].packets[j].frames.len() && y[n].packets[j].frames[m] is ConnectionClose;
+        if n < x.len() {
+            assert(y[n] == x[n]);
+            assert(x[n].packets[j].frames[m] is ConnectionClose);
+        }
+        let d = r->0;
+        assert(r is Some && n == x.len() && y[n] == d);
+        assert(!(a.v_phase_spec() is Open)) by {
+            if a.v_phase_spec() is Open {
+                assert(crate::conn::no_close(d));
+            }
+        }
+        assert(a.v_phase_spec() is Closing);
+        assert(crate::api_spec::held::hs_sent(a)) by {
+            reveal(crate::api_spec::held::hs_logged);
+        }
+        // RFC 9000 §10.2.3: once complete, in a 1-RTT packet.
+        if b.live.complete {
+            assert(a.live.complete);
+            assert(a.v_live(PacketKind::OneRtt));
+            assert(crate::api_spec::p9c::close_carries(a, d));
+            let c = a.v_close_spec()->0;
+            let i = choose|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind == crate::api_spec::p9c::top_live(
+                a.v_live(PacketKind::Initial), a.v_hs_keyed(), a.v_live(PacketKind::OneRtt));
+            assert(d.packets[i].kind is OneRtt);
+            assert(d.packets[i].frames.len() > 0);
+            assert(d.packets[i].frames[0] == crate::api_spec::p9c::close_frame_spec(c.0, c.1, c.2, d.packets[i].kind));
+            assert(y[n].packets[i].frames[0] is ConnectionClose);
+        }
+        if a.live.live_i && !a.live.complete {
+            assert(crate::api_spec::p9c::close_carries(a, d));
+            let c = a.v_close_spec()->0;
+            let i = choose|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind is Initial;
+            assert(d.packets[i].frames.len() > 0);
+            assert(d.packets[i].frames[0] == crate::api_spec::p9c::close_frame_spec(c.0, c.1, c.2, d.packets[i].kind));
+            assert(y[n].packets[i].frames[0] is ConnectionClose);
+        }
+        if crate::conn::keys_shown(a) && !a.live.complete {
+            assert(a.v_hs_keyed()) by {
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_keyed(a);
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(a);
+                assert(crate::api_spec::crypto_log::spaces_kept(a));
+            }
+            assert(crate::api_spec::p9c::close_carries(a, d));
+            let c = a.v_close_spec()->0;
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_keyed(a);
+            let i = choose|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind == crate::api_spec::p9c::top_live(
+                a.v_live(PacketKind::Initial), a.v_hs_keyed(), a.v_live(PacketKind::OneRtt));
+            assert(d.packets[i].kind is Handshake);
+            assert(d.packets[i].frames.len() > 0);
+            assert(d.packets[i].frames[0] == crate::api_spec::p9c::close_frame_spec(c.0, c.1, c.2, d.packets[i].kind));
+            assert(y[n].packets[i].frames[0] is ConnectionClose);
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_conn_inv(c: Connection)
     requires

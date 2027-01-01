@@ -171,6 +171,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
+    // ... and what TLS wrote at the Handshake level is what that level's CRYPTO stream holds.
+    &&& v.tls_out.h == v.crypto.ctx_h.all_written()
     &&& crate::api_spec::crypto_log::crypto_below(v.out_log, v.crypto.ctx_h.sent_end_spec() as nat)
     // RFC 9001 §4.1.2: no HANDSHAKE_DONE before the handshake is complete.
     &&& crate::api_spec::crypto_log::log_done(v.out_log, v.live.complete)
@@ -547,7 +549,7 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
-    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>)
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_conn(0),
@@ -556,6 +558,8 @@ pub trait ConnApi: Sized {
             final(self).wf(),
             conn_step_on_timeout(old(self).view(), final(self).view(), now, rand@),
             old(b).n() - final(b).n() <= x_conn(0),
+            // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
+            !ids ==> final(self).view().cids.issued_g == old(self).view().cids.issued_g,
     ;
 
     /// Moves `min(max, unread)` of `level`'s in-order CRYPTO bytes into the empty `out`, an exact buffer for them;
@@ -1611,10 +1615,39 @@ proof fn lemma_sat_budget()
     assert(crate::amp::recv_sum(t3) == 1600 && crate::amp::sent_sum(t3) == 1200);
 }
 
+/// What `sat_open_lcs` says of one of the closing states of `sat_ConnApi_open`.
+#[cfg(verus_keep_ghost)]
+spec fn sat_closing(l: Lifecycle, app: bool, code: u64) -> bool {
+    &&& sat_unsent(l) && l.phase_spec() is Closing && l.deadline_spec() == Some(3_072_000u64)
+    &&& l.close_spec() == Some((app, code, Seq::<u8>::empty()))
+}
+
+/// The three closing states of `sat_ConnApi_open`, each for three PTOs of 1,024,000: a fn of its own for the rlimit.
+#[cfg(verus_keep_ghost)]
+fn sat_open_closing() -> (r: (Lifecycle, Lifecycle, Lifecycle))
+    ensures
+        sat_closing(r.0, false, 0x178),
+        sat_closing(r.1, true, 0x100),
+        sat_closing(r.2, false, 0x128),
+{
+    let reason: Vec<u8> = Vec::new();
+    proof {
+        assert(reason@.take(0) =~= Seq::<u8>::empty());
+    }
+    let mut lx = Lifecycle::new();
+    lx.enter_closing(0, 1_024_000, false, 0x178, reason.as_slice());
+    let mut lcl = Lifecycle::new();
+    lcl.enter_closing(0, 1_024_000, true, 0x100, reason.as_slice());
+    let mut la = Lifecycle::new();
+    la.enter_closing(0, 1_024_000, false, 0x128, reason.as_slice());
+    (lx, lcl, la)
+}
+
 /// `ConnApi`'s Open witness (SAT-OPEN; §7.3, as `sat_ConnApi`): the trace `SatOpen` names, built by the components'
 /// own constructors and ops, whose ensures are the only way to know their values. Never called; compiled only with
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
+// Its own prover: in the module's shared context the generated views put it over the limit.
 #[cfg(verus_keep_ghost)]
 #[verifier::spinoff_prover]
 pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<SatOpen>)
@@ -1649,13 +1682,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         Paths::lemma_budget_open(&paths, 0);
     }
     let lc = Lifecycle::new();
-    let reason: Vec<u8> = Vec::new();
-    let mut lx = Lifecycle::new();
-    lx.enter_closing(0, u64::MAX, false, 0x178, reason.as_slice());
-    let mut lcl = Lifecycle::new();
-    lcl.enter_closing(0, u64::MAX, true, 0x100, reason.as_slice());
-    let mut la = Lifecycle::new();
-    la.enter_closing(0, u64::MAX, false, 0x128, reason.as_slice());
+    let (lx, lcl, la) = sat_open_closing();
     let idle = IdleTimer::new(0);
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
@@ -1841,7 +1868,6 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
             reveal(crate::ack_track::RecvPns::noted);
             reveal(sat_owed);
         }
-        assert(reason@.take(0) =~= Seq::<u8>::empty());
         crate::api_spec::refusals::lemma_plain(recv_i);
         crate::api_spec::refusals::lemma_plain(recv_h);
         crate::api_spec::refusals::lemma_plain(recv_1);

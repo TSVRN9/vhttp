@@ -479,6 +479,14 @@ impl Recovery {
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
+    /// Every place of the table of packets sent is taken (docs/areas/cl-echofull.md).
+    pub fn table_full_core(&self) -> (r: bool)
+        ensures
+            r == (self.v().records_total >= MAX_RECORDS),
+    {
+        self.records_total >= MAX_RECORDS
+    }
+
     /// How many batches the backlog holds, on no budget.
     pub fn batches_core(&self) -> (r: usize)
         requires

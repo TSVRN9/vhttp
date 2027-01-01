@@ -22,6 +22,50 @@ spec fn cid_frames_on(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, w: SpecTlsOut, g: 
     &&& plain_frames(f0) ==> plain_frames(f1)
     &&& frame_pieces(f1) == frame_pieces(f0)
     &&& no_crypto_from(f1, f0.len() as int)
+    &&& f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone)
+}
+
+/// `cid_frames_on` of no frame added.
+proof fn lemma_cid_frames_start(f0: Seq<SpecFrame>, w: SpecTlsOut, g: Seq<Seq<u8>>, q: PeerCids)
+    ensures
+        cid_frames_on(f0, f0, w, g, q),
+{
+    reveal(cid_frames_on);
+}
+
+/// What `cid_frames_on` says.
+proof fn lemma_cid_frames_out(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, w: SpecTlsOut, g: Seq<Seq<u8>>, q: PeerCids)
+    requires
+        cid_frames_on(f0, f1, w, g, q),
+    ensures
+        extends(f0, f1),
+        no_stream(f0) ==> no_stream(f1),
+        crypto_of(f0, PacketKind::OneRtt, w) ==> crypto_of(f1, PacketKind::OneRtt, w),
+        frames_drawn(g, f0) ==> frames_drawn(g, f1),
+        frames_retire(f0, q) ==> frames_retire(f1, q),
+        plain_frames(f0) ==> plain_frames(f1),
+        frame_pieces(f1) == frame_pieces(f0),
+        no_crypto_from(f1, f0.len() as int),
+        f1.contains(SpecFrame::HandshakeDone) ==> f0.contains(SpecFrame::HandshakeDone),
+{
+    reveal(cid_frames_on);
+}
+
+/// The frames since `f0` and the one RETIRE_CONNECTION_ID `g` just committed.
+proof fn lemma_dues_retired(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>, w2: Dues, g: SpecFrame)
+    requires
+        dues_out(w0, f0, w1, f1),
+        w2.st == w1.st && w2.l == w1.l && w2.done == w1.done,
+        w2.p.acked() == w1.p.acked() && w2.p.largest_rpt_spec() == w1.p.largest_rpt_spec(),
+        g is RetireConnectionId,
+        w2.rets() == w1.rets() || w1.rets().len() > 0 && w2.rets() == w1.rets().drop_first() && g == SpecFrame::RetireConnectionId(w1.rets()[0]),
+        forall|s: u64| #[trigger] w2.p.retire_unacked_spec().contains(s) ==> w1.p.retire_unacked_spec().contains(s) || g
+            == SpecFrame::RetireConnectionId(s),
+    ensures
+        dues_out(w0, f0, w2, f1.push(g)),
+{
+    lemma_dues_push(w1, f1, w2, g);
+    lemma_dues_trans(w0, f0, w1, f1, w2, f1.push(g));
 }
 
 /// `cid_frames_on` one more such frame.
@@ -40,6 +84,13 @@ proof fn lemma_cid_frame_on(f0: Seq<SpecFrame>, f1: Seq<SpecFrame>, f2: Seq<Spec
 {
     reveal(cid_frames_on);
     assert(f2 =~= f1.push(f2.last()));
+    assert(f2.contains(SpecFrame::HandshakeDone) ==> f1.contains(SpecFrame::HandshakeDone)) by {
+        if f2.contains(SpecFrame::HandshakeDone) {
+            let i = choose|i: int| 0 <= i < f2.len() && f2[i] == SpecFrame::HandshakeDone;
+            assert(i < f1.len());
+            assert(f1[i] == f2[i]);
+        }
+    }
     lemma_drawn_push(g, f1, f2, f2.last());
     lemma_retire_push(f1, f2.last(), q);
     lemma_crypto_push(f1, f2, PacketKind::OneRtt, w);
@@ -560,7 +611,14 @@ impl Connection {
                         assert(v2[i] == v1[i]);
                     }
                 }
-                lemma_dues_more(s0.dues(), v0, s1.dues(), v1);
+                if v1.len() == v0.len() {
+                    assert(v1 =~= v0);
+                    lemma_dues_more(s0.dues(), v0, s1.dues(), v1);
+                } else {
+                    let g = SpecFrame::HandshakeDone;
+                    assert(v1 =~= v0.push(g));
+                    lemma_dues_push(s0.dues(), v0, s1.dues(), g);
+                }
                 lemma_dues_trans(s0.dues(), v0, s1.dues(), v1, s2.dues(), v2);
                 lemma_dues_trans(s0.dues(), v0, s2.dues(), v2, self.dues(), frames_view(fs@));
             }
@@ -818,7 +876,7 @@ impl Connection {
             lemma_ids_out_none(s0.local_cids.sent_spec(), sf0, sf0);
         }
         proof { self.local_cids.lemma_wf(); }
-        proof { reveal(cid_frames_on); }
+        proof { lemma_cid_frames_start(sf0, s0.tls_out@, s0.issued_g@, s0.peer_cids); }
         loop
             invariant_except_break
                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_find() + 2),
@@ -897,7 +955,10 @@ impl Connection {
                 assert(self.local_cids.sent_spec() =~= c.local_cids.sent_spec().push((g->NewConnectionId_seq, g->NewConnectionId_cid)));
             }
         }
-        proof { lemma_dues_ids(s0.dues(), sf0, self.dues(), frames_view(fs@)); }
+        proof {
+            lemma_cid_frames_out(sf0, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids);
+            lemma_dues_ids(s0.dues(), sf0, self.dues(), frames_view(fs@));
+        }
     }
 
     /// Each RETIRE_CONNECTION_ID that fits, stopping at the first that does not.
@@ -961,7 +1022,7 @@ impl Connection {
         let ghost slack = self.peer_cids.retire_slack() + fs@.len();
         proof { self.peer_cids.lemma_wf(); }
         proof { lemma_dues_more(s0.dues(), sf0, s0.dues(), sf0); }
-        proof { reveal(cid_frames_on); }
+        proof { lemma_cid_frames_start(sf0, s0.tls_out@, s0.issued_g@, s0.peer_cids); }
         loop
             invariant_except_break
                 old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
@@ -1017,12 +1078,11 @@ impl Connection {
             self.peer_cids.commit_retire();
             proof {
                 assert(frames_view(fs@) =~= sf1.push(g));
-                let p2 = self.dues();
-                lemma_dues_push(p1, sf1, p2, g);
-                lemma_dues_trans(s0.dues(), sf0, p1, sf1, p2, sf1.push(g));
+                lemma_dues_retired(s0.dues(), sf0, p1, sf1, self.dues(), g);
                 assert(sf1.push(g).drop_last() =~= sf1);
             }
         }
+        proof { lemma_cid_frames_out(sf0, frames_view(fs@), s0.tls_out@, s0.issued_g@, s0.peer_cids); }
     }
 
     /// QC6-CUT5: a probe of space `k` is owed (RFC 9002 A.9 `OnLossDetectionTimeout`): `rs`'s count.
@@ -1390,6 +1450,7 @@ impl Connection {
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             // P9: the streams give no HANDSHAKE_DONE.
             hd_ok(frames_view(old(fs)@), false) ==> hd_ok(frames_view(final(fs)@), false),
+            frames_view(final(fs)@).contains(SpecFrame::HandshakeDone) ==> frames_view(old(fs)@).contains(SpecFrame::HandshakeDone),
             crypto_of(frames_view(old(fs)@), PacketKind::OneRtt, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@),
                 PacketKind::OneRtt, old(self).tls_out@),
             final(self).polled@ == old(self).polled@ + frames_view(final(fs)@).skip(old(fs)@.len() as int),
@@ -1715,6 +1776,8 @@ impl Connection {
             c.peer_cids == c1.peer_cids,
             super::streams_said(c1.streams, c.streams, f1.skip(mid.len() as int)),
             ids_of(f1) == ids_of(mid),
+            f1.contains(SpecFrame::HandshakeDone) ==> mid.contains(SpecFrame::HandshakeDone),
+            c.hs_done == c1.hs_done,
         ensures
             in_tail(c.polled@, f1, base),
             tracks(f0, f1, o.pend@.o, c.pend@.o),

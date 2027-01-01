@@ -55,7 +55,7 @@ fn sent_again_at_its_own_level() {
     let (mut t, mut sent) = (0, 1);
     for _ in 0..4 {
         t = c.next_timeout().unwrap();
-        c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
+        c.on_timeout_b(t, &rnd(4), true, Tracked::assume_new());
         let (crypto, kinds) = drain(&mut c, t);
         again.extend(crypto);
         sent += kinds.iter().filter(|k| **k == PacketKind::Initial).count() as u64;
@@ -83,7 +83,7 @@ fn no_initial_after_a_handshake_packet() {
     let mut kinds = drain(&mut c, 1_000).1;
     for _ in 0..4 {
         let Some(t) = c.next_timeout() else { break };
-        c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
+        c.on_timeout_b(t, &rnd(4), true, Tracked::assume_new());
         kinds.extend(drain(&mut c, t).1);
     }
     assert!(!kinds.is_empty() && !kinds.contains(&PacketKind::Initial), "{kinds:?}");

@@ -26,7 +26,7 @@ verus! {
 
 /// The life that was `j` at view `i` grew into `ls[j]`.
 #[verifier::spinoff_prover]
-proof fn lemma_grew_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int)
+pub(crate) proof fn lemma_grew_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -65,7 +65,7 @@ proof fn lemma_wrote_start(l: Life, m: Life)
 
 /// `lemma_grew_life`, and what it wrote on our control stream.
 #[verifier::spinoff_prover]
-proof fn lemma_grew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int)
+pub(crate) proof fn lemma_grew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -85,7 +85,7 @@ proof fn lemma_grew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Se
     lemma_wrote_start(led_of(run, units, i).0.ls[j], ls[j]);
 }
 
-proof fn lemma_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+pub(crate) proof fn lemma_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
     ensures
@@ -96,7 +96,7 @@ proof fn lemma_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
 
 /// The run cut at view `i` is a server's run to the history of that view, with the same lives there.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub(crate) proof fn lemma_cut_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
@@ -116,7 +116,7 @@ proof fn lemma_cut_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 /// What the open connection of view `i`, led by the life `l`, has: nothing that must end it by the history of that view, and a first
 /// datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_no_end_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_no_end_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),
@@ -239,7 +239,7 @@ proof fn lemma_open_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The history `g` names the parameters of a life whose first datagram it has, and which grew into `ls[j]`.
 #[verifier::spinoff_prover]
-proof fn lemma_named_in(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, l: Life)
+pub(crate) proof fn lemma_named_in(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, l: Life)
     requires
         lives_told(h, cfg, ls),
         0 <= j < ls.len(),
@@ -257,7 +257,7 @@ proof fn lemma_named_in(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
 
 /// What the run has of the life that leads the open connection of view `i`, at the history `g` of that view.
 #[verifier::spinoff_prover]
-proof fn lemma_open_facts(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, c: ConnId)
+pub(crate) proof fn lemma_open_facts(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

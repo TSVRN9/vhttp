@@ -164,14 +164,11 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
     act_ok(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
-/// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
+/// Of the order of the acts: what is not proved (carryover mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told
-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && match l.acts[n] {
-        Act::Tick { at } => went_silent(h, l.acts.take(n), at),
-        _ => false,
-    }) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
+    // mm-rec-paths: of a client that does not stay at one address
+    is_turning(l.acts[n]) && !stays(h, l) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -276,7 +273,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, cfg, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
-    &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
+    &&& crate::client_reset::acts_reset(h, cfg, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
     &&& crate::gone_idle::gone_timed(h, cfg, l)
     &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l) && counts_right(h, cfg, l) && decided_once(h, l)
@@ -1357,7 +1354,7 @@ proof fn lemma_reply_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 #[verifier::spinoff_prover]
 proof fn lemma_is_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        crate::client_reset::acts_reset(h, l),
+        crate::client_reset::acts_reset(h, cfg, l),
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
         l.acts[n] is Reset,
@@ -1365,7 +1362,7 @@ proof fn lemma_is_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         act_fine(h, cfg, l, n),
 {
     let a = l.acts.take(n);
-    assert(this_turns(h, a, l.acts[n]->Reset_at) && reset_ok(h, a, l.acts[n]->Reset_at)) by {
+    assert(this_turns(h, a, l.acts[n]->Reset_at) && (reset_ok(h, a, l.acts[n]->Reset_at) || reset_shut_ok(h, cfg, l, a, l.acts[n]->Reset_at))) by {
         reveal(crate::client_reset::acts_reset);
     }
     assert(a.len() > 0 && !(a.last() is Gone));
@@ -1376,7 +1373,7 @@ proof fn lemma_is_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 #[verifier::spinoff_prover]
 proof fn lemma_reset_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
-        this_turns(h, a, at) && reset_ok(h, a, at),
+        this_turns(h, a, at) && (reset_ok(h, a, at) || reset_shut_ok(h, cfg, l, a, at)),
         a.len() > 0 && !(a.last() is Gone),
     ensures
         act_ok(h, cfg, l, a, Act::Reset { at }),
@@ -1420,7 +1417,7 @@ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     if stays(h, l) && !quits(l.acts, n) {
         lemma_ruled(h, cfg, l, n);
         reveal(ruled);
-    } else if stays(h, l) && l.acts[n] is Tick && !went_silent(h, l.acts.take(n), l.acts[n]->Tick_at) {
+    } else if stays(h, l) && l.acts[n] is Tick {
         lemma_tick_shut(h, cfg, l, n);
     } else if stays(h, l) && (l.acts[n] is Sent || l.acts[n] is Opened) {
         crate::quits_told::lemma_quits_at(h, cfg, l, n);
@@ -1436,7 +1433,6 @@ proof fn lemma_tick_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         quits(l.acts, n),
         0 <= n < l.acts.len(),
         l.acts[n] is Tick,
-        !went_silent(h, l.acts.take(n), l.acts[n]->Tick_at),
     ensures
         may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
@@ -1986,6 +1982,32 @@ proof fn lemma_path_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(act_fine);
 }
 
+/// The drop, the last act.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        off_road(h, l.acts),
+        act_left(h, cfg, l, n),
+        0 < n < l.acts.len(),
+        l.acts[n] is Gone,
+        !(l.acts[n - 1] is Gone),
+        gone_in(h, l.acts.take(n), l.acts[n]->Gone_at),
+    ensures
+        act_fine(h, cfg, l, n),
+{
+    let at = l.acts[n]->Gone_at;
+    reveal(act_fine);
+    assert(crate::gone_idle::gone_excused(h, cfg, l, l.acts.take(n), at) || gone_ok(h, cfg, l, l.acts.take(n))) by {
+        reveal(life_had);
+        reveal(ends_there);
+        reveal(crate::gone_idle::gone_timed);
+        assert(n == l.acts.len() - 1);
+        assert(l.acts.take(n) =~= l.acts.drop_last());
+    }
+    lemma_is_gone(h, cfg, l, l.acts.take(n), at);
+}
+
 /// Every act but the first.
 #[verifier::spinoff_prover]
 proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -2049,15 +2071,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             }
         },
         Act::Gone { at } => {
-            reveal(act_fine);
-            assert(crate::gone_idle::gone_excused(h, cfg, l, l.acts.take(n), at) || gone_ok(h, cfg, l, l.acts.take(n))) by {
-                reveal(life_had);
-                reveal(ends_there);
-                reveal(crate::gone_idle::gone_timed);
-                assert(n == l.acts.len() - 1);
-                assert(l.acts.take(n) =~= l.acts.drop_last());
-            }
-            lemma_is_gone(h, cfg, l, l.acts.take(n), at);
+            lemma_gone_arm(h, cfg, l, n);
         },
         Act::Reset { .. } => {
             reveal(life_had);

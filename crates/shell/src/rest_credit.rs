@@ -280,6 +280,8 @@ proof fn lemma_unowed_streams(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         !owes(g, cfg, l, a, until, Duty::Streams(m)),
 {
+    hide(able);
+    assert(!debt(g, cfg, l, a, until, Duty::Streams(m)));
 }
 
 /// Nor for streams to open.

@@ -27,7 +27,7 @@ use quic::api_spec::ld_rtt::{lemma_rtt_like, rtt_like};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_heard::{paths_sent, tr, tr_same};
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_close_due, qs_tx_kp, qs_updated};
+use quictls::api_spec::qs_kp::{qs_poll_close, qs_close_due, qs_tx_kp, qs_updated};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 
@@ -54,9 +54,11 @@ pub proof fn lemma_send_open(c: SpecQuicServer, now: u64, d: SpecQuicServer, p: 
         ({
             let (s, dg) = r;
             &&& conn_paths_sent(s, d.h3s.conn, Some(dg))
+            &&& quic::api_spec::conn_paths::conn_paths_kept(s, d.h3s.conn)
             &&& dg.path == p
             &&& d.h3s.conn.v_out_log().last() == dg
             &&& s.paths.paths == c.h3s.conn.paths.paths
+            &&& forall|q: PathId| #[trigger] d.h3s.conn.paths.paths.has(q) == s.paths.paths.has(q)
             &&& asks_one(dg) ==> s == c.h3s.conn && c.h3s.conn.v_phase_spec() is Open
             &&& d.h3s.conn.v_phase_spec() is Open ==> c.h3s.conn.v_phase_spec() is Open && s == c.h3s.conn
             &&& s == c.h3s.conn ==> d.h3s.conn.now == quic::api_spec::ld_run::clamped(now, c.h3s.conn.now)
@@ -64,7 +66,7 @@ pub proof fn lemma_send_open(c: SpecQuicServer, now: u64, d: SpecQuicServer, p: 
         }),
 {
     let v = qs_updated(c, now, true);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(v, m, now) && qs_tx_kp(m, now, d, Some(p), bytes);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(v, m, now) && qs_tx_kp(m, now, d, Some(p), bytes);
     reveal(transmit_step);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, d.h3s, now, dg) && (Some(p) is Some <==> dg is Some) && (dg matches Some(x)
@@ -103,7 +105,7 @@ pub proof fn lemma_send_none(c: SpecQuicServer, now: u64, d: SpecQuicServer)
 {
     let v = qs_updated(c, now, false);
     reveal(transmit_step);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(v, m, now) && qs_tx_kp(m, now, d, None, Seq::empty());
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(v, m, now) && qs_tx_kp(m, now, d, None, Seq::empty());
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, d.h3s, now, dg) && (None::<PathId> is Some <==> dg is Some) && (dg matches Some(x)
         ==> None::<PathId> == Some(x.path));

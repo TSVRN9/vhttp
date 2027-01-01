@@ -9,7 +9,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 | 1 | of a connection to one address that was over once it took a packet (the client's CONNECTION_CLOSE, or a violation seen in that packet): the packet came first of its datagram, nothing had ended the connection before it, it asked for no retirement, and there is no other ground (numbers used up, path asked). It is kept three PTOs from that packet on (RFC 9000 §10.2), the period `end_at` names | `gone_closed::lemma_gone_packet`, from `gone_took` |
 | 2 | of a connection to one address that we closed: a close of ours went out, the client had proved its address, and nothing had ended the connection before the last datagram it sent while open | `gone_closed::lemma_gone_ours`, from `gone_kept` and `gone_took` |
 | 3 | a client that never proved its address is excused only if the acts show a reason a close of ours would carry and nothing live after it (`shut_said`); an abandoned handshake is proved through the timer | `over_why::lemma_held_said`, `gone_told::lemma_gone_how_said`, `gone_idle` |
-| 4 | a connection that a reset ended (`Act::Reset`, RFC 9000 §10.3.1) is excused no longer: `gone_kept`, `gone_took` and `closed_by_packet`/`closed_by_server` set `token_came` aside only `!was_reset`. The unit that added the reset took it from open to draining, and it is kept three PTOs from there, which no datagram moves | `gone_reset::lemma_reset_drains`, `gone::Else::drains` |
+| 4 | a connection that a reset ended (`Act::Reset`, RFC 9000 §10.3.1) is excused no longer: `gone_kept`, `gone_took` and `closed_by_packet`/`closed_by_server` set `token_came` aside only `!was_reset`. Where the reset ended an open connection, it is kept three PTOs from there, which no datagram moves; one that reached it closing is told of as any that closed (cl-asleep5) | `gone_lift::why_state`, `gone::Else::drains` |
 
 `gone_idle::gone_excused` is what `act_ok::gone_left` still assumes: several addresses, or a ground of `gone_else_said` (`end_told`, or `unproved` and `shut_said`) or `failed_shut`, and not
 `gone_closed::closed_by_packet` or `closed_by_server`. No statement changed and the server did not change.
@@ -30,8 +30,6 @@ docs/rca/2026-12-28-reset-moved-the-end.md. It replaced this branch's "later of 
   - a packet of the life carried an ACK or a PATH_RESPONSE, or a NEW_CONNECTION_ID that retires (`mild_acts`): so a failure in the client's
     second flight, which comes with acknowledgements. Needed: the round trip the server sampled, from the acts, for a life whose last call
     ran TLS (`born_rtt::lemma_end_rtt` asks `calm`).
-  - the client's max_ack_delay, as TLS had read it, is over 25 ms (`tls_failed_at`). The server's probe timeout in the Initial and Handshake
-    spaces has no max_ack_delay, `kept_for` of the statement does.
   - the server was asked, or a space's numbers were used up (the excuses `closed_by_packet` sets aside too).
 - **A close of ours after a packet that did not end it** (a shutdown): `took_last`, `closed_by_us`, not `ending(take s + 1)`. `lasted_at` proves it;
   `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the

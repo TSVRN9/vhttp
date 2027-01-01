@@ -30,7 +30,7 @@ fn a_client_that_is_gone_is_forgotten() {
     const YEAR: u64 = 365 * 24 * 3_600 * 1_000_000;
     let (mut probes, mut gone) = (0, None);
     while let Some(t) = c.next_timeout().filter(|t| *t <= YEAR) {
-        c.on_timeout_b(t, &rnd(3), Tracked::assume_new());
+        c.on_timeout_b(t, &rnd(3), true, Tracked::assume_new());
         for _ in 0..16 {
             c.backlog_step_b(0, Tracked::assume_new());
         }

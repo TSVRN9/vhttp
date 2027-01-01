@@ -375,7 +375,14 @@ pub open spec fn tp_told(c: SpecConn, t: SpecTls) -> bool {
 /// The client's parameters that the connection `c` goes by, if it has any, are those of the ClientHello on TLS's record `t`: the part of
 /// `tp_told` that each step which calls TLS says of the state it leaves, ended or not (RFC 9000 §7.4).
 pub open spec fn peer_told(c: SpecConn, t: SpecTls) -> bool {
-    c.hs.peer_tp matches Some(p) ==> t.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p@)
+    &&& c.hs.peer_tp matches Some(p) ==> t.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p@)
+    &&& failed_heard(c, t)
+}
+
+/// A connection whose TLS has failed goes by the parameters TLS read of the client, if it read any that are lawful: its closing period is
+/// of their max_ack_delay (RFC 9000 §10.2), also when they and the failure came in one call.
+pub open spec fn failed_heard(c: SpecConn, t: SpecTls) -> bool {
+    t.hs.phase is Failed ==> (t.wire.peer_tp matches Some(b) ==> (rfc_transport_params(b, true) is Ok ==> c.hs.peer_tp is Some))
 }
 
 /// Every CRYPTO frame of every datagram the connection ever sent, first copy or retransmission, carries at its offset

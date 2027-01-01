@@ -199,6 +199,126 @@ impl Streams {
         Ghost(work)
     }
 
+    /// `gc`'s removal of entry `i`, which nothing keeps: its cost.
+    #[verifier::spinoff_prover]
+    fn gc_remove(&mut self, id: u64, Ghost(i): Ghost<usize>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == id,
+            crate::streams::tidy::done(old(self).entries@[i as int]),
+            crate::streams::pend::ent_idle(old(self).entries@[i as int]),
+        ensures
+            tidy_kept(*old(self), *final(self)),
+            !final(self).lingers(id),
+            final(self).fins == old(self).fins,
+            final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
+            // RFC 9000 §4.4: a stream's state goes only once each of its parts is terminal (§3.1, §3.2).
+            final(self).n_entries() < old(self).n_entries() ==> ({
+                let e = old(self).entries@[i as int];
+                &&& e.recv matches Some(p) ==> crate::recv_stream::terminal(p.rfc().state)
+                &&& e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd
+            }),
+            r@ <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
+            final(self).wf(),
+            final(self).same_traces(*old(self)),
+            final(self).resets == old(self).resets,
+            final(self).failed == old(self).failed,
+            final(self).conn_recv == old(self).conn_recv,
+            final(self).conn_counted == old(self).conn_counted,
+            final(self).q == old(self).q,
+            final(self).tx_held() <= old(self).tx_held(),
+            final(self).td_weight() == old(self).td_weight(),
+            final(self).measure() == old(self).measure(),
+            final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
+            grants_kept(*old(self), *final(self)),
+            ({
+                let id = old(self).entries@[i as int].id;
+                &&& forall|j: u64| #[trigger]
+                    final(self).is_removed(j) == (old(self).is_removed(j) || (j == id
+                        && final(self).is_removed(id)))
+                &&& final(self).is_removed(id) ==> !old(self).is_removed(id) && (id % 4 == 0 || id
+                    % 4 == 2)
+                &&& forall|b: bool| #[trigger]
+                    final(self).peer_closed(b) == old(self).peer_closed(b) || (
+                    final(self).peer_closed(b) == old(self).peer_closed(b) + 1 && (id % 4 == 0)
+                        == b && final(self).is_removed(id))
+            }),
+            tx_kept_but(*old(self), *final(self), None),
+            // ruling RSF-R2: only an idle part is removed, so every stream's pending frames are as before.
+            forall|j: u64| #[trigger] final(self).reset_pending(j) == old(self).reset_pending(j),
+            forall|j: u64| #[trigger] final(self).stop_pending(j) == old(self).stop_pending(j),
+    {
+        hide(Streams::let_go);
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        let ghost a = self.entries@;
+        let ghost mut work: nat = 0;
+        proof {
+            assert(entry_ok(a[i as int], self.rx_bidi, self.rx_uni));
+        }
+        proof {
+            lemma_entries_bound(s0);
+        }
+        let (e, Ghost(cm)) = self.entries.em_remove(id, Ghost(i));
+        proof {
+            assert(e == a[i as int]);
+            self.ids.lemma_wf();
+            lemma_sum_remove(a, i as int, 0);
+            lemma_sum_remove(a, i as int, 1);
+            lemma_sum_remove(a, i as int, 4);
+            lemma_sum_remove(a, i as int, 6);
+            lemma_sum_remove(a, i as int, 8);
+            lemma_sum_kind_nonneg(a.remove(i as int), 4);
+            lemma_sum_kind_nonneg(a.remove(i as int), 6);
+            if let Some(r) = e.recv {
+                r.lemma_wf();
+                // Terminal, so nothing buffered and its ring holds no page (`c_rempty`).
+                assert(r.buffered_phys() == 0);
+            }
+            // The sending part dropped holds no node: not queued, so its slot is empty; terminal, so its sets are.
+            lemma_queue_ok(a, s0.q);
+            lemma_qinv_facts(a, s0.q@);
+            if let Some(p) = e.send {
+                p.lemma_sets_idle();
+                assert(p.td_nodes() == 0 && p.ranges_held() == 0);
+                lemma_wt(0, 0, 0, 0);
+            }
+            lemma_sum_remove(a, i as int, 11);
+            lemma_sum_w_nonneg(a);
+            lemma_sum_w_nonneg(a.remove(i as int));
+            lemma_entries_bound(s0);
+            // The removal, the ring and the queue.
+            work = work + cm + 1 + c_rempty() + c_sfree();
+        }
+        self.tx_gone = Ghost((self.tx_gone@ + val(e, 8)) as nat);
+        if e.id % 4 != 3 {
+            self.ids.on_peer_closed(e.id % 4 == 0);
+            self.removed = Ghost(self.removed@.insert(e.id));
+            self.gone = Ghost((self.gone@ + val(e, 0)) as nat);
+        }
+        proof {
+            lemma_gc(s0, *self, i as int, e);
+            lemma_gc_flight(s0, *self, i as int);
+            lemma_gc_pending(s0, *self, i as int);
+            // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
+            assert(s0.n_entries() == self.n_entries() + 1);
+            assert(work <= (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
+                requires
+                    s0.n_entries() - self.n_entries() == 1,
+                    work <= c_gc(),
+            ;
+        }
+        proof {
+            lemma_gc_measure(s0, *self, i as int);
+            lemma_tidy_swept(s0, *self, i as int);
+            s0.ids.lemma_wf();
+            self.ids.lemma_wf();
+        }
+        Ghost(work)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.4
     //# Both endpoints MUST maintain flow control state
     //# for the stream in the unterminated direction until that direction
@@ -280,58 +400,8 @@ impl Streams {
             })
         };
         if done {
-            proof {
-                lemma_entries_bound(s0);
-            }
-            let (e, Ghost(cm)) = self.entries.em_remove(id, Ghost(i));
-            proof {
-                assert(e == a[i as int]);
-                self.ids.lemma_wf();
-                lemma_sum_remove(a, i as int, 0);
-                lemma_sum_remove(a, i as int, 1);
-                lemma_sum_remove(a, i as int, 4);
-                lemma_sum_remove(a, i as int, 6);
-                lemma_sum_remove(a, i as int, 8);
-                lemma_sum_kind_nonneg(a.remove(i as int), 4);
-                lemma_sum_kind_nonneg(a.remove(i as int), 6);
-                if let Some(r) = e.recv {
-                    r.lemma_wf();
-                    // Terminal, so nothing buffered and its ring holds no page (`c_rempty`).
-                    assert(r.buffered_phys() == 0);
-                }
-                // The sending part dropped holds no node: not queued, so its slot is empty; terminal, so its sets are.
-                lemma_queue_ok(a, s0.q);
-                lemma_qinv_facts(a, s0.q@);
-                if let Some(p) = e.send {
-                    p.lemma_sets_idle();
-                    assert(p.td_nodes() == 0 && p.ranges_held() == 0);
-                    lemma_wt(0, 0, 0, 0);
-                }
-                lemma_sum_remove(a, i as int, 11);
-                lemma_sum_w_nonneg(a);
-                lemma_sum_w_nonneg(a.remove(i as int));
-                lemma_entries_bound(s0);
-                // The removal, the ring and the queue.
-                work = work + cm + 1 + c_rempty() + c_sfree();
-            }
-            self.tx_gone = Ghost((self.tx_gone@ + val(e, 8)) as nat);
-            if e.id % 4 != 3 {
-                self.ids.on_peer_closed(e.id % 4 == 0);
-                self.removed = Ghost(self.removed@.insert(e.id));
-                self.gone = Ghost((self.gone@ + val(e, 0)) as nat);
-            }
-            proof {
-                lemma_gc(s0, *self, i as int, e);
-                lemma_gc_flight(s0, *self, i as int);
-                lemma_gc_pending(s0, *self, i as int);
-                // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
-                assert(s0.n_entries() == self.n_entries() + 1);
-                assert(work <= (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
-                    requires
-                        s0.n_entries() - self.n_entries() == 1,
-                        work <= c_gc(),
-                ;
-            }
+            let Ghost(w) = self.gc_remove(id, Ghost(i));
+            return (cr, Ghost(w));
         }
         proof {
             lemma_gc_measure(s0, *self, i as int);

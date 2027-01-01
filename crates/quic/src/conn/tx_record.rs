@@ -1038,6 +1038,7 @@ impl Connection {
                 Connection::lemma_tx_levels(c, *self);
                 Connection::lemma_ended_same(c, *self);
                 Connection::lemma_sent_pto(c, *self);
+                assert(Connection::shut_on(c, *self)) by { reveal(Connection::tx_frame); }
                 Connection::lemma_stx_cut(c, *self);
                 Connection::lemma_stx_in_trans(o, c, *self);
             }
@@ -1056,7 +1057,7 @@ impl Connection {
             o.rs_view() is Some == c.rs_view() is Some,
             o.rs_view() matches Some(v) ==> c.rs_view()->0.pto_count == v.pto_count && c.rs_view()->0.rtt == v.rtt,
         ensures
-            c.pto_spec() <= o.pto_spec(),
+            c.pto_spec() == o.pto_spec(),
     {
         reveal(Connection::tx_frame);
         o.lemma_pto_spec_kept(c);

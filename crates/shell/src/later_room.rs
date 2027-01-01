@@ -63,7 +63,7 @@ proof fn lemma_sum_wider(h: Seq<Ev>, o: Map<int, int>, j: int, f: int, q: int, n
 }
 
 /// What `first_opened` finds, from `k` on.
-proof fn lemma_first_found(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: nat, n: nat)
+pub(crate) proof fn lemma_first_found(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: nat, n: nat)
     requires
         k <= n,
     ensures
@@ -142,6 +142,71 @@ proof fn lemma_names_whole(h: Seq<Ev>, cfg: SpecConfig, t: Life, z: Life, at: in
     } else {
         crate::blind::lemma_blind_names(h, t, z, at, d);
     }
+}
+
+/// The first datagram counted from, over more events: the same if there was one, else the first of those after.
+proof fn lemma_first_on(h: Seq<Ev>, a: Seq<Act>, from: Addr, k: nat, n: nat, m: nat)
+    requires
+        k <= n <= m,
+    ensures
+        first_opened(h, a, from, k, m) == if first_opened(h, a, from, k, n) < n {
+            first_opened(h, a, from, k, n)
+        } else {
+            first_opened(h, a, from, n, m)
+        },
+    decreases n - k,
+{
+    if k < n && !opened_from(h, a, from, k as int) {
+        lemma_first_on(h, a, from, k + 1, n, m);
+    }
+}
+
+/// `close_fits` counts no more at a clock read before which no more came.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_close_no_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: nat, n: nat, x: Addr)
+    requires
+        n <= h.len(),
+        bytes_from(h, cfg, l, t, x) <= bytes_from(h, cfg, l, n, x),
+    ensures
+        bytes_close(h, cfg, l, a, t, x) <= bytes_close(h, cfg, l, a, n, x),
+{
+    if t <= h.len() {
+        let k = forgot_at(a, x);
+        let (kt, kn) = (if k < t { k } else { t }, if k < n { k } else { n });
+        if t <= n {
+            crate::late_room::lemma_from_mono(h, cfg, l, t, n, x);
+            lemma_first_found(h, a, x, kt, t);
+            if k <= t {
+                lemma_first_on(h, a, x, k, t, n);
+                lemma_first_found(h, a, x, t, n);
+                lemma_first_found(h, a, x, k, n);
+            }
+        } else {
+            crate::late_room::lemma_from_mono(h, cfg, l, n, t, x);
+            crate::late_room::lemma_from_mono(h, cfg, l, kn, kt, x);
+            lemma_first_found(h, a, x, kt, t);
+            lemma_first_found(h, a, x, kn, n);
+            if k <= n {
+                lemma_first_on(h, a, x, k, n, t);
+                lemma_first_found(h, a, x, n, t);
+            }
+            let (qt, qn) = (first_opened(h, a, x, kt, t), first_opened(h, a, x, kn, n));
+            crate::late_room::lemma_from_mono(h, cfg, l, qn, qt, x);
+        }
+    }
+}
+
+/// A close that does not fit at a clock read does not fit at one before which no more came.
+pub(crate) proof fn lemma_unfit_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: nat, n: nat, x: Addr)
+    requires
+        n <= h.len(),
+        bytes_from(h, cfg, l, t, x) <= bytes_from(h, cfg, l, n, x),
+        !close_fits(h, cfg, l, a, n, x),
+    ensures
+        !close_fits(h, cfg, l, a, t, x),
+{
+    hide(validated);
+    lemma_close_no_more(h, cfg, l, a, t, n, x);
 }
 
 /// What `bytes_close` is at an address other than the life's first: from the datagram `q` on.
@@ -362,6 +427,42 @@ pub(crate) proof fn lemma_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_unfit_either(h, cfg, run, units, ts, z, p, i, c, j, x, a, t as nat, o, pa);
 }
 
+/// Of the slot found at view `p`: it counts from the address the life began at, and `pa` is a path of its connection's.
+#[verifier::spinoff_prover]
+proof fn lemma_unfit_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, c: ConnId, j: int, pa: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ts),
+        0 <= p < units.len(),
+        0 <= j < ts.len(),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        j < led_of(run, units, p).0.ls.len(),
+        run[p].slots.contains_key(c),
+        0 <= born(ts[j]) < h.len(),
+        born(ts[j]) < run[p].hist.len(),
+        run[p].slots[c].addrs.contains_key(pa),
+    ensures
+        run[p].slots[c].addrs.contains_key(0) && run[p].slots[c].addrs[0] == ev_peer(h[born(ts[j])]),
+        run[p].slots[c].q.h3s.conn.paths.paths.has(pa),
+        crate::slot_paths::addrs_apart(run[p].slots[c].addrs),
+{
+    hide(server_ok_run);
+    lemma_slot_home(h, cfg, run, units, ts, p, j, c);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, p);
+    let slot = run[p].slots[c];
+    assert(crate::slot_paths::slot_on_paths(slot) && crate::slot_paths::addrs_apart(slot.addrs)) by {
+        reveal(crate::slot_paths::slots_on_paths);
+    }
+    assert(slot.addrs.contains_key(0) && slot.addrs[0] == ev_peer(h[born(ts[j])])) by {
+        reveal(home_is);
+    }
+    assert(slot.q.h3s.conn.paths.paths.has(pa)) by {
+        quic::api_spec::conn_paths::lemma_conn_paths(slot.q.h3s.conn);
+        assert(slot.addrs.dom().contains(pa));
+    }
+}
+
 /// `lemma_unfit`'s counts, at whichever address the path goes to: the one the life began at is the first path's (`lemma_unfit_count`).
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_unfit_either(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, z: Life, p: int, i: int, c: ConnId, j: int,
@@ -401,20 +502,9 @@ pub(crate) proof fn lemma_unfit_either(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     ensures
         !close_fits(h, cfg, z, a, t, x),
 {
-    lemma_slot_home(h, cfg, run, units, ts, p, j, c);
+    hide(server_ok_run);
+    lemma_unfit_slot(h, cfg, run, units, ts, p, c, j, pa);
     let home = ev_peer(h[born(ts[j])]);
-    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, p);
-    let slot = run[p].slots[c];
-    assert(crate::slot_paths::slot_on_paths(slot) && crate::slot_paths::addrs_apart(slot.addrs)) by {
-        reveal(crate::slot_paths::slots_on_paths);
-    }
-    assert(slot.addrs.contains_key(0) && slot.addrs[0] == home) by {
-        reveal(home_is);
-    }
-    assert(slot.q.h3s.conn.paths.paths.has(pa)) by {
-        quic::api_spec::conn_paths::lemma_conn_paths(slot.q.h3s.conn);
-        assert(slot.addrs.dom().contains(pa));
-    }
     if x == home {
         assert(pa == 0);
         lemma_unfit_count(h, cfg, run, units, ts, z, p, c, j, x, a, t as nat, o);

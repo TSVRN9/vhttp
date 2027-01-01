@@ -26,7 +26,7 @@ use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_tx_kp, qs_updated};
+use quictls::api_spec::qs_kp::{qs_poll_close, qs_tx_kp, qs_updated};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::h3s_step_transmit;
 use quic::datagram::SpecOutDatagram;
@@ -894,7 +894,7 @@ proof fn lemma_poll_active(a: SpecH3Server, b: SpecH3Server, now: u64, dg: Optio
 #[verifier::spinoff_prover]
 proof fn lemma_closed_active(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
     requires
-        qs_aead_close(qs_updated(a, now, sends), m, now),
+        qs_poll_close(qs_updated(a, now, sends), m, now),
     ensures
         m.h3s.conn.paths.paths == a.h3s.conn.paths.paths,
 {
@@ -911,11 +911,11 @@ proof fn lemma_send_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Optio
     requires
         transmit_step(a, now, b, p, out),
     ensures
-        qs_aead_close(qs_updated(a, now, p is Some), m, now),
+        qs_poll_close(qs_updated(a, now, p is Some), m, now),
         qs_tx_kp(m, now, b, p, out),
 {
     reveal(transmit_step);
-    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
+    choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
 }
 
 #[verifier::spinoff_prover]

@@ -62,19 +62,19 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::accept(cfg, d, path, now, r, tp, Tracked(b))
     }
 
-    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
-        CapVec<AppEvent>) {
-        QuicServerG::<'a, C, T, H, S>::receive(self, d, path, now, r, Tracked(b))
+    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, spare: bool, Tracked(b): Tracked<&mut Budget>) -> (out:
+        (CapVec<AppEvent>, bool)) {
+        QuicServerG::<'a, C, T, H, S>::receive(self, d, path, now, r, spare, Tracked(b))
     }
 
     fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>)) {
         QuicServerG::<'a, C, T, H, S>::transmit(self, now, Tracked(b))
     }
 
-    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >) {
-        QuicServerG::<'a, C, T, H, S>::on_timeout(self, now, rand, Tracked(b))
+        QuicServerG::<'a, C, T, H, S>::on_timeout(self, now, rand, ids, Tracked(b))
     }
 
     fn pump_backlog(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (

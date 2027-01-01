@@ -342,6 +342,7 @@ proof fn lemma_road_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         stays(h, cfg, l, l.acts.drop_last(), s + 1),
         took_or_why(h, cfg, l, l.acts.drop_last(), s) || kept_or_why(h, cfg, l, l.acts.drop_last()),
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        took_last(l.acts.drop_last(), s),
         !spent(h, cfg, l, l.acts.drop_last()),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, l.acts.drop_last()), k) < spent_count(k),
         last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, current_path(h, cfg, l, l.acts.drop_last())),
@@ -349,7 +350,7 @@ proof fn lemma_road_held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         gone_ok(h, cfg, l, l.acts.drop_last()),
 {
     let a = l.acts.drop_last();
-    assert(took_last(a, s));
+    assert(crate::gone_first::took_far(a, s));
     assert(!asked_ever(h, a));
     lemma_quiet_after(a, s);
     if exists|n: int| #[trigger] waited_at(h, cfg, l, a, n) {
@@ -474,6 +475,7 @@ proof fn lemma_road_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
         held_close_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s),
+        took_last(ls[j].acts.drop_last(), s),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, ls[j].acts.drop_last()), k) < spent_count(k),
         !spent(h, cfg, ls[j], ls[j].acts.drop_last()),
         stays(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1),
@@ -585,6 +587,7 @@ proof fn lemma_road_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         life_timed(h, l),
         l.acts.len() > 0 && l.acts.last() is Gone,
         held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        took_last(l.acts.drop_last(), s),
     ensures
         0 <= r.0 < units.len(),
         led_of(run, units, r.0).0.who.contains_key(r.1) && led_of(run, units, r.0).0.who[r.1] == j,
@@ -652,13 +655,13 @@ pub proof fn lemma_road_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         rtts_told(h, cfg, ls, run, units),
         ends_road(h, cfg, ls, run, units),
         // the road: from the packet, or the timer's unit, on; and the close was held back on the path the connection is on in the end
-        forall|s: int| #[trigger] held_close_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s) ==> stays(
+        forall|s: int| #[trigger] held_close_at(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at, s) ==> took_last(ls[j].acts.drop_last(), s) && (stays(
             h,
             cfg,
             ls[j],
             ls[j].acts.drop_last(),
             s + 1,
-        ) || no_path_act(ls[j].acts.drop_last(), s),
+        ) || no_path_act(ls[j].acts.drop_last(), s)),
         forall|m: int, c: ConnId| 0 <= m < units.len() && led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j
             ==> stays(h, cfg, ls[j], ls[j].acts.drop_last(), #[trigger] whole_of(run, units, m)[led_of(run, units, m).0.who[c]].len() as int),
         held_on_path(h, cfg, run, units, ls[j], j),

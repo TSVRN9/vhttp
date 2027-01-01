@@ -26,7 +26,7 @@ proof fn lemma_mid_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
-        new.stash == stash_after(old, s3c, d, path),
+        new.stash == stash_after(old, s3c, d, path) || new.stash is None,
         qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),
 {
 }
@@ -34,7 +34,7 @@ proof fn lemma_mid_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
 #[verifier::spinoff_prover]
 proof fn lemma_kept_has(old: SpecQuicServer, d: Seq<u8>, path: PathId, new: SpecQuicServer, ev: Seq<AppEvent>, s3c: SpecQuicServer)
     requires
-        new.stash == stash_after(old, s3c, d, path),
+        new.stash == stash_after(old, s3c, d, path) || new.stash is None,
         qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),
     ensures
         new.stash is None || new.stash == old.stash || new.stash == Some((d, path)) && new.h3s.conn.paths.paths.has(path),

@@ -874,6 +874,17 @@ pub(crate) proof fn lemma_late_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     lemma_late_long_from(h, cfg, run, units, ts, ls, j, x, i, c, v, n, m, f);
 }
 
+/// A period that ends after the clock, told of the view, is the connection kept.
+proof fn lemma_late_witness(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, till: int)
+    requires
+        till > run[i].last_now,
+        state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(till), None), run[i].slots[c].q.h3s.conn),
+    ensures
+        long_kept(run, units, i, c),
+{
+    reveal(long_kept);
+}
+
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_late_long_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId, v: int, n: int, m: int, f: Seq<Act>)
     requires
@@ -890,6 +901,7 @@ pub(crate) proof fn lemma_late_long_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     ensures
         long_kept(run, units, i, c),
 {
+    hide(run_ok);
     reveal(crate::gone_lift::lift_from);
     reveal(then_given);
     let z = ls[j];
@@ -904,14 +916,30 @@ pub(crate) proof fn lemma_late_long_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     }
     let (na, d, app, code) = lemma_late_in_run(h, a, e, n);
     let k = lemma_late_found(h, cfg, run, units, ts, i, c, j, na, d, app, code);
+    assert(counts_seen(h, cfg, z, f, run[m].slots[c], run[m].last_now, x) && late_end_unit(run, units, m, i, c));
+    assert(kept_for(h, cfg, z, f, false) == kept_for(h, cfg, z, e.take(n + 1), false) && time_of(h, e) == run[i].last_now);
+    lemma_late_kept(h, cfg, run, units, z, f, m, i, k, c, d, app, code, x);
+}
+
+/// The end of `lemma_late_long_from` (split off for the rlimit): the period that transmit `k`'s close started is not over at view `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_late_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, z: Life, f: Seq<Act>, m: int, i: int, k: int, c: ConnId,
+    d: int, app: bool, code: u64, x: Addr)
+    requires
+        explained(h, cfg, run, units),
+        late_end_unit(run, units, m, i, c),
+        counts_seen(h, cfg, z, f, run[m].slots[c], run[m].last_now, x),
+        logged_by(run, k, i, c, d),
+        sends_in(units, k, c),
+        first_choice(run[k + 1].slots[c].q.h3s.conn, d, app, code),
+        run[k].last_now + kept_for(h, cfg, z, f, false) > run[i].last_now,
+    ensures
+        long_kept(run, units, i, c),
+{
     reveal(sends_in);
     reveal(logged_by);
     let s = lemma_late_long(h, cfg, run, units, z, f, m, i, k, c, d, app, code, x);
-    let till = late_end(run, k, s);
-    assert(till > run[i].last_now);
-    assert(long_kept(run, units, i, c)) by {
-        reveal(long_kept);
-    }
+    lemma_late_witness(run, units, i, c, late_end(run, k, s));
 }
 
 #[verifier::spinoff_prover]

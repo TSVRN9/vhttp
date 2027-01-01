@@ -325,7 +325,7 @@ fn an_id_held_by_a_path_that_failed_its_mtu_check_is_no_path() {
     t.send(0, L0.to_vec(), vec![Frame::Ping], 5_000);
     assert_eq!(t.c.active_path(), 0);
     let late = 4_000_000;
-    t.c.on_timeout_b(late, &rnd(33), Tracked::assume_new());
+    t.c.on_timeout_b(late, &rnd(33), true, Tracked::assume_new());
     t.drain(late);
     t.send(1, other, vec![Frame::Ping], late + 1_000);
     t.send(0, L0.to_vec(), vec![Frame::Ping], late + 2_000);

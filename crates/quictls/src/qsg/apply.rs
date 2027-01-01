@@ -349,6 +349,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 alert_closed(old(self).view().h3s.conn, old(self).view().tls.wire) && crate::api_spec::qs_credit::app_done(
                     old(self).view().h3s.conn, old(self).view().tls)
             },
+            // Once TLS has failed, the parameters it read are the connection's too.
+            crate::api_spec::qs_view::failed_heard(old(self).view().h3s.conn, old(self).view().tls),
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -470,6 +472,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_done_same(self.view().h3s.conn, v0.h3s.conn);
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tls_out(v0.h3s.conn);
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tls_out(self.view().h3s.conn);
             lemma_rx_run_same(v0.h3s.conn, self.view().h3s.conn);
             quic::api_spec::conn_rx::lemma_turned_same(v0.h3s.conn, self.view().h3s.conn);
             lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);

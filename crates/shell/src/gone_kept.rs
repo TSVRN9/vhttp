@@ -177,7 +177,7 @@ proof fn lemma_datagram_ended(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
         new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
-        !(route_spec(old.route, d) is Reset) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
+        !(shell_route(old, d, from) is Reset) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
     ensures
         unit_ended(old.slots[c].q, new.slots[c].q, now, false),
         deaf(old.slots[c].q.log, new.slots[c].q.log),
@@ -370,6 +370,8 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
         n.addrs.contains_key(0),
     ensures
         n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l, f, false),
+        // With one path the two are one: the period is neither shorter nor longer than the acts say.
+        (forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0) ==> 3 * n.q.h3s.conn.v_pto_spec() == kept_for(h, cfg, l, f, false),
 {
     let (a, b) = (s.q.h3s.conn, n.q.h3s.conn);
     let (v, w) = (a.ld.now_state().v, b.ld.now_state().v);
@@ -398,6 +400,9 @@ proof fn lemma_pto_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: Sp
     lemma_pto_tail(n);
     assert(rtt_base(w.rtt[0], mad, PacketKind::OneRtt) == rtt_base(rtt(h, cfg, l, f, x), mad, PacketKind::OneRtt));
     lemma_three(h, cfg, l, f, x);
+    if forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0 {
+        crate::pto_one::lemma_pto_one(n);
+    }
 }
 
 // =====================================================================================================================
@@ -1793,6 +1798,18 @@ pub proof fn lemma_woven_first(e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: 
     crate::fits_run::lemma_weave_first(z, addrs, false, o, b, xs, 1);
     assert(g.take(one.len() as int) == one);
     assert(g.take(b.len() as int + 1) =~= one.take(b.len() as int + 1));
+    lemma_woven_unsent(z, addrs, o, b, xs);
+}
+
+/// Recovery's acts send nothing.
+pub proof fn lemma_woven_unsent(z: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        0 <= o <= z.steps.len(),
+        forall|t: int| 0 <= t < xs.len() ==> !((#[trigger] xs[t]) is Sent),
+    ensures
+        forall|t: int| b.len() <= t < woven(z, addrs, false, o, b, xs).len() ==> !((#[trigger] woven(z, addrs, false, o, b, xs)[t]) is Sent),
+{
+    let g = woven(z, addrs, false, o, b, xs);
     let q = |a: Act| !(a is Sent);
     assert(steps_all(z, addrs, o, q)) by {
         reveal(steps_all);
@@ -1811,7 +1828,7 @@ pub proof fn lemma_woven_first(e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: 
     }
     crate::home_full::lemma_on_woven(z, addrs, false, o, b, xs, q);
     reveal(goes_on);
-    assert forall|t: int| b.len() < t < g.len() implies !((#[trigger] g[t]) is Sent) by {
+    assert forall|t: int| b.len() <= t < g.len() implies !((#[trigger] g[t]) is Sent) by {
         assert(q(g[t]));
     }
 }
@@ -2001,6 +2018,7 @@ pub proof fn lemma_counts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         homebody(h, a, x),
         time_of(h, a) == now,
         s.addrs.contains_key(0),
+        crate::home_ack::one_addr(s.addrs, 0, x),
 {
     reveal(counts_seen);
     reveal(crate::home_pto::seen_all);
@@ -2010,7 +2028,7 @@ pub proof fn lemma_counts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 
 /// Three times the PTO that the unit `m`, which ended it, left.
 #[verifier::spinoff_prover]
-proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, f: Seq<Act>, m: int, c: ConnId, timed: bool, x: Addr)
+pub(crate) proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, f: Seq<Act>, m: int, c: ConnId, timed: bool, x: Addr)
     requires
         run_ok(h, cfg, run, units),
         0 <= m < units.len(),
@@ -2022,8 +2040,10 @@ proof fn lemma_ender_pto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[m].slots[c].addrs.contains_key(0),
     ensures
         ({
-            let p = run[m + 1].slots[c].q.h3s.conn.v_pto_spec();
-            p == u64::MAX || 3 * p >= kept_for(h, cfg, l, f, false)
+            let (p, n) = (run[m + 1].slots[c].q.h3s.conn.v_pto_spec(), run[m + 1].slots[c]);
+            &&& p == u64::MAX || 3 * p >= kept_for(h, cfg, l, f, false)
+            // with the one path the two are one
+            &&& (forall|q: PathId| #[trigger] n.addrs.contains_key(q) <==> q == 0) ==> 3 * p == kept_for(h, cfg, l, f, false)
         }),
 {
     let (s, n) = (run[m].slots[c], run[m + 1].slots[c]);

@@ -303,7 +303,7 @@ pub proof fn lemma_step_logs(o: SpecQuicServer, now: u64, q: SpecQuicServer, p: 
     reveal(poll_from);
     reveal(poll_gave);
     let i = quictls::api_spec::qs_kp::qs_updated(o, now, true);
-    let m = choose|m: SpecQuicServer| #[trigger] quictls::api_spec::qs_kp::qs_aead_close(i, m, now) && quictls::api_spec::qs_kp::qs_tx_kp(m, now, q, Some(p), out);
+    let m = choose|m: SpecQuicServer| #[trigger] quictls::api_spec::qs_kp::qs_poll_close(i, m, now) && quictls::api_spec::qs_kp::qs_tx_kp(m, now, q, Some(p), out);
     assert(i.log == o.log && m.log == i.log);
     assert(q.log == m.log) by {
         reveal(quictls::api_spec::qs_kp::qs_tx_kp);

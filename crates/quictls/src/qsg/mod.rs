@@ -42,6 +42,8 @@ pub mod given;
 pub mod given_pump;
 pub mod got;
 pub mod hello;
+#[cfg(verus_keep_ghost)]
+pub mod hello_params;
 pub mod inv;
 pub mod keychg;
 pub mod keys;
@@ -71,6 +73,8 @@ pub mod rans;
 #[cfg(verus_keep_ghost)]
 pub mod cuts;
 #[cfg(verus_keep_ghost)]
+pub mod aead_end;
+#[cfg(verus_keep_ghost)]
 pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod went;
@@ -94,6 +98,8 @@ pub mod heard_lead;
 #[cfg(verus_keep_ghost)]
 pub mod heard_one;
 #[cfg(verus_keep_ghost)]
+pub mod fed_one;
+#[cfg(verus_keep_ghost)]
 pub mod unheard;
 pub mod tls_tp;
 /// Proof only.
@@ -101,6 +107,8 @@ pub mod tls_tp;
 pub mod born_rtt;
 #[cfg(verus_keep_ghost)]
 mod born_side;
+#[cfg(verus_keep_ghost)]
+pub mod born_frames;
 #[cfg(verus_keep_ghost)]
 pub mod tls_rtt;
 

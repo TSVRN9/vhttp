@@ -322,7 +322,7 @@ proof fn lemma_feed_plain(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: Spe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_pump_plain(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer,
+pub(crate) proof fn lemma_pump_plain(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer,
     v2: SpecQuicServer, v3: SpecQuicServer)
     requires
         pump_mid(old, now, r, new, ev, v1, v2, v3),
@@ -529,19 +529,19 @@ pub proof fn lemma_ended_mute(old: SpecQuicServer, new: SpecQuicServer)
         lemma_receive_mute(old, d, path, now, r, new, ev);
     } else if exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev) {
         let (now, rand, ev) = choose|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev);
-        lemma_timeout_known(false, true, old, now, rand, new, ev);
+        lemma_timeout_known(false, (true, true), old, now, rand, new, ev);
     } else if exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, now, r, new, ev, p) {
         let (now, r, ev, p) = choose|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
             pump_step(old, now, r, new, ev, p);
         lemma_backlog_mute(old, now, r, new, ev, p);
     } else if exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev) {
         let (d, now, ev) = choose|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev);
-        lemma_reset_known(false, true, old, d, now, new, ev);
+        lemma_reset_known(false, (true, true), old, d, now, new, ev);
     } else if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {
         let (now, p, o) = choose|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o);
-        lemma_transmit_known(false, true, old, now, new, p, o);
+        lemma_transmit_known(false, (true, true), old, now, new, p, o);
     } else {
-        lemma_app_known(false, true, old, new);
+        lemma_app_known(false, (true, true), old, new);
     }
 }
 
@@ -561,7 +561,7 @@ pub proof fn lemma_app_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, 
     if !(new.h3s.conn.v_phase_spec() is Closing) {
         reveal(transmit_step);
         let i = qs_updated(old, now, p is Some);
-        let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+        let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
         reveal(qs_tx_kp);
         let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (
         dg matches Some(x) ==> p == Some(x.path));

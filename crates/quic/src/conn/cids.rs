@@ -158,24 +158,6 @@ proof fn lemma_current_used(e: Seq<crate::cid::PeerEntry>, rpt: u64, s: u64, cur
     }
 }
 
-/// The current ID `cur` is the only entry of its sequence number (`rewrite_active`, split for the rlimit).
-proof fn lemma_current_alone(e: Seq<crate::cid::PeerEntry>, rpt: u64, now: u64, cur: Seq<u8>)
-    requires
-        crate::cid::peer_sorted(e),
-        exists|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == now && e[w].3 && cur == e[w].1@,
-    ensures
-        forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == now ==> e[i].1@ == cur,
-{
-    let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == now && e[w].3 && cur == e[w].1@;
-    assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == now implies e[i].1@ == cur by {
-        if i < w {
-            assert(e[i].0 < e[w].0);
-        } else if w < i {
-            assert(e[w].0 < e[i].0);
-        }
-    }
-}
-
 impl Connection {
     /// `wf` without `wf_dcids`.
     pub(super) open(super) spec fn wf_rest(&self) -> bool {
@@ -1533,70 +1515,63 @@ impl Connection {
         super::hist::lemma_used_step(o.paths, e0, o.peer_cids.current_spec(), e1, self.peer_cids.current_spec(), o.closed_spec(), Some(c));
     }
 
-    /// `use_next` under `fresh_dcid` took the unused ID `c`: no path holds it, and `q` may take it (split for the rlimit).
+    /// `hold_dcid` of a CID that `q` just took unused: nothing went under it on `q`, so while open the path is `lone` (split from `fresh_dcid`
+    /// for the rlimit).
     #[verifier::spinoff_prover]
-    proof fn lemma_next_taken(&self, s0: Connection, q: PathId, c: Seq<u8>)
+    fn hold_fresh(&mut self, q: PathId, c: &[u8])
         requires
-            s0.wf_rest(),
-            s0.dcids_weak(),
-            s0.paths.has(q),
-            s0.may_drop(q),
-            self.peer_cids.wf(),
-            *self == (Connection { peer_cids: self.peer_cids, ..s0 }),
-            self.peer_cids.received_cids() == s0.peer_cids.received_cids(),
-            self.peer_cids.current_spec() == s0.peer_cids.current_spec(),
-            self.peer_cids.largest_rpt_spec() == s0.peer_cids.largest_rpt_spec(),
-            self.peer_cids.zero_len_spec() == s0.peer_cids.zero_len_spec(),
-            self.peer_cids.acked() == s0.peer_cids.acked(),
-            self.peer_cids.retire_pending_spec() == s0.peer_cids.retire_pending_spec(),
-            self.peer_cids.retire_unacked_spec() == s0.peer_cids.retire_unacked_spec(),
-            forall|x: u64| #[trigger] self.peer_cids.evicted(x) == s0.peer_cids.evicted(x),
-            peer_has_cid(self.peer_cids.entries(), c),
-            exists|i: int|
-                0 <= i < s0.peer_cids.entries().len() && !(#[trigger] s0.peer_cids.entries()[i]).3 && c
-                    == s0.peer_cids.entries()[i].1@ && self.peer_cids.entries() == s0.peer_cids.entries().update(
-                    i,
-                    (
-                        s0.peer_cids.entries()[i].0,
-                        s0.peer_cids.entries()[i].1,
-                        s0.peer_cids.entries()[i].2,
-                        true,
-                        s0.peer_cids.entries()[i].4,
-                    ),
-                ),
-        ensures
-            self.unused_unheld(),
-            c.len() <= MAX_CID_LEN,
-            !super::hist::cid_in_use(self.paths, c),
-            forall|x: Seq<u8>| #[trigger]
-                peer_has_cid(self.peer_cids.entries(), x) == peer_has_cid(s0.peer_cids.entries(), x),
-            self.may_take(q, c),
-            self.may_drop(q),
-            self.dcids_weak(),
-            Connection::ids_kept(s0, *self),
+            old(self).wf_rest_but(Some(c@)),
+            old(self).dcids_weak(),
+            old(self).paths.has(q),
+            old(self).may_drop(q),
+            old(self).may_take(q, c@),
+            c@.len() <= MAX_CID_LEN,
             forall|i: int|
-                0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3 ==> self.peer_cids.entries()[i].1@ != c,
-            self.wf_rest_but(Some(c)),
-            self.wf_hist_but(Some(c)),
-            self.wf_went(),
-            !self.closed_spec() && crate::api_spec::cid_hist::cid_tied(s0.peer_cids.received_cids(), c) ==> forall|r: PathId|
-                !#[trigger] crate::api_spec::cid_hist::cid_held(self.paths, r, c),
+                0 <= i < old(self).peer_cids.entries().len() && !(#[trigger] old(self).peer_cids.entries()[i]).3
+                    ==> old(self).peer_cids.entries()[i].1@ != c@,
+            !old(self).closed_spec() ==> (crate::api_spec::cid_hist::cid_tied(old(self).peer_cids.received_cids(), c@)
+                ==> !crate::api_spec::cid_hist::cid_held(old(self).paths, q, c@) && forall|r: PathId| #[trigger] crate::api_spec::cid_hist::cid_held(
+                old(self).paths, r, c@) ==> old(self).paths.has(r) && old(self).paths.path(r).dcid == Some(c@)),
+            peer_has_cid(old(self).peer_cids.entries(), c@),
+        ensures
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::moved_dcid(*old(self), *final(self)),
+            final(self).crypto_same(*old(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).peer_cids == old(self).peer_cids,
+            kept(old(self).paths, final(self).paths, q),
+            final(self).paths.path(q) == (SpecPath {
+                lone: final(self).paths.path(q).lone,
+                ..crate::path::dcid_set(old(self).paths.path(q), Some(c@), !old(self).closed_spec())
+            }),
+            final(self).peer_used_kept(*old(self)),
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
-        reveal(parts::wf_parts);
-        self.lemma_marked(s0, c);
-        self.lemma_marked_hist(s0, c);
-        assert(!super::hist::cid_in_use(self.paths, c));
-        self.lemma_may_first(q, c);
-        // never held: a live ID that a path held is a used one
-        if !self.closed_spec() && crate::api_spec::cid_hist::cid_tied(s0.peer_cids.received_cids(), c) {
-            reveal(parts::wf_hist);
-            assert(s0.wf_hist());
-            let e = s0.peer_cids.entries();
-            let w = choose|w: int| 0 <= w < e.len() && !(#[trigger] e[w]).3 && c == e[w].1@;
-            assert forall|r: PathId| !#[trigger] crate::api_spec::cid_hist::cid_held(self.paths, r, c) by {
-                if crate::api_spec::cid_hist::cid_held(self.paths, r, c) {
-                    assert(crate::api_spec::cid_hist::cid_held(s0.paths, r, e[w].1@));
-                }
+        proof { reveal(Connection::moved_dcid); }
+        let ghost s1 = *self;
+        self.hold_dcid(q, Some(c));
+        if !self.is_closed() {
+            let ghost s2 = *self;
+            proof {
+                reveal(parts::wf_parts);
+                self.paths.lemma_wf();
+                assert(s2.paths.has(q));
+            }
+            self.paths.set_lone(q, true);
+            proof {
+                self.lemma_made_lone(s1, s2, q, c@);
+                Connection::lemma_rx_quiet_trans(s1, s2, *self);
             }
         }
     }
@@ -1658,24 +1633,25 @@ impl Connection {
             None => false,
             Some(c) => {
                 proof {
-                    self.lemma_next_taken(s0, q, c@);
+                    self.lemma_marked(s0, c@);
+                    self.lemma_marked_hist(s0, c@);
+                    assert(!super::hist::cid_in_use(self.paths, c@));
+                    self.lemma_may_first(q, c@);
+                    // never held: a live ID that a path held is a used one
+                    if !self.closed_spec() && crate::api_spec::cid_hist::cid_tied(s0.peer_cids.received_cids(), c@) {
+                        reveal(parts::wf_hist);
+                        assert(s0.wf_hist());
+                        let e = s0.peer_cids.entries();
+                        let w = choose|w: int| 0 <= w < e.len() && !(#[trigger] e[w]).3 && c@ == e[w].1@;
+                        assert forall|r: PathId| !#[trigger] crate::api_spec::cid_hist::cid_held(self.paths, r, c@) by {
+                            if crate::api_spec::cid_hist::cid_held(self.paths, r, c@) {
+                                assert(crate::api_spec::cid_hist::cid_held(s0.paths, r, e[w].1@));
+                            }
+                        }
+                    }
                 }
                 proof { Budget::ask(bud, m_cid()); }
-                let ghost s1 = *self;
-                self.hold_dcid(q, Some(c.as_slice()));
-                if !self.is_closed() {
-                    let ghost s2 = *self;
-                    proof {
-                        reveal(parts::wf_parts);
-                        self.paths.lemma_wf();
-                        assert(s2.paths.has(q));
-                    }
-                    self.paths.set_lone(q, true);
-                    proof {
-                        self.lemma_made_lone(s1, s2, q, c@);
-                        Connection::lemma_rx_quiet_trans(s1, s2, *self);
-                    }
-                }
+                self.hold_fresh(q, c.as_slice());
                 true
             },
         }
@@ -3473,7 +3449,33 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        hide(Connection::rx_quiet_any);
+        self.part_run(path, g, newest, Tracked(bud));
+        proof { Connection::lemma_parting_open(*old(self), *self); }
+    }
+
+    /// `part_from`, what the split leaves alone said as one (`parting`, for the rlimit).
+    #[verifier::spinoff_prover]
+    fn part_run(&mut self, path: PathId, g: PathId, newest: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_path_walk() + crate::cid::c_pc_walk(),
+            old(self).wf_rest(),
+            old(self).paths.path(old(self).paths.active_spec()).dcid is Some,
+            old(self).unused_unheld(),
+            old(self).paths.has(path),
+            forall|q: PathId| #[trigger] old(self).paths.has(q) ==> old(self).not_stale(q),
+            old(self).paths.has(g) && !old(self).pair_ok(g, path),
+            forall|q: PathId| #[trigger] old(self).paths.has(q) && !old(self).pair_ok(q, path)
+                ==> Connection::rank_of(old(self).paths.path(q)) <= Connection::rank_of(old(self).paths.path(g)),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+            old(bud).n() - final(bud).n() <= c_path_walk() + crate::cid::c_pc_walk(),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            Connection::none_robbed(*old(self), *final(self)),
+            forall|q: PathId| #[trigger] final(self).paths.has(q) ==> final(self).not_stale(q),
+            Connection::parting(*old(self), *final(self)),
+    {
+        hide(Connection::rank_of);
         proof { assert(self.paths.wf()) by { reveal(parts::wf_parts); } self.paths.lemma_wf(); }
         let ghost s0 = *self;
         let a = self.paths.active();
@@ -4625,9 +4627,7 @@ impl Connection {
             self.peer_cids.lemma_wf();
         }
         let cur = self.peer_cids.current(Tracked(bud));
-        proof {
-            lemma_current_alone(self.peer_cids.entries(), self.peer_cids.largest_rpt_spec(), self.peer_cids.current_spec(), cur@);
-        }
+        proof { self.peer_cids.lemma_current_only(cur@); }
         let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
         let taken = self.cur_taken(a, cur.as_slice(), Tracked(bud));
         if taken && self.fresh_dcid(a, Tracked(bud)) {
@@ -6410,6 +6410,8 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
             old(self).paths.may_ask(q),
+            // a challenge that went and whose time runs is not replaced (RFC 9000 §8.2.3)
+            crate::path::timed(old(self).paths.path(q)) ==> crate::path::expired(old(self).paths.path(q), now),
         ensures
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -6950,6 +6952,7 @@ impl Connection {
             old(self).paths.has(q),
             old(self).chal_used <= 3,
             go ==> old(self).paths.may_ask(q),
+            go && crate::path::timed(old(self).paths.path(q)) ==> crate::path::expired(old(self).paths.path(q), now),
         ensures
             Connection::asks(*old(self), *final(self), now, rand@),
             final(self).wf(),

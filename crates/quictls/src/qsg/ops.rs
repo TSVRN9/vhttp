@@ -129,7 +129,7 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
 proof fn lemma_seal_ends(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, v1: SpecQuicServer, now: u64,
     dg: Option<quic::datagram::SpecOutDatagram>, r: Option<PathId>, out: Seq<u8>)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         qsg_conn_ok(m0),
         kp_pre(m0),
         h3_on(m0),
@@ -158,7 +158,7 @@ proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer
         qs_kp_inv(v0),
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
         crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         m.h3s == m0.h3s,
         qs_tx_kp(m, now, new, r, out),
         r is Some,
@@ -175,7 +175,7 @@ proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer
 /// What AEAD_LIMIT_REACHED's close, or none, leaves of the server for `seal` (split from `transmit_run`).
 proof fn lemma_run_closed(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         v_fed_kept(m0.h3s.conn, v0.h3s.conn),
         v_crypto_held_ok(v0.h3s.conn),
         quic::api::conn::conn_inv(m0.h3s.conn),
@@ -205,7 +205,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         quic::api::conn::conn_inv(v0.h3s.conn),
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
         crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
         r is Some ==> out.len() == quic::datagram::packets_len(new.h3s.conn.v_out_log().last().packets),
         h3s_held_ok(new.h3s),
@@ -237,7 +237,121 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         reveal(crate::api_spec::qs_step::both_kept);
     }
     crate::api_spec::qs_nums::lemma_live_ahead(v0);
+    assert(crate::api_spec::qs_ate::all_queued(v0));
+    lemma_run_flight(v0, m0, now, new, r, out);
     lemma_transmit_composes(v0, now, m, new, r, out);
+}
+
+/// `flight_shown` of what `transmit_run` did: a datagram with more than a close went from an open connection, which holds
+/// in its CRYPTO streams all that TLS answered with (`all_queued`).
+#[verifier::spinoff_prover]
+proof fn lemma_run_flight(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        crate::api_spec::qs_ate::all_queued(v0),
+        quic::api::conn::conn_inv(v0.h3s.conn),
+        qs_poll_close(v0, m0, now),
+        qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
+    ensures
+        crate::api_spec::qs_ate::flight_shown(v0, new),
+{
+    hide(quic::api::conn::conn_inv);
+    reveal(crate::api_spec::qs_ate::flight_shown);
+    let (a, b) = (v0.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log());
+    let answered = crate::api_spec::qs_tls::tls_sent(crate::api_spec::qs_tls::answers(v0.log), PacketKind::Handshake);
+    if a.len() < b.len() && crate::api_spec::qs_ate::carries_hello(b.last()) && answered.len() > 0 {
+        lemma_hello_from_open(v0, m0, now, new, r, out);
+        lemma_open_shown(v0);
+    }
+}
+
+/// A datagram that may carry the ServerHello went from an open connection with the Initial space in use.
+#[verifier::spinoff_prover]
+proof fn lemma_hello_from_open(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_poll_close(v0, m0, now),
+        qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
+        v0.v_conn_spec().v_out_log().len() < new.v_conn_spec().v_out_log().len(),
+        crate::api_spec::qs_ate::carries_hello(new.v_conn_spec().v_out_log().last()),
+    ensures
+        v0.h3s.conn.v_phase_spec() is Open,
+        v0.h3s.conn.v_live(PacketKind::Initial),
+{
+    let m = with_kp(m0, qs_updated(v0, now, r is Some));
+    assert(m0 != v0 ==> m0.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log() && !(m0.h3s.conn.v_phase_spec() is Open)) by {
+        if m0 != v0 {
+            reveal(conn_step_close);
+        }
+    }
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some
+        <==> dg is Some) && (dg matches Some(x) ==> r == Some(x.path));
+    lemma_transmit_facts(m.h3s, new.h3s, now, dg);
+    assert(dg is Some);
+    let d = dg->0;
+    assert(new.h3s.conn.v_out_log().last() == d);
+    lemma_sent_keyed(m.h3s.conn, new.h3s.conn, now, d);
+    lemma_hello_sent(m.h3s.conn, d);
+}
+
+/// Only a connection open and with the Initial space in use sends what may carry the ServerHello.
+#[verifier::spinoff_prover]
+proof fn lemma_hello_sent(o: SpecConn, d: quic::datagram::SpecOutDatagram)
+    requires
+        !(o.v_phase_spec() is Draining) && !(o.v_phase_spec() is Closed),
+        o.v_phase_spec() is Closing ==> quic::conn::only_close(d),
+        forall|i: int|
+            0 <= i < d.packets.len() ==> o.v_tx_keyed((#[trigger] d.packets[i]).kind) || d.packets[i].kind is OneRtt,
+        crate::api_spec::qs_ate::carries_hello(d),
+    ensures
+        o.v_phase_spec() is Open,
+        o.v_live(PacketKind::Initial),
+{
+    let (j, k) = choose|j: int, k: int|
+        0 <= j < d.packets.len() && d.packets[j].kind is Initial && 0 <= k < d.packets[j].frames.len()
+            && #[trigger] d.packets[j].frames[k] is Crypto;
+    assert(!quic::conn::only_close(d)) by {
+        assert(!(d.packets[j].frames[k] is ConnectionClose));
+    }
+    assert(o.v_tx_keyed(d.packets[j].kind) || d.packets[j].kind is OneRtt);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_keyed(o, PacketKind::Initial);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tx_live(o, PacketKind::Initial);
+}
+
+/// What a datagram sent says of the connection it left: its phase, and the keys of each packet.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_keyed(o: SpecConn, n: SpecConn, now: u64, d: quic::datagram::SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(o, n, now, Some(d)),
+    ensures
+        !(o.v_phase_spec() is Draining) && !(o.v_phase_spec() is Closed),
+        o.v_phase_spec() is Closing ==> quic::conn::only_close(d),
+        forall|i: int|
+            0 <= i < d.packets.len() ==> o.v_tx_keyed((#[trigger] d.packets[i]).kind) || d.packets[i].kind is OneRtt,
+{
+    assert(v_transmit_ok(o, n, d));
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(o, n, d);
+}
+
+/// An open connection with the Initial space in use has written all TLS answered with at the Handshake level.
+#[verifier::spinoff_prover]
+proof fn lemma_open_shown(v: SpecQuicServer)
+    requires
+        crate::api_spec::qs_ate::all_queued(v),
+        quic::api::conn::conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open,
+        v.h3s.conn.v_live(PacketKind::Initial),
+        crate::api_spec::qs_tls::tls_sent(crate::api_spec::qs_tls::answers(v.log), PacketKind::Handshake).len() > 0,
+    ensures
+        quic::conn::keys_shown(v.h3s.conn),
+{
+    let c = v.h3s.conn;
+    assert(c.v_live(PacketKind::Handshake));
+    assert(c.v_crypto_written_spec(PacketKind::Handshake) == crate::api_spec::qs_tls::tls_sent(
+        crate::api_spec::qs_tls::answers(v.log), PacketKind::Handshake)) by {
+        reveal(crate::api_spec::qs_ate::all_queued);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_written_spec(c, PacketKind::Handshake);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tls_out(c);
 }
 
 /// `qs_tx_kp` from its parts: the poll of `m` (`v1` after it, its key phase as the protection left it) and the key sync.
@@ -340,6 +454,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(v.h3s.conn.v_phase_spec() is Open ==> !(v.tls.hs.phase is Failed)) by {
             self.tls.lemma_wf();
             reveal(super::inv::qsg_known_ok);
+        }
+        assert(crate::api_spec::qs_view::failed_heard(v.h3s.conn, v.tls)) by {
+            reveal(super::inv::qsg_done_ok);
         }
         crate::api_spec::qs_gone::lemma_gone(v);
         reveal(crate::api_spec::qs_link::taken_same);
@@ -671,7 +788,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             stash_wf(old(self).stash),
             opt_kp_wf(old(self).kp),
-            qs_aead_close(v0, m0, now),
+            qs_poll_close(v0, m0, now),
             qsg_conn_ok(m0),
             kp_pre(m0),
             h3_on(m0),
@@ -713,7 +830,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             h3_on(old(self).view()),
             with_kp(old(self).view(), v0) == old(self).view(),
             old(self).view().keys == v0.keys,
-            qs_aead_close(v0, old(self).view(), now),
+            qs_poll_close(v0, old(self).view(), now),
             inputs == (
                 v0.h3s.conn.v_live(PacketKind::OneRtt) && v0.h3s.conn.v_phase_spec() is Open,
                 v0.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
@@ -768,6 +885,30 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         (r, out)
     }
 
+    /// The end of `transmit_run`, from what `seal` leaves (split from it for the rlimit).
+    proof fn lemma_run_end(&self, v0: SpecQuicServer, m0: SpecQuicServer, now: u64, r: Option<PathId>, out: Seq<u8>)
+        requires
+            self.wf(),
+            qs_inv(v0),
+            crate::api_spec::qs_gone::timer_told(v0),
+            quic::api::conn::conn_inv(v0.h3s.conn),
+            crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
+            crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
+            qs_poll_close(v0, m0, now),
+            qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, self.view(), r, out),
+            r is Some ==> out.len() == quic::datagram::packets_len(self.view().h3s.conn.v_out_log().last().packets),
+            quic::conn::conn_ld_ok(v0.v_conn_spec()),
+        ensures
+            transmit_step(v0, now, self.view(), r, out),
+    {
+        self.s.lemma_wf();
+        assert(h3s_held_ok(self.view().h3s));
+        lemma_inv_pn(self.view().h3s.conn);
+        assert(v_tls_sent(self.view())) by { self.lemma_wf(); }
+        self.lemma_credit();
+        lemma_run_composes(v0, m0, now, self.view(), r, out);
+    }
+
     /// `transmit` within its parts' charges: AEAD_LIMIT_REACHED when due, then the poll and what it seals.
     #[verifier::spinoff_prover]
     fn transmit_run(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
@@ -793,7 +934,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         // A connection that is over updates no more (docs/rca/2026-12-24-update-after-the-end.md).
         let ph = self.s.phase(Tracked(b));
         let inputs = (live && matches!(ph, Phase::Open), acked, pto);
-        self.aead_close(now, Tracked(b));
+        self.poll_close(now, Tracked(b));
         let ghost m0 = self.view();
         proof {
             self.s.lemma_wf();
@@ -805,12 +946,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let (r, out) = self.seal(now, inputs, Ghost(v0), Tracked(b));
         proof {
-            self.s.lemma_wf();
-            assert(h3s_held_ok(self.view().h3s));
-            lemma_inv_pn(self.view().h3s.conn);
-            assert(v_tls_sent(self.view())) by { self.lemma_wf(); }
-            self.lemma_credit();
-            lemma_run_composes(v0, m0, now, self.view(), r, out@);
+            self.lemma_run_end(v0, m0, now, r, out@);
         }
         (r, out)
     }
@@ -894,7 +1030,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     #[verifier::spinoff_prover]
-    pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+    pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
         AppEvent,
     >)
         requires
@@ -907,6 +1043,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_timeout(),
+            // no draw for connection IDs: none is issued (RFC 9000 §5.1.1)
+            !ids ==> final(self).view().h3s.conn.cids.issued_g == old(self).view().h3s.conn.cids.issued_g,
     {
         let ghost v0 = self.view();
         proof {
@@ -914,7 +1052,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_ledger_timeout(qs_events(v0), self.s.mem_len(), self.mem_len());
         }
-        let ev = self.s.on_timeout(now, rand, Tracked(b));
+        let ev = self.s.on_timeout(now, rand, ids, Tracked(b));
         proof {
             lemma_timeout_kept(v0.h3s, self.view().h3s, now, rand@, Seq::empty(), ev@);
         }

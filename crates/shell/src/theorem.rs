@@ -50,6 +50,7 @@ use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 use quic::route::find_key;
 #[cfg(verus_keep_ghost)]
 use quic::route::{header_owner, opens_connection, rfc_past_token};
+use quic::codes::MIN_SHORT_PACKET;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -332,6 +333,19 @@ pub open spec fn names_own(q: SpecQuicServer, d: Seq<u8>) -> bool {
     }
 }
 
+/// `c` keeps the datagram for later as `stash_after` says, but where the datagram bears another connection's token: that one
+/// is checked for, and `c` keeps none (RFC 9000 §10.3.1: the check is due when the datagram cannot be decrypted; RFC 9001
+/// §5.7: keeping it is optional).
+#[verifier::opaque]
+pub open spec fn kept_unless_told(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, path: PathId, now: u64, rnd: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>) -> bool {
+    if crate::told_token::told_pair(old, d, from) is Some {
+        new.stash is None
+    } else {
+        quictls::api_spec::qs_step::stash_kept(old.slots[c].q, d, path, now, rnd, new, ev)
+    }
+}
+
 /// The datagram unit's slot step when the route names existing connection `c` (RFC 9000 §5.2): `receive` on its
 /// path; the slot's timer may move; every other slot is framed.
 pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
@@ -346,6 +360,7 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
             new.slots[c].q,
             ev,
         )
+            && kept_unless_told(old, c, d, from, path, now, rnd, new.slots[c].q, ev)
     &&& names_own(old.slots[c].q, d)
     &&& new.slots[c].started == old.slots[c].started
     &&& units_frame(old, new, Some(c))
@@ -625,7 +640,7 @@ pub open spec fn takes_token(s: SpecSlot, d: Seq<u8>, from: Addr) -> bool {
 
 /// Slot `j` holds a connection that takes `d` from `from` as its Stateless Reset.
 pub open spec fn taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId) -> bool {
-    j < MAX_CONNS && old.slots.contains_key(j) && takes_token(old.slots[j], d, from)
+    old.slots.contains_key(j) && takes_token(old.slots[j], d, from)
 }
 
 /// ... and no slot before it does.
@@ -640,16 +655,18 @@ pub open spec fn first_taker(old: SpecServer, d: Seq<u8>, from: Addr, j: ConnId)
 //# associated with the remote address on which the datagram was
 //# received.
 /// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only for the address
-/// that the ID of it was sent to (`takes_token`). Where the connection the table names does not take it, the first connection that
-/// does gets it (`token_owner`: two clients may give one token, and the table keeps one of them); with none, the datagram goes on
+/// that the ID of it was sent to (`takes_token`). Where the datagram names no connection ID of ours and the table's connection does
+/// not take it, or the table has no connection for its end, the first connection that takes it gets it (`token_owner`: two clients
+/// may give one token, and the table keeps one of them, and only until that one retires it or ends); with none, the datagram goes on
 /// past the token's rule: a new connection, Version Negotiation or nobody's (`rfc_past_token`).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !takes_token(old.slots[c], d, from) => match token_owner(old, d, from) {
-            Some(j) if old.slots.contains_key(j) => SpecRoute::Reset(j),
+        SpecRoute::Existing(c) => SpecRoute::Existing(c),
+        SpecRoute::Reset(c) if !old.slots.contains_key(c) || takes_token(old.slots[c], d, from) => SpecRoute::Reset(c),
+        _ => match token_owner(old, d, from) {
+            Some(j) if d.len() >= MIN_SHORT_PACKET && old.slots.contains_key(j) => SpecRoute::Reset(j),
             _ => rfc_past_token(d),
         },
-        r => r,
     }
 }
 
@@ -686,12 +703,10 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     // (a): the main step leaves the table; only the shell's CID polls and removals move it (`slot_step`)
     &&& new.route == old.route
     &&& match shell_route(old, d, from) {
-        SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
-            delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
-                && new.slots == old.slots)
-        } else {
-            units_frame(old, new, None) && new.slots == old.slots
-        },
+        // the table names only slots there are, and the datagram's own unit frees none
+        SpecRoute::Existing(c) => new.hist == recv && old.slots.contains_key(c) && new.slots.contains_key(c)
+            && (delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
+            && new.slots == old.slots)),
         SpecRoute::NewInitial => initial_ok(old, d, from, now, rnd, new),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {

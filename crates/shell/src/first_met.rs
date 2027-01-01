@@ -3,6 +3,7 @@
 //! `first_corner`. `assembly::unproved` asks for the two clauses of those alone (carryover cl-recv). `packets_left.rs` has the lives that were there before.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::moved_over::over_moved;
 
 use crate::blind::*;
 use crate::blind_rest::*;
@@ -245,7 +246,7 @@ proof fn lemma_in_order(h: Seq<Ev>, l: Life, at: int, off: nat, x: int, e: int)
 #[verifier::spinoff_prover]
 proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> (r: (int, int))
     requires
-        first_heard(h, cfg, l, at),
+        first_heard(h, cfg, l, z, at),
         same_life(l, z),
         life_timed(h, l),
         life_timed(h, z),
@@ -261,9 +262,9 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
 {
     reveal(first_heard);
     let d = ev_data(h[at]);
-    let e = choose|e: int| #[trigger] birth_acts(l, at, e) && crate::later::rest_quiet(h, l, at, e) && (was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+    let e = choose|e: int| #[trigger] birth_acts(l, at, e) && crate::later::rest_quiet(h, l, at, e) && (over_moved(h, cfg, l, z, e, at + 1) && had_by(l, at + 1, e) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
         first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, d, e, off, p, bad));
-    if was_over(h, cfg, l, e, at + 1) && had_by(l, at + 1, e) {
+    if over_moved(h, cfg, l, z, e, at + 1) && had_by(l, at + 1, e) {
         crate::packets_left::lemma_over_carried(h, cfg, l, z, at, at + 1, e);
     }
     assert(p.dcid == l.odcid);
@@ -282,9 +283,10 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
 
 /// **One packet of the datagram that began life `ys[j]`**, which is `z` with loss recovery's acts.
 #[verifier::spinoff_prover]
-pub proof fn lemma_first_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, j: int, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+pub proof fn lemma_first_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Life>, j: int, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
-        all_first_heard(h, cfg, ys),
+        all_first_heard(h, cfg, ys, ms),
+        z == ms[j],
         0 <= j < ys.len(),
         same_life(ys[j], z),
         life_timed(h, ys[j]),
@@ -298,7 +300,7 @@ pub proof fn lemma_first_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, j: int,
     let l = ys[j];
     let a = z.acts.take(1);
     lemma_blind_ends(h, l, z);
-    assert(1 <= at && first_heard(h, cfg, l, at)) by {
+    assert(1 <= at && first_heard(h, cfg, l, z, at)) by {
         reveal(all_first_heard);
         assert(ys[j] == ys[j] && h[at] == h[at]);
     }

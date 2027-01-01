@@ -556,9 +556,10 @@ impl Connection {
         self.close_at(CRYPTO_ERROR_BASE + alert as u64, now);
     }
 
-    /// Issues CIDs up to the peer's limit, trying each CID slice of `rand` once.
+    /// Issues CIDs up to the peer's limit, trying each CID slice of `rand` once. Not `ids`: it issues none, and what is
+    /// short stays owed to a later draw (RFC 9000 §5.1.1).
     #[verifier::spinoff_prover]
-    pub(super) fn issue_cids(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn issue_cids(&mut self, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= c_issue_cids(),
@@ -593,6 +594,7 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand@),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             local_adds(old(self).local_cids, final(self).local_cids),
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
         // This is the draw an armed redraw waited for.
@@ -611,8 +613,12 @@ impl Connection {
         // The shell draws these CID ranges fresh against the route table before the call (SCT-R10, shell's
         // units_g::draw), so the table never refuses one (shell's theorem::route_chain).
         let mut i: usize = 0;
-        while i < 4
+        let n: usize = if ids { 4 } else { 0 };
+        while i < n
             invariant
+                n <= 4,
+                i <= n,
+                !ids ==> n == 0 && self.issued_g@ == old(self).issued_g@,
                 bud.asked() <= old(bud).asked() + 8 * i,
                 *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, redraw_at: u64::MAX, ..*old(self) }),
                 i <= 4,
@@ -634,7 +640,7 @@ impl Connection {
                 old(bud).n() - bud.n() <= i * (1 + crate::cid::c_lc_issue()),
                 self.complete,
                 self.peer_tp matches Some(t) && t.active_connection_id_limit == limit,
-            decreases 4 - i,
+            decreases n - i,
         {
             proof { lemma_walk_step(i as nat, 4, 1 + crate::cid::c_lc_issue()); }
             tick(Tracked(bud), 1);
@@ -982,6 +988,7 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_handshake_complete(old(self).view_spec(), final(self).view_spec()),
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
+            !(old(self).phase_spec() is Open) ==> final(self).view_spec().live.complete == old(self).view_spec().live.complete,
             !old(self).view_spec().live.complete ==> crate::api_spec::conn_paths::v_armed(final(self).view_spec()),
             !old(self).view_spec().live.complete && final(self).phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(final(self).view_spec())
                 ==> final(self).view_spec().redraw_at == final(self).view_spec().now,
@@ -2030,6 +2037,7 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
             final(bud).asked() <= old(bud).asked() + 2 * crate::conn::m_pns() + 32,
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             old(self).now <= final(self).now <= crate::api_spec::ld_run::clamped(now, old(self).now),
+            !(old(self).phase_spec() is Open) ==> final(self).complete == old(self).complete,
             // The frame (G2): `complete_checked_b`'s.
             *final(self) == (Connection {
                 now: final(self).now,
@@ -2318,7 +2326,7 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
         proof { reveal(parts::wf_written); assert(crate::api_spec::crypto_log::log_done(self.out_log@, true)) by { reveal(crate::api_spec::crypto_log::log_done); } }
         self.hs_done = HsDone::Pending;
-        self.issue_cids(rand, Tracked(bud));
+        self.issue_cids(rand, true, Tracked(bud));
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             reveal(Connection::moved_discard);

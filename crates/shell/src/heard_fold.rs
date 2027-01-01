@@ -294,7 +294,7 @@ pub(crate) open spec fn once(s: SpecServerHs, evs: Seq<SpecTlsEvent>) -> bool {
             == #[trigger] spec_secrets_of(evs[j]) ==> i == j
 }
 
-proof fn lemma_once_step(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, evs: Seq<SpecTlsEvent>, level: Level, data: Seq<u8>, rand: Seq<u8>)
+pub(crate) proof fn lemma_once_step(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, evs: Seq<SpecTlsEvent>, level: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
         once(s, evs),
     ensures

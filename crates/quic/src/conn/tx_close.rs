@@ -119,7 +119,7 @@ impl Connection {
     }
 
     /// With a number left in every space, none is out of them.
-    proof fn lemma_numbers_in(&self)
+    pub(super) proof fn lemma_numbers_in(&self)
         requires
             self.nums_left(),
         ensures
@@ -184,6 +184,9 @@ impl Connection {
     {
         let w: int = if !l1 && li && lh { 1 } else { 0 };
         assert(d.packets[w].kind == top_live(li, lh, l1));
+        if li && !l1 {
+            assert(d.packets[0].kind is Initial);
+        }
     }
 
     /// The datagram of `close_packets` for `close_spaces`' spaces is `close_tx`.

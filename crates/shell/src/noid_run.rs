@@ -181,11 +181,6 @@ proof fn lemma_stayed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
             &&& hears(run[k], units[k], run[k + 1], c)
         }),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
-    hide(stayed);
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
     }

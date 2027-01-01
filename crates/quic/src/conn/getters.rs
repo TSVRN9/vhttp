@@ -77,6 +77,7 @@ impl Connection {
             open: matches!(ph, Phase::Open),
             draining: matches!(ph, Phase::Draining),
             aead: self.lc.closed_for_aead(),
+            update: matches!(ph, Phase::Closing) && self.lc.closed_for_update(),
         }
     }
 

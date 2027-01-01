@@ -73,7 +73,7 @@ impl Client {
     /// The server's timers up to `until`, as the shell runs them.
     fn wait(&mut self, until: u64) {
         while let Some(t) = self.c.next_timeout().filter(|t| *t <= until) {
-            self.c.on_timeout_b(t, &rnd(3), Tracked::assume_new());
+            self.c.on_timeout_b(t, &rnd(3), true, Tracked::assume_new());
             for _ in 0..16 {
                 self.c.backlog_step_b(0, Tracked::assume_new());
             }

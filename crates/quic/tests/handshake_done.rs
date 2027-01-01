@@ -70,7 +70,7 @@ fn sent_again_until_acknowledged() {
     let first = drain(&mut c, 0).0[0];
     // No ACK: the PTO's probe is a later packet, whose ACK declares the first lost by time (§6.1.2).
     let pto = c.next_timeout().unwrap();
-    c.on_timeout_b(pto, &rnd(4), Tracked::assume_new());
+    c.on_timeout_b(pto, &rnd(4), true, Tracked::assume_new());
     let (done, last) = drain(&mut c, pto);
     let probe = last.expect("a probe");
     assert!(done.is_empty() && probe > first);

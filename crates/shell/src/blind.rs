@@ -104,7 +104,7 @@ pub proof fn lemma_blind_ends(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
-proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
+pub(crate) proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
         life_timed(h, l),
@@ -1164,7 +1164,7 @@ pub proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: 
     }
 }
 
-proof fn lemma_blind_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+pub(crate) proof fn lemma_blind_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
         reads_heard(h, l),
@@ -1290,6 +1290,7 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
     requires
         same_lives(ls, ms),
         accounts_woven(h, cfg, ls),
+        crate::blind_recv::all_recv_moved(h, cfg, ls, ms),
     ensures
         accounts_woven(h, cfg, ms),
 {
@@ -1346,7 +1347,9 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         lemma_blind_first(h, cfg, ls, ms, at);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ms, at) && begun_ok(h, cfg, ms, at) by {
-        assert(answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at));
+        assert(crate::blind_recv::recv_moved(h, cfg, ls, ms, at)) by {
+            reveal(crate::blind_recv::all_recv_moved);
+        }
         assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) by {}
         assert forall|j: int| 0 <= j < ms.len() implies life_timed(h, #[trigger] ms[j]) by {}
         crate::blind_recv::lemma_blind_answered(h, cfg, ls, ms, at);

@@ -126,6 +126,23 @@ pub open spec fn takes_fed(a: SpecConn, b: SpecConn) -> bool {
     &&& forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), b.paths.paths.path(q))
     &&& forall|q: PathId, d: [u8; 8]| b.paths.paths.has(q) && #[trigger] crate::path::takes(b.paths.paths.path(q), d) && got_resp(a, b, d)
         ==> b.paths.paths.state_spec(q) is Validated || !crate::path::sole_taker(a.paths.paths, q, d)
+    // and the challenge it answers is out no more, on a validated path too, but where another path had sent the same data
+    &&& forall|q: PathId, d: [u8; 8]| b.paths.paths.has(q) && #[trigger] crate::path::answers(b.paths.paths.path(q), d) && got_resp(a, b, d)
+        ==> crate::path::sent_elsewhere(a.paths.paths, q, d)
+}
+
+/// What another path had sent among its newest over paths that are as `chal_same` has them, it had sent before.
+proof fn lemma_elsewhere_before(a: crate::path::Paths, b: crate::path::Paths, q: PathId, d: [u8; 8])
+    requires
+        forall|r: PathId| #[trigger] b.has(r) ==> crate::conn::chal_same(crate::conn::known_path(a, r), b.path(r)),
+        crate::path::sent_elsewhere(b, q, d),
+    ensures
+        crate::path::sent_elsewhere(a, q, d),
+{
+    let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::recent(b.path(r), d);
+    assert(crate::conn::chal_same(crate::conn::known_path(a, r), b.path(r)));
+    assert(crate::path::recent(crate::conn::known_path(a, r), d));
+    assert(a.has(r));
 }
 
 /// A step that logged nothing and left the paths.
@@ -229,6 +246,21 @@ proof fn lemma_takes_trans(a: SpecConn, m: SpecConn, b: SpecConn)
                 assert(got_resp(m, b, d));
                 crate::conn::lemma_sole_stays(x, y, q, d);
             }
+        }
+    }
+    assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::answers(z.path(q), d) && got_resp(a, b, d)
+        implies crate::path::sent_elsewhere(x, q, d) by {
+        assert(crate::conn::chal_same(crate::conn::known_path(y, q), z.path(q)));
+        assert(crate::path::answers(crate::conn::known_path(y, q), d));
+        assert(y.has(q));
+        let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
+        if k < m.rx_log.len() {
+            assert(b.rx_log.take(m.rx_log.len() as int)[k] == b.rx_log[k]);
+            assert(answers(m.rx_log[k], d@));
+            assert(got_resp(a, m, d));
+        } else {
+            assert(got_resp(m, b, d));
+            lemma_elsewhere_before(x, y, q, d);
         }
     }
 }
@@ -355,6 +387,18 @@ proof fn lemma_takes_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize
         let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());
         assert(b.rx_log[k] == crate::rfc_conn::marked_pkts(path, t, sent, ps, took)[k - a.rx_log.len()]);
         lemma_marked_taken(path, t, sent, ps, took, k - a.rx_log.len(), SpecFrame::PathResponse(d@));
+    }
+    assert(crate::conn::out_unanswered(x, z, fs)) by {
+        reveal(crate::conn::paths_took);
+    }
+    assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::answers(z.path(q), d) && got_resp(a, b, d)
+        implies crate::path::sent_elsewhere(x, q, d) by {
+        let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
+        let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());
+        assert(b.rx_log[k] == crate::rfc_conn::marked_pkts(path, t, sent, ps, took)[k - a.rx_log.len()]);
+        lemma_marked_taken(path, t, sent, ps, took, k - a.rx_log.len(), SpecFrame::PathResponse(d@));
+        assert(crate::conn::out_unanswered(x, z, fs));
+        reveal(crate::conn::out_unanswered);
     }
     assert forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake implies b.rx_log[k].path == a.hs.hs_path by {
         let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());

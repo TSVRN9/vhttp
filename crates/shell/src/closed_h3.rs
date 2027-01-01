@@ -561,11 +561,15 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         lemma_close_kept(p, q);
     }
     if app_shut(q) {
-        assert(m =~= b) by {
+        // HTTP/3 reads nothing more; at most the client's Stateless Reset is recorded (`exact::reset_now`)
+        assert(m == b || at is Some && m =~= b.push(Act::Reset { at: at->Some_0.0 })) by {
             assert(!conn_open(q));
         }
         assert forall|x: u64| #[trigger] h3_read(m, x) == h3_read(a, x) by {
             lemma_unsaid_read(a, b, x);
+            if m != b {
+                assert(m.drop_last() =~= b);
+            }
         }
         if stop_ticked(h, a) {
             lemma_stop_kept(h, h2, a, m);
@@ -811,7 +815,7 @@ pub proof fn lemma_shut_part(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// The slot after a step of a run has its life.
 #[verifier::spinoff_prover]
-proof fn lemma_who_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+pub(crate) proof fn lemma_who_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),
@@ -888,7 +892,7 @@ proof fn lemma_shut_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// What holds at `i`, and before wherever it holds after, holds at `j`.
-proof fn lemma_down(p: spec_fn(int) -> bool, j: int, i: int)
+pub(crate) proof fn lemma_down(p: spec_fn(int) -> bool, j: int, i: int)
     requires
         j <= i,
         p(i),
@@ -1069,7 +1073,7 @@ proof fn lemma_part_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The step of a run is one.
-proof fn lemma_app_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub(crate) proof fn lemma_app_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -1164,7 +1168,7 @@ proof fn lemma_apps_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
 }
 
 /// The slot was there and led the same life.
-proof fn lemma_slot_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub(crate) proof fn lemma_slot_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         worlds_on(old, u, new, w, w2),
         heard_ok(old, w),

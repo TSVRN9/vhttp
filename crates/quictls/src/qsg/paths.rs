@@ -292,7 +292,7 @@ proof fn lemma_paths_receive_end(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
         conn_paths_within(old.h3s.conn, s3.h3s.conn, path),
         s3.stash == old.stash,
         qs_aead_close(s3, s3c, now),
-        new.stash == stash_after(old, s3c, d, path),
+        new.stash == stash_after(old, s3c, d, path) || new.stash is None,
         qs_ensures_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev),
     ensures
         qs_paths(new).subset_of(qs_paths(old).insert(path)),
@@ -441,7 +441,7 @@ pub proof fn lemma_paths_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)

@@ -637,6 +637,50 @@ pub proof fn lemma_rec_dgram(old: SpecConn, v0: SpecConn, v: SpecConn, new: Spec
     }
 }
 
+/// The numbers on record are those of the packets processed, whatever became of the connection (the first of `rec_of`).
+pub open spec fn pns_tied(v: SpecConn) -> bool {
+    forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == got_pns(v.rx_log, k)
+}
+
+/// An open connection's records.
+pub proof fn lemma_tied_of(v: SpecConn)
+    requires
+        rec_tied(v),
+    ensures
+        pns_tied(v),
+{
+    reveal(rec_tied);
+    assert forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == got_pns(v.rx_log, k) by {
+        assert(rec_of(v.v_recv(k), v.rx_log, v.out_log, k));
+    }
+}
+
+/// `on_datagram` that closed for an error behind the packets processed: the records are still of them.
+pub proof fn lemma_tied_dgram(old: SpecConn, v0: SpecConn, v: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, sent: nat,
+    first: Seq<u8>, ps: Seq<SpecPlain>, a: Seq<RxPkt>)
+    requires
+        rec_tied(old),
+        recs_plain(old),
+        old.v_phase_spec() is Open,
+        conn_counted(old, path, len, v0),
+        packets_got(v0, path, len, now, sent, first, ps, v, a),
+        sent == old.out_log.len(),
+        new.v_pns_same(v),
+        new.rx_log == old.rx_log + a,
+    ensures
+        pns_tied(new),
+{
+    lemma_recs_start(old, v0, path, len);
+    lemma_recs_ran(old.rx_log, old.out_log, v0, path, len, now, sent, first, ps, v, a);
+    assert forall|k: PacketKind| (#[trigger] new.v_recv(k)).received_pns() == got_pns(new.rx_log, k) by {
+        use crate::api_spec::conn_vocab::unfold;
+        unfold::lemma_unfold_v_pns_same(new, v);
+        unfold::lemma_unfold_v_recv(new, k);
+        unfold::lemma_unfold_v_recv(v, k);
+        assert(rec_of(v.v_recv(k), new.rx_log, old.out_log, k));
+    }
+}
+
 // ---- Why a packet that opened is dropped.
 
 /// A packet of kind `k` was processed among the first `i`.

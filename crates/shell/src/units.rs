@@ -351,6 +351,36 @@ pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
     &&& r.2@.last() == new
 }
 
+/// The server answers `d` from `from` with Version Negotiation: the table gives it so, and no owner takes it as a Stateless
+/// Reset (`theorem::shell_route`). Opaque: the units pass it on.
+#[verifier::opaque]
+pub open spec fn answers_only(old: SpecServer, d: Seq<u8>, from: Addr) -> bool {
+    crate::theorem::shell_route(old, d, from) is VersionNegotiation
+}
+
+/// What the unit of a datagram that the table gives to Version Negotiation may ask: the answer's packet, or, where one of its
+/// owners takes it as a Stateless Reset (RFC 9000 §10.3.1), a call on that connection.
+#[verifier::opaque]
+pub open spec fn m_answered(old: SpecServer, d: Seq<u8>, from: Addr) -> nat {
+    if answers_only(old, d, from) {
+        quic::api_spec::mem_ask::m_vn()
+    } else {
+        quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
+    }
+}
+
+/// The two sizes of `m_answered`.
+pub proof fn lemma_m_answered(old: SpecServer, d: Seq<u8>, from: Addr)
+    ensures
+        m_answered(old, d, from) == if answers_only(old, d, from) {
+            quic::api_spec::mem_ask::m_vn()
+        } else {
+            quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
+        },
+{
+    reveal(m_answered);
+}
+
 pub trait Units<'a>: Sized + private::Sealed {
     spec fn view(&self) -> SpecServer;
 
@@ -560,9 +590,9 @@ pub trait Units<'a>: Sized + private::Sealed {
             // no connection but the one the route names is touched; Version Negotiation touches none
             forall|c: ConnId| #[trigger] old(self).view().slots.contains_key(c) && route_spec(old(self).view().route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            route_spec(old(self).view().route, d@) is VersionNegotiation ==> r.0.0 is None,
+            route_spec(old(self).view().route, d@) is VersionNegotiation && answers_only(old(self).view(), d@, from) ==> r.0.0 is None,
             Self::capped() && route_spec(old(self).view().route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-                + quic::api_spec::mem_ask::m_vn(),
+                + m_answered(old(self).view(), d@, from),
             // what it leaves of its share pays for the connection told (`on_told`), if one is
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
@@ -615,43 +645,32 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
-            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
-                old(self).view(),
-                Unit::Deferred { pool: old(rnd)@ },
-                r.2@[0],
-            ),
+            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]),
             tail_ok(r, final(self).view()),
             unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
-            // the due slot's timers are then later than `now` (or the unit is deferred)
-            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || r.0 is None && starved(
-                old(rnd)@,
-                old(self).view().route,
-                None,
-            ),
+            // the due slot's timers are then later than `now`
+            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
             // slot `at`, if it is due
             slot_due(old(self).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
-            // it ran on a pool whose every range is new to the table, and issued from the first four alone; or it was put off
-            fresh_pool(final(rnd)@, old(self).view().route, None) && r.0 == Some(r.1@) && cids_drawn(
-                old(self).view().route,
-                final(self).view().route,
-                final(rnd)@,
-                4,
-            ) || starved(old(rnd)@, old(self).view().route, None) && final(self).view() == old(self).view() && r.0 is None,
+            // it is never put off: it issued from the pool's first four ranges alone, every range new to the table, or (no draw
+            // gave such ones) issued none
+            r.0 == Some(r.1@) && cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, 4),
+            fresh_pool(final(rnd)@, old(self).view().route, None) || starved(old(rnd)@, old(self).view().route, None),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
 
-    /// `on_timer` for slot `c`, due, with connection IDs known to be fresh (`part_fresh`): no draw, so it is never put off.
+    /// `on_timer` for slot `c`, due, with no draw of its own: it issues connection IDs if its part of `rnd` holds fresh ones
+    /// (`part_fresh`) and none else (RFC 9000 §5.1.1), so it is never put off.
     fn on_timer_of(&mut self, c: ConnId, now: u64, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             slot_due(old(self).view(), c, now),
-            part_fresh(rnd@, old(self).view().route),
-            old(b).n() >= x_timer(old(self).size()),
+            old(b).n() >= x_spare() + x_timer(old(self).size()),
         ensures
             final(self).wf(),
             r.0 == Some(c) && r.1@ == c,
@@ -668,19 +687,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             // it issued from the pool's first four ranges alone, and no update of the connection's IDs or reset tokens waits
             cids_drawn(old(self).view().route, final(self).view().route, rnd@, 4),
             quictls::api_spec::qs_ensures::qs_swept(final(self).view().slots[c].q),
-            old(b).n() - final(b).n() <= x_timer(old(self).size()),
+            old(b).n() - final(b).n() <= x_spare() + x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
-    ;
-
-    /// Whether the connection's part of `rnd` holds four IDs new to the table (`part_fresh`): a look at each, no draw.
-    fn spare(&self, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
-        requires
-            self.wf(),
-            old(b).n() >= x_spare(),
-        ensures
-            r == part_fresh(rnd@, self.view().route),
-            old(b).n() - final(b).n() <= x_spare(),
-            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// The slot the turn's work is about to act for: the one the datagram `d` routes to, or without one the backlog's head.
@@ -990,6 +998,10 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
         unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
     } by {
         sat_Units_pump(t, q1, 5, rnd, ev, prog);
+    }
+    // ... and that boot's view is one that the statement of a turn can be met from (`lemma_turn_satisfiable`)
+    assert(crate::theorem::server_ok(s0.hist, cfg)) by {
+        crate::theorem::lemma_turn_satisfiable(cfg, s0);
     }
 }
 

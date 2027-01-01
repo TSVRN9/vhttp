@@ -1149,16 +1149,59 @@ proof fn lemma_pump_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     if q.stash is Some {
         lemma_pump_again(h, cfg, old, u, new, w, w2, c);
     } else {
-        lemma_more_heard(w.ls[j], w2.ls[j], q.log, q2.log, at, draw_ix(old.hist));
-        lemma_pump_plain(h, w.ls[j], w2.ls[j], q, q2, ev, now, rnd, prog, at, draw_ix(old.hist), m);
-        if counting(q2) {
-            lemma_counted_before(old, u, new, c);
-        }
-        lemma_room_quiet(h, old.hist, new.hist, w.owner, w2.owner, j, w.ls[j].acts, w2.ls[j].acts, q, q2, m);
-        assert(slot_room(h, new, w2, c));
-        lemma_rest_counting(h, cfg, old, u, new, w, w2, Some(c));
-    lemma_room_rest(h, old, new, w, w2, Some(c));
+        lemma_pump_quiet(h, cfg, old, u, new, w, w2, c, ev, prog);
     }
+}
+
+/// `lemma_pump_room` where no datagram was stashed.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_quiet(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, ev: Seq<AppEvent>,
+    prog: (nat, nat, nat))
+    requires
+        u is Pump,
+        turn_room(h, cfg, old, u, new, w, w2),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        w.who.contains_key(c),
+        units_frame(old, new, Some(c)),
+        new.hist == old.hist,
+        new.slots[c].addrs == old.slots[c].addrs,
+        ({
+            let (q, q2, j, at, r) = (old.slots[c].q, new.slots[c].q, w.who[c], stash_ix(old.hist, w.owner, w.who[c], old.slots[c]), draw_ix(old.hist));
+            &&& pump_step(q, u->Pump_now, u->Pump_rnd, q2, ev, prog)
+            &&& conn_fed(q.h3s.conn, q2.h3s.conn, None, 0)
+            &&& rx_told(q)
+            &&& q.stash is None
+            &&& slot_room(h, old, w, c)
+            &&& acts_as(w2, heard_next(old, new, w, c, at, r))
+            &&& w2.ls[j].acts == w.ls[j].acts + heard_more(w.ls[j], q.log, q2.log, at, r)
+            &&& none_given(old.hist, new.hist, w.owner, w2.owner, j)
+        }),
+    ensures
+        rooms_told(h, new, w2),
+{
+    assert(unit_ok(old, u, new) && world_ok(old, w) && rooms_told(h, old, w) && new.hist.is_prefix_of(h) && old.hist.is_prefix_of(new.hist)) by {
+        reveal(turn_room);
+        reveal(unit_at);
+    }
+    let (now, rnd) = (u->Pump_now, u->Pump_rnd);
+    let (q, q2) = (old.slots[c].q, new.slots[c].q);
+    let m = old.slots[c].addrs;
+    let j = w.who[c];
+    let at = stash_ix(old.hist, w.owner, j, old.slots[c]);
+    let xs = heard_more(w.ls[j], q.log, q2.log, at, draw_ix(old.hist));
+    assert(acts_as(w2, touched(old, new, w, c, xs)));
+    lemma_touched_rest(old, new, w, w2, c, xs);
+    lemma_touched_given(old, new, w, w2, c, xs);
+    lemma_more_heard(w.ls[j], w2.ls[j], q.log, q2.log, at, draw_ix(old.hist));
+    lemma_pump_plain(h, w.ls[j], w2.ls[j], q, q2, ev, now, rnd, prog, at, draw_ix(old.hist), m);
+    if counting(q2) {
+        lemma_counted_before(old, u, new, c);
+    }
+    lemma_room_quiet(h, old.hist, new.hist, w.owner, w2.owner, j, w.ls[j].acts, w2.ls[j].acts, q, q2, m);
+    assert(slot_room(h, new, w2, c));
+    lemma_rest_counting(h, cfg, old, u, new, w, w2, Some(c));
+    lemma_room_rest(h, old, new, w, w2, Some(c));
 }
 
 /// The slot pumped.

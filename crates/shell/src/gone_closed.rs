@@ -91,7 +91,7 @@ proof fn lemma_not_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// The least of the closing periods that the cuts of a packet give is no longer than the whole packet's.
-proof fn lemma_upto_low(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat)
+pub(crate) proof fn lemma_upto_low(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat)
     ensures
         kept_upto(h, cfg, l, a, n, false) <= kept_for(h, cfg, l, a, false),
     decreases n,
@@ -102,7 +102,7 @@ proof fn lemma_upto_low(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: na
 }
 
 /// The closing period was waited out from the CONNECTION_CLOSE's packet on (`lasted_for`).
-proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int)
+pub(crate) proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int)
     requires
         0 <= s < a.len(),
         ending(h, cfg, m, a.take(s + 1)),
@@ -442,7 +442,7 @@ proof fn lemma_first_close(h: Seq<Ev>, a: Seq<Act>) -> (i: int)
 }
 
 /// The first of the first acts after which the connection was ending.
-proof fn lemma_first_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int) -> (m: int)
+pub(crate) proof fn lemma_first_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int) -> (m: int)
     requires
         0 <= k <= a.len(),
         ending(h, cfg, l, a.take(k)),
@@ -574,6 +574,7 @@ pub(crate) proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<
 {
     hide(ending);
     let b = a.take(e);
+    crate::closing_period::lemma_closed_bound(h, cfg, m, b, false);
     assert(ended_for(h, cfg, m, b, false) <= kept_for(h, cfg, m, b, false)) by {
         if b.last() is Opened {
             lemma_upto_low(h, cfg, m, b, b.last()->Opened_p.frames.len());

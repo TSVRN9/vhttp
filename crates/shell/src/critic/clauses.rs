@@ -287,9 +287,12 @@ pub proof fn lemma_persist_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// A datagram without a reset token the client gave ends the connection (RFC 9000 §10.3.1).
+#[verifier::spinoff_prover]
 pub proof fn lemma_reset_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         forall|to: Addr| !#[trigger] is_reset_to(h, a, ev_data(h[at]), to),
+        // nor one of an ID that a connection that had ended still looked for (`reset_shut_ok`)
+        forall|to: Addr| !#[trigger] is_held_to(h, a, ev_data(h[at]), to),
     ensures
         !act_ok(h, cfg, l, a, Act::Reset { at }),
 {
@@ -543,6 +546,7 @@ pub proof fn lemma_keys_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 /// The close for that message goes in a 1-RTT packet (RFC 9000 §10.2.3), and is owed there.
 pub proof fn lemma_failed_after_silent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
+        !(end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)),
         must_close(h, cfg, l, a),
         !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
         tls_over(h, cfg, l, a) && !close_in(a, PacketKind::OneRtt) && keys_of(h, cfg, l, a, PacketKind::OneRtt, 0) is Some,
@@ -1203,7 +1207,21 @@ pub proof fn lemma_revert_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(reverts_to_close);
 }
 
-/// The two witnesses above together: what a late answer and a close said again on the last validated address are allowed.
+/// A close of a full table of sent packets is allowed, before the handshake's keys are dropped and after.
+#[verifier::spinoff_prover]
+proof fn lemma_table_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    ensures
+        full_table(h, cfg, l, crate::critic::table_close::brim()),
+        may_close(h, cfg, l, crate::critic::table_close::brim(), false, INTERNAL_ERROR),
+        hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
+            false, INTERNAL_ERROR),
+{
+    crate::critic::table_close::lemma_brim_close_witness(h, cfg, l);
+    crate::critic::table_close::lemma_done_close_witness(h, cfg, l);
+}
+
+/// The witnesses together: what a late answer, a close said again on the last validated address (above) and a close of a full table of
+/// sent packets (`table_close`) are allowed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, d: Seq<u8>, full: bool, k: int,
     ps: Seq<SpecOutPacket>, m: int)
@@ -1221,14 +1239,18 @@ pub proof fn lemma_clause_witnesses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         answered_in(h, a.push(x), to, full),
         reverts_to_close(h, cfg, l, a, to, ps),
+        full_table(h, cfg, l, crate::critic::table_close::brim()),
+        may_close(h, cfg, l, crate::critic::table_close::brim(), false, INTERNAL_ERROR),
+        hs_complete(h, cfg, l, crate::critic::table_close::dropped_brim()) ==> may_close(h, cfg, l, crate::critic::table_close::dropped_brim(),
+            false, INTERNAL_ERROR),
 {
-    hide(path_failed);
-    hide(last_valid);
-    hide(answered_by);
-    hide(asks_sent_to);
-    hide(only_closes);
-    lemma_kept_answer_counts(h, a, x, to, d, full, k);
-    lemma_revert_allowed(h, cfg, l, a, to, ps, m);
+    assert(answered_in(h, a.push(x), to, full)) by {
+        lemma_kept_answer_counts(h, a, x, to, d, full, k);
+    }
+    assert(reverts_to_close(h, cfg, l, a, to, ps)) by {
+        lemma_revert_allowed(h, cfg, l, a, to, ps, m);
+    }
+    lemma_table_witnesses(h, cfg, l);
 }
 
 } // verus!

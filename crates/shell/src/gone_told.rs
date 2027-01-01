@@ -19,6 +19,10 @@ use crate::idled::{idled_at, lemma_idled};
 use crate::judged_run::unit_at;
 use crate::lives::*;
 use crate::master::*;
+use crate::moved_over::{else_said_moved, end_moves, failed_moved};
+use crate::blind_gone::lemma_rest_last;
+use crate::strip::same_life;
+use crate::woven::whole;
 use crate::outs::*;
 use crate::slept::*;
 use crate::slot_paths::{addrs_apart, lemma_slots_on_paths, slot_on_paths, slots_on_paths};
@@ -237,6 +241,22 @@ proof fn lemma_unproved(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
     }
 }
 
+/// ... and where no packet it took is a Handshake packet, none that the acts opened is.
+proof fn lemma_unshaken(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>)
+    requires
+        took(h, a, rx),
+        forall|n: int| 0 <= n < rx.len() ==> !((#[trigger] rx[n]).p.kind is Handshake),
+    ensures
+        crate::gone_fits::unshaken(a),
+{
+    reveal(crate::gone_fits::unshaken);
+    assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake) by {
+        if a[i] is Opened {
+            let n = lemma_took_act(h, a, rx, i, i);
+        }
+    }
+}
+
 /// The acts `a` have the packets and the datagrams that connection `c` logged.
 #[verifier::opaque]
 pub open spec fn logs_as(h: Seq<Ev>, a: Seq<Act>, c: SpecConn) -> bool {
@@ -314,6 +334,8 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
     ensures
         end_told(h, a, at),
+        // but for a token, what ends it is in the acts whatever came in a datagram
+        closed_sent(c) || peer_end(c) || retire_end(c) || spent_all(c.out_log) ==> told_logs(h, a),
 {
     reveal(logs_as);
     reveal(end_told);
@@ -322,18 +344,27 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
         lemma_closed_told(h, a, c);
     } else if peer_end(c) {
         lemma_peer_told(h, a, c);
-    } else if token_end(h.take(at), c) {
-        lemma_token_told(h, a, at, c);
     } else if retire_end(c) {
         let n = lemma_last_took(h, a, rx);
         let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
         assert(a[n]->Opened_p.frames[i] is NewConnectionId);
         assert(retires_at(a, n));
         assert(told_retire(a));
-    } else {
+    } else if spent_all(c.out_log) {
         lemma_unfold_v_out_log(c);
         lemma_spent_acts(h, a, c.out_log);
+    } else {
+        lemma_token_told(h, a, at, c);
     }
+}
+
+/// `end_told` by the acts alone, but for a PATH_CHALLENGE unanswered: an end closed it, or it had nothing to send with, or its numbers
+/// are used up.
+pub open spec fn told_logs(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    ||| closed_by_us(h, a) is Some
+    ||| last_close(frames_in(h, a)) is Some
+    ||| told_retire(a)
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
 }
 
 /// Acts that open nothing bring no frame.
@@ -358,16 +389,35 @@ pub proof fn lemma_in_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-/// A connection that drains was closed by its client, or reset; and that is known ever after.
+/// A close of ours stays one as the acts go on.
+pub proof fn lemma_closed_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        closed_by_us(h, a) is Some,
+    ensures
+        closed_by_us(h, b) is Some,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let q = b.drop_last();
+        assert(q.take(a.len() as int) =~= a);
+        lemma_closed_on(h, a, q);
+    }
+}
+
+/// A connection that drains was closed by its client, or reset; or it sent a close; and that is known ever after.
 pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int, c: SpecConn)
     requires
         logs_as(h, a, c),
         a.is_prefix_of(b),
         !works_on(b, a.len() as int),
         0 <= at <= at2 <= h.len(),
-        peer_end(c) || token_end(h.take(at), c),
+        closed_sent(c) || peer_end(c) || token_end(h.take(at), c),
     ensures
         end_told(h, b, at2),
+        peer_end(c) ==> last_close(frames_in(h, b)) is Some,
 {
     lemma_in_quiet(h, a, b);
     reveal(logs_as);
@@ -378,7 +428,11 @@ pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2
         let i = choose|i: int| 0 <= i < rx[n].p.frames.len() && (#[trigger] rx[n].p.frames[i]) is ConnectionClose;
         let m = lemma_frame_came(h, a, rx, n, i);
         lemma_close_there(frames_in(h, a), m);
-    } else {
+    }
+    if closed_sent(c) {
+        lemma_closed_told(h, a, c);
+        lemma_closed_on(h, a, b);
+    } else if !peer_end(c) {
         let (n, x) = choose|n: int, x: Seq<u8>| 0 <= n < h.take(at).len() && #[trigger] ends_with(h.take(at)[n], x) && #[trigger] token_told(rx, x);
         let (i, j) = choose|i: int, j: int| #[trigger] token_at(rx, i, j, x);
         let m = lemma_frame_came(h, a, rx, i, j);
@@ -521,6 +575,18 @@ pub proof fn lemma_life_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
+proof fn lemma_submap_on<K, V>(a: IMap<K, V>, b: IMap<K, V>, c: IMap<K, V>)
+    requires
+        a.submap_of(b),
+        b.submap_of(c),
+    ensures
+        a.submap_of(c),
+{
+    assert forall|k: K| #[trigger] a.dom().contains(k) implies #[trigger] c.dom().contains(k) && a[k] == c[k] by {
+        assert(b.dom().contains(k));
+    }
+}
+
 proof fn lemma_grows_twice(a: Life, b: Life, c: Life)
     requires
         life_grows(a, b),
@@ -531,12 +597,8 @@ proof fn lemma_grows_twice(a: Life, b: Life, c: Life)
     assert(c.acts.take(a.acts.len() as int) =~= b.acts.take(a.acts.len() as int));
     assert(a.acts.is_prefix_of(c.acts));
     assert(a.ids.submap_of(c.ids) && a.chals.submap_of(c.chals)) by {
-        assert forall|k: u64| #[trigger] a.ids.contains_key(k) implies c.ids.contains_key(k) && a.ids[k] == c.ids[k] by {
-            assert(b.ids.contains_key(k));
-        }
-        assert forall|k: (int, int)| #[trigger] a.chals.contains_key(k) implies c.chals.contains_key(k) && a.chals[k] == c.chals[k] by {
-            assert(b.chals.contains_key(k));
-        }
+        lemma_submap_on(a.ids, b.ids, c.ids);
+        lemma_submap_on(a.chals, b.chals, c.chals);
     }
     assert forall|id: u64| #[trigger] a.out.contains_key(id) implies c.out.contains_key(id) && a.out[id].is_prefix_of(c.out[id]) by {
         assert(b.out.contains_key(id));
@@ -735,7 +797,7 @@ proof fn lemma_asked_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     crate::asked_from::lemma_open_more(h, a, b, i, d, x);
 }
 
-proof fn lemma_ever_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub(crate) proof fn lemma_ever_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
         asked_ever(h, a),
@@ -1257,7 +1319,7 @@ pub(crate) proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 
 /// The close held back at the clock read `i`: two paths, or an address not validated before the last packet.
 #[verifier::spinoff_prover]
-proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+pub(crate) proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= i < units.len(),
@@ -1266,7 +1328,7 @@ proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         ({
             let j = led_of(run, units, i).0.who[c];
-            unproved(led_of(run, units, i).0.ls[j].acts) || moved_about(h, ls[j])
+            (unproved(led_of(run, units, i).0.ls[j].acts) && crate::gone_fits::unshaken(led_of(run, units, i).0.ls[j].acts)) || moved_about(h, ls[j])
         }),
 {
     hide(server_ok_run);
@@ -1282,12 +1344,13 @@ proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     let g = v.paths.paths;
     if forall|p: PathId, q: PathId| #[trigger] g.has(p) && #[trigger] g.has(q) ==> p == q {
-        assert forall|n: int| 0 <= n < v.rx_log.len() - 1 implies !((#[trigger] v.rx_log[n]).p.kind is Handshake) by {
+        assert forall|n: int| 0 <= n < v.rx_log.len() implies !((#[trigger] v.rx_log[n]).p.kind is Handshake) by {
             quic::api_spec::held::lemma_held_back(v, n);
         }
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], s.slots[c].q);
         reveal(logs_as);
+        lemma_unshaken(h, w.ls[j].acts, v.rx_log);
         lemma_unproved(h, w.ls[j].acts, v.rx_log);
     } else {
         let (p, q) = choose|p: PathId, q: PathId| #[trigger] g.has(p) && #[trigger] g.has(q) && p != q;
@@ -1466,6 +1529,86 @@ pub proof fn lemma_lift_gone(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// Why a state was dropped, as the run gives it for both lives.
+#[verifier::spinoff_prover]
+proof fn lemma_gone_ground(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+    ensures
+        ({
+            let (l, m) = (ls[j], whole(run, units, ls)[j]);
+            let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
+            (exists|q: int| #[trigger] timed_out_at(h, cfg, l, a, q)) || gone_else(h, a, at) || moved_about(h, l) || failed_shut(h, cfg, l, a) && failed_moved(h, cfg, l, m, a)
+        }),
+{
+    hide(server_ok_run);
+    let n = units.len() as int;
+    assert(ls == led_of(run, units, n).0.ls) by {
+        reveal(lives_are);
+    }
+    let l = ls[j];
+    let (i, c) = lemma_gone_unit(h, cfg, run, units, n, j);
+    let a = led_of(run, units, i).0.ls[j].acts;
+    let at = run[i].hist.len() as int;
+    assert(l.acts.drop_last() =~= a);
+    assert(l.acts.last() == (Act::Gone { at }));
+    assert(run_told(h, cfg, run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_gone_how_said(h, cfg, run, units, ls, i, c);
+    if exists|t: int| #[trigger] timed_slot(run, units, t, i, c) {
+        let t = choose|t: int| #[trigger] timed_slot(run, units, t, i, c);
+        lemma_timed_told(h, cfg, run, units, ls, t, i, c);
+    } else if gone_else_said(h, cfg, l, a, at) {
+        assert(gone_else(h, a, at)) by {
+            reveal(gone_else);
+        }
+    }
+}
+
+/// The same of the whole life, `m`: its reasons are read off the run too, not off the life without loss recovery's acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_lift_gone_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+        same_life(ls[j], whole(run, units, ls)[j]),
+        life_timed(h, ls[j]),
+        life_timed(h, whole(run, units, ls)[j]),
+    ensures
+        gone_known(h, cfg, whole(run, units, ls)[j]),
+{
+    hide(server_ok_run);
+    let (l, m) = (ls[j], whole(run, units, ls)[j]);
+    if m.acts.len() > 0 && m.acts.last() is Gone {
+        lemma_rest_last(l, m);
+        lemma_gone_ground(h, cfg, run, units, ls, j);
+        let (a, b) = (l.acts.drop_last(), m.acts.drop_last());
+        assert(b.is_prefix_of(m.acts));
+        crate::blind_gone::lemma_rest_gone_for(h, cfg, l, m, a, b, l.acts.last()->Gone_at);
+    }
+    lemma_gone_known(h, cfg, m);
+}
+
+/// `gone_known`, from its ground.
+proof fn lemma_gone_known(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() > 0 && l.acts.last() is Gone ==> gone_for(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at),
+    ensures
+        gone_known(h, cfg, l),
+{
+}
+
 /// The timer of slot `c` ran out at unit `m`, by its idle timeout or its handshake's deadline, and the slot stayed until view `i`.
 pub open spec fn timed_slot(run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId) -> bool {
     let k = run[m].slots[c].q.h3s.conn;
@@ -1499,6 +1642,7 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             ||| gone_else(h, led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
             ||| moved_about(h, ls[j])
             ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
+                && failed_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, i).0.ls[j].acts)
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
 {
@@ -1520,8 +1664,10 @@ pub proof fn lemma_gone_how_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         ({
             let j = led_of(run, units, i).0.who[c];
             ||| gone_else_said(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
+                && else_said_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, i).0.ls[j].acts, run[i].hist.len() as int)
             ||| moved_about(h, ls[j])
             ||| failed_shut(h, cfg, ls[j], led_of(run, units, i).0.ls[j].acts)
+                && failed_moved(h, cfg, ls[j], whole(run, units, ls)[j], led_of(run, units, i).0.ls[j].acts)
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
 {
@@ -1551,9 +1697,10 @@ pub proof fn lemma_gone_how_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
                 reveal(end_told);
             } else {
                 lemma_ever_told(h, cfg, run, units, ls, m, i, c);
-                crate::over_why::lemma_shut_timed(h, cfg, run, units, ls, m, i, c, at);
-                reveal(end_known);
+                crate::moved_over::lemma_end_moves(h, cfg, run, units, ls, i, c);
+                reveal(end_moves);
                 reveal(failed_shut);
+                reveal(failed_moved);
             }
         }
     } else {

@@ -514,11 +514,13 @@ pub proof fn lemma_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 /// `left_behind`): the close, which was refused, is demanded, with that code.
 pub proof fn lemma_late_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
+        !(end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)),
         left_behind(h, cfg, l, a),
         closed_by_us(h, a) is None,
         !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
         !close_in(a, k) && keys_of(h, cfg, l, a, k, 0) is Some && !space_done(h, cfg, l, a, k),
         k is OneRtt ==> hs_complete(h, cfg, l, a),
+        k is Handshake ==> hs_offered(h, cfg, l, a),
     ensures
         close_ok(h, cfg, l, a, k, false, PROTOCOL_VIOLATION),
         !asleep_ok(h, cfg, l, a, until),
@@ -718,16 +720,16 @@ pub proof fn lemma_cancelled_for_size_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 //# unprotected a packet sent using the new keys.
 /// The server updated its keys, no packet of the client's under the new ones has come, and a packet of its old ones is neither opened nor excused: the
 /// datagram is not answered. Before row e4-gen-tried's first half `must_try` asked nothing of the generation before the last used.
-pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, y: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         p.kind is OneRtt,
         g + 1 == gen_used(l.acts.take(m)),
         !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m))),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
         kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, l.acts.take(m), PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
-        !packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
+        !packet_answered(h, cfg, l, y, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
     ensures
-        !each_answered(h, cfg, l, at, m, e),
+        !each_answered(h, cfg, l, y, at, m, e),
 {
     reveal(must_try);
 }

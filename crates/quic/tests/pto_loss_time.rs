@@ -77,12 +77,12 @@ fn no_pto_beside_another_spaces_loss_time() {
 
     let loss = 307 * MS + 500;
     assert_eq!(c.next_timeout(), Some(loss), "the loss time is the timer, not Handshake's PTO at 300 ms");
-    c.on_timeout_b(300 * MS, &rnd(3), Tracked::assume_new());
+    c.on_timeout_b(300 * MS, &rnd(3), true, Tracked::assume_new());
     assert_eq!(drain(&mut c, 300 * MS), [], "a probe sent beside a pending loss time");
     assert_eq!(c.next_timeout(), Some(loss));
 
     // The loss time runs out: Initial 1 is lost, and with no loss time left Handshake's PTO, already past, fires once.
-    c.on_timeout_b(loss, &rnd(3), Tracked::assume_new());
+    c.on_timeout_b(loss, &rnd(3), true, Tracked::assume_new());
     pump(&mut c);
     assert!(eliciting(&drain(&mut c, loss)).contains(&PacketKind::Handshake), "Handshake's probe");
     assert_eq!(c.next_timeout(), Some(loss + 2 * 300 * MS), "one backoff step");
@@ -99,7 +99,7 @@ fn one_pto_probes_every_space_in_flight() {
     // §6.2.2: before a sample, the RTT is 333 ms and its variation half that, so the PTO is 999 ms.
     let pto = c.next_timeout().unwrap();
     assert!((998 * MS..=1000 * MS).contains(&pto), "{pto}");
-    c.on_timeout_b(pto, &rnd(3), Tracked::assume_new());
+    c.on_timeout_b(pto, &rnd(3), true, Tracked::assume_new());
     let mut sent = eliciting(&drain(&mut c, pto));
     sent.dedup();
     assert_eq!(sent, [PacketKind::Initial, PacketKind::Handshake]);
@@ -131,12 +131,12 @@ fn no_pto_without_room_for_a_probe() {
 
     let quiet = c.next_timeout().unwrap();
     assert!(quiet >= 10_000 * MS, "a PTO at {quiet} with no room for a probe");
-    c.on_timeout_b(2_000 * MS, &rnd(3), Tracked::assume_new());
+    c.on_timeout_b(2_000 * MS, &rnd(3), true, Tracked::assume_new());
     assert_eq!(drain(&mut c, 2_000 * MS), []);
     c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])], None, 2_100 * MS, &rnd(2), true, Tracked::assume_new());
     let pto = c.next_timeout().unwrap();
     assert!((998 * MS..=1000 * MS).contains(&pto), "{pto}");
-    c.on_timeout_b(2_100 * MS, &rnd(3), Tracked::assume_new());
+    c.on_timeout_b(2_100 * MS, &rnd(3), true, Tracked::assume_new());
     assert!(eliciting(&drain(&mut c, 2_100 * MS)).contains(&PacketKind::Handshake));
     assert_eq!(c.next_timeout(), Some(2_100 * MS + 2 * pto), "one backoff step");
 }

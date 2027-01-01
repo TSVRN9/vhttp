@@ -186,11 +186,11 @@ pub open spec fn stays_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
 /// What the bound on the record table (`lemma_tracked_tied`) reads of the tie between loss recovery's history `r` and the acts:
 /// loss recovery's packets are the acts' packets in flight, one for one, on the paths `m`; what the acts decided it holds no more;
 /// and no space is discarded by the acts that it has not given up. No path need be the only one, nor the queue of one address.
-/// Proved of every life at every view (`lemma_tracked_any`).
+/// Proved of every life at every view (`table_at::lemma_tracked_chain`).
 pub open spec fn held_tied(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>) -> bool {
     &&& ld_ok(r)
     &&& tied(sents(r.steps), flights(h, a), m)
-    &&& agrees(a, r, r.steps.len() as int)
+    &&& forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) ==> !holds(r.now_state().fl[sp(k)], pn)
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) ==> given_up(r.now_state(), k)
 }
 
@@ -217,9 +217,7 @@ pub proof fn lemma_held_out_tied(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     lemma_sents_eliciting(r, i);
     assert(sents(r.steps.take(i))[n].1.ack_eliciting);
     let j = lemma_flown_pkt(h, a, n);
-    assert(!decided(a, k, pn)) by {
-        reveal(agrees);
-    }
+    assert(!decided(a, k, pn));
     reveal(stays_out);
     j
 }
@@ -247,6 +245,8 @@ proof fn lemma_seen_tied(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 {
     reveal(seen_all);
     reveal(stands);
+    reveal(agrees);
+    assert(r.at(r.steps.len() as int) == r.now_state());
 }
 
 /// The places of the first `n` of them.
@@ -362,58 +362,6 @@ pub proof fn lemma_tracked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
     lemma_tracked_tied(h, cfg, l, a, r, m);
 }
 
-/// Of every client, wherever it went: at any view of a run, a connection that is Open with its queue of losses and
-/// acknowledgements empty holds no more records than its acts have outstanding. So a server whose table is full has
-/// `tracked` at `MAX_RECORDS` by the acts.
-#[verifier::spinoff_prover]
-pub proof fn lemma_tracked_any(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        tps_as(led_of(run, units, k).0, ls),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
-    ensures
-        ({
-            let (j, v) = (led_of(run, units, k).0.who[c], run[k].slots[c].q.h3s.conn.ld.now_state().v);
-            &&& 0 <= j < ls.len()
-            &&& v.space_count[0] + v.space_count[1] + v.space_count[2] <= tracked(h, cfg, ls[j], whole_of(run, units, k)[j])
-        }),
-{
-    hide(server_ok_run);
-    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k]);
-    let j = w.who[c];
-    let (q, a) = (s.slots[c].q, fs[j]);
-    lemma_cfg_upto(h, cfg, run, units, k);
-    lemma_seen_at(h, cfg, run, units, k);
-    lemma_view_in(h, cfg, run, units, k);
-    lemma_tally_upto(h, cfg, ls, run, units, k);
-    assert(0 <= j < w.ls.len() && j < ls.len() && ls[j].tp == w.ls[j].tp) by {
-        assert(w.ls[j].tp == ls[j].tp);
-    }
-    lemma_tally_use(h, cfg, ls, s, w, fs, c);
-    assert(agrees(a, q.h3s.conn.ld, q.h3s.conn.ld.steps.len() as int)) by {
-        reveal(judged_at);
-    }
-    let b = w.ls[j].acts;
-    assert(conn_rec(s.hist, b, q.h3s.conn, s.slots[c].addrs, s.last_now));
-    assert(rec_told(s.hist, b, q.h3s.conn.ld, s.slots[c].addrs, b.len() as int)) by {
-        reveal(conn_rec);
-    }
-    assert(b.take(b.len() as int) =~= b);
-    assert(acts_in(s.hist, b)) by {
-        assert forall|i: int, at: int| 0 <= i < b.len() && #[trigger] takes(b[i], at) implies 0 <= at < s.hist.len() by {
-            lemma_owned_in(s, w, j);
-        }
-    }
-    lemma_flights_on(s.hist, h, b, b);
-    lemma_whole_flights(h, w.ls, fs, j);
-    reveal(given_too);
-    assert(held_tied(h, cfg, ls[j], a, q.h3s.conn.ld, s.slots[c].addrs));
-    lemma_tracked_tied(h, cfg, ls[j], a, q.h3s.conn.ld, s.slots[c].addrs);
-}
-
 // =====================================================================================================================
 // At a wait
 // =====================================================================================================================
@@ -433,7 +381,9 @@ pub proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         seen_all(h, cfg, l, a, r, m, x),
         !rec_has_backlog(r.now_state().v),
         may_fly(h, cfg, l, a),
-        tracked(h, cfg, l, a) < MAX_RECORDS,
+        // a place in the table, by the acts or by loss recovery's own count
+        tracked(h, cfg, l, a) < MAX_RECORDS || r.now_state().v.space_count[0] + r.now_state().v.space_count[1] + r.now_state().v.space_count[2]
+            < MAX_RECORDS,
         crate::home_full::weighs(h, cfg, l, a, r, x),
         !given_up(r.now_state(), PacketKind::OneRtt),
     ensures
@@ -514,6 +464,88 @@ pub proof fn lemma_home_owed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     if may_go(h, cfg, l, a) {
         lemma_owed_gone(q.h3s.conn);
     }
+}
+
+/// ... and of a HANDSHAKE_DONE however full the acts have the table: the path to the client is free (`road::lemma_road_free`), so with
+/// every record of loss recovery in use and the frame owed the connection was stuck, and the glue closed (`conn_table_stuck`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_home_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        slot_done(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+        !quic::conn::conn_table_stuck(run[k].slots[c].q.h3s.conn),
+        !run[k].slots[c].q.h3s.conn.v_pn_dry(),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            hs_complete(h, cfg, ls[j], a) && may_fly(h, cfg, ls[j], a) && !spent(h, cfg, ls[j], a)
+        }),
+    ensures
+        !(run[k].slots[c].q.h3s.conn.v_done_state() is Pending),
+{
+    hide(server_ok_run);
+    if run[k].slots[c].q.h3s.conn.v_done_state() is Pending {
+        let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
+        let j = w.who[c];
+        let (l, a, q, r) = (ls[j], fs[j], s.q, s.q.h3s.conn.ld);
+        lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+        lemma_view_road(h, cfg, ls, run, units, k, c, x);
+        lemma_slot_inv(q);
+        lemma_view_weighs(h, cfg, ls, run, units, k, c, x);
+        lemma_met_upto(h, cfg, ls, run, units, k, j, x);
+        assert(r.now_state().v.burst_sent <= burst_most(h, a)) by {
+            reveal(view_met);
+            reveal(slot_met);
+            reveal(stands_met);
+        }
+        lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+        crate::slept::lemma_sound_told(q);
+        assert(r.now_state().v.space_count[0] + r.now_state().v.space_count[1] + r.now_state().v.space_count[2] < MAX_RECORDS) by {
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, PacketKind::OneRtt);
+        lemma_done_records(q.h3s.conn);
+        }
+        lemma_unheld(h, cfg, l, a, r, s.addrs, x);
+        lemma_sent_count(h, cfg, run, units, k, c);
+        lemma_number_left(h, w.ls[j].acts, q);
+        lemma_slot_zero();
+        lemma_slot_unowed(q);
+        lemma_done_gone(q.h3s.conn);
+    }
+}
+
+/// A connection on an open road that owes HANDSHAKE_DONE and is not stuck by it has a record of loss recovery free.
+proof fn lemma_done_records(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_phase_spec() is Open,
+        v.v_done_state() is Pending,
+        v.live.complete,
+        v.rs == Some(v.ld.now_state().v),
+        !rec_has_backlog(v.ld.now_state().v),
+        !quic::conn::conn_table_stuck(v),
+        !v.v_pn_dry(),
+    ensures
+        ({
+            let r = v.ld.now_state().v;
+            r.space_count[0] + r.space_count[1] + r.space_count[2] < MAX_RECORDS
+        }),
+{
+    lemma_road_free(v);
+    reveal(road_ok);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_done_state(v);
+    quic::api_spec::conn_vocab::trans::lemma_pn_dry_out(v);
+    assert(quic::conn::done_owed(v));
+    assert(quic::conn::table_counted(v));
+    assert(!quic::conn::view_full(v));
 }
 
 } // verus!

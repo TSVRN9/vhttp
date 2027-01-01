@@ -865,6 +865,25 @@ pub open spec fn packet_stops(v: SpecConn, path: PathId, len: usize, first: Seq<
     &&& !(v2.v_phase_spec() is Open) ==> given_by(v.cids.peer_cids, p.frames, v2.cids.peer_cids)
 }
 
+/// A frame closes with a code of its own, never KEY_UPDATE_ERROR, which only a packet's opening gives (RFC 9001 §6).
+#[verifier::spinoff_prover]
+pub proof fn lemma_stops_no_update(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, v2: SpecConn)
+    requires
+        packet_stops(v, path, len, first, p, v2),
+        !(v2.v_phase_spec() is Open),
+    ensures
+        !crate::taken_mark::closed_for_update(v2.v_close_spec()),
+{
+    reveal(packet_stops);
+    if v2.v_phase_spec() is Closing && v2.v_close_spec() is Some {
+        let c = (v2.v_close_spec()->0).1;
+        reveal(frames_end);
+        let (n, m) = choose|n: int, m: RxQ| #[trigger] frame_ends(rxq_of(v), p.kind, p.dcid, p.frames, n, m, Some(c), false);
+        reveal(frame_stop);
+        assert(frame_stop(m, p.kind, p.dcid, p.frames[n]) != Some(crate::codes::KEY_UPDATE_ERROR));
+    }
+}
+
 /// The packets `ps`, in order from `v`, none stopping the datagram; `v2` is reached.
 #[verifier::opaque]
 pub open spec fn packets_run(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn) -> bool
@@ -1237,6 +1256,8 @@ pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
     ensures
         a.v_pns_keyed(a),
         a.v_pns_keyed(b) && b.v_pns_keyed(c) && b.v_phase_spec() is Open ==> a.v_pns_keyed(c),
+        // one that is not open any more is held only to the numbers and the IDs
+        a.v_pns_same(b) && b.v_pns_same(c) && !(a.v_phase_spec() is Open) ==> a.v_pns_same(c),
 {
     use crate::api_spec::conn_vocab::unfold::*;
     lemma_unfold_v_pns_same(a, a);
@@ -1247,6 +1268,7 @@ pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
     lemma_unfold_v_keyed_same(a, b);
     lemma_unfold_v_keyed_same(b, c);
     lemma_unfold_v_keyed_same(a, c);
+    lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
 }
 
@@ -1268,6 +1290,8 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
             &&& new.cids.peer_cids.largest_rpt_spec() == v.cids.peer_cids.largest_rpt_spec()
             // Nor is a token or a mark touched: the reset token at the datagram's end is still looked for (§10.3.1).
             &&& new.cids.peer_cids == v.cids.peer_cids
+            // ... nor a packet number taken for the one in error
+            &&& new.v_pns_same(v)
         }
     }
 }
@@ -1288,11 +1312,13 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len)
         && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
-        old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids == old.cids.peer_cids
+        old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids == old.cids.peer_cids && new.v_pns_same(old)
         && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
+    // ... nor a token or a mark: it looks for the reset tokens it looked for (RFC 9000 §10.3.1)
+    &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids == old.cids.peer_cids
     // nor does it take a path: one that is closing, draining or closed holds the paths it held (RFC 9000 §10.2)
     &&& !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids()
     // §10.2.1: a closing connection owes its close again to the bytes of a datagram on a path it has, and to nothing else.
@@ -1338,13 +1364,14 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
     requires
         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
             && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec(),
+        !(old.v_phase_spec() is Open) ==> new.cids.peer_cids == old.cids.peer_cids,
         !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids(),
         len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
-                && new.cids.peer_cids == old.cids.peer_cids
+                && new.cids.peer_cids == old.cids.peer_cids && new.v_pns_same(old)
                 && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
                 && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
         },
@@ -1867,7 +1894,7 @@ impl Connection {
 
     /// `ended_by` and `err_taken` on the connection, `m` before the close.
     pub(super) open(super) spec fn err_ended(m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, err: Option<(u64, SpecPlain)>) -> bool {
-        c.phase_spec() is Closing && c.peer_cids == m.peer_cids && c.peer_cids.received_cids() == m.peer_cids.received_cids() && c.peer_cids.largest_rpt_spec() == m.peer_cids.largest_rpt_spec() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
+        c.phase_spec() is Closing && c.peer_cids == m.peer_cids && c.peer_cids.received_cids() == m.peer_cids.received_cids() && c.peer_cids.largest_rpt_spec() == m.peer_cids.largest_rpt_spec() && err_taken(m.view_spec(), path, len, first, err) && c.view_spec().v_pns_same(m.view_spec()) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
     }
 
     /// The datagram, from its count on: `m` after the packets, `c` after the pipeline's error.

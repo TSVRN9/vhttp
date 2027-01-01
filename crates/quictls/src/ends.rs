@@ -130,7 +130,7 @@ pub proof fn lemma_over_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -150,7 +150,7 @@ pub proof fn lemma_transmit_log(old: SpecQuicServer, now: u64, new: SpecQuicServ
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     lemma_over_closed(i, m, now);
 }
@@ -218,7 +218,7 @@ proof fn lemma_dry_parts(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -226,6 +226,17 @@ proof fn lemma_dry_parts(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: 
     assert(i.h3s.conn == old.h3s.conn);
     lemma_over_closed(i, m, now);
     (m.h3s.conn, dg)
+}
+
+/// A `transmit` neither grants keys nor discards any: what was live before it is what is live after it (RFC 9001 §4.9).
+pub proof fn lemma_transmit_live_same(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        forall|k: PacketKind| #[trigger] new.h3s.conn.v_live(k) == old.h3s.conn.v_live(k),
+{
+    let (b, dg) = lemma_dry_parts(old, now, new, p, o);
+    lemma_dry_kept(old.h3s.conn, b, new.h3s.conn, now, dg);
 }
 
 /// What the two steps of a `transmit` leave as it was: `b` is `a` once the AEAD limits' close, if one was due, was made.
@@ -315,10 +326,10 @@ proof fn lemma_dry_closed(a: SpecConn, b: SpecConn, c: SpecConn, now: u64, dg: O
     assert(a.v_no_pn(k));
 }
 
-/// The close an AEAD limit makes: from open to closing.
+/// The glue's close before a poll: from open to closing.
 proof fn lemma_over_closed(i: SpecQuicServer, m: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(i, m, now),
+        qs_poll_close(i, m, now),
         numbered(i.h3s.conn),
     ensures
         numbered(m.h3s.conn),
@@ -472,14 +483,16 @@ pub proof fn lemma_over_dry_rejects(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
-/// `b` came of the open connection `a` by calls at `now`. If it is not open, it is kept for three times its PTO from `now` on, or it was
+/// `b` came of the open connection `a` by calls at `now`. If it is not open, it is kept for three times its PTO from `now` on, and no longer, or it was
 /// forgotten at once: no packet number was left, a timer closed it (`timed`), or the client had us retire the last connection ID it had given.
 #[verifier::opaque]
 pub open spec fn ended_in(a: SpecConn, b: SpecConn, now: u64, timed: bool) -> bool {
     let ph = b.v_phase_spec();
-    &&& ph is Open ==> a.now <= b.now <= clamped(now, a.now)
+    &&& ph is Open ==> a.now <= b.now
+    &&& !(ph is Closed) ==> b.now <= clamped(now, a.now)
     &&& ph is Closing || ph is Draining ==> (b.lc.lc.deadline_spec() matches Some(x) && x >= quic::lifecycle::spec_sat_add(
-        clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
+        clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())) && x <= quic::lifecycle::spec_sat_add(clamped(now, a.now),
+        quic::lifecycle::spec_sat3(b.v_pto_spec())))
     // by retiring IDs only with nowhere left to send, which takes a second path
     &&& ph is Closed ==> last_retires(a, b) && quic::conn::conn_two_paths(b) || spent_all(b.out_log) || timed
 }

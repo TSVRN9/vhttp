@@ -815,7 +815,7 @@ impl Connection {
 
     /// Every path `o` had is still here, its amplification trace only extended: the §8.1 counts
     /// of a datagram are never undone by what processing its packets does.
-    pub(super) open(super) spec fn amp_grew(&self, o: Connection) -> bool {
+    pub open(super) spec fn amp_grew(&self, o: Connection) -> bool {
         forall|q: PathId| #[trigger] o.paths.has(q) ==> {
             &&& self.paths.has(q)
             &&& o.paths.amp_trace(q).len() <= self.paths.amp_trace(q).len()
@@ -842,6 +842,85 @@ impl Connection {
         if o.paths.state_spec(q) is Validated {
             crate::amp::lemma_valid_grew(o.paths.amp_trace(q), c.paths.amp_trace(q));
         }
+    }
+
+    /// What `held::hs_logged`'s steps ask of the handshake's path from `o` to `c`.
+    pub(super) proof fn lemma_hs_ready(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf() && c.settled(),
+            c.amp_grew(o),
+            c.hs_path == o.hs_path,
+        ensures
+            crate::api_spec::crypto_log::hs_proved(c.view_spec()),
+            o.view_spec().paths.paths.state_spec(o.view_spec().hs.hs_path) is Validated ==> c.view_spec().paths.paths.state_spec(
+                c.view_spec().hs.hs_path,
+            ) is Validated,
+    {
+        Connection::lemma_proved_on(o, c);
+        super::bridge::lemma_bridge_recv();
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c.view_spec(), PacketKind::Handshake);
+    }
+
+    /// `lemma_hs_ready` of an operation known by its paths' histories alone.
+    pub(super) proof fn lemma_hs_grown(o: Connection, c: Connection)
+        requires
+            o.wf() && c.wf() && c.settled(),
+            c.hs_path == o.hs_path,
+            forall|q: PathId| crate::api_spec::path_heard::tr_grew(
+                crate::api_spec::path_heard::tr(o.paths, q),
+                #[trigger] crate::api_spec::path_heard::tr(c.paths, q),
+            ),
+        ensures
+            crate::api_spec::crypto_log::hs_proved(c.view_spec()),
+            o.view_spec().paths.paths.state_spec(o.view_spec().hs.hs_path) is Validated ==> c.view_spec().paths.paths.state_spec(
+                c.view_spec().hs.hs_path,
+            ) is Validated,
+    {
+        reveal(parts::wf_parts);
+        o.paths.lemma_wf();
+        c.paths.lemma_wf();
+        let q = o.hs_path;
+        assert(o.paths.has(q) && c.paths.has(q));
+        assert(crate::api_spec::path_heard::tr_grew(crate::api_spec::path_heard::tr(o.paths, q), crate::api_spec::path_heard::tr(c.paths, q)));
+        if o.paths.state_spec(q) is Validated {
+            crate::amp::lemma_valid_grew(o.paths.amp_trace(q), c.paths.amp_trace(q));
+        }
+        super::bridge::lemma_bridge_recv();
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c.view_spec(), PacketKind::Handshake);
+    }
+
+    /// `lemma_hs_grown` of a send (`api_spec::held::hs_logged`'s step).
+    pub(super) proof fn lemma_hs_sent(o: Connection, c: Connection, r: Option<crate::datagram::SpecOutDatagram>, now: u64)
+        requires
+            o.wf() && c.wf() && c.settled(),
+            c.hs_path == o.hs_path,
+            crate::api_spec::path_heard::paths_sent(o.view_spec().paths.paths, c.view_spec().paths.paths, r, now),
+        ensures
+            crate::api_spec::crypto_log::hs_proved(c.view_spec()),
+            o.view_spec().paths.paths.state_spec(o.view_spec().hs.hs_path) is Validated ==> c.view_spec().paths.paths.state_spec(
+                c.view_spec().hs.hs_path,
+            ) is Validated,
+    {
+        reveal(crate::api_spec::path_heard::paths_sent);
+        reveal(crate::api_spec::path_heard::tr_same);
+        assert(o.view_spec().paths.paths == o.paths && c.view_spec().paths.paths == c.paths);
+        Connection::lemma_hs_grown(o, c);
+    }
+
+    /// An open connection whose Initial space a Handshake packet ended, and that takes another, validated the path before:
+    /// its Handshake space is live, so the handshake is not complete (RFC 9000 §8.1).
+    pub(super) proof fn lemma_hs_before(o: Connection)
+        requires
+            o.wf() && o.settled(),
+            o.phase_spec() is Open,
+            o.live(PacketKind::Handshake),
+            !o.live(PacketKind::Initial),
+        ensures
+            o.paths.state_spec(o.hs_path) is Validated,
+    {
+        reveal(parts::wf_parts);
+        reveal(crate::crx::crx_ok);
+        assert(!o.complete);
     }
 
     pub(super) proof fn lemma_proved_step(o: Connection, c: Connection)
@@ -924,7 +1003,7 @@ impl Connection {
         lemma_pto_max_same(o.rs.view(), self.rs.view(), slots(o.paths.ids()), o.peer_mad_spec());
     }
 
-    /// A step of the backlog leaves the PTO no higher (RFC 9002 §6.2.1).
+    /// A step of the backlog leaves the PTO as it was (RFC 9002 §6.2.1): it keeps the estimate of every path.
     pub(super) proof fn lemma_pumped_pto_spec(&self, o: Connection)
         requires
             o.wf(),
@@ -933,7 +1012,7 @@ impl Connection {
             self.peer_tp == o.peer_tp,
             crate::api_spec::ld_heard::pumped(o.rs.ld(), self.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed),
         ensures
-            self.pto_spec() <= o.pto_spec(),
+            self.pto_spec() == o.pto_spec(),
     {
         reveal(parts::wf_pn);
         assert(o.wf_pn() && self.wf_pn());
@@ -2807,7 +2886,7 @@ impl Connection {
     }
 
     /// `on_timeout` on the budget: the timers on `rs` at a constant cost (QC6-CUT5).
-    pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -2835,11 +2914,13 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).view_spec().cids.issued_g == old(self).view_spec().cids.issued_g,
     {
         let ghost o_rk = *self;
         let before = self.paths.active();
         let r_rk = {
-            self.on_timeout_body_b(now, rand, Tracked(bud));
+            self.on_timeout_body_b(now, rand, ids, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
         proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); self.lemma_active_room(); self.lemma_burst_state(); o_rk.lemma_burst_state(); }
@@ -2964,6 +3045,7 @@ impl Connection {
             assert(c.paths.has(q) == m.paths.has(q));
         }
         Connection::lemma_target_same(m.paths.hist_spec(), m.paths, c.paths);
+        Connection::lemma_homed_usable(m.paths.hist_spec(), m.paths, c.paths, o.paths);
         assert forall|q: PathId| #[trigger] c.paths.has(q) == m.paths.has(q) by {}
         assert(c.view_spec().v_pto_spec() == m.view_spec().v_pto_spec()) by {
             super::bridge::lemma_bridge_pto_spec();
@@ -2980,6 +3062,7 @@ impl Connection {
                 crate::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(c.view_spec(), o.view_spec(), now);
                 crate::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(m.view_spec(), o.view_spec(), now);
                 reveal_with_fuel(crate::api_spec::p10a::fallback_target, 1);
+                reveal_with_fuel(crate::api_spec::p10a::homed_target, 1);
                 if c != m {
                     Connection::lemma_homed_usable(m.paths.hist_spec(), m.paths, c.paths, o.view_spec().paths.paths);
                 }
@@ -3188,7 +3271,7 @@ impl Connection {
     /// Steps 3 and 6 of `on_timeout_body_b` on an open connection: the PTOs and the timers on `rs`, then fresh CIDs.
     /// Split from `on_timeout_body_b` for the rlimit.
     #[verifier::spinoff_prover]
-    fn timeout_open_b(&mut self, t: u64, rand: &[u8; RAND_LEN], pto0: u64, Ghost(s2): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
+    fn timeout_open_b(&mut self, t: u64, rand: &[u8; RAND_LEN], ids: bool, pto0: u64, Ghost(s2): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
@@ -3223,12 +3306,14 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         proof { reveal(Connection::moved_paths); }
         let ghost s5 = *self;
         self.ptos_rs_b(t, Tracked(bud));
         let ghost s3 = *self;
-        self.issue_cids(rand, Tracked(bud));
+        self.issue_cids(rand, ids, Tracked(bud));
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             assert(self.now == t);
@@ -3483,7 +3568,7 @@ impl Connection {
 
     /// `on_timeout_body_b` when a timer is due: every step of the timeout.
     #[verifier::spinoff_prover]
-    fn timeout_fired_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    fn timeout_fired_b(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -3523,6 +3608,8 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         let ghost o = *self;
         let (pto0, Ghost(s2)) = self.timeout_ends(now, Tracked(bud));
@@ -3530,7 +3617,7 @@ impl Connection {
         // Steps 3 and 6.
         if matches!(self.lc.phase(), Phase::Open) {
             let t = self.now;
-            self.timeout_open_b(t, rand, pto0, Ghost(s2), Tracked(bud));
+            self.timeout_open_b(t, rand, ids, pto0, Ghost(s2), Tracked(bud));
             proof {
                 Connection::lemma_rs_kept_trans(o, s5, *self);
                 Connection::lemma_n9_trans(o, s5, *self, rand@);
@@ -3558,7 +3645,7 @@ impl Connection {
 
     /// `on_timeout_body_b` when nothing is due on an open connection: the clock and fresh CIDs, and no new allowance.
     #[verifier::spinoff_prover]
-    fn timeout_quiet(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    fn timeout_quiet(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_issue_cids(),
             old(self).wf(),
@@ -3596,13 +3683,15 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         let ghost o = *self;
         if now > self.now {
             self.now = now;
         }
         let ghost s1 = *self;
-        self.issue_cids(rand, Tracked(bud));
+        self.issue_cids(rand, ids, Tracked(bud));
         proof {
             reveal(crate::api_spec::conn_paths::v_armed);
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(s1.view_spec());
@@ -3630,7 +3719,7 @@ impl Connection {
         }
     }
 
-    pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], ids: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -3668,12 +3757,14 @@ impl Connection {
             crate::cid::ids_stay(old(self).local_cids, final(self).local_cids),
             crate::api_spec::conn_marks::local_marks(old(self).local_cids, final(self).local_cids),
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+            // no draw for connection IDs: none is issued
+            !ids ==> final(self).issued_g@ == old(self).issued_g@,
     {
         let t = if now > self.now { now } else { self.now };
         if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {
-            self.timeout_quiet(now, rand, Tracked(bud));
+            self.timeout_quiet(now, rand, ids, Tracked(bud));
         } else {
-            self.timeout_fired_b(now, rand, Tracked(bud));
+            self.timeout_fired_b(now, rand, ids, Tracked(bud));
         }
     }
 }

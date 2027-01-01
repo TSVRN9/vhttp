@@ -379,29 +379,6 @@ pub(super) proof fn lemma_proof_event(a: Paths, b: Paths, id: PathId, e: AmpEv, 
     lemma_proof_on(a, b, id, u, h);
 }
 
-/// An edit of one path's IDs keeps `proof_kept`.
-pub(super) proof fn lemma_proof_on_dcid(a: Paths, b: Paths, id: PathId, h: PathId)
-    requires
-        kept(a, b, id),
-        a.has(id),
-        b.path(id).state == a.path(id).state,
-        b.path(id).amp_trace == a.path(id).amp_trace,
-        b.path(id).budget == a.path(id).budget,
-        b.path(id).mtu_ok == a.path(id).mtu_ok,
-        b.path(id).mtu_failed == a.path(id).mtu_failed,
-    ensures
-        proof_kept(a, b, h),
-        by_handshake(b, h) == by_handshake(a, h),
-{
-    assert(b.has(h) == a.has(h));
-    assert forall|q: PathId| #[trigger] a.has(q) && proven(a.path(q)) implies proven(b.path(q)) by {
-        if q != id {
-            assert(b.path(q) == a.path(q));
-        }
-    }
-    assert(by_handshake(b, h) == by_handshake(a, h));
-}
-
 /// `home_ids` over a move of the paths that moves no DCID.
 proof fn lemma_home_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, h: PathId)
     requires

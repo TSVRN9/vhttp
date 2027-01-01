@@ -60,6 +60,27 @@ pub proof fn lemma_app_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_shut_since(h, cfg, run, units, m, i, c, code);
     lemma_shut_at(h, cfg, run, units, m, c);
     lemma_shut_at(h, cfg, run, units, m + 1, c);
+    lemma_mute_after(h, cfg, run, units, m, c, j);
+    reveal(shows_app);
+}
+
+/// Nor had the slot's connection sent a close right after the unit: it sent none before, open, and nothing in the unit.
+pub(crate) proof fn lemma_mute_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        led_of(run, units, m).0.ls[j].acts.is_prefix_of(led_of(run, units, m + 1).0.ls[j].acts),
+        forall|t: int| led_of(run, units, m).0.ls[j].acts.len() <= t < led_of(run, units, m + 1).0.ls[j].acts.len() ==> !((#[trigger] led_of(run, units,
+            m + 1).0.ls[j].acts[t]) is Sent),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        forall|z: int| 0 <= z < sent_log(run[m + 1].slots[c].q).len() ==> !has_close(#[trigger] sent_log(run[m + 1].slots[c].q)[z]),
+{
+    hide(server_ok_run);
+    lemma_shut_at(h, cfg, run, units, m, c);
+    lemma_shut_at(h, cfg, run, units, m + 1, c);
     let (x, y) = (led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts);
     let xs = y.skip(x.len() as int);
     assert(y =~= x + xs);
@@ -73,11 +94,10 @@ pub proof fn lemma_app_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     assert forall|z: int| 0 <= z < sent_log(n).len() implies !has_close(#[trigger] sent_log(n)[z]) by {
         lemma_open_mute(o.v_conn_spec(), sents(x), z);
     }
-    reveal(shows_app);
 }
 
 /// The unit sent nothing.
-proof fn lemma_quiet_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, y: Act)
+pub(crate) proof fn lemma_quiet_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, m: int, c: ConnId, j: int, y: Act)
     requires
         ended_first(h, cfg, run, units, l, m, c, j, y),
     ensures
@@ -96,7 +116,7 @@ proof fn lemma_quiet_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// What the slot's connection recorded of its life's sends, at view `k`.
-proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

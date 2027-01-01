@@ -11,6 +11,8 @@ use vstd::prelude::*;
 use crate::theorem::*;
 #[allow(unused_imports)]
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use crate::served_paths::{may_send, paths_served};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::{deadline_ok, timer_due};
 #[allow(unused_imports)]
@@ -27,7 +29,7 @@ use quic::datagram::SpecOutDatagram;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::trans::{lemma_keeps_later_timers, lemma_polled_later};
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
+use quictls::api_spec::qs_kp::{qs_poll_close, qs_updated, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_cover, lemma_unfold_v_timers_later};
 #[cfg(verus_keep_ghost)]
@@ -86,12 +88,40 @@ pub open spec fn moved_run(old: SpecServer, now: u64, new: SpecServer) -> bool {
         ==> timers_run(old, c, now)
 }
 
+/// An open connection that a transmit's unit sent on had no validation over on any of its paths.
+#[verifier::opaque]
+pub open spec fn sent_run(old: SpecServer, c: ConnId, now: u64, new: SpecServer) -> bool {
+    now < u64::MAX && new.hist.len() > old.hist.len() && old.slots.contains_key(c) && conn_open(old.slots[c].q)
+        ==> paths_served(old.slots[c].q, now)
+}
+
+/// A transmit that records no send needs nothing.
+pub proof fn lemma_sent_none(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        new.hist.len() <= old.hist.len(),
+    ensures
+        sent_run(old, c, now, new),
+{
+    reveal(sent_run);
+}
+
+/// `sent_run` from what may be sent (`served_paths::may_send`).
+pub proof fn lemma_sent_run(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        now < u64::MAX && old.slots.contains_key(c) ==> may_send(old.slots[c].q, now),
+    ensures
+        sent_run(old, c, now, new),
+{
+    reveal(sent_run);
+}
+
 /// The connection a datagram's or a backlog's unit works for had its due timers served before it: the datagram's is the one
-/// its route names, the backlog's the one the unit moved.
+/// its route names, the backlog's the one the unit moved. So before a send: no path's validation is over (`served_paths`).
 pub open spec fn worked_run(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     match u {
         Unit::Datagram { d, now, .. } => routed_run(old, d, now),
         Unit::Pump { now, .. } => moved_run(old, now, new),
+        Unit::Transmit { slot, now } => sent_run(old, slot, now, new),
         _ => true,
     }
 }
@@ -278,7 +308,7 @@ proof fn lemma_aead_close_later(i: SpecQuicServer, m: SpecQuicServer, now: u64)
     requires
         now < u64::MAX,
         ready(i, now),
-        qs_aead_close(i, m, now),
+        qs_poll_close(i, m, now),
     ensures
         ready(m, now),
 {
@@ -323,11 +353,11 @@ proof fn lemma_transmit_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: O
     requires
         transmit_step(a, now, b, p, out),
     ensures
-        qs_aead_close(qs_updated(a, now, p is Some), m, now),
+        qs_poll_close(qs_updated(a, now, p is Some), m, now),
         qs_tx_kp(m, now, b, p, out),
 {
     reveal(transmit_step);
-    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
+    choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, b, p, out)
 }
 
 /// The key update and the close, both.
@@ -336,7 +366,7 @@ proof fn lemma_open_later(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends:
         now < u64::MAX,
         a.v_conn_spec().v_pto_spec() > 0,
         ready(a, now),
-        qs_aead_close(qs_updated(a, now, sends), m, now),
+        qs_poll_close(qs_updated(a, now, sends), m, now),
     ensures
         ready(m, now),
 {

@@ -3474,6 +3474,28 @@ impl PeerCids {
         self.active.get(i).1.as_slice()
     }
 
+    /// The current one is the only entry of its sequence number (`current`'s `cur`).
+    pub proof fn lemma_current_only(&self, cur: Seq<u8>)
+        requires
+            peer_sorted(self.entries()),
+            exists|i: int|
+                0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).0
+                    == self.current_spec() && self.entries()[i].3 && cur == self.entries()[i].1@,
+        ensures
+            forall|i: int| 0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).0 == self.current_spec()
+                ==> self.entries()[i].1@ == cur,
+    {
+        let (e, now) = (self.entries(), self.current_spec());
+        let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == now && e[w].3 && cur == e[w].1@;
+        assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == now implies e[i].1@ == cur by {
+            if i < w {
+                assert(e[i].0 < e[w].0);
+            } else if w < i {
+                assert(e[w].0 < e[i].0);
+            }
+        }
+    }
+
     pub fn largest_rpt(&self) -> (r: u64)
         ensures
             r == self.largest_rpt_spec(),

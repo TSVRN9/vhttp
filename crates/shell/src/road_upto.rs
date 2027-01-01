@@ -187,6 +187,8 @@ pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 
 pub(crate) use failed_to::lemma_failed_to;
 
+} // verus!
+
 /// Alone in its module: in `road_upto`'s the unfolding of `path_failed` runs out of the limit.
 pub mod failed_to {
     use vstd::prelude::*;
@@ -197,7 +199,7 @@ pub mod failed_to {
     use crate::theorem::*;
     use quic::codes::MIN_INITIAL_DATAGRAM;
 
-    verus! {
+verus! {
 
     #[verifier::spinoff_prover]
     pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
@@ -219,8 +221,10 @@ pub mod failed_to {
         assert(ask_met(h, a, n, x, false));
     }
 
-    } // verus!
+} // verus!
 }
+
+verus! {
 
 /// ... and goes by it a tick later.
 proof fn lemma_failed_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr, n: int)
@@ -289,7 +293,7 @@ pub proof fn lemma_tick_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
 }
 
 /// No step ran, so the acts are put as they came.
-proof fn lemma_woven_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
+pub(crate) proof fn lemma_woven_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
     ensures
         woven(r, addrs, tx, r.steps.len() as int, b, xs) == put_all(b, xs),
 {
@@ -680,6 +684,52 @@ pub(crate) proof fn lemma_active_address(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     }
     quic::api_spec::conn_paths::lemma_conn_paths(s.q.h3s.conn);
     assert(s.addrs.dom().contains(q));
+}
+
+/// A timer after which the unit writes where it went (`woven::strays`) keeps the road: the last act says the server's path, or
+/// opened a packet from there that the connection follows.
+pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        0 <= k < units.len(),
+        strays(run[k], units[k], run[k + 1], c),
+        world_ok(run[k + 1], led_of(run, units, k + 1).0),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        0 <= led_of(run, units, k + 1).0.who[c] < led_of(run, units, k + 1).0.ls.len(),
+        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        whole_of(run, units, k + 1)[led_of(run, units, k + 1).0.who[c]].len() > 0,
+        run[k + 1].hist.is_prefix_of(h),
+        ({
+            let a = whole_of(run, units, k + 1)[led_of(run, units, k + 1).0.who[c]];
+            a.last() is Opened ==> 0 <= a.last()->Opened_at < run[k + 1].hist.len()
+        }),
+    ensures
+        road_view(h, cfg, ls, run, units, k + 1, c),
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let j = w2.who[c];
+    crate::challenged::lemma_leader(new, w2, c);
+    let fs = whole_of(run, units, k);
+    let a = whole_of(run, units, k + 1)[j];
+    assert(whole_of(run, units, k + 1) == whole_next(old, u, new, w, w2, fs)) by {
+        assert(k + 1 > 0);
+    }
+    let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::<Act>::empty(), 0int) };
+    assert(a == whole_one(old, u, new, c, b, w2.ls[j].acts.skip(n))) by {
+        reveal(whole_next);
+    }
+    let g = crate::pathed::pathed(new.hist, crate::woven::woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit,
+        if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 }, b, w2.ls[j].acts.skip(n)), b.len() as int,
+        road(old, c), road(new, c));
+    assert(a == strayed(old, u, new, c, g));
+    if g.len() > 0 && !(crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c)) {
+        assert(a.last() == Act::Path { to: road(new, c) });
+    } else {
+        assert(a == g);
+        assert(crate::pathed::follows(a));
+        assert(new.hist[a.last()->Opened_at] == h[a.last()->Opened_at]);
+    }
+    assert(current_path(h, cfg, ls[j], a) == road(new, c));
 }
 
 } // verus!

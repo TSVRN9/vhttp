@@ -526,6 +526,26 @@ pub proof fn lemma_issues_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
     lemma_issues_of(old, new, rand_cids(rand), part_ranges(rand));
 }
 
+/// `on_timeout` with no draw for connection IDs (`issued_g` as it was) issues none.
+pub proof fn lemma_issues_held(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+        new.h3s.conn.cids.issued_g == old.h3s.conn.cids.issued_g,
+    ensures
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
+    lemma_cids_ran_trans(old.h3s.conn, m.conn, new.h3s.conn, rand_cids(rand));
+    let (a, b) = (old.h3s.conn, new.h3s.conn);
+    assert(quic::conn::issued_from(a.cids.issued_g, b.cids.issued_g, Seq::empty()));
+    assert(conn_cids_ran(a, b, Seq::empty()));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
+}
+
 /// `on_reset_candidate`: the connection's step on the tail keeps the log; h3's pump keeps it.
 pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -607,7 +627,7 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
     reveal(transmit_step);
     let i = crate::api_spec::qs_kp::qs_updated(old, now, p is Some);
     let m = choose|m: SpecQuicServer|
-        #[trigger] crate::api_spec::qs_kp::qs_aead_close(i, m, now) && crate::api_spec::qs_kp::qs_tx_kp(m, now, new, p, o);
+        #[trigger] crate::api_spec::qs_kp::qs_poll_close(i, m, now) && crate::api_spec::qs_kp::qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     reveal(crate::api_spec::qs_kp::qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
@@ -1176,90 +1196,6 @@ pub proof fn lemma_issues(
     }
     if accepted_ok(d, path, now, r, tp, Some(new), ev) {
         lemma_issues_accept(d, path, now, r, tp, new, ev);
-    }
-}
-
-/// [`lemma_end_tp_stands`] of one kind of call.
-#[verifier::spinoff_prover]
-proof fn lemma_tp_receive(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    ensures
-        (exists|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, t, r, new, ev)) ==> quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
-{
-    if exists|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, t, r, new, ev) {
-        let (d, path, r, ev) = choose|d: Seq<u8>, path: PathId, r: SpecRand, ev: Seq<AppEvent>| #[trigger] receive_step(old, d, path, t, r, new, ev);
-        lemma_issues_receive(old, d, path, t, r, new, ev);
-    }
-}
-
-/// [`lemma_end_tp_stands`] of one kind of call.
-#[verifier::spinoff_prover]
-proof fn lemma_tp_timeout(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    ensures
-        (exists|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev)) ==> quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
-{
-    if exists|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev) {
-        let (rand, ev) = choose|rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, t, rand, new, ev);
-        lemma_issues_timeout(old, t, rand, new, ev);
-    }
-}
-
-/// [`lemma_end_tp_stands`] of one kind of call.
-#[verifier::spinoff_prover]
-proof fn lemma_tp_pump(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    ensures
-        (exists|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p)) ==> quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
-{
-    if exists|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p) {
-        let (r, ev, p) = choose|r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(old, t, r, new, ev, p);
-        reveal(pump_step);
-        lemma_rand_cids_in(r);
-        lemma_issues_of(old, new, qs_rand_cids(r), rand_ranges(r));
-    }
-}
-
-/// [`lemma_end_tp_stands`] of one kind of call.
-#[verifier::spinoff_prover]
-proof fn lemma_tp_reset(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    ensures
-        (exists|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev)) ==> quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
-{
-    if exists|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev) {
-        let (d, ev) = choose|d: Seq<u8>, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, t, new, ev);
-        lemma_issues_reset(old, d, t, new, ev);
-    }
-}
-
-/// [`lemma_end_tp_stands`] of one kind of call.
-#[verifier::spinoff_prover]
-proof fn lemma_tp_transmit(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    ensures
-        (exists|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o)) ==> quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
-{
-    if exists|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o) {
-        let (p, o) = choose|p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, t, new, p, o);
-        lemma_issues_transmit(old, t, new, p, o);
-    }
-}
-
-/// A call that ended an open connection keeps the client's transport parameters it had (RFC 9000 §7.4).
-#[verifier::spinoff_prover]
-pub proof fn lemma_end_tp_stands(old: SpecQuicServer, new: SpecQuicServer, t: u64)
-    requires
-        crate::shut::call_at(old, new, t),
-        !(new.h3s.conn.v_phase_spec() is Open),
-        old.h3s.conn.v_phase_spec() is Open,
-    ensures
-        quic::conn::peer_tp_stands(old.h3s.conn, new.h3s.conn),
-{
-    lemma_tp_receive(old, new, t);
-    lemma_tp_timeout(old, new, t);
-    lemma_tp_pump(old, new, t);
-    lemma_tp_reset(old, new, t);
-    lemma_tp_transmit(old, new, t);
-    if qs_end_step(old, new, t) {
-        lemma_issues_end(old, new, t);
-    } else if crate::shut::still_call(old, new) {
-        crate::shut::lemma_still_open(old, new);
     }
 }
 
