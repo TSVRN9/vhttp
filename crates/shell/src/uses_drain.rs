@@ -1,5 +1,6 @@
-//! `Duty::Wake` of a connection that is Closing or Draining, that a packet ended and that sent no CONNECTION_CLOSE: the client closed, or
-//! the packet had to end it and the amplification limit holds the close back. The unit that took the packet left the period three PTOs from
+//! `Duty::Wake` of a connection that is Closing or Draining and that a packet ended: one that sent no CONNECTION_CLOSE (the client closed,
+//! or the packet had to end it and the amplification limit holds the close back), or whose close is none the server was free not to send,
+//! so that it leaves the period's end where the packet's unit put it, whenever it goes (`shut_for_good`). The unit that took the packet left the period three PTOs from
 //! then, by a PTO no longer than the longest the acts allow (`gone_first::long_pto`), and with no close sent nothing moves it (RFC 9000
 //! §10.2: a closing or draining period ends when it was to end; only a first close restarts it). So the server's timer is no later than the
 //! time `master::end_at` gives. Part of what `uses_rest::lives_asleep_rest` asked (row moves-lift).
@@ -55,17 +56,32 @@ pub open spec fn shut_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) ->
             || must_close(h.take(n), cfg, l, a.take(s + 1)))
 }
 
+/// The same with our CONNECTION_CLOSE sent at any time or not at all: the client stayed at one address, and a packet it then took, its
+/// datagram's first and the last thing heard, closed the connection or had to, which nothing had before, and no close of ours had gone
+/// before it. For a connection whose close the server had to make (`!choice_spec`, or none): no send restarts its period.
+pub open spec fn shut_for_good(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    until_tick(l, n) matches Some(a) && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)) && exists|s: int| #[trigger] took_far(a, s)
+        && closed_by_us(h.take(n), a.take(s)) is None && unended_left(h.take(n), cfg, l, a, s) && (closed_by_them(h.take(n), a.take(s + 1))
+        || must_close(h.take(n), cfg, l, a.take(s + 1)))
+}
+
 // =====================================================================================================================
 // A period with no close sent keeps its end
 // =====================================================================================================================
 
-/// `q` is not open, and if it is closing or draining with no close counted, `p` was the same, with the same end.
+/// `q` is not open, and if it is closing or draining with no close counted, `p` was the same, with the same end; so also if its close is
+/// none the server was free not to send, whatever it counts (`lifecycle::shut_went`: only such a close restarts the period).
 pub open spec fn still_ends(p: SpecQuicServer, q: SpecQuicServer) -> bool {
     let (a, b) = (p.h3s.conn, q.h3s.conn);
     &&& !(b.v_phase_spec() is Open)
     &&& (b.v_phase_spec() is Closing || b.v_phase_spec() is Draining) && b.v_closes() == 0 ==> {
         &&& a.v_phase_spec() is Closing || a.v_phase_spec() is Draining
         &&& a.v_closes() == 0
+        &&& b.lc.lc.deadline_spec() == a.lc.lc.deadline_spec()
+    }
+    &&& (b.v_phase_spec() is Closing || b.v_phase_spec() is Draining) && !b.lc.lc.choice_spec() ==> {
+        &&& a.v_phase_spec() is Closing || a.v_phase_spec() is Draining
+        &&& !a.lc.lc.choice_spec()
         &&& b.lc.lc.deadline_spec() == a.lc.lc.deadline_spec()
     }
 }
@@ -587,8 +603,9 @@ proof fn lemma_drain_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[i].slots.contains_key(c),
         run[m].slots.contains_key(c),
         run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining
-            && run[i].slots[c].q.h3s.conn.v_closes() == 0,
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        run[i].slots[c].q.h3s.conn.lc.lc.choice_spec() ==> run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing
+            || run[i].slots[c].q.h3s.conn.v_closes() == 0,
         armed(run[i], c),
         led_of(run, units, m).0.who.contains_key(c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
@@ -597,7 +614,7 @@ proof fn lemma_drain_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         stayed(h, led_of(run, units, i).0, j, x),
         left_in_time(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], s, run[m + 1].slots[c].q),
         run[i].hist.is_prefix_of(h),
-        closed_by_us(run[i].hist, whole_of(run, units, i)[j]) is None,
+        run[i].slots[c].q.h3s.conn.lc.lc.choice_spec() ==> closed_by_us(run[i].hist, whole_of(run, units, i)[j]) is None,
     ensures
         timer_of(run[i], c) == Some(u),
         run[i].slots[c].q.h3s.conn.lc.lc.deadline_spec() matches Some(d) && u <= d && d <= time_of(run[i].hist, whole_of(run, units, i)[j].take(s + 1))
@@ -613,7 +630,7 @@ proof fn lemma_drain_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
     lemma_run_still(h, cfg, run, units, m + 1, i, c);
     // a closing connection counts the closes its log has, and it has none
-    if run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing {
+    if run[i].slots[c].q.h3s.conn.lc.lc.choice_spec() && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing {
         lemma_view_acts(h, cfg, run, units, ms, i, c, j, x, i);
         lemma_none_counted(h, cfg, run, units, m, i, c);
     }
@@ -635,8 +652,9 @@ proof fn lemma_drain_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ms == whole(run, units, ls),
         0 <= i < units.len(),
         run[i].slots.contains_key(c),
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining
-            && run[i].slots[c].q.h3s.conn.v_closes() == 0,
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        run[i].slots[c].q.h3s.conn.lc.lc.choice_spec() ==> run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing
+            || run[i].slots[c].q.h3s.conn.v_closes() == 0,
         armed(run[i], c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
@@ -651,7 +669,7 @@ proof fn lemma_drain_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& strip(a) == strip(b) && starts(a) && starts(b)
             &&& all_within(a, g.len() as int)
             &&& a.is_prefix_of(ms[j].acts)
-            &&& closed_by_us(g, a) is None
+            &&& run[i].slots[c].q.h3s.conn.lc.lc.choice_spec() ==> closed_by_us(g, a) is None
             &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
             &&& took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)))
         }),
@@ -704,6 +722,38 @@ proof fn lemma_wake_none(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Se
     }
 }
 
+/// The client's packet that either case names.
+proof fn lemma_drain_place(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> (s: int)
+    requires
+        shut_by_packet(h, cfg, l, n) || shut_for_good(h, cfg, l, n),
+    ensures
+        ({
+            let (g, a) = (h.take(n), until_tick(l, n)->0);
+            &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
+            &&& took_far(a, s) && unended_left(g, cfg, l, a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, l, a.take(s + 1)))
+        }),
+{
+    let (g, a) = (h.take(n), until_tick(l, n)->0);
+    if shut_for_good(h, cfg, l, n) {
+        let s = choose|s: int| #[trigger] took_far(a, s) && closed_by_us(g, a.take(s)) is None && unended_left(g, cfg, l, a, s) && (closed_by_them(g, a.take(s + 1))
+            || must_close(g, cfg, l, a.take(s + 1)));
+        assert(0 <= s <= a.len()) by {
+            assert(took_far(a, s));
+        }
+        s
+    } else {
+        let s = choose|s: int| #[trigger] took_far(a, s) && unended_left(g, cfg, l, a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, l, a.take(s + 1)));
+        assert(0 <= s <= a.len()) by {
+            assert(took_far(a, s));
+        }
+        if closed_by_us(g, a.take(s)) is Some {
+            lemma_closed_stays(g, a, s, a.len() as int);
+            assert(a.take(a.len() as int) =~= a);
+        }
+        s
+    }
+}
+
 /// `Duty::Wake` of such a connection.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_wake_drain(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
@@ -715,9 +765,9 @@ pub(crate) proof fn lemma_wake_drain(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: S
         reads_at(t.r, k),
         0 <= j < ms.len(),
         leads(t.run, t.units, t.at[k], c, j),
-        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closing || t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Draining
-            && t.r.views[k].slots[c].q.h3s.conn.v_closes() == 0,
-        shut_by_packet(h, cfg, ms[j], pos(t.r, k)),
+        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closing || t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        (t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closing || t.r.views[k].slots[c].q.h3s.conn.v_closes() == 0)
+            && shut_by_packet(h, cfg, ms[j], pos(t.r, k)) || !t.r.views[k].slots[c].q.h3s.conn.lc.lc.choice_spec() && shut_for_good(h, cfg, ms[j], pos(t.r, k)),
     ensures
         forall|tt: int| !#[trigger] owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Wake(tt)),
 {
@@ -725,7 +775,7 @@ pub(crate) proof fn lemma_wake_drain(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: S
     let a = until_tick(ms[j], n)->0;
     let g = h.take(n);
     let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
-    let s = choose|s: int| #[trigger] took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)));
+    let s = lemma_drain_place(h, cfg, ms[j], n);
     lemma_ended_facts(t, h, cfg, ls, ms, j, c, k);
     let v = t.r.views[k];
     assert(armed(v, c)) by {
@@ -738,13 +788,6 @@ pub(crate) proof fn lemma_wake_drain(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: S
         }
     }
     crate::uses_took::lemma_lives(t, h, cfg, ls, ms, j);
-    assert(0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None) by {
-        assert(took_far(a, s));
-        if closed_by_us(g, a.take(s)) is Some {
-            lemma_closed_stays(g, a, s, a.len() as int);
-            assert(a.take(a.len() as int) =~= a);
-        }
-    }
     lemma_drain_run(h, cfg, run, units, ls, ms, i, c, j, x, s);
     assert forall|tt: int| !#[trigger] owing(h, cfg, ms[j], pos(t.r, k), timer_of(v, c), Duty::Wake(tt)) by {
         reveal(owing);
