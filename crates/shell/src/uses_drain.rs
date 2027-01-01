@@ -185,7 +185,7 @@ proof fn lemma_step_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// From view `m` to view `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_run_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
+pub(crate) proof fn lemma_run_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -787,7 +787,7 @@ proof fn lemma_drain_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// It was ending from act `s` on and not before: no end is earlier than the deadline, and the timer is no later.
 #[verifier::spinoff_prover]
-proof fn lemma_wake_none(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, u: u64, d: int)
+pub(crate) proof fn lemma_wake_none(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, u: u64, d: int)
     requires
         g == h.take(g.len() as int),
         g.len() <= h.len(),

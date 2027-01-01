@@ -716,6 +716,18 @@ pub(crate) open spec fn est_after(s: SpecSlot, est: SpecPathRtt) -> bool {
     same_est(s.q.h3s.conn.ld.now_state().v.rtt[0], est)
 }
 
+/// How the connection of slot `s`, ended at `now`, measures its closing period: by the round trip `est` and the client's max_ack_delay of
+/// `ev`, from `now` at the latest (RFC 9000 §10.2).
+#[verifier::opaque]
+pub(crate) open spec fn period_of(s: SpecSlot, ev: Seq<SpecTlsEvent>, est: SpecPathRtt, now: u64) -> bool {
+    let b = s.q.h3s.conn;
+    &&& est_after(s, est)
+    &&& b.v_peer_mad_spec() == their_mad(ev)
+    &&& quic::conn::conn_ld_ok(b)
+    &&& (b.v_phase_spec() is Closing || b.v_phase_spec() is Draining) ==> (b.lc.lc.deadline_spec() matches Some(d)
+        && d <= quic::lifecycle::spec_sat_add(now, quic::lifecycle::spec_sat3(b.v_pto_spec())))
+}
+
 /// The slot's one estimate is the acts'.
 #[verifier::opaque]
 pub(crate) open spec fn est_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, s: SpecSlot, x: Addr) -> bool {
@@ -1364,6 +1376,45 @@ pub(crate) proof fn lemma_before_call(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     reveal(unfailed_by);
 }
 
+/// `lemma_call_rtt` where the packets of the call leave the round trip readable.
+#[verifier::spinoff_prover]
+proof fn lemma_call_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c) && run[m + 1].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now),
+        !(units[m] is Observe),
+        ({
+            let v = run[m].slots[c].q.h3s.conn.ld.now_state().v;
+            &&& v.cc.contains_key(0)
+            &&& v.rtt.contains_key(0)
+            &&& same_est(v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m)[j], x))
+        }),
+        hears(run[m], units[m], run[m + 1], c),
+        viewed_tls(h, cfg, run, units, ls, m, c, j),
+        viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
+        mild_acts(a) || mild_last(h, a, e),
+        agree(whole_of(run, units, m + 1)[j], a),
+        homebody(h, whole_of(run, units, m + 1)[j], x),
+        0 <= e <= whole_of(run, units, m + 1)[j].len() && whole_of(run, units, m)[j].len() <= e,
+    ensures
+        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
+{
+    hide(server_ok_run);
+    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
+    lemma_quiet_new(h, cfg, run, units, ls, m, c, j, a, e);
+    lemma_quiet_rtt(h, cfg, ls[j], p, q, run[m].last_now, f0, f1, e, x);
+}
+
 /// The call in which TLS failed left the round trip the acts up to the failure give, and had us retire nothing.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_call_rtt(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
@@ -1408,12 +1459,8 @@ pub(crate) proof fn lemma_call_rtt(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         same_est(run[m + 1].slots[c].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x)),
 {
     hide(server_ok_run);
-    let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
-    let l = ls[j];
-    let (f0, f1) = (whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j]);
     if mild_acts(a) || mild_last(h, a, e) {
-        lemma_quiet_new(h, cfg, run, units, ls, m, c, j, a, e);
-        lemma_quiet_rtt(h, cfg, l, p, q, run[m].last_now, f0, f1, e, x);
+        lemma_call_quiet(h, cfg, run, units, ls, m, c, j, x, e, a);
     } else {
         assert(est_before(h, cfg, ls[j], whole_of(run, units, m)[j], run[m].slots[c], x)) by {
             reveal(est_before);
@@ -1590,11 +1637,17 @@ pub(crate) proof fn lemma_floor_state(cs: Seq<SpecCertChain>, tp: Seq<u8>, p: Sp
         crate::slot_paths::slot_on_paths(s1),
         s1.addrs.contains_key(0),
         est_after(s1, est),
+        p.h3s.conn.now <= now,
     ensures
         s1.q.h3s.conn.v_pto_spec() >= rtt_base(est, their_mad(ev), PacketKind::OneRtt),
+        period_of(s1, ev, est, now),
 {
     hide(tls_fold);
     crate::mad_heard::lemma_mad_heard(cs, tp, s1.q);
+    assert(period_of(s1, ev, est, now)) by {
+        reveal(period_of);
+        reveal(quictls::ends::ended_in);
+    }
     reveal(est_after);
     lemma_floor_by(s1, ev, est);
 }
@@ -1613,6 +1666,21 @@ pub(crate) proof fn lemma_slot_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     hide(server_ok_run);
     crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, k);
     reveal(crate::slot_paths::slots_on_paths);
+}
+
+/// An open connection is not ahead of the clock.
+#[verifier::spinoff_prover]
+proof fn lemma_open_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        run[m].slots[c].q.h3s.conn.now <= run[m].last_now,
+{
+    crate::gone_wake::lemma_view_clock(h, cfg, run, units, m, c);
 }
 
 /// ... and after it.
@@ -1637,6 +1705,7 @@ pub(crate) proof fn lemma_after_floor(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        period_of(run[m + 1].slots[c], tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1, rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), run[m].last_now),
 {
     hide(server_ok_run);
     hide(run_ok);
@@ -1646,6 +1715,7 @@ pub(crate) proof fn lemma_after_floor(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     lemma_view_is(h, cfg, run, units, ls, m, c, j);
     lemma_view_is(h, cfg, run, units, ls, m + 1, c, j);
     let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+    lemma_open_now(h, cfg, run, units, m, c);
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
     lemma_cfg_upto(h, cfg, run, units, m + 1);
@@ -1696,6 +1766,7 @@ pub(crate) proof fn lemma_after_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         !(units[m] is Transmit),
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        period_of(run[m + 1].slots[c], tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1, rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), run[m].last_now),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
 {
     hide(server_ok_run);
@@ -1776,7 +1847,9 @@ proof fn lemma_there_rest(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
+        whole_of(run, units, m)[j].len() <= e,
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        period_of(run[m + 1].slots[c], tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1, rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), run[m].last_now),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         !(units[m] is Transmit),
         !(units[m] is Timer),
@@ -1812,7 +1885,9 @@ pub(crate) proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
+        whole_of(run, units, m)[j].len() <= e,
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        period_of(run[m + 1].slots[c], tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1, rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), run[m].last_now),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].last_now == run[m].last_now,
         !(units[m] is Transmit),
@@ -2231,6 +2306,7 @@ pub(crate) proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
+        period_of(run[m + 1].slots[c], tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1, rtt(h, cfg, ls[j], whole_of(run, units, m + 1)[j].take(e), x), run[m].last_now),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
         run[m + 1].last_now == run[m].last_now,
         !(units[m] is Timer),
@@ -2254,6 +2330,13 @@ pub(crate) proof fn lemma_newborn_tls(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
     lemma_mild_init(h, cfg, l, b, f1, x);
     lemma_floor_by(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, b, x));
     lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
+    assert(est_after(s1, rtt(h, cfg, l, b, x))) by {
+        reveal(est_after);
+    }
+    assert(b =~= f1.take(e));
+    assert(period_of(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, f1.take(e), x), run[m].last_now)) by {
+        reveal(period_of);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -2270,6 +2353,11 @@ pub(crate) proof fn lemma_born_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         run[m + 1].slots[c].q.h3s.conn.rx_log.len() > 0 ==> !quic::rfc_conn::pkt_retires(run[m + 1].slots[c].q.h3s.conn.rx_log.last()),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+        ({
+            let b = run[m + 1].slots[c].q.h3s.conn;
+            (b.v_phase_spec() is Closing || b.v_phase_spec() is Draining) ==> (b.lc.lc.deadline_spec() matches Some(d)
+                && d <= quic::lifecycle::spec_sat_add(run[m].last_now, quic::lifecycle::spec_sat3(b.v_pto_spec())))
+        }),
 {
     let q = run[m + 1].slots[c].q;
     let c0 = quictls::ends::lemma_over_accept(d, 0, now, r, tp, q, ev);
@@ -2472,6 +2560,7 @@ pub(crate) proof fn lemma_ended_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         ({
             let q = run[m + 1].slots[c].q.h3s.conn;
             &&& q.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], jud.take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt)
+            &&& period_of(run[m + 1].slots[c], tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1, rtt(h, cfg, ls[j], jud.take(e), x), run[m].last_now)
             &&& state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), q)
         }),
         !(units[m] is Timer),
@@ -2519,9 +2608,11 @@ pub(crate) proof fn lemma_ended_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
     ensures
+        run[m].slots.contains_key(c) ==> whole_of(run, units, m)[j].len() <= e,
         ({
             let q = run[m + 1].slots[c].q.h3s.conn;
             &&& q.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], jud.take(e), x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt)
+            &&& period_of(run[m + 1].slots[c], tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1, rtt(h, cfg, ls[j], jud.take(e), x), run[m].last_now)
             &&& state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), q)
         }),
         !(units[m] is Timer),

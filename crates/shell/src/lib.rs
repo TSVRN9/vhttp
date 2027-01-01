@@ -412,6 +412,8 @@ mod uses_took;
 #[cfg(verus_keep_ghost)]
 mod uses_tls;
 #[cfg(verus_keep_ghost)]
+mod uses_tls_wake;
+#[cfg(verus_keep_ghost)]
 mod then_rtt;
 #[cfg(verus_keep_ghost)]
 mod took_path;

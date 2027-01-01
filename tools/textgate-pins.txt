@@ -1669,6 +1669,7 @@ mod crates/shell/src/lib.rs ended_h3 ;
 mod crates/shell/src/lib.rs uses_ended ;
 mod crates/shell/src/lib.rs uses_took ;
 mod crates/shell/src/lib.rs uses_tls ;
+mod crates/shell/src/lib.rs uses_tls_wake ;
 mod crates/shell/src/lib.rs then_rtt ;
 mod crates/shell/src/lib.rs took_path ;
 mod crates/shell/src/lib.rs took_run ;

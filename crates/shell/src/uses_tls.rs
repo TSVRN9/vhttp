@@ -47,6 +47,13 @@ pub open spec fn tls_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
         && exists|e: int| #[trigger] tls_failed_at(h.take(n), cfg, l, a, e) && quiet_end(h.take(n), a, e)
 }
 
+/// By the acts until the clock read `h[n]` the client stayed at one address and TLS failed before anything else had ended the
+/// connection, with packets that leave the round trip readable.
+pub open spec fn tls_broke_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    until_tick(l, n) matches Some(a) && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)) && exists|e: int| #[trigger] tls_failed_at(
+        h.take(n), cfg, l, a, e) && quiet_end(h.take(n), a, e)
+}
+
 /// What is left of the life `l` with the acts `b` alone ends nothing that `l` does not end by them.
 #[verifier::spinoff_prover]
 proof fn lemma_ending_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, b: Seq<Act>)
@@ -450,6 +457,8 @@ proof fn lemma_left_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             &&& back_pre(g, cfg, y, a, f, e, x)
             &&& run.len() == units.len() + 1 && 0 <= i < units.len() && 0 <= m < i
             &&& q.v_pto_spec() >= rtt_base(rtt(g, cfg, y, a.take(e), x), their_mad(tls(g, cfg, y, a.take(e)).1), PacketKind::OneRtt)
+            &&& period_of(run[m + 1].slots[c], tls(g, cfg, y, a.take(e)).1, rtt(g, cfg, y, a.take(e), x), run[m].last_now)
+            &&& run[m].slots.contains_key(c) ==> whole_of(run, units, m)[j].len() <= e
             &&& time_of(g, f) == run[m].last_now
             &&& state_told(run[m + 1].hist, run[m + 1].last_now, since_to(cut(run, units, i).0, cut(run, units, i).1, m + 1, c, Some(end_of(run, m, c)), None), q)
         }),
@@ -460,12 +469,14 @@ proof fn lemma_left_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
     let (r2, u2) = cut(run, units, i);
     let ls2 = cut_lives(run, units, ms, i);
+    lemma_cut_lives(run, units, i, m);
+    assert(whole_of(r2, u2, m) == whole_of(run, units, m));
     lemma_ended_server(g, cfg, r2, u2, ls2, m, i, c, j, x, e, a);
 }
 
 /// The unit that failed the handshake left three PTOs that the acts until the failure give, by the history of view `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, e: int)
+pub(crate) proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, e: int)
     requires
         left_pre(h, cfg, run, units, ms, i, m, c, j, x, e),
     ensures
@@ -474,6 +485,8 @@ proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Se
             let q = run[m + 1].slots[c].q.h3s.conn;
             &&& 0 < e <= f.len()
             &&& q.v_pto_spec() >= rtt_base(rtt(g, cfg, ms[j], a.take(e), x), their_mad(tls(g, cfg, ms[j], a.take(e)).1), PacketKind::OneRtt)
+            &&& period_of(run[m + 1].slots[c], tls(g, cfg, ms[j], a.take(e)).1, rtt(g, cfg, ms[j], a.take(e), x), run[m].last_now)
+            &&& run[m].slots.contains_key(c) ==> whole_of(run, units, m)[j].len() <= e
             &&& time_of(g, f) == run[m].last_now
             &&& state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), q)
         }),
@@ -530,7 +543,7 @@ proof fn lemma_mk_pre(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
 }
 
 /// The lives have an entry for life `j` at view `k`.
-proof fn lemma_has_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
+pub(crate) proof fn lemma_has_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -543,9 +556,52 @@ proof fn lemma_has_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(wholes);
 }
 
+/// The life's first act at view `i` is a packet's, and what its acts say of the clock and the client's address.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]) && life_timed(h, ms[j]),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& strip(a) == strip(b) && starts(a) && starts(b) && a.len() > 0 && b.len() > 0
+            &&& all_within(a, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& stayed_till(h, ms[j], a, g.len() as int, x)
+        }),
+    ensures
+        ({
+            let a = whole_of(run, units, i)[j];
+            &&& a[0] is Opened || a[0] is Refused
+            &&& clocked(h, ms[j]) && homebody(run[i].hist, a, x)
+        }),
+{
+    hide(server_ok_run);
+    let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+    let (z, b) = (ms[j], led_of(run, units, i).0.ls[j].acts);
+    assert(b[0] is Opened || b[0] is Refused) by {
+        lemma_led_heard(h, cfg, run, units, i);
+        assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
+    }
+    assert(a[0] is Opened || a[0] is Refused) by {
+        let n = crate::strip::lemma_place(a, b, 0);
+        crate::strip::lemma_strip_len(a.take(n));
+        assert(b.take(0) =~= Seq::<Act>::empty());
+        if n > 0 {
+            assert(a.take(n)[0] == a[0]);
+        }
+    }
+    lemma_home_clocked(h, cfg, run, units, ls, i, j, z, a, x);
+}
+
 /// The unit that ended it, and what the acts until then and until view `i` are.
 #[verifier::spinoff_prover]
-proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr,
+pub(crate) proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr,
     e: int) -> (m: int)
     requires
         one_clock(h),
@@ -554,7 +610,7 @@ proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lives_told(h, cfg, ls),
         ms == whole(run, units, ls),
         0 <= i < units.len(),
-        run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        run[i].slots.contains_key(c) && !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
         same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]) && life_timed(h, ms[j]),
@@ -568,12 +624,8 @@ proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             &&& strip(a) == strip(b) && starts(a) && starts(b)
             &&& all_within(a, g.len() as int) && all_within(b, g.len() as int)
             &&& a.is_prefix_of(ms[j].acts)
-            &&& closed_by_us(g, a) is None
-            &&& !was_reset(a)
             &&& stayed_till(h, ms[j], a, g.len() as int, x)
             &&& tls_failed_at(g, cfg, ms[j], a, e) && quiet_end(g, a, e)
-            &&& must_close(g, cfg, ms[j], a)
-            &&& !spent(g, cfg, ms[j], a)
         }),
     ensures
         ({
@@ -610,19 +662,7 @@ proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         assert(b.take(b1.len() as int).len() == b1.len());
         assert(a.take(f.len() as int).len() == f.len());
     }
-    assert(b[0] is Opened || b[0] is Refused) by {
-        lemma_led_heard(h, cfg, run, units, i);
-        assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
-    }
-    assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused)) by {
-        let n = crate::strip::lemma_place(a, b, 0);
-        crate::strip::lemma_strip_len(a.take(n));
-        assert(b.take(0) =~= Seq::<Act>::empty());
-        if n > 0 {
-            assert(a.take(n)[0] == a[0]);
-        }
-    }
-    lemma_home_clocked(h, cfg, run, units, ls, i, j, z, a, x);
+    lemma_tls_first(h, cfg, run, units, ls, ms, i, j, x);
     lemma_mk_pre(h, cfg, run, units, ms, i, m, c, j, x, e);
     m
 }
@@ -736,6 +776,48 @@ proof fn lemma_tls_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     }
 }
 
+/// The failure showed no later than the unit that holds it.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_when(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, f: Seq<Act>, e: int)
+    requires
+        one_clock(h),
+        clocked(h, z),
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        a.is_prefix_of(z.acts),
+        all_within(a, g.len() as int),
+        0 < e <= f.len(),
+        f.len() <= a.len(),
+        a.take(f.len() as int) == f,
+    ensures
+        time_of(g, a.take(e)) <= time_of(g, f),
+{
+    assert(z.acts.take(e) =~= a.take(e)) by {
+        assert forall|v: int| 0 <= v < e implies z.acts.take(e)[v] == a.take(e)[v] by {
+            assert(a[v] == z.acts.take(a.len() as int)[v]);
+        }
+    }
+    assert(z.acts.take(f.len() as int) =~= f) by {
+        assert forall|v: int| 0 <= v < f.len() implies z.acts.take(f.len() as int)[v] == f[v] by {
+            assert(a.take(f.len() as int)[v] == a[v]);
+            assert(a[v] == z.acts.take(a.len() as int)[v]);
+        }
+    }
+    crate::gone_idle::lemma_time_on(h, z, e, f.len() as int);
+    assert(all_within(a.take(e), g.len() as int)) by {
+        assert forall|v: int| 0 <= v < a.take(e).len() implies within(#[trigger] a.take(e)[v], g.len() as int) by {
+            assert(a.take(e)[v] == a[v]);
+        }
+    }
+    assert(all_within(f, g.len() as int)) by {
+        assert forall|v: int| 0 <= v < f.len() implies within(#[trigger] f[v], g.len() as int) by {
+            assert(a.take(f.len() as int)[v] == a[v]);
+        }
+    }
+    lemma_folds_then(h, g, cfg, z, a.take(e));
+    lemma_folds_then(h, g, cfg, z, f);
+}
+
 /// A close wanted at view `i`, of a connection Closed there that TLS ended with nothing sent of ours, is one that the acts make too late.
 #[verifier::spinoff_prover]
 proof fn lemma_tls_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr,
@@ -782,23 +864,7 @@ proof fn lemma_tls_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let q = run[m + 1].slots[c].q.h3s.conn;
     lemma_tls_why(h, cfg, run, units, ls, ms, i, c, j, x, e, m);
     lemma_view_time(h, cfg, run, units, i, c, j, x);
-    assert(time_of(g, a.take(e)) <= time_of(g, f)) by {
-        assert(z.acts.take(e) =~= a.take(e));
-        assert(z.acts.take(f.len() as int) =~= f);
-        crate::gone_idle::lemma_time_on(h, z, e, f.len() as int);
-        assert(all_within(a.take(e), g.len() as int)) by {
-            assert forall|v: int| 0 <= v < a.take(e).len() implies within(#[trigger] a.take(e)[v], g.len() as int) by {
-                assert(a.take(e)[v] == a[v]);
-            }
-        }
-        assert(all_within(f, g.len() as int)) by {
-            assert forall|v: int| 0 <= v < f.len() implies within(#[trigger] f[v], g.len() as int) by {
-                assert(f[v] == a[v]);
-            }
-        }
-        lemma_folds_then(h, g, cfg, z, a.take(e));
-        lemma_folds_then(h, g, cfg, z, f);
-    }
+    lemma_tls_when(h, g, cfg, z, a, f, e);
     lemma_tls_over(g, cfg, z, a, e, x, run[m].last_now as int, q.v_pto_spec() as int);
 }
 
