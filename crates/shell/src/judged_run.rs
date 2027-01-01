@@ -939,7 +939,7 @@ proof fn lemma_persist_added(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: 
     }
 }
 
-proof fn lemma_step_added(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
+pub(crate) proof fn lemma_step_added(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     requires
         poll_act(act),
     ensures

@@ -47,6 +47,8 @@ use quic::api_spec::ld_after::lemma_idle_grew;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_ran::{cut_at, entry_ran, log_ran, none_got};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::calm;
+#[cfg(verus_keep_ghost)]
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_polls_woven, lemma_put_shape, lemma_unit_at, poll_added};
 #[cfg(verus_keep_ghost)]
 use crate::woven::end_ld;
@@ -1174,11 +1176,13 @@ pub proof fn lemma_ender_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             whole_of(run, units, m)[j],
             led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int),
         ),
-        // a datagram that ended it is woven with the history before the ending packet
+        // a datagram or a pump that ended it is woven with the history before the ending packet
         cuts_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j) ==> ({
-            let (now, e) = (units[m]->Datagram_now, run[m].slots[c].q.h3s.conn.ld);
-            let z = cut_ld(run[m], now, run[m + 1], c);
-            &&& units[m] is Datagram && ending_unit(run[m], run[m + 1], c) && cut_there(run[m], now, run[m + 1], c)
+            let e = run[m].slots[c].q.h3s.conn.ld;
+            let z = weave_ld(run[m], units[m], run[m + 1], c);
+            &&& ending_unit(run[m], run[m + 1], c)
+            &&& units[m] is Datagram && cut_there(run[m], units[m]->Datagram_now, run[m + 1], c) || units[m] is Pump && crate::woven::pump_there(
+                run[m], units[m]->Pump_now, run[m + 1], c)
             &&& whole_of(run, units, m + 1)[j] == woven(z, run[m + 1].slots[c].addrs, false, e.steps.len() as int, whole_of(run, units, m)[j],
                 led_of(run, units, m + 1).0.ls[j].acts.skip(led_of(run, units, m).0.ls[j].acts.len() as int))
         }),
@@ -1223,6 +1227,69 @@ proof fn lemma_whole_next_of(run: Seq<SpecServer>, units: Seq<Unit>, m: int)
         whole_of(run, units, m + 1) == whole_next(run[m], units[m], run[m + 1], led_of(run, units, m).0, led_of(run, units, m + 1).0,
             whole_of(run, units, m)),
 {
+}
+
+/// No packet was taken by a unit that cut its life, and left it silent: recovery did nothing that shows but what its backlog sends again.
+#[verifier::spinoff_prover]
+proof fn lemma_said_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, l: Life, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        run[m + 1].slots.contains_key(c),
+        !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        ({
+            let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+            let j = w1.who[c];
+            let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            &&& w1.who.contains_key(c) && 0 <= j < w.ls.len() && w.ls[j].acts.len() > 0
+            &&& forall|t: int| 0 <= t < xs.len() ==> slight(#[trigger] xs[t])
+            &&& forall|t: int| 0 <= t < xs.len() ==> mild(h, #[trigger] xs[t], x)
+            &&& homebody(h, whole_of(run, units, m)[j], x)
+            &&& cuts_here(run[m], units[m], run[m + 1], w1, j)
+        }),
+    ensures
+        ({
+            let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+            let j = w1.who[c];
+            let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            let z = weave_ld(run[m], units[m], run[m + 1], c);
+            let o = run[m].slots[c].q.h3s.conn.ld.steps.len() as int;
+            said_like(h, cfg, l, whole_of(run, units, m)[j], woven(z, run[m + 1].slots[c].addrs, false, o, whole_of(run, units, m)[j], xs), x)
+        }),
+{
+    hide(server_ok_run);
+    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+    let j = w1.who[c];
+    let xs = w1.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let (old, u, new) = (run[m], units[m], run[m + 1]);
+    let f = whole_of(run, units, m)[j];
+    lemma_unit_at(h, cfg, run, units, m);
+    assert(j < w1.ls.len()) by {
+        reveal(crate::judged_run::unit_at);
+    }
+    lemma_went_on(h, cfg, run, units, m);
+    lemma_went_worlds(h, old, u, new, w, w1);
+    assert(led(w1, j) && leader(w1, j) == c);
+    lemma_cuts_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
+    lemma_ender_whole(h, cfg, run, units, m, c, j);
+    assert forall|t: int| w.ls[j].acts.len() <= t < w1.ls[j].acts.len() implies !((#[trigger] w1.ls[j].acts[t]) is Opened) by {
+        assert(w1.ls[j].acts[t] == xs[t - w.ls[j].acts.len()]);
+        assert(slight(xs[t - w.ls[j].acts.len()]));
+    }
+    lemma_no_got(h, cfg, run, units, m, c, j);
+    let e = old.slots[c].q.h3s.conn.ld;
+    let z = weave_ld(old, u, new, c);
+    if u is Datagram {
+        lemma_cut_lead(old, u->Datagram_now, new, c);
+        assert forall|v: int| e.steps.len() <= v < z.steps.len() implies still((#[trigger] z.steps[v]).act) by {
+            reveal(all_still);
+        }
+        lemma_woven_silent(z, new.slots[c].addrs, e.steps.len() as int, f, xs, xs.len() as int);
+        lemma_said_all(h, cfg, l, f, xs, x);
+    } else {
+        lemma_pump_lead(old, u->Pump_now, new, c);
+        lemma_said_pumped(h, cfg, l, z, new.slots[c].addrs, e.steps.len() as int, f, xs, x);
+    }
 }
 
 /// They leave how long it is kept.
@@ -1271,29 +1338,10 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             assert(slight(xs[v]));
         }
         if cuts_here(old, u, new, w1, j) {
-            // no packet was taken: recovery did nothing that shows
-            let e = old.slots[c].q.h3s.conn.ld;
-            let z = weave_ld(old, u, new, c);
-            assert forall|t: int| w.ls[j].acts.len() <= t < w1.ls[j].acts.len() implies !((#[trigger] w1.ls[j].acts[t]) is Opened) by {
-                assert(w1.ls[j].acts[t] == xs[t - w.ls[j].acts.len()]);
-                assert(slight(xs[t - w.ls[j].acts.len()]));
-            }
-            lemma_unit_at(h, cfg, run, units, m);
-            assert(j < w1.ls.len()) by {
-                reveal(crate::judged_run::unit_at);
-            }
-            lemma_went_on(h, cfg, run, units, m);
-            lemma_went_worlds(h, old, u, new, w, w1);
-            assert(led(w1, j) && leader(w1, j) == c);
-            lemma_cuts_shape(h, old, u, new, w, w1, whole_of(run, units, m), j);
-            lemma_no_got(h, cfg, run, units, m, c, j);
-            lemma_cut_lead(old, u->Datagram_now, new, c);
-            assert forall|v: int| e.steps.len() <= v < z.steps.len() implies still((#[trigger] z.steps[v]).act) by {
-                reveal(all_still);
-            }
-            lemma_woven_silent(z, new.slots[c].addrs, e.steps.len() as int, f, xs, xs.len() as int);
+            lemma_said_cut(h, cfg, run, units, m, c, l, x);
+        } else {
+            lemma_said_all(h, cfg, l, f, xs, x);
         }
-        lemma_said_all(h, cfg, l, f, xs, x);
     }
 }
 
@@ -1319,6 +1367,42 @@ proof fn lemma_said_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs:
     }
     lemma_polls_woven(r, addrs, o, f, xs, q);
     lemma_said_on(h, cfg, l, f, woven(r, addrs, true, o, f, xs), x);
+}
+
+/// ... and so does a pump that ended it, woven with its backlog's step.
+#[verifier::spinoff_prover]
+proof fn lemma_said_pumped(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, o: int, f: Seq<Act>, xs: Seq<Act>, x: Addr)
+    requires
+        homebody(h, f, x),
+        f.len() > 0,
+        f[0] is Opened || f[0] is Refused,
+        0 <= o <= r.steps.len(),
+        forall|v: int| o <= v < r.steps.len() ==> still((#[trigger] r.steps[v]).act) || r.steps[v].act is Pump,
+        forall|t: int| 0 <= t < xs.len() ==> mild(h, #[trigger] xs[t], x),
+    ensures
+        said_like(h, cfg, l, f, woven(r, addrs, false, o, f, xs), x),
+{
+    let q = |y: Act| mild(h, y, x) || poll_added(y);
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            assert(mild(h, xs[i], x));
+        }
+    }
+    assert(steps_all(r, addrs, o, q)) by {
+        reveal(steps_all);
+        assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, addrs).contains(y) implies q(y) by {
+            let act = r.steps[v].act;
+            let ys = step_acts(r.at(v), act, r.steps[v].to, addrs);
+            let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
+            assert(still(act) || act is Pump);
+            assert(act is Pump);
+            crate::judged_run::lemma_step_added(r.at(v), act, r.steps[v].to, addrs);
+            assert(poll_added(ys[i]));
+        }
+    }
+    crate::home_full::lemma_on_woven(r, addrs, false, o, f, xs, q);
+    lemma_said_on(h, cfg, l, f, woven(r, addrs, false, o, f, xs), x);
 }
 
 proof fn lemma_slight_mild(h: Seq<Ev>, xs: Seq<Act>, x: Addr)
@@ -1657,6 +1741,70 @@ pub proof fn lemma_cut_lead(old: SpecServer, now: u64, new: SpecServer, c: ConnI
     }
 }
 
+/// A pump's history before its packet: the backlog's step, then steps that no act comes of where no packet was heard.
+pub proof fn lemma_pump_lead(old: SpecServer, now: u64, new: SpecServer, c: ConnId)
+    requires
+        crate::woven::pump_there(old, now, new, c),
+    ensures
+        ({
+            let (e, z) = (old.slots[c].q.h3s.conn.ld, crate::woven::pump_ld(old, now, new, c));
+            &&& e.steps.len() <= z.steps.len()
+            &&& none_got(new.slots[c].q.log, old.slots[c].q.log.len() as int) ==> forall|v: int| e.steps.len() <= v < z.steps.len() ==> still(
+                (#[trigger] z.steps[v]).act) || z.steps[v].act is Pump
+        }),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let z = crate::woven::pump_ld(old, now, new, c);
+    assert(crate::woven::pump_history(old, now, new, c, z));
+    let t = clamped(now, p.h3s.conn.now);
+    let (k, f, m, v) = choose|k: int, f: int, m: LdRun, v: SpecQuicServer|
+        quictls::qsg::fed_one::last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] quictls::qsg::fed_one::fed_cut(p, q, k, f, m, z, v, t);
+    let log = q.log.take(k);
+    assert(quictls::qsg::fed_one::fed_cut(p, q, k, f, m, z, v, t));
+    assert(k <= q.log.len() && p.log.len() <= k) by {
+        reveal(quictls::qsg::fed_one::last_got);
+    }
+    if none_got(q.log, p.log.len() as int) {
+        assert(none_got(log, p.log.len() as int)) by {
+            assert forall|y: int| p.log.len() <= y < log.len() implies !((#[trigger] log[y]) is Got) by {
+                assert(log[y] == q.log[y]);
+            }
+        }
+    }
+    lemma_pumps_ran(p.h3s.conn.ld, m, z, log, p.log.len(), t);
+}
+
+/// The backlog's steps, then a log's entries.
+#[verifier::spinoff_prover]
+proof fn lemma_pumps_ran(e: LdRun, m: LdRun, z: LdRun, log: Seq<TlsCall>, i: nat, t: u64)
+    requires
+        calm(e, m),
+        quictls::qsg::fed_one::pumps_alone(e, m),
+        log_ran(m, z, log, i, t),
+    ensures
+        e.steps.len() <= z.steps.len(),
+        none_got(log, i as int) ==> forall|v: int| e.steps.len() <= v < z.steps.len() ==> still((#[trigger] z.steps[v]).act) || z.steps[v].act is Pump,
+{
+    lemma_lead_ran(m, z, log, i, t);
+    assert(m.grew(e)) by {
+        reveal(calm);
+    }
+    lemma_grew_at(m, z);
+    lemma_grew_at(e, m);
+    if none_got(log, i as int) {
+        assert forall|u: int| e.steps.len() <= u < z.steps.len() implies still((#[trigger] z.steps[u]).act) || z.steps[u].act is Pump by {
+            if u < m.steps.len() {
+                assert(z.steps[u] == m.steps[u]);
+                assert(m.steps[u].act is Pump);
+            } else {
+                reveal(all_still);
+                assert(all_still(m, z));
+                assert(still(z.steps[u].act));
+            }
+        }
+    }
+}
+
 proof fn lemma_silent_steps(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     requires
         forall|v: int| i <= v < j && v < r.steps.len() ==> still((#[trigger] r.steps[v]).act),
@@ -1919,7 +2067,7 @@ proof fn lemma_no_got(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     requires
         server_ok_run(h, cfg, run, units),
         0 <= m < units.len(),
-        units[m] is Datagram,
+        units[m] is Datagram || units[m] is Pump,
         ending_unit(run[m], run[m + 1], c),
         run[m + 1].slots.contains_key(c),
         led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
