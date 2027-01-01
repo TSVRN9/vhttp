@@ -420,12 +420,12 @@ close (a connection that is not open logs no packet; that `peer_cids` stands is 
 `stopped_short`; and of `ids_kept`, that each path's record has the ID it has now, which quic's `ids_logged` says only of a connection
 that may still send. `lemma_road_timed` still assumes `unretired`.
 
-Where that last one stands (by reading). The stranded close can be judged on the state right after the datagram that closed it, so the
-record need not be carried over later calls. But `strand_active` closes (`close_silently`) and then gives the active path the current
-ID, and `put_dcid` records only while the connection is not closed (`dcid_set`'s `rec`): the ID is on the path and not in its record,
-and `repair_pairs` may do the same to a path joined with it. Recording it would break the join of an ID's holders (`wf_hist`). What
-quic can export instead, to be proved: a path whose ID is not the current one has it in its record, and the current one, if it counts,
-is in the record of a path that held it before.
+The last one, settled in quic (`conn_stranded`, `api_spec::p10a::records_but`): of a connection closed for want of an ID every path
+but the active one has its ID in its record. The active one has not, and stays so: it is given the current ID after the close, nothing
+goes under it there, and recording it would break the join of an ID's holders (`wf_hist`) with no fact gained. Test
+`stranded::the_active_path_of_a_silent_close_holds_an_id_nothing_went_under` (the ID had gone out under another path, which loses it).
+For shell this means `ids_kept`'s new conjunct is to be said of every path but the active one when the connection is stranded, and of
+the active one the current ID counts only by the record of the path that held it before; that step is not proved.
 
 Unusable paths, by reading (nothing proved). `paths_agree` has "the path is Validated iff the acts validate its address", so a
 validated address whose path cannot be used is one whose path is `mtu_failed`: `mtu_acts::lemma_too_small`. It takes four facts that no

@@ -1242,6 +1242,11 @@ impl Connection {
                     let r = choose|r: PathId| #[trigger] o.paths.has(r) && o.paths.path(r).dcid == Some(e[i].1@);
                     assert(self.paths.has(r) && self.paths.path(r).dcid == o.paths.path(r).dcid);
                 }
+                assert forall|q: PathId| #[trigger] self.paths.has(q) && q != self.paths.active_spec() && self.paths.path(q).dcid is Some implies o.paths.has(q)
+                    && self.paths.path(q).dcid == o.paths.path(q).dcid && self.paths.path(q).dcids == o.paths.path(q).dcids by {
+                    assert(self.paths.path(q) == (SpecPath { lone: self.paths.path(q).lone, ..o.paths.path(q) }));
+                }
+                crate::api_spec::p10a::lemma_records_kept(o.paths, self.paths, self.paths.active_spec());
             }
         }
     }
@@ -4086,6 +4091,8 @@ impl Connection {
         &&& self.stranded_open()
         // Closed, it holds every ID still on record that was issued once.
         &&& self.phase_spec() is Closed ==> crate::api_spec::p10a::all_held(self.paths, self.peer_cids.entries(), self.peer_cids.received_cids())
+        // .. and every path but the active one has its ID in its record.
+        &&& self.phase_spec() is Closed ==> crate::api_spec::p10a::records_but(self.paths, self.paths.active_spec())
     }
 
     /// `stranded`, of the paths and IDs alone: what stands before the close.
@@ -4352,6 +4359,63 @@ impl Connection {
         }
     }
 
+    /// While it may send, every path has its ID in its record.
+    proof fn lemma_records_open(&self, a: PathId)
+        requires
+            self.wf_rest(),
+            !self.closed_spec(),
+        ensures
+            crate::api_spec::p10a::records_but(self.paths, a),
+    {
+        reveal(parts::wf_hist);
+        reveal(crate::api_spec::p10a::records_but);
+    }
+
+    /// `strand_active`'s last step, of the IDs: what stood of the other paths before it stands after (split for the rlimit).
+    proof fn lemma_strand_held(s2: Connection, s3: Connection, c: Connection, a: PathId, cur: Seq<u8>)
+        requires
+            s2.wf_rest(),
+            !s2.closed_spec(),
+            s2.stranded_open(),
+            forall|i: int| 0 <= i < s2.peer_cids.entries().len() && (#[trigger] s2.peer_cids.entries()[i]).0 == s2.peer_cids.current_spec()
+                ==> s2.peer_cids.entries()[i].1@ == cur,
+            !s2.not_stale(a),
+            c.peer_cids == s2.peer_cids,
+            peer_has_cid(c.peer_cids.entries(), cur),
+            crate::path::kept(s2.paths, s3.paths, a),
+            c.paths.ids() == s3.paths.ids(),
+            s3.paths.path(a).dcid == Some(cur),
+            c.paths.has(a),
+            Connection::yielded(s3, c, a),
+        ensures
+            crate::api_spec::p10a::all_held(c.paths, c.peer_cids.entries(), c.peer_cids.received_cids()),
+            crate::api_spec::p10a::records_but(c.paths, a),
+    {
+        reveal(parts::wf_parts);
+        s2.lemma_held_but_cid(cur);
+        s2.lemma_records_open(a);
+        let (e, rc) = (c.peer_cids.entries(), c.peer_cids.received_cids());
+        assert(lone_off(s3.paths.path(a), c.paths.path(a)));
+        assert forall|i: int| 0 <= i < e.len() && crate::api_spec::cid_hist::cid_once(rc, (#[trigger] e[i]).1@) implies exists|r: PathId| #[trigger] c.paths.has(r)
+            && c.paths.path(r).dcid == Some(e[i].1@) by {
+            if e[i].1@ == cur {
+                assert(c.paths.has(a) && c.paths.path(a).dcid == Some(e[i].1@));
+            } else {
+                let r = choose|r: PathId| #[trigger] s2.paths.has(r) && s2.paths.path(r).dcid == Some(e[i].1@);
+                assert(peer_has_cid(e, e[i].1@));
+                assert(r != a);
+                assert(s3.paths.has(r) && s3.paths.path(r).dcid == s2.paths.path(r).dcid);
+                assert(s3.pair_ok(r, a));
+                assert(c.paths.has(r) && c.paths.path(r).dcid == Some(e[i].1@));
+            }
+        }
+        assert forall|q: PathId| #[trigger] c.paths.has(q) && q != a && c.paths.path(q).dcid is Some implies s2.paths.has(q)
+            && c.paths.path(q).dcid == s2.paths.path(q).dcid && c.paths.path(q).dcids == s2.paths.path(q).dcids by {
+            assert(s3.paths.path(q) == s2.paths.path(q));
+        }
+        crate::api_spec::p10a::lemma_records_kept(s2.paths, c.paths, a);
+    }
+
     /// `rewrite_active`'s last case: no DCID and no home are left, so the connection closes silently and `a` keeps `cur`
     /// (split for the rlimit).
     #[verifier::spinoff_prover]
@@ -4397,11 +4461,6 @@ impl Connection {
             self.peer_cids.lemma_wf();
         }
         let ghost s2 = *self;
-        proof {
-            if !s2.closed_spec() {
-                s2.lemma_held_but_cid(cur@);
-            }
-        }
         // Closed first: `cur` is never sent with here.
         self.lc.close_silently();
         let ghost cs = *self;
@@ -4420,21 +4479,7 @@ impl Connection {
             assert(peer_has_cid(self.peer_cids.entries(), cur@));
             Connection::lemma_still_stranded(s2, s3, *self);
             if !s2.closed_spec() {
-                let (e, rc) = (self.peer_cids.entries(), self.peer_cids.received_cids());
-                assert forall|i: int| 0 <= i < e.len() && crate::api_spec::cid_hist::cid_once(rc, (#[trigger] e[i]).1@) implies exists|r: PathId| #[trigger] self.paths.has(r)
-                    && self.paths.path(r).dcid == Some(e[i].1@) by {
-                    assert(s2.peer_cids == self.peer_cids);
-                    if e[i].1@ == cur@ {
-                        assert(self.paths.has(a) && self.paths.path(a).dcid == Some(e[i].1@));
-                    } else {
-                        let r = choose|r: PathId| #[trigger] s2.paths.has(r) && s2.paths.path(r).dcid == Some(e[i].1@);
-                        assert(peer_has_cid(e, e[i].1@));
-                        assert(r != a);
-                        assert(s3.paths.has(r) && s3.paths.path(r).dcid == s2.paths.path(r).dcid);
-                        assert(s3.pair_ok(r, a));
-                        assert(self.paths.has(r) && self.paths.path(r).dcid == Some(e[i].1@));
-                    }
-                }
+                Connection::lemma_strand_held(s2, s3, *self, a, cur@);
             }
             crate::api_spec::path_heard::lemma_tr_trans(s2.paths, s3.paths, self.paths);
         }
@@ -5129,6 +5174,9 @@ impl Connection {
                     assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {
                         assert(s0.paths.has(r));
                         assert(!s0.is_home(r));
+                    }
+                    if self.phase_spec() is Closed {
+                        crate::api_spec::p10a::lemma_records_kept(s0.paths, self.paths, self.paths.active_spec());
                     }
                 }
             }
