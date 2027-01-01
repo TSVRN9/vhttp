@@ -3,10 +3,11 @@
 From `phase-cl-asleep24` (e98bd3389). The task's first command names `phase-srv-int` (ac86bf544), which has none of the
 `cl-asleep` work, so the takeover base was used. No change to master, no premise added, no server fault found.
 
-Ready: 96edbf2cf (the case below). `quick.sh` of `uses_drain`, `uses_rest`, `uses_wake`, `gone_first`, `gone_lead`,
-`gone_took`, `took_run`, `ended_took`, `uses_took`, `took_case`, `gone_wake`, `took_over`, `slept`, `home_wake`,
-`home_first_wake`, `assembly`, `critic::gone`, `critic::get::lost` of shell, seeds 0-4: the dearest fn 6.03M.
-`cargo test -p shell`; textgate, proof-callers, stub-gate, check-quotes, duvet, comment gate. No whole-crate run.
+Ready: 9c346fb5b (both cases below). `quick.sh` of `uses_drain`, `uses_rest`, `ended_took`, `uses_wake`, `uses_took`,
+`assembly` of shell, seeds 0-4: the dearest fn 5.71M. For the first case (96edbf2cf), also `gone_first`, `gone_lead`,
+`gone_took`, `took_run`, `took_case`, `gone_wake`, `took_over`, `slept`, `home_wake`, `home_first_wake`, `critic::gone`,
+`critic::get::lost`, seeds 0-4: the dearest fn 6.03M. `cargo test -p shell`; textgate, proof-callers, stub-gate,
+check-quotes, duvet, comment gate. No whole-crate run.
 
 ## Out: `Wake` after the client's close, or after a packet of theirs that had to end the connection
 `uses_drain::shut_by_packet`, `lemma_wake_drain`. Of a client at one address: we had sent no CONNECTION_CLOSE; the last packet
