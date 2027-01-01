@@ -3,11 +3,11 @@
 Not ready. The shell type-checks but does not verify.
 
 ## Checked
-- `quic` verified whole, seed 0, BEFORE `v_short_refused` was added (conditional on `ids`) to the timer ensures; not re-run since.
-- `quictls` verified whole, seed 0.
+- `quic` (max `lemma_low_step` 7.55M) and `quictls` (max `lemma_run_told` 7.84M) verify whole at ae707c335, seed 0.
 - Shell: one run over the 136 changed modules at e285962f6 gave 35 errors. `server.rs` was not in it. The fixes after it
   (chal_went, draws, new_ids) were not re-run.
-- Not run: seeds 1-4, cargo test, cheap gates.
+- Merged since: phase-land-paths 1b8c0bdb4 (splits `gone_told::lemma_addrs_step`); not re-checked in the shell.
+- Not run: seeds 1-4, cargo test, cheap gates, the whole shell on five seeds (asked for once the merged tree verifies).
 
 ## Open
 1. `paths_lasts.rs` (the tip's own module) proves `paths_lasting::ripe` with persistent congestion judged at a batch's end.
@@ -34,4 +34,5 @@ Not ready. The shell type-checks but does not verify.
 
 ## To merge after this, in order
 shutrest3 482449330, shutrest4 d82dbe395, asleep25 9e236ec58, pathact4 24682d505 (re-measure `Paths::on_response`,
-`lemma_path_open`, `sat_qs_rx_kp`, `receive_kept`, `lemma_pipe_grown` on five seeds), asleep26 5d08848df, recpaths16 317ef8e27.
+`lemma_path_open`, `sat_qs_rx_kp`, `receive_kept`, `lemma_pipe_grown` on five seeds), asleep26 5d08848df, recpaths16 317ef8e27,
+shutrest5 f93d4205e.
