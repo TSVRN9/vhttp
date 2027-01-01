@@ -71,7 +71,7 @@ use quic::api_spec::ld_path::unreset;
 use crate::home_ack::apart_all;
 use crate::late::given_too;
 use quictls::qsg::heard_one::{lemma_pump_fed, one_got};
-use crate::gone_fed::{fed_kept, lemma_before_fed};
+use crate::gone_fed::{came_between, fed_kept, lemma_before_fed};
 
 verus! {
 
@@ -528,6 +528,7 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        old.hist.len() > 0 && old.hist[0] is Start,
         homebody(h, w2.ls[j].acts, x),
         w2.ls[j].acts.is_prefix_of(a),
         led_blind(h, a, v, u, x),
@@ -576,6 +577,13 @@ proof fn lemma_led_shape(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         lemma_in_before(old.hist, w.ls[j].acts, v);
     }
     lemma_led_order(old, unit, new, c, at, rd, len as nat);
+    crate::gone_first::lemma_unit_fresh(h, old, unit, new, w, w2, c);
+    crate::gone_first::lemma_log_turn(log, e, log.len() as int, at, rd, len as nat);
+    assert forall|i: int, k: int| 0 <= i < k < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[k]) is Opened implies !came_between(h, ys[i]->Tls_rand,
+        ys[k]->Opened_at) by {
+        assert(ys[i]->Tls_rand == rd);
+        assert(dgram_of(ys[k]) == Some(at));
+    }
     lemma_led_acts(h, a, b, ys, ss, len, v, u, at, x);
     lemma_shape_tail(b, ys, ss, len, u);
     ys
@@ -612,6 +620,9 @@ proof fn lemma_led_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss: 
         forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
         homebody(h, b, x),
         fed_first_app(ys),
+        // the unit's calls of TLS were of the turn that took up its packets' datagram
+        forall|i: int, k: int|
+            0 <= i < k < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[k]) is Opened ==> !came_between(h, ys[i]->Tls_rand, ys[k]->Opened_at),
     ensures
         0 <= u - len < ys.len(),
         dgram_of(a[v]) == Some(at),
@@ -765,6 +776,9 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
         forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
         forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
         fed_first_app(ys),
+        // the unit's calls of TLS were of the turn that took up its packets' datagram
+        forall|i: int, k: int|
+            0 <= i < k < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[k]) is Opened ==> !came_between(h, ys[i]->Tls_rand, ys[k]->Opened_at),
     ensures
         u - len < ys.len(),
         dgram_of(a[v]) == Some(at),
@@ -791,6 +805,9 @@ proof fn lemma_led_places(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, ys: Seq<Act>, ss
             assert(b[v] == ys[v - len] && b[v] == a[v]);
             if a[v - 1] is Tls {
                 lemma_before_fed(a, v);
+                assert(a.take(v).drop_last() =~= a.take(v - 1) && a.take(v).last() == a[v - 1]);
+                assert(strip(a.take(v)).last() == a[v - 1]);
+                assert(ys[v - 1 - len] is Tls);
                 assert(ys[v - len] is Opened);
                 assert(a[v]->Opened_p.kind is OneRtt);
             }
@@ -929,6 +946,7 @@ proof fn lemma_led_entry(h: Seq<Ev>, old: SpecServer, unit: Unit, new: SpecServe
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        old.hist.len() > 0 && old.hist[0] is Start,
         homebody(h, w2.ls[j].acts, x),
         w2.ls[j].acts.is_prefix_of(a),
         led_blind(h, a, v, u, x),
@@ -1001,6 +1019,7 @@ proof fn lemma_led_kc(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         0 <= m < units.len(),
+        run[m].hist.len() > 0 && run[m].hist[0] is Start,
     ensures
         ({
             let (w, w1, fs) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, whole_of(run, units, m));
@@ -1247,6 +1266,7 @@ proof fn lemma_led_done(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let (w, w1, fs) = (led_of(run, units, m).0, led_of(run, units, m + 1).0, whole_of(run, units, m));
     let (old, unit, new, l) = (run[m], units[m], run[m + 1], ls[j]);
     let (s, n) = (old.slots[c], new.slots[c]);
+    crate::calm::lemma_begun(h, cfg, run, units, m);
     let kc = lemma_led_kc(h, cfg, run, units, ls, m, c, j, a, v, u, x);
     let q2 = lemma_led_cut(h, cfg, run, units, ls, m, c, j, x, kc, u - v, a[u]);
     lemma_unit_of(h, cfg, run, units, m);

@@ -876,21 +876,85 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
     hide(server_ok_run);
+    hide(held_close_at);
+    hide(crate::gone_first::took_whole);
     let l = ls[j];
+    let a = l.acts.drop_last();
+    lemma_held_unproved(h, cfg, l, x, s);
+    let p = lemma_held_place(h, cfg, run, units, i, c, j);
+    lemma_one_path(h, cfg, run, units, ls, p, c, j, x);
+    lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s);
+    lemma_held_there(h, cfg, l, x, s);
+}
+
+/// The slot that held the close back led the life then.
+#[verifier::spinoff_prover]
+proof fn lemma_held_place(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, j: int) -> (p: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        held_since(run, units, i, c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+    ensures
+        0 <= p < i,
+        stays(run, c, p, i),
+        holds_back(run[p], units[p], c),
+        run[p].slots.contains_key(c),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        j < led_of(run, units, p).0.ls.len(),
+{
+    hide(server_ok_run);
+    let p = choose|p: int| 0 <= p < i && stays(run, c, p, i) && #[trigger] holds_back(run[p], units[p], c);
+    lemma_who_back(h, cfg, run, units, p, i, c);
+    lemma_led_heard(h, cfg, run, units, p);
+    reveal(world_ok);
+    p
+}
+
+/// What the close held back says of the client, at its one address.
+#[verifier::spinoff_prover]
+proof fn lemma_held_unproved(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, s: int)
+    requires
+        one_address(h, l, x),
+        one_clock(h),
+        crate::gone_idle::clocked(h, l),
+        l.acts.len() > 0 && l.acts.last() is Gone,
+        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+    ensures
+        ({
+            let a = l.acts.drop_last();
+            &&& 0 <= s < a.len() && a[s] is Opened
+            &&& !validated(h, a, x)
+            &&& silent_after(h, cfg, l, a, s, x)
+        }),
+{
     let a = l.acts.drop_last();
     crate::gone_closed::lemma_before(h, l, x);
     assert(current_path(h, cfg, l, a) == x) by {
         crate::home::lemma_home_path(h, cfg, l, a, x);
     }
-    let p = choose|p: int| 0 <= p < i && stays(run, c, p, i) && #[trigger] holds_back(run[p], units[p], c);
-    assert(run[p].slots.contains_key(c) && led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j
-        && j < led_of(run, units, p).0.ls.len()) by {
-        lemma_who_back(h, cfg, run, units, p, i, c);
-        lemma_led_heard(h, cfg, run, units, p);
-        reveal(world_ok);
+}
+
+/// ... and so the client's one address is the path that the close did not fit.
+#[verifier::spinoff_prover]
+proof fn lemma_held_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, s: int)
+    requires
+        one_address(h, l, x),
+        one_clock(h),
+        crate::gone_idle::clocked(h, l),
+        l.acts.len() > 0 && l.acts.last() is Gone,
+        crate::gone_first::took_whole(h, cfg, l),
+        held_close_at(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s),
+        last_tick(l.acts.drop_last()) matches Some(t) && !close_fits(h, cfg, l, l.acts.drop_last(), t as nat, x),
+    ensures
+        gone_ok(h, cfg, l, l.acts.drop_last()),
+{
+    let a = l.acts.drop_last();
+    crate::gone_closed::lemma_before(h, l, x);
+    assert(current_path(h, cfg, l, a) == x) by {
+        crate::home::lemma_home_path(h, cfg, l, a, x);
     }
-    lemma_one_path(h, cfg, run, units, ls, p, c, j, x);
-    lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s);
     lemma_home_stays(h, cfg, l, a, s + 1, x);
     lemma_held_ok(h, cfg, l, s);
 }

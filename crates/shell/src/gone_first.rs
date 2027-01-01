@@ -222,7 +222,7 @@ pub(crate) proof fn lemma_log_dgram(log: Seq<TlsCall>, n: int, k: int, at: int, 
 }
 
 /// The calls of TLS among the acts of a log are all of the one draw.
-proof fn lemma_log_turn(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+pub(crate) proof fn lemma_log_turn(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
     ensures
         forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() && (#[trigger] log_acts(log, n, k, at, r, m)[v]) is Tls ==> log_acts(log, n, k, at, r,
             m)[v]->Tls_rand == r,
@@ -254,7 +254,7 @@ proof fn lemma_unit_past(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 
 /// ... of a unit that a slot heard: none came in between.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_fresh(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub(crate) proof fn lemma_unit_fresh(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         went_on(h, old, u, new, w, w2),
         w.who.contains_key(c),
@@ -264,7 +264,6 @@ proof fn lemma_unit_fresh(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     ensures
         !came_between(h, draw_ix(old.hist), heard_at(old, u, w, c)),
 {
-    hide(came_between);
     assert(u is Datagram || u is Pump) by {
         reveal(hears);
     }
@@ -292,6 +291,7 @@ proof fn lemma_none_came(h: Seq<Ev>, old: SpecServer, u: Unit, w: World, c: Conn
     ensures
         !came_between(h, draw_ix(old.hist), heard_at(old, u, w, c)),
 {
+    reveal(came_between);
     let p = choose|p: (int, int)| #[trigger] drew_at(old.hist, u, p);
     crate::came::lemma_turn_at(old.hist, u, p);
     lemma_draw_ix(old.hist, p.0);
@@ -727,7 +727,6 @@ pub(crate) proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: 
         w.ls[j].acts.is_prefix_of(w2.ls[j].acts),
         forall|t: int| v <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
 {
-    hide(came_between);
     let (ys, ss) = lemma_unit_parts(h, old, u, new, w, w2, c, j);
     let (n, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
     let (e, log) = (old.slots[c].q.log.len() as int, new.slots[c].q.log);

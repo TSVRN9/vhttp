@@ -20,6 +20,7 @@ pub open spec fn just_fed(a: Seq<Act>, s: int) -> bool {
 
 /// A datagram came in after the draw `h[r]` and before the datagram `h[at]`: so a call of TLS with that draw was not of the turn that took
 /// up `h[at]`.
+#[verifier::opaque]
 pub open spec fn came_between(h: Seq<Ev>, r: int, at: int) -> bool {
     exists|i: int| r < i < at && 0 <= i < h.len() && (#[trigger] h[i]) is Recv
 }
