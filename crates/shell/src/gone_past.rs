@@ -190,7 +190,7 @@ proof fn lemma_past_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, s: int,
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
 {
     let a = l.acts.drop_last();
-    assert(took_far(a, s));
+    assert(took_far(h, a, s));
     lemma_before(h, l, x);
     lemma_home_stays(h, cfg, l, a, s + 1, x);
 }
@@ -199,7 +199,7 @@ proof fn lemma_unsent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     requires
         unsent_at(h, cfg, l, a, at, s),
     ensures
-        took_far(a, s),
+        took_far(h, a, s),
         0 <= s < a.len() && a[s] is Opened,
         forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent),
 {
@@ -286,7 +286,7 @@ proof fn lemma_past_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         one_address(h, ls[j], x),
         one_clock(h),
         crate::gone_idle::clocked(h, ls[j]),
-        took_far(ls[j].acts.drop_last(), s),
+        took_far(h, ls[j].acts.drop_last(), s),
         forall|v: int| s < v < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[v]) is Sent),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),

@@ -66,7 +66,7 @@ pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 
 /// `held_close_at` but for what the client did and was.
 pub open spec fn unsent_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& crate::gone_first::took_far(a, s)
+    &&& crate::gone_first::took_far(h, a, s)
     &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(s + 1), app, c)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told_late(h, a, at) && !asked_ever(h, a)
@@ -674,7 +674,7 @@ proof fn lemma_held_took(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
         }),
 {
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
-    assert(crate::gone_first::took_far(a, s));
+    assert(crate::gone_first::took_far(h, a, s));
     reveal(end_told_late);
 }
 
@@ -770,7 +770,7 @@ pub(crate) proof fn lemma_held_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int
     reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
     let a = l.acts.drop_last();
     lemma_held_took(h, cfg, l, s);
-    assert(crate::gone_first::took_far(a, s) && 0 < s < a.len());
+    assert(crate::gone_first::took_far(h, a, s) && 0 < s < a.len());
     lemma_quiet_after(a, s);
     if exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n) {
         let n = choose|n: int| #[trigger] lasted_at(h, cfg, l, a, n);
@@ -789,7 +789,7 @@ pub(crate) proof fn lemma_held_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: i
         crate::gone_idle::clocked(h, l),
         crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
         l.acts.len() > 0 && l.acts.last() is Gone,
-        crate::gone_first::took_far(l.acts.drop_last(), s),
+        crate::gone_first::took_far(h, l.acts.drop_last(), s),
         forall|i: int| s < i < l.acts.drop_last().len() ==> !((#[trigger] l.acts.drop_last()[i]) is Sent),
         waited_at(h, cfg, l, l.acts.drop_last(), n),
     ensures
@@ -934,7 +934,7 @@ pub proof fn lemma_gone_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let a0 = led_of(run, units, i).0.ls[j].acts;
     assert(at == run[i].hist.len() as int);
     assert(strip(a) == strip(a0) && starts(a) && starts(a0));
-    assert(crate::gone_first::took_far(a, s) && !end_told_late(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(crate::gone_first::took_far(h, a, s) && !end_told_late(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
     assert(j < led_of(run, units, i).0.ls.len()) by {
         lemma_led_heard(h, cfg, run, units, i);
         reveal(world_ok);

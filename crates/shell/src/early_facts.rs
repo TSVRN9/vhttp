@@ -76,7 +76,7 @@ pub(crate) proof fn lemma_run_first_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_far(ts[j].acts.drop_last(), v),
+        took_far(h, ts[j].acts.drop_last(), v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
     ensures
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),

@@ -692,7 +692,7 @@ proof fn lemma_woken_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
         l.acts.len() > 0 && l.acts.last() is Gone && a == l.acts.drop_last(),
     ensures
         woken_close_at(h, cfg, l, a, at, r.0),
-        crate::gone_first::took_far(a, r.0) && !end_told_late(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX,
+        crate::gone_first::took_far(h, a, r.0) && !end_told_late(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX,
         !validated(h, a, x),
         slept_since(h, cfg, l, a, r.1, x),
 {

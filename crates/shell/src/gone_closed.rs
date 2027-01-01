@@ -29,7 +29,7 @@ pub open spec fn closed_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 
 /// ... act `s` of `a` is that packet.
 pub open spec fn packet_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& took_far(a, s) && ending(h, cfg, l, a.take(s + 1))
+    &&& took_far(h, a, s) && ending(h, cfg, l, a.take(s + 1))
     &&& !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -249,7 +249,7 @@ pub(crate) proof fn lemma_before(h: Seq<Ev>, m: Life, x: Addr)
 /// What `took_far` and the end say of the acts.
 proof fn lemma_last_open(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int)
     requires
-        took_far(a, s),
+        took_far(h, a, s),
         ending(h, cfg, m, a.take(s + 1)),
         forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0)),
     ensures
@@ -356,7 +356,7 @@ pub proof fn lemma_gone_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, x: Addr)
     let s = choose|s: int| #[trigger] packet_close_at(h, cfg, m, a, at, s);
     lemma_took_it(h, cfg, m, s);
     lemma_before(h, m, x);
-    assert(took_far(a, s));
+    assert(took_far(h, a, s));
     lemma_home_stays(h, cfg, m, a, s + 1, x);
     lemma_packet_cases(h, cfg, m, s);
 }
@@ -375,7 +375,7 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
         }),
 {
     let a = m.acts.drop_last();
-    assert(took_far(a, s));
+    assert(took_far(h, a, s));
 }
 
 /// The three ways `gone_took` leaves it.
@@ -395,7 +395,7 @@ proof fn lemma_packet_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let a = m.acts.drop_last();
-    assert(took_far(a, s) && ending(h, cfg, m, a.take(s + 1)));
+    assert(took_far(h, a, s) && ending(h, cfg, m, a.take(s + 1)));
     assert(forall|i: int| 0 <= i <= s ==> !ending(h, cfg, m, #[trigger] a.take(i + 0)));
     lemma_last_open(h, cfg, m, a, s);
     if lasted_for(h, cfg, m, a, s + 1) {

@@ -36,7 +36,7 @@ pub open spec fn whole_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 
 /// ... act `s` of `a` is that packet.
 pub open spec fn after_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& crate::gone_first::took_far(a, s)
+    &&& crate::gone_first::took_far(h, a, s)
     &&& whole_period(h, cfg, l, a, s) || (exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)) || (exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n))
     &&& closed_by_us(h, a) is Some && close_timely(h, a, s + 1) && !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
@@ -87,7 +87,7 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
         }),
 {
     let a = m.acts.drop_last();
-    assert(crate::gone_first::took_far(a, s));
+    assert(crate::gone_first::took_far(h, a, s));
 }
 
 /// It was kept from the packet on: for the whole packet's period, if it is an application's close or the AEAD limit's.
@@ -102,14 +102,14 @@ proof fn lemma_quiet_after(h: Seq<Ev>, m: Life, s: int, x: Addr)
         clocked(h, m),
         one_address(h, m, x),
         m.acts.len() > 0 && m.acts.last() is Gone,
-        crate::gone_first::took_far(m.acts.drop_last(), s),
+        crate::gone_first::took_far(h, m.acts.drop_last(), s),
     ensures
         homebody(h, m.acts.drop_last(), x),
         forall|v: int| s + 1 <= v < m.acts.drop_last().len() ==> !live_act(#[trigger] m.acts.drop_last()[v]) && !(m.acts.drop_last()[v] is Tls),
         forall|n: int| 0 <= n <= m.acts.drop_last().len() && !#[trigger] works_on(m.acts.drop_last(), n) ==> s < n,
 {
     let a = m.acts.drop_last();
-    assert(crate::gone_first::took_far(a, s));
+    assert(crate::gone_first::took_far(h, a, s));
     assert(live_act(a[s]));
     lemma_before(h, m, x);
     assert forall|v: int| s + 1 <= v < a.len() implies !live_act(#[trigger] a[v]) && !(a[v] is Tls) by {
@@ -142,7 +142,7 @@ proof fn lemma_after_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, x: Addr
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let a = m.acts.drop_last();
-    assert(crate::gone_first::took_far(a, s));
+    assert(crate::gone_first::took_far(h, a, s));
     lemma_quiet_after(h, m, s, x);
     if exists|n: int| #[trigger] waited_at(h, cfg, m, a, n) {
         let n = choose|n: int| #[trigger] waited_at(h, cfg, m, a, n);

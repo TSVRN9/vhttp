@@ -87,7 +87,7 @@ proof fn lemma_took_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[m].slots.contains_key(c),
         run[p].slots.contains_key(c) && run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
-        took_far(ts[j].acts.drop_last(), v),
+        took_far(h, ts[j].acts.drop_last(), v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
     ensures
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
@@ -127,7 +127,7 @@ proof fn lemma_over_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[m].slots.contains_key(c),
         run[p].slots.contains_key(c) && run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
-        took_far(ts[j].acts.drop_last(), v),
+        took_far(h, ts[j].acts.drop_last(), v),
         0 <= s < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[s] is Opened,
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(s)),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
@@ -163,8 +163,8 @@ proof fn lemma_over_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[m].slots.contains_key(c),
         run[p].slots.contains_key(c) && run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
-        took_far(ts[j].acts.drop_last(), v),
-        took_far(ls[j].acts.drop_last(), s),
+        took_far(h, ts[j].acts.drop_last(), v),
+        took_far(h, ls[j].acts.drop_last(), s),
         forall|t: int| s < t < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[t]) is Sent),
         v < led_of(run, units, m).0.ls[j].acts.len(),
         one_clock(h),
@@ -192,7 +192,7 @@ proof fn lemma_over_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int, x
         crate::gone_idle::clocked(h, l),
         one_address(h, l, x),
         l.acts.len() > 0,
-        took_far(l.acts.drop_last(), s),
+        took_far(h, l.acts.drop_last(), s),
         forall|t: int| s < t < l.acts.drop_last().len() ==> !((#[trigger] l.acts.drop_last()[t]) is Sent),
         0 <= n <= l.acts.drop_last().len(),
         !works_on(l.acts.drop_last(), n),
@@ -230,7 +230,7 @@ pub(crate) proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         stays(run, c, p, i),
         run[p].slots.contains_key(c) && run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
-        took_far(ls[j].acts.drop_last(), s),
+        took_far(h, ls[j].acts.drop_last(), s),
         forall|t: int| s < t < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[t]) is Sent),
         ended_for(h, cfg, ls[j], ls[j].acts.drop_last().take(s + 1), false) >= kept_for(h, cfg, ls[j], ls[j].acts.drop_last().take(s + 1), false),
         one_clock(h),
@@ -241,7 +241,7 @@ pub(crate) proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 {
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     lemma_lifted(h, cfg, run, units, ts, ls, j, x, i, c);
-    let v = crate::gone_first::lemma_took_blind(a, g, s);
+    let v = crate::gone_first::lemma_took_blind(h, a, g, s);
     let m = lemma_ends_unit(h, cfg, run, units, p, c);
     assert(ends_unit(run, m, i, c)) by {
         assert forall|t: int| m + 1 <= t <= i implies (#[trigger] run[t]).slots.contains_key(c) by {

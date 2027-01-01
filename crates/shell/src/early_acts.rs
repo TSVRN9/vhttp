@@ -42,7 +42,7 @@ pub(crate) proof fn lemma_took_around(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_far(ts[j].acts.drop_last(), v),
+        took_far(h, ts[j].acts.drop_last(), v),
         led_of(run, units, m).0.ls[j].acts.len() == v,
     ensures
         ({
@@ -63,13 +63,13 @@ pub(crate) proof fn lemma_took_around(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 
 /// The last word of a connection still open after unit `m` is so at view `p`, whose acts are between those and `b`.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_word_on(a0: Seq<Act>, a: Seq<Act>, b: Seq<Act>, v: int)
+pub(crate) proof fn lemma_word_on(h: Seq<Ev>, a0: Seq<Act>, a: Seq<Act>, b: Seq<Act>, v: int)
     requires
         a0.len() <= a.len() <= b.len(),
         a.take(a0.len() as int) == a0,
         b.take(a.len() as int) == a,
         0 <= v < a0.len(),
-        took_far(b, v),
+        took_far(h, b, v),
     ensures
         last_word(a, v, a0.len()),
 {
@@ -98,7 +98,7 @@ pub(crate) proof fn lemma_kept_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         run[m].slots.contains_key(c),
         run[p].slots.contains_key(c) && run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
-        took_far(ts[j].acts.drop_last(), v),
+        took_far(h, ts[j].acts.drop_last(), v),
         v < led_of(run, units, m).0.ls[j].acts.len(),
     ensures
         ({
@@ -120,7 +120,7 @@ pub(crate) proof fn lemma_kept_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     lemma_in_world(h, cfg, run, units, m, c);
     lemma_life_upto(h, cfg, run, units, m, p, j);
     lemma_life_upto(h, cfg, run, units, p, i, j);
-    lemma_word_on(a0, a, b, v);
+    lemma_word_on(h, a0, a, b, v);
     crate::gone_lift::lemma_kept_why(h, cfg, run, units, ts, m, p, c, v, a);
 }
 

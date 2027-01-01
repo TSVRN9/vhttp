@@ -22,7 +22,7 @@ use crate::ending_heard::cuts_here;
 #[cfg(verus_keep_ghost)]
 use crate::judged_run::ends_here;
 use crate::heard::*;
-use crate::heard_step::{act_of, rx_stepped};
+use crate::heard_step::{act_of, heard_ok, rx_stepped, stash_told};
 use crate::home::*;
 use crate::home_ack::one_addr;
 use crate::home_fired::viewed;
@@ -63,7 +63,7 @@ use quictls::api_spec::qs_late::{app_only, fed_then_app};
 use quictls::qsg::heard_one::*;
 use quictls::resets::{last_retires, tail_of};
 use quictls::shut::{call_at, lemma_shut};
-use crate::gone_fed::{fed_kept, just_fed, lemma_before_fed, lemma_just_fed};
+use crate::gone_fed::{came_between, fed_kept, just_fed, lemma_before_fed, lemma_just_fed};
 
 verus! {
 
@@ -73,13 +73,13 @@ verus! {
 
 /// `took_last` with and without loss recovery's acts.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
+pub(crate) proof fn lemma_took_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, s: int) -> (v: int)
     requires
         strip(a) == strip(g),
         starts(g),
-        took_far(g, s),
+        took_far(h, g, s),
     ensures
-        took_far(a, v),
+        took_far(h, a, v),
         strip(a.take(v)) == strip(g.take(s)),
         blank(a[v]) == blank(g[s]),
 {
@@ -103,16 +103,16 @@ pub(crate) proof fn lemma_took_blind(a: Seq<Act>, g: Seq<Act>, s: int) -> (v: in
         assert(dgram_of(g[n]) == dgram_of(a[t]));
     }
     assert(blank(a[v]) == blank(g[s]));
-    assert(!fed_kept(a, v));
+    assert(!fed_kept(h, a, v));
     v
 }
 
 /// `took_last`, but that bytes for TLS excuse nothing, save those right before a 1-RTT packet (`fed_kept`).
-pub open spec fn took_far(a: Seq<Act>, s: int) -> bool {
+pub open spec fn took_far(h: Seq<Ev>, a: Seq<Act>, s: int) -> bool {
     &&& 0 < s < a.len() && a[s] is Opened && !works_on(a, s + 1)
     &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
     &&& forall|i: int| 0 <= i < s && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[s])
-    &&& !fed_kept(a, s)
+    &&& !fed_kept(h, a, s)
 }
 
 /// The entry of the act `t` of a log's, if it is TLS's.
@@ -221,6 +221,87 @@ pub(crate) proof fn lemma_log_dgram(log: Seq<TlsCall>, n: int, k: int, at: int, 
     }
 }
 
+/// The calls of TLS among the acts of a log are all of the one draw.
+proof fn lemma_log_turn(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+    ensures
+        forall|v: int| 0 <= v < log_acts(log, n, k, at, r, m).len() && (#[trigger] log_acts(log, n, k, at, r, m)[v]) is Tls ==> log_acts(log, n, k, at, r,
+            m)[v]->Tls_rand == r,
+    decreases k,
+{
+    if n < k && 0 < k {
+        lemma_log_turn(log, n, k - 1, at, r, m);
+    }
+}
+
+/// What the run says of a unit's turn and of the slots' kept datagrams.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_past(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+    requires
+        went_on(h, old, u, new, w, w2),
+    ensures
+        unit_turn(old, u),
+        old.hist.len() <= h.len(),
+        old.hist.is_prefix_of(h),
+        heard_ok(old, w),
+{
+    reveal(went_on);
+    reveal(crate::judged_run::unit_at);
+    assert(old.hist =~= h.take(old.hist.len() as int)) by {
+        assert(new.hist.take(old.hist.len() as int) == old.hist);
+        assert(h.take(new.hist.len() as int) == new.hist);
+    }
+}
+
+/// ... of a unit that a slot heard: none came in between.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_fresh(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        went_on(h, old, u, new, w, w2),
+        w.who.contains_key(c),
+        old.slots.contains_key(c),
+        hears(old, u, new, c),
+        old.hist.len() > 0 && old.hist[0] is Start,
+    ensures
+        !came_between(h, draw_ix(old.hist), heard_at(old, u, w, c)),
+{
+    hide(came_between);
+    assert(u is Datagram || u is Pump) by {
+        reveal(hears);
+    }
+    lemma_unit_past(h, old, u, new, w, w2);
+    // with no datagram kept the place is 0, and nothing is between
+    if u is Pump && old.slots[c].q.stash is Some {
+        assert(stash_told(old.hist, w.owner, w.who[c], old.slots[c])) by {
+            reveal(heard_ok);
+        }
+        lemma_stash_ix(old.hist, w.owner, w.who[c], old.slots[c]);
+    }
+    lemma_none_came(h, old, u, w, c);
+}
+
+/// No datagram came in between the draw of the turn that a datagram or a pump is in and the datagram whose packets it takes: the datagram
+/// itself comes after the draw, and a kept one came in before it or not after it at all.
+#[verifier::spinoff_prover]
+proof fn lemma_none_came(h: Seq<Ev>, old: SpecServer, u: Unit, w: World, c: ConnId)
+    requires
+        u is Datagram || u is Pump,
+        old.hist.len() > 0 && old.hist[0] is Start,
+        unit_turn(old, u),
+        old.hist.is_prefix_of(h),
+        heard_at(old, u, w, c) <= old.hist.len(),
+    ensures
+        !came_between(h, draw_ix(old.hist), heard_at(old, u, w, c)),
+{
+    let p = choose|p: (int, int)| #[trigger] drew_at(old.hist, u, p);
+    crate::came::lemma_turn_at(old.hist, u, p);
+    lemma_draw_ix(old.hist, p.0);
+    if came_between(h, draw_ix(old.hist), heard_at(old, u, w, c)) {
+        let i = choose|i: int| draw_ix(old.hist) < i < heard_at(old, u, w, c) && 0 <= i < h.len() && (#[trigger] h[i]) is Recv;
+        assert(old.hist[i] == h[i]);
+        assert(crate::came::turn_at(old.hist, p.0));
+    }
+}
+
 /// The one entry of a log that took a packet, of whose acts the first alone took something.
 proof fn lemma_log_only(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat) -> (e: int)
     requires
@@ -255,14 +336,17 @@ proof fn lemma_log_only(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
 
 /// The acts `b` go on from the first `n` with those of one log and what HTTP/3 made of them; the last packet taken is of these, the first of its
 /// datagram: it is the first of them all.
-proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: int, v: int)
+proof fn lemma_first_act(h: Seq<Ev>, b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: int, v: int)
     requires
-        took_far(b, v),
+        took_far(h, b, v),
         0 <= n <= v,
         b.skip(n) == ys + ss,
         forall|t: int| 0 <= t < ss.len() ==> is_said(#[trigger] ss[t]),
         forall|t: int| 0 <= t < ys.len() ==> (#[trigger] ys[t]) is Tls || dgram_of(ys[t]) == Some(at),
         fed_first_app(ys),
+        // the unit's calls of TLS were of the turn that took up its packets' datagram
+        forall|i: int, k: int|
+            0 <= i < k < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[k]) is Opened ==> !came_between(h, ys[i]->Tls_rand, ys[k]->Opened_at),
     ensures
         v == n,
         ys.len() > 0,
@@ -285,6 +369,9 @@ proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: in
         if ys[i - 1] is Tls {
             lemma_before_fed(b, v);
             assert(ys[i] is Opened);
+            // what stands last before the packet, recovery's acts aside, is that call
+            assert(b.take(v).drop_last() =~= b.take(v - 1) && b.take(v).last() == b[v - 1]);
+            assert(strip(b.take(v)).last() == b[v - 1]);
         }
         assert(false);
     }
@@ -294,13 +381,13 @@ proof fn lemma_first_act(b: Seq<Act>, n: int, ys: Seq<Act>, ss: Seq<Act>, at: in
 }
 
 /// Of the first acts, if the packet is one of them.
-pub(crate) proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
+pub(crate) proof fn lemma_took_first_acts(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, v: int)
     requires
         b.is_prefix_of(a),
         v < b.len(),
-        took_far(a, v),
+        took_far(h, a, v),
     ensures
-        took_far(b, v),
+        took_far(h, b, v),
 {
     assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] == a[i] by {}
     assert(b[v] == a[v]);
@@ -316,7 +403,7 @@ pub(crate) proof fn lemma_took_first_acts(b: Seq<Act>, a: Seq<Act>, v: int)
         assert(b[i] == a[i]);
     }
     assert(b.take(v) =~= a.take(v));
-    assert(!fed_kept(b, v));
+    assert(!fed_kept(h, b, v));
 }
 
 // =====================================================================================================================
@@ -629,7 +716,8 @@ pub(crate) proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: 
         w2.who[c] == w.who[c] && w.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         !(u is Observe),
-        took_far(w2.ls[j].acts, v),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        took_far(h, w2.ls[j].acts, v),
         w.ls[j].acts.len() <= v,
     ensures
         v == w.ls[j].acts.len(),
@@ -639,6 +727,7 @@ pub(crate) proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: 
         w.ls[j].acts.is_prefix_of(w2.ls[j].acts),
         forall|t: int| v <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
 {
+    hide(came_between);
     let (ys, ss) = lemma_unit_parts(h, old, u, new, w, w2, c, j);
     let (n, b) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
     let (e, log) = (old.slots[c].q.log.len() as int, new.slots[c].q.log);
@@ -654,7 +743,14 @@ pub(crate) proof fn lemma_unit_entry(h: Seq<Ev>, old: SpecServer, u: Unit, new: 
         reveal(crate::judged_run::unit_at);
     }
     lemma_led_order(old, u, new, c, at, r, n as nat);
-    lemma_first_act(b, n, ys, ss, at, v);
+    lemma_log_turn(log, e, log.len() as int, at, r, n as nat);
+    lemma_unit_fresh(h, old, u, new, w, w2, c);
+    assert forall|i: int, k: int| 0 <= i < k < ys.len() && (#[trigger] ys[i]) is Tls && (#[trigger] ys[k]) is Opened implies !came_between(h, ys[i]->Tls_rand,
+        ys[k]->Opened_at) by {
+        assert(ys[i]->Tls_rand == r);
+        assert(dgram_of(ys[k]) == Some(at));
+    }
+    lemma_first_act(h, b, n, ys, ss, at, v);
     let k = lemma_log_only(log, e, log.len() as int, at, r, n as nat);
     assert(one_got(old.slots[c].q.log, log, k)) by {
         reveal(quictls::api_spec::tls_broke::unfed);
@@ -745,6 +841,7 @@ proof fn lemma_unit_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
         w.who.contains_key(c) && w2.who.contains_key(c),
         w2.who[c] == w.who[c] && w.who[c] == j,
         old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.hist.len() > 0 && old.hist[0] is Start,
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         quictls::api_spec::tls_broke::unbroken(old.slots[c].q),
         !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
@@ -752,7 +849,7 @@ proof fn lemma_unit_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
         counts_seen(h, cfg, l, fs[j], old.slots[c], old.last_now, x),
         homebody(h, w2.ls[j].acts, x),
         stayed(h, w2, j, x),
-        took_far(w2.ls[j].acts, v),
+        took_far(h, w2.ls[j].acts, v),
         w.ls[j].acts.len() <= v,
         pkts_told(new.slots[c].q),
         crate::slot_paths::slot_on_paths(new.slots[c]),
@@ -943,7 +1040,7 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        took_far(led_of(run, units, i).0.ls[j].acts, v),
+        took_far(h, led_of(run, units, i).0.ls[j].acts, v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
         tps_as(led_of(run, units, units.len() as int).0, ls),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
@@ -966,7 +1063,7 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let (n, fs) = (units.len() as int, whole_of(run, units, m));
     lemma_ender_begins(h, cfg, run, units, m, i, c, v);
     reveal(ender_life);
-    lemma_took_first_acts(w1.ls[j].acts, a, v);
+    lemma_took_first_acts(h, w1.ls[j].acts, a, v);
     lemma_led_heard(h, cfg, run, units, m);
     lemma_stayed_at(h, cfg, run, units, ls, m, n, j, x);
     lemma_led_heard(h, cfg, run, units, m + 1);
@@ -980,6 +1077,7 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     }
     assert(ls[j].tp == w.ls[j].tp);
     lemma_slot_unbroken(h, cfg, run, units, m, c);
+    crate::calm::lemma_begun(h, cfg, run, units, m);
     lemma_unit_first(h, cfg, ls[j], run[m], units[m], run[m + 1], w, w1, fs, c, j, x, v);
     assert(w.ls[j].acts.len() > 0);
 }
@@ -993,7 +1091,7 @@ pub(crate) proof fn lemma_run_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
         led_of(run, units, i).0.who[c] == j,
-        took_far(led_of(run, units, i).0.ls[j].acts, v),
+        took_far(h, led_of(run, units, i).0.ls[j].acts, v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
         tps_as(led_of(run, units, units.len() as int).0, ls),
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
@@ -1251,7 +1349,7 @@ pub(crate) proof fn lemma_not_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         server_ok_run(h, cfg, run, units),
         i <= units.len(),
         ends_unit(run, m, i, c),
-        took_far(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
+        took_far(h, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v),
         ({
             let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
             a[0] is Opened || a[0] is Refused
@@ -1419,7 +1517,7 @@ pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 pub open spec fn took_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() is Gone ==> {
         let a = l.acts.drop_last();
-        forall|s: int| #[trigger] took_far(a, s) ==> {
+        forall|s: int| #[trigger] took_far(h, a, s) ==> {
             ||| lasted_for(h, cfg, l, a, s + 1) && (closed_whole(h, a) ==> lasted_whole(h, cfg, l, a, s + 1))
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
@@ -1437,8 +1535,8 @@ proof fn lemma_took_lasts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_far(ts[j].acts.drop_last(), v),
-        took_far(ls[j].acts.drop_last(), s),
+        took_far(h, ts[j].acts.drop_last(), v),
+        took_far(h, ls[j].acts.drop_last(), s),
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(s)),
         blank(ts[j].acts.drop_last()[v]) == blank(ls[j].acts.drop_last()[s]),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
@@ -1576,8 +1674,8 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_far(ts[j].acts.drop_last(), v),
-        took_far(ls[j].acts.drop_last(), s),
+        took_far(h, ts[j].acts.drop_last(), v),
+        took_far(h, ls[j].acts.drop_last(), s),
         strip(ts[j].acts.drop_last().take(v)) == strip(ls[j].acts.drop_last().take(s)),
         blank(ts[j].acts.drop_last()[v]) == blank(ls[j].acts.drop_last()[s]),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
@@ -1631,7 +1729,7 @@ proof fn lemma_took_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         ends_unit(run, m, i, c),
         run[m].slots.contains_key(c),
-        took_far(ts[j].acts.drop_last(), v),
+        took_far(h, ts[j].acts.drop_last(), v),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
     ensures
         ended_first(h, cfg, run, units, ls[j], m, c, j, ts[j].acts.drop_last()[v]),
@@ -1664,7 +1762,7 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     if ls[j].acts.len() > 0 && ls[j].acts.last() is Gone {
         let g = ls[j].acts.drop_last();
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_far(g, s) by {
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_far(h, g, s) by {
             if just_fed(g, s) {
                 let t = lemma_just_fed(g, s);
                 let k = choose|k: int| t < k < s && (#[trigger] g[k]) is Sent;
@@ -1672,7 +1770,7 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             }
         }
         let (i, c) = lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
-        assert forall|s: int| #[trigger] took_far(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
+        assert forall|s: int| #[trigger] took_far(h, g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
             lemma_took_one(h, cfg, run, units, ts, ls, j, x, i, c, s);
         }
         assert(ls[j].acts.last() == (Act::Gone { at: run[i].hist.len() as int })) by {
@@ -1687,7 +1785,7 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     requires
         one_clock(h),
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
-        took_far(ls[j].acts.drop_last(), s),
+        took_far(h, ls[j].acts.drop_last(), s),
     ensures
         took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s),
 {
@@ -1699,7 +1797,7 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         reveal(lift_from);
         reveal(run_told);
     }
-    let v = lemma_took_blind(a, g, s);
+    let v = lemma_took_blind(h, a, g, s);
     let m = lemma_ends_unit(h, cfg, run, units, i, c);
     assert(a[0] is Opened || a[0] is Refused) by {
         lemma_led_heard(h, cfg, run, units, i);

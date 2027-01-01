@@ -48,7 +48,7 @@ pub open spec fn initial_room(h: Seq<Ev>, l: Life, a: Seq<Act>, s: int) -> bool 
 
 /// A packet that may close, with nothing of ours sent after it, and a close for it that had room.
 pub open spec fn fits_close_at(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    &&& crate::gone_first::took_far(a, s)
+    &&& crate::gone_first::took_far(h, a, s)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
     &&& !end_told_late(h, a, at) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
@@ -452,7 +452,7 @@ proof fn lemma_shaken_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         holds_back(run[p], units[p], c),
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
         quiet_since(view_acts(run, units, p, j), led_of(run, units, i).0.ls[j].acts),
-        crate::gone_first::took_far(ls[j].acts.drop_last(), s),
+        crate::gone_first::took_far(h, ls[j].acts.drop_last(), s),
         shaken_before(ls[j].acts.drop_last(), s + 1),
     ensures
         false,
@@ -492,7 +492,7 @@ proof fn lemma_initial_side(h: Seq<Ev>, b: Seq<Act>, f: Seq<Act>, a: Seq<Act>, s
         quiet_since(b, f),
         strip(a) == strip(f),
         starts(a) && starts(f),
-        crate::gone_first::took_far(a, s),
+        crate::gone_first::took_far(h, a, s),
         !asked_ever(h, a),
         !shaken_before(a, s + 1),
         a[s] matches Act::Opened { at: o, p, .. } && p.kind is Initial && (forall|k: int| 0 <= k < a.len() ==> ((#[trigger] a[k]) matches Act::Sent { at, .. }
@@ -551,7 +551,7 @@ proof fn lemma_initial_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
         0 <= j < led_of(run, units, p).0.ls.len(),
         quiet_since(view_acts(run, units, p, j), led_of(run, units, i).0.ls[j].acts),
-        crate::gone_first::took_far(ls[j].acts.drop_last(), s),
+        crate::gone_first::took_far(h, ls[j].acts.drop_last(), s),
         !asked_ever(h, ls[j].acts.drop_last()),
         !shaken_before(ls[j].acts.drop_last(), s + 1),
         initial_room(h, ls[j], ls[j].acts.drop_last(), s),
@@ -594,7 +594,7 @@ proof fn lemma_initial_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         ls[j].acts.len() > 0,
         a == ls[j].acts.drop_last(),
         one_address(h, ls[j], x),
-        crate::gone_first::took_far(a, s),
+        crate::gone_first::took_far(h, a, s),
         0 <= s < a.len(),
         !asked_ever(h, a),
         !shaken_before(a, s + 1),
@@ -981,7 +981,7 @@ proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         0 <= p < i < units.len(),
         stays(run, c, p, i),
         holds_back(run[p], units[p], c),
-        crate::gone_first::took_far(ls[j].acts.drop_last(), s),
+        crate::gone_first::took_far(h, ls[j].acts.drop_last(), s),
         !asked_ever(h, ls[j].acts.drop_last()),
         shaken_before(ls[j].acts.drop_last(), s + 1) || initial_room(h, ls[j], ls[j].acts.drop_last(), s),
         went_before(ls[j].acts.drop_last(), s),

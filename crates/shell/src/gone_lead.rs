@@ -87,12 +87,12 @@ pub open spec fn ackless_act(x: Act) -> bool {
 /// Act `s` of `a` is the last packet taken, and act `n` before it the first of its datagram; all between are that datagram's
 /// packets, whatever ACK frames they have; and the first is no 1-RTT packet right after bytes for TLS (`fed_kept`).
 #[verifier::opaque]
-pub open spec fn led_last(a: Seq<Act>, n: int, s: int) -> bool {
+pub open spec fn led_last(h: Seq<Ev>, a: Seq<Act>, n: int, s: int) -> bool {
     &&& 0 < n < s < a.len() && !works_on(a, s + 1)
     &&& forall|i: int| s < i < a.len() ==> !heard_act(#[trigger] a[i])
     &&& forall|i: int| 0 <= i < n && dgram_of(#[trigger] a[i]) is Some ==> dgram_of(a[i]) != dgram_of(a[n])
     &&& forall|i: int| n <= i <= s ==> (#[trigger] a[i]) is Opened && dgram_of(a[i]) == dgram_of(a[n])
-    &&& !fed_kept(a, n)
+    &&& !fed_kept(h, a, n)
 }
 
 /// The connection was ended by such a packet (`closed_by_packet` of one that is not its datagram's first).
@@ -102,7 +102,7 @@ pub open spec fn closed_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 
 /// ... acts `n` to `s` of `a` are those packets.
 pub open spec fn led_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, n: int, s: int) -> bool {
-    &&& led_last(a, n, s) && ending(h, cfg, l, a.take(s + 1))
+    &&& led_last(h, a, n, s) && ending(h, cfg, l, a.take(s + 1))
     &&& !asked_ever(h, a)
     &&& forall|i: int| 0 <= i <= s ==> !ending(h, cfg, l, #[trigger] a.take(i + 0))
 }
@@ -117,7 +117,7 @@ pub open spec fn led_blind(h: Seq<Ev>, a: Seq<Act>, v: int, u: int, x: Addr) -> 
     &&& 0 < v < u < a.len() && a[v] is Opened && a[u] is Opened && !works_on(a, u + 1)
     &&& forall|t: int| u < t < a.len() ==> !heard_act(#[trigger] a[t])
     &&& forall|t: int| 0 <= t < v && dgram_of(#[trigger] a[t]) is Some ==> dgram_of(a[t]) != dgram_of(a[v])
-    &&& !fed_kept(a, v)
+    &&& !fed_kept(h, a, v)
     &&& forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) ==> a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v])
 }
 
@@ -166,7 +166,7 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
     requires
         strip(a) == strip(g),
         starts(g),
-        led_last(g, n, s),
+        led_last(h, g, n, s),
     ensures
         led_blind(h, a, r.0, r.1, x),
         0 <= r.0 < a.len() && a[r.0] is Opened,
@@ -192,7 +192,7 @@ proof fn lemma_led_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, s: int, x
         assert(dgram_of(g[k]) is Some);
     }
     assert(blank(a[v]) == blank(g[n]));
-    assert(!fed_kept(a, v));
+    assert(!fed_kept(h, a, v));
     assert forall|t: int| v <= t <= u && !is_rec(#[trigger] a[t]) implies a[t] is Opened && dgram_of(a[t]) == dgram_of(a[v]) by {
         let k = lemma_back(a, g, v, n, t);
         if t == v {
@@ -1322,7 +1322,7 @@ proof fn lemma_led_pair(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     requires
         one_clock(h),
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
-        led_last(ls[j].acts.drop_last(), n, s),
+        led_last(h, ls[j].acts.drop_last(), n, s),
     ensures
         ({
             let (v, u) = r;
@@ -1369,7 +1369,7 @@ proof fn lemma_led_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     requires
         one_clock(h),
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
-        led_last(ls[j].acts.drop_last(), n, s),
+        led_last(h, ls[j].acts.drop_last(), n, s),
     ensures
         lasted_for(h, cfg, ls[j], ls[j].acts.drop_last(), s + 1) || kept_or_why(h, cfg, ls[j], ls[j].acts.drop_last()),
 {

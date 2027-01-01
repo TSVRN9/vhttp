@@ -603,7 +603,7 @@ pub proof fn lemma_lift_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         gone_kept(h, cfg, ls[j]),
         forall|i: int, c: ConnId, m: int, s: int|
             lift_from(h, cfg, run, units, ts, ls, j, x, i, c) && #[trigger] ends_unit(run, m, i, c) && run[m].slots.contains_key(c)
-                && #[trigger] crate::gone_first::took_far(ts[j].acts.drop_last(), s) && s < led_of(run, units, m).0.ls[j].acts.len() && !spent(
+                && #[trigger] crate::gone_first::took_far(h, ts[j].acts.drop_last(), s) && s < led_of(run, units, m).0.ls[j].acts.len() && !spent(
                 h,
                 cfg,
                 ls[j],
@@ -613,7 +613,7 @@ pub proof fn lemma_lift_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 {
     assert forall|i: int, c: ConnId, m: int, s: int|
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c) && #[trigger] ends_unit(run, m, i, c) && run[m].slots.contains_key(c)
-            && #[trigger] crate::gone_first::took_far(ts[j].acts.drop_last(), s) && s < led_of(run, units, m).0.ls[j].acts.len() && !spent(
+            && #[trigger] crate::gone_first::took_far(h, ts[j].acts.drop_last(), s) && s < led_of(run, units, m).0.ls[j].acts.len() && !spent(
             h,
             cfg,
             ls[j],

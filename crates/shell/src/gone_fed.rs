@@ -18,9 +18,17 @@ pub open spec fn just_fed(a: Seq<Act>, s: int) -> bool {
     strip(a.take(s)).len() > 0 && strip(a.take(s)).last() is Tls
 }
 
-/// ... and act `s` is a 1-RTT packet.
-pub open spec fn fed_kept(a: Seq<Act>, s: int) -> bool {
-    just_fed(a, s) && a[s]->Opened_p.kind is OneRtt
+/// A datagram came in after the draw `h[r]` and before the datagram `h[at]`: so a call of TLS with that draw was not of the turn that took
+/// up `h[at]`.
+pub open spec fn came_between(h: Seq<Ev>, r: int, at: int) -> bool {
+    exists|i: int| r < i < at && 0 <= i < h.len() && (#[trigger] h[i]) is Recv
+}
+
+/// ... act `s` is a 1-RTT packet, and no datagram came in between that call's turn and the packet's datagram: a kept packet taken by the
+/// call that completed the handshake (RFC 9001 §5.7).
+pub open spec fn fed_kept(h: Seq<Ev>, a: Seq<Act>, s: int) -> bool {
+    &&& just_fed(a, s) && a[s]->Opened_p.kind is OneRtt
+    &&& !came_between(h, strip(a.take(s)).last()->Tls_rand, a[s]->Opened_at)
 }
 
 /// Act `s` of `a` is the last packet taken: nothing was taken or done by an open connection after it.

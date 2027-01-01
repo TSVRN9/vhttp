@@ -26,7 +26,7 @@ pub open spec fn closed_brought(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 pub open spec fn brought_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int, e: int) -> bool {
-    &&& crate::gone_first::took_far(a, s)
+    &&& crate::gone_first::took_far(h, a, s)
     &&& s < e <= a.len() && ending(h, cfg, l, a.take(e))
     &&& forall|i: int| 0 <= i < e ==> !ending(h, cfg, l, #[trigger] a.take(i))
     &&& e == s + 1 || brought_close(h, cfg, l, a.take(e), s)
@@ -63,7 +63,7 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
         !spent(h, cfg, m, m.acts.drop_last()),
         m.acts.len() > 0 && m.acts.last() is Gone,
         took_whole(h, cfg, m),
-        crate::gone_first::took_far(m.acts.drop_last(), s),
+        crate::gone_first::took_far(h, m.acts.drop_last(), s),
         !asked_ever(h, m.acts.drop_last()),
     ensures
         ({
@@ -72,7 +72,7 @@ proof fn lemma_took_it(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int)
         }),
 {
     let a = m.acts.drop_last();
-    assert(crate::gone_first::took_far(a, s));
+    assert(crate::gone_first::took_far(h, a, s));
 }
 
 /// The wait had run out, or the three PTOs: from the packet on, or from a later end.
@@ -92,7 +92,7 @@ proof fn lemma_brought_cases(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, e: in
         gone_ok(h, cfg, m, m.acts.drop_last()),
 {
     let a = m.acts.drop_last();
-    assert(crate::gone_first::took_far(a, s));
+    assert(crate::gone_first::took_far(h, a, s));
     assert(live_act(a[s]));
     lemma_before(h, m, x);
     assert forall|v: int| s + 1 <= v < a.len() implies !live_act(#[trigger] a[v]) && !(a[v] is Tls) by {
@@ -177,7 +177,7 @@ proof fn lemma_times(h: Seq<Ev>, m: Life)
 #[verifier::spinoff_prover]
 proof fn lemma_period_least(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s: int, e: int)
     requires
-        crate::gone_first::took_far(a, s),
+        crate::gone_first::took_far(h, a, s),
         s < e <= a.len(),
         e == s + 1 || brought_close(h, cfg, m, a.take(e), s),
     ensures
@@ -213,7 +213,7 @@ proof fn lemma_from_packet(h: Seq<Ev>, cfg: SpecConfig, m: Life, s: int, e: int,
 {
     let a = m.acts.drop_last();
     assert(0 < s < a.len()) by {
-        assert(crate::gone_first::took_far(a, s));
+        assert(crate::gone_first::took_far(h, a, s));
     }
     // `close_timely` holds for a client that never proved its address, and `lasted_for` says it of one that did
     lemma_ended_by(h, cfg, m, s, e);
