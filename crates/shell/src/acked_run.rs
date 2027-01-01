@@ -5,6 +5,12 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use quictls::qsg::fed_one::{fed_cut, last_got};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::calm;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::log_ran;
+#[cfg(verus_keep_ghost)]
 use crate::ending_heard::{cuts_here, lemma_cuts_shape};
 use crate::exact::*;
 #[cfg(verus_keep_ghost)]
@@ -967,17 +973,43 @@ proof fn lemma_acks_take(b: Seq<TlsCall>, k: int)
     }
 }
 
+/// So of a pump.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        u is Pump,
+        ending_unit(old, new, c),
+    ensures
+        log_ext(old.slots[c].q.log, new.slots[c].q.log),
+{
+    crate::home_unit::lemma_pumped_is(old, u, new);
+    let (d, ev, prog) = crate::exact::pumped(old, u, new);
+    assert(d == c) by {
+        reveal(units_frame);
+    }
+    crate::heard_step::lemma_pump_rx(old.slots[c].q, u->Pump_now, u->Pump_rnd, new.slots[c].q, ev, prog);
+    assert(log_ext(old.slots[c].q.log, new.slots[c].q.log)) by {
+        reveal(crate::heard_step::rx_stepped);
+        reveal(quictls::api_spec::qs_heard::log_by);
+    }
+}
+
 /// A datagram that ends a connection only adds to its log.
 #[verifier::spinoff_prover]
 pub proof fn lemma_ending_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
-        u is Datagram,
+        u is Datagram || u is Pump,
         ending_unit(old, new, c),
         new.slots.contains_key(c),
     ensures
         log_ext(old.slots[c].q.log, new.slots[c].q.log),
 {
+    if u is Pump {
+        lemma_pump_logged(old, u, new, c);
+        return;
+    }
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let p = old.slots[c].q;
     assert(dispatch_ok(old, d, from, now, rnd, new));
@@ -1007,7 +1039,67 @@ pub proof fn lemma_ending_logged(old: SpecServer, u: Unit, new: SpecServer, c: C
     }
 }
 
-/// A connection that a datagram ended: the history before the ending packet took the ACK frames of the entries in front of it.
+/// The history before a datagram's ending packet took the ACK frames of the entries in front of it.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_named(old: SpecServer, now: u64, new: SpecServer, c: ConnId, z: LdRun) -> (k: int)
+    requires
+        cut_there(old, now, new, c),
+        z == cut_ld(old, now, new, c),
+        log_ext(old.slots[c].q.log, new.slots[c].q.log),
+        acked_by(old.slots[c].q.h3s.conn.ld, acks_got(old.slots[c].q.log)),
+    ensures
+        0 <= k <= new.slots[c].q.log.len(),
+        acked_by(z, acks_got(new.slots[c].q.log.take(k))),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let t = quic::api_spec::ld_run::clamped(now, p.h3s.conn.now);
+    let e = p.h3s.conn.ld;
+    assert(cut_history(old, now, new, c, z));
+    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+    let n = p.log.len() as int;
+    assert(cut_at(e, q.h3s.conn.ld, q.log, p.log.len(), t, k, z));
+    assert(q.log.take(k).take(n) =~= p.log) by {
+        reveal(log_ext);
+    }
+    quictls::qsg::acked::lemma_log_acks(e, z, q.log.take(k), p.log.len(), t);
+    k
+}
+
+/// ... and a pump's, whose backlog step before it takes none.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_named(old: SpecServer, now: u64, new: SpecServer, c: ConnId, z: LdRun) -> (k: int)
+    requires
+        pump_there(old, now, new, c),
+        z == pump_ld(old, now, new, c),
+        log_ext(old.slots[c].q.log, new.slots[c].q.log),
+        acked_by(old.slots[c].q.h3s.conn.ld, acks_got(old.slots[c].q.log)),
+    ensures
+        0 <= k <= new.slots[c].q.log.len(),
+        acked_by(z, acks_got(new.slots[c].q.log.take(k))),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let t = quic::api_spec::ld_run::clamped(now, p.h3s.conn.now);
+    let e = p.h3s.conn.ld;
+    assert(pump_history(old, now, new, c, z));
+    let (k, f, m, v) = choose|k: int, f: int, m: LdRun, v: SpecQuicServer|
+        last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] fed_cut(p, q, k, f, m, z, v, t);
+    assert(p.log.len() <= k < q.log.len()) by {
+        reveal(last_got);
+    }
+    let n = p.log.len() as int;
+    assert(q.log.take(k).take(n) =~= p.log) by {
+        reveal(log_ext);
+    }
+    assert(calm(e, m) && log_ran(m, z, q.log.take(k), p.log.len(), t));
+    assert(acked_by(m, acks_got(p.log))) by {
+        reveal(calm);
+        quic::api_spec::ld_named::lemma_named_quiet(e, m, acks_got(p.log));
+    }
+    quictls::qsg::acked::lemma_log_acks(m, z, q.log.take(k), p.log.len(), t);
+    k
+}
+
+/// A connection that a datagram or a pump ended: the history before the ending packet took the ACK frames of the entries in front of it.
 #[verifier::spinoff_prover]
 proof fn lemma_cut_begins(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
     requires
@@ -1025,7 +1117,7 @@ proof fn lemma_cut_begins(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
             let c = leader(w2, j);
             let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
             &&& j < w.ls.len()
-            &&& begins_at(h, cut_ld(old, u->Datagram_now, new, c), false, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+            &&& begins_at(h, weave_ld(old, u, new, c), false, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
         }),
 {
     let c = leader(w2, j);
@@ -1033,9 +1125,7 @@ proof fn lemma_cut_begins(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     lemma_unit_grew(h, old, u, new, w, w2, j);
     assert(w2.who.contains_key(c) && w2.who[c] == j);
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let now = u->Datagram_now;
-    let t = quic::api_spec::ld_run::clamped(now, p.h3s.conn.now);
-    let (e, z) = (p.h3s.conn.ld, cut_ld(old, now, new, c));
+    let (e, z) = (p.h3s.conn.ld, weave_ld(old, u, new, c));
     let (a, l2) = (w.ls[j].acts, w2.ls[j].acts);
     let xs = l2.skip(a.len() as int);
     assert(l2 =~= a + xs);
@@ -1047,17 +1137,14 @@ proof fn lemma_cut_begins(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     lemma_acks_cat(a, xs);
     lemma_whole_acks(w.ls, fs, j);
     lemma_ending_logged(old, u, new, c);
-    assert(cut_history(old, now, new, c, z));
-    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
-    let n = p.log.len() as int;
-    assert(cut_at(e, q.h3s.conn.ld, q.log, p.log.len(), t, k, z));
-    assert(q.log.take(k).take(n) =~= p.log) by {
-        reveal(log_ext);
-    }
     assert(acked_by(e, acks_got(p.log))) by {
         reveal(slots_acked);
     }
-    quictls::qsg::acked::lemma_log_acks(e, z, q.log.take(k), p.log.len(), t);
+    let k = if u is Pump {
+        lemma_pump_named(old, u->Pump_now, new, c, z)
+    } else {
+        lemma_cut_named(old, u->Datagram_now, new, c, z)
+    };
     lemma_acks_take(q.log, k);
     let ks = acks_in(a) + acks_in(xs);
     assert(nameds(z.steps) == acks_got(q.log.take(k)).len()) by {
@@ -1107,7 +1194,7 @@ proof fn lemma_life_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         let c = leader(w2, j);
         lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
         lemma_cut_begins(h, old, u, new, w, w2, fs, j);
-        lemma_named_woven(h, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs);
+        lemma_named_woven(h, weave_ld(old, u, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs);
     } else if led(w2, j) {
         let c = leader(w2, j);
         assert(w2.who.contains_key(c) && w2.who[c] == j);

@@ -1177,7 +1177,7 @@ proof fn lemma_life_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
         if crate::ending_heard::cuts_here(old, u, new, w2, j) {
             crate::ending_heard::lemma_cut_starts(h, old, u, new, w, w2, fs, j);
             let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
-            lemma_judged_woven(h, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs, new.slots[c].addrs);
+            lemma_judged_woven(h, weave_ld(old, u, new, c), new.slots[c].addrs, false, o, b, xs, new.slots[c].addrs);
         }
         if q.v_phase_spec() is Open {
             let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };

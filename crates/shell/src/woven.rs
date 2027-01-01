@@ -42,6 +42,8 @@ use quic::api_spec::ld_run::{LdAct, LdRun, LdState, LdStep};
 use quic::api_spec::ld_run::clamped;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_ran::cut_at;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::fed_one::{fed_cut, last_got};
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -331,6 +333,33 @@ pub open spec fn cut_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -
     }
 }
 
+/// `z` is the history of slot `c` before the packet that a pump took as it ended the connection: what its own backlog step left, and then
+/// the calls of TLS (RFC 9001 §5.7; `fed_one::fed_cut`).
+pub open spec fn pump_history(old: SpecServer, now: u64, new: SpecServer, c: ConnId, z: LdRun) -> bool {
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    exists|k: int, f: int, m: LdRun, v: SpecQuicServer|
+        last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] fed_cut(p, q, k, f, m, z, v, clamped(now, p.h3s.conn.now))
+}
+
+/// There is one: the pump took a packet.
+pub open spec fn pump_there(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> bool {
+    exists|z: LdRun| #[trigger] pump_history(old, now, new, c, z)
+}
+
+/// A pump of slot `c` took a packet and ended its connection: recovery's history before that packet.
+pub open spec fn pump_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -> LdRun {
+    choose|z: LdRun| #[trigger] pump_history(old, now, new, c, z)
+}
+
+/// The history that a unit which ended the connection by a packet weaves its life by: a pump's or a datagram's.
+pub open spec fn weave_ld(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> LdRun {
+    if u is Pump {
+        pump_ld(old, u->Pump_now, new, c)
+    } else {
+        cut_ld(old, u->Datagram_now, new, c)
+    }
+}
+
 /// A validation that the timer failed took the server somewhere else than to the path validated last, which it has no ID for
 /// (`master::reverts_past`): the act that says where.
 pub open spec fn strays(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
@@ -348,8 +377,8 @@ pub open spec fn strayed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g
 }
 
 /// The acts of the life that slot `c` leads, `b` before the unit, `xs` what it did in it but for recovery's. Of a transmit that ended the
-/// connection, recovery's steps are acts as far as the connection was open (`end_ld`), and of a datagram that did, as far as the packets
-/// in front of the one that did (`cut_ld`). A connection that ended otherwise, or before the unit,
+/// connection, recovery's steps are acts as far as the connection was open (`end_ld`), and of a datagram or a pump that did, as far as
+/// what stands in front of the packet it ended by (`cut_ld`, `pump_ld`). A connection that ended otherwise, or before the unit,
 /// recovers nothing more (RFC 9000 §10.2). Where one that goes on did not follow the packets of its client, the act that says where it is
 /// stands after them (`pathed`).
 pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>) -> Seq<Act> {
@@ -360,6 +389,8 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
             woven(end_ld(old, u->Transmit_now, new, c), new.slots[c].addrs, true, o, b, xs)
         } else if u is Datagram && ending_unit(old, new, c) && cut_there(old, u->Datagram_now, new, c) {
             woven(cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs)
+        } else if u is Pump && ending_unit(old, new, c) && pump_there(old, u->Pump_now, new, c) {
+            woven(pump_ld(old, u->Pump_now, new, c), new.slots[c].addrs, false, o, b, xs)
         } else {
             put_all(b, xs)
         }
@@ -676,6 +707,9 @@ pub proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     }
     if u is Datagram && ending_unit(old, new, c) {
         lemma_woven_strip(cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs);
+    }
+    if u is Pump && ending_unit(old, new, c) {
+        lemma_woven_strip(pump_ld(old, u->Pump_now, new, c), new.slots[c].addrs, false, o, b, xs);
     }
     let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     lemma_woven_strip(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);

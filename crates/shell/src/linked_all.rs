@@ -1195,7 +1195,7 @@ proof fn lemma_hushed_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
                 // a datagram, so no act of the unit's is a datagram sent
                 lemma_unit_at(h, cfg, run, units, i);
                 lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
-                lemma_hushed_woven(h, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs);
+                lemma_hushed_woven(h, weave_ld(old, u, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs);
             } else {
                 // Another slot's unit, or none: it ends no connection of `c`'s.
                 assert(!(u matches Unit::Transmit { slot, .. } && slot == c && ending_unit(old, new, c))) by {

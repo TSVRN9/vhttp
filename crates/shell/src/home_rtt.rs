@@ -431,7 +431,7 @@ proof fn lemma_life_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
             let c = leader(w2, j);
             crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
             let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
-            lemma_woven_home(h, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs, x);
+            lemma_woven_home(h, weave_ld(old, u, new, c), new.slots[c].addrs, false, o, b, xs, x);
         } else {
             lemma_put_shape(old, u, new, w, w2, fs, j);
             assert(puts_all(xs, q)) by {

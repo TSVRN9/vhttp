@@ -620,7 +620,7 @@ pub proof fn lemma_roomy_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             let c = leader(w2, j);
             crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
             let z = old.slots[c].q.h3s.conn.ld.steps.len() as int;
-            let r = cut_ld(old, u->Datagram_now, new, c);
+            let r = weave_ld(old, u, new, c);
             let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
             assert(all_roomy(h, o, j, fs[j], x));
             crate::home_fired::lemma_cut_rx(h, old, u, new, w, w2, j, x);

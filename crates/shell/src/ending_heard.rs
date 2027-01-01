@@ -68,6 +68,14 @@ use tls::config::SpecCertChain;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_ran::*;
 #[cfg(verus_keep_ghost)]
+use quictls::qsg::fed_one::{fed_cut, last_got};
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::recs::lemma_recs_pump;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::lemma_grew_trans;
+#[cfg(verus_keep_ghost)]
+use crate::home_unit::lemma_pumped_is;
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_tls::{answers, lemma_answered_at, ran_ok, tls_fold};
 use quictls::glue::TlsCall;
 
@@ -183,19 +191,80 @@ pub proof fn lemma_cut_there(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr,
     assert(sents(z.steps).take(s0.len() as int) =~= sents(z.steps));
 }
 
-/// The unit is the datagram that ended the connection of life `j`, and there is a history before the packet that did: the life is woven
-/// by it (`woven::whole_one`).
+/// The unit is the datagram or the pump that ended the connection of life `j`, and there is a history before the packet that did: the life
+/// is woven by it (`woven::whole_one`, `weave_ld`).
 pub open spec fn cuts_here(old: SpecServer, u: Unit, new: SpecServer, w2: World, j: int) -> bool {
     &&& led(w2, j)
-    &&& u is Datagram && ending_unit(old, new, leader(w2, j))
-    &&& cut_there(old, u->Datagram_now, new, leader(w2, j))
+    &&& ending_unit(old, new, leader(w2, j))
+    &&& u is Datagram && cut_there(old, u->Datagram_now, new, leader(w2, j)) || u is Pump && pump_there(old, u->Pump_now, new, leader(w2, j))
 }
 
-/// A datagram that ends a connection sends nothing on it: recovery's history goes on from the one before, and its paths stay.
+/// A history cut for a pump went on from the connection's, and the one its call left from it.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_grew(old: SpecServer, now: u64, new: SpecServer, c: ConnId, z: LdRun)
+    requires
+        pump_history(old, now, new, c, z),
+    ensures
+        new.slots[c].q.h3s.conn.ld.grew(z),
+        z.grew(old.slots[c].q.h3s.conn.ld),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let t = clamped(now, p.h3s.conn.now);
+    let (k, f, m, v) = choose|k: int, f: int, m: LdRun, v: SpecQuicServer|
+        last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] fed_cut(p, q, k, f, m, z, v, t);
+    let (e, r) = (p.h3s.conn.ld, q.h3s.conn.ld);
+    let g = q.log[k]->Got_p;
+    assert(calm(e, m) && log_ran(m, z, q.log.take(k), p.log.len(), t) && ld_frames(z, r, of_kind(g.kind, g.frames.take(f)), t, ack_tp_in(q.log.take(
+        q.log[k]->Got_seen as int))));
+    assert(m.grew(e)) by {
+        reveal(calm);
+    }
+    lemma_ran_grew(m, z, q.log.take(k), p.log.len(), t);
+    lemma_frames_grew(z, r, of_kind(g.kind, g.frames.take(f)), t, ack_tp_in(q.log.take(q.log[k]->Got_seen as int)));
+    lemma_grew_trans(e, m, z);
+}
+
+/// The history that a unit which ended a connection by a packet weaves by: allowed, going on from the connection's, and no packet sent
+/// in it.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_there(old: SpecServer, u: Unit, new: SpecServer, w2: World, j: int)
+    requires
+        unit_ok(old, u, new),
+        cuts_here(old, u, new, w2, j),
+    ensures
+        ({
+            let c = leader(w2, j);
+            let (e, r, z) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld, weave_ld(old, u, new, c));
+            &&& new.slots.contains_key(c)
+            &&& ld_ok(z) && z.grew(e) && r.grew(z)
+            &&& sents(z.steps) == sents(e.steps)
+            &&& sents(z.steps.take(e.steps.len() as int)) == sents(z.steps)
+            &&& addrs_grew(old.slots[c].addrs, new.slots[c].addrs)
+        }),
+{
+    let c = leader(w2, j);
+    lemma_dgram_ended(old, u, new, c);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let z = weave_ld(old, u, new, c);
+    if u is Pump {
+        let now = u->Pump_now;
+        assert(pump_history(old, now, new, c, z));
+        lemma_pump_grew(old, now, new, c, z);
+    } else {
+        let now = u->Datagram_now;
+        assert(cut_history(old, now, new, c, z));
+        let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
+        lemma_cut_grew(e, r, new.slots[c].q.log, old.slots[c].q.log.len(), clamped(now, old.slots[c].q.h3s.conn.now), k, z);
+    }
+    lemma_before_ok(r, z);
+    lemma_sents_between(e, z, r);
+}
+
+/// A datagram or a pump that ends a connection sends nothing on it: recovery's history goes on from the one before, and its paths stay.
 proof fn lemma_dgram_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
-        u is Datagram,
+        u is Datagram || u is Pump,
         ending_unit(old, new, c),
     ensures
         new.slots.contains_key(c),
@@ -204,6 +273,10 @@ proof fn lemma_dgram_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         sents(new.slots[c].q.h3s.conn.ld.steps) == sents(old.slots[c].q.h3s.conn.ld.steps),
         addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
 {
+    if u is Pump {
+        lemma_pump_slot(old, u, new, c);
+        return;
+    }
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     let p = old.slots[c].q;
     assert(dispatch_ok(old, d, from, now, rnd, new));
@@ -243,6 +316,35 @@ proof fn lemma_dgram_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     lemma_on_grew(p.h3s.conn, q.h3s.conn);
 }
 
+/// The slot that a pump ended a connection of is the one it pumped.
+proof fn lemma_pump_slot(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        u is Pump,
+        ending_unit(old, new, c),
+    ensures
+        new.slots.contains_key(c),
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        new.slots[c].q.h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld),
+        sents(new.slots[c].q.h3s.conn.ld.steps) == sents(old.slots[c].q.h3s.conn.ld.steps),
+        addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+{
+    lemma_pumped_is(old, u, new);
+    let (d, ev, prog) = pumped(old, u, new);
+    let now = u->Pump_now;
+    assert(d == c && new.slots.contains_key(c)) by {
+        reveal(units_frame);
+    }
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    assert(call_at(p, q, now));
+    lemma_call_ld_ok(p, q, now);
+    assert(p.h3s.conn.rs is Some && ld_ok(q.h3s.conn.ld)) by {
+        reveal(quic::conn::conn_ld_ok);
+    }
+    lemma_recs_pump(p, now, u->Pump_rnd, q, ev, prog);
+    lemma_on_grew(p.h3s.conn, q.h3s.conn);
+}
+
 /// Of such a life: it was there, and it is woven by a history that goes on from the connection's and sends nothing.
 pub proof fn lemma_cuts_shape(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
     requires
@@ -253,7 +355,7 @@ pub proof fn lemma_cuts_shape(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
         ({
             let c = leader(w2, j);
             let e = old.slots[c].q.h3s.conn.ld;
-            let z = cut_ld(old, u->Datagram_now, new, c);
+            let z = weave_ld(old, u, new, c);
             &&& j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j
             &&& old.slots.contains_key(c) && new.slots.contains_key(c)
             &&& ld_ok(z) && z.grew(e) && e.steps.len() <= z.steps.len()
@@ -265,7 +367,6 @@ pub proof fn lemma_cuts_shape(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
         }),
 {
     let c = leader(w2, j);
-    let now = u->Datagram_now;
     assert(w2.who.contains_key(c) && w2.who[c] == j);
     reveal(unit_at);
     assert(old.slots.dom().contains(c));
@@ -274,14 +375,9 @@ pub proof fn lemma_cuts_shape(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
             assert(!old.slots.dom().contains(c));
         }
     }
-    lemma_dgram_ended(old, u, new, c);
+    lemma_weave_there(old, u, new, w2, j);
     let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
-    let z = cut_ld(old, now, new, c);
-    assert(cut_history(old, now, new, c, z));
-    let k = choose|k: int| #[trigger] cut_before(old, now, new, c, k, z);
-    lemma_cut_grew(e, r, new.slots[c].q.log, old.slots[c].q.log.len(), clamped(now, old.slots[c].q.h3s.conn.now), k, z);
-    lemma_before_ok(r, z);
-    lemma_sents_between(e, z, r);
+    let z = weave_ld(old, u, new, c);
     lemma_steps_kept(e, z, r);
     reveal(whole_next);
 }
@@ -299,14 +395,14 @@ pub proof fn lemma_cut_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
             let c = leader(w2, j);
             let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
             &&& j < w.ls.len()
-            &&& starts_at(h, cut_ld(old, u->Datagram_now, new, c), false, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int),
+            &&& starts_at(h, weave_ld(old, u, new, c), false, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int),
                 new.slots[c].addrs)
         }),
 {
     let c = leader(w2, j);
     lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
     let e = old.slots[c].q.h3s.conn.ld;
-    let z = cut_ld(old, u->Datagram_now, new, c);
+    let z = weave_ld(old, u, new, c);
     let a = w.ls[j].acts;
     lemma_unit_acts(h, old, u, new, w, w2, j);
     assert(old.slots[c].q.h3s.conn.v_phase_spec() is Open);

@@ -1053,7 +1053,7 @@ proof fn lemma_fits_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
         let c = leader(w2, j);
         lemma_unit_at(h, cfg, run, units, i);
         crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
-        lemma_fits_woven(h, cfg, l, x, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false,
+        lemma_fits_woven(h, cfg, l, x, weave_ld(old, u, new, c), new.slots[c].addrs, false,
             old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs);
     } else {
         assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
