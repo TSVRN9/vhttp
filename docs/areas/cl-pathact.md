@@ -431,3 +431,10 @@ validated address whose path cannot be used is one whose path is `mtu_failed`: `
 lemma has of a run: the statement waits no longer for the challenge than the server did; the connection's clock is not after the acts';
 no packet opened answers the challenge given up; and no answer of 1200 bytes and no Handshake packet came from there
 (`!carried_full`). No run is known on which one of them is false (see "item 5" above).
+
+**What dropping `unretired` from `lemma_road_timed` takes, by reading (not proved).** For a life ended by such a retirement, the one arm
+of `gone_ok` that fits is `no_path`, and it asks more than `no_id_for`: for each validated address `x` that is neither `given_up` nor
+`too_small`, every ID that `cid_for` allows must not count (`counts_for`) or be `given_again`. So it needs: (1) every unretired ID the
+client gave was sent, last to an address other than `x` and sharing no ID of ours with it: of an ID held by a path that nothing went
+under at the close, this is not shown; (2) the client's side (`never_rebound`), which `lemma_road_timed` does not have and must not be
+given, so the shared-ID cases of item (d) have to be proved or shown false by a run; (3) `too_small`'s four facts.
