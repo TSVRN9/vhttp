@@ -331,16 +331,31 @@ pub open spec fn cut_ld(old: SpecServer, now: u64, new: SpecServer, c: ConnId) -
     }
 }
 
-/// A validation that the timer failed took the server somewhere else than to the path validated last, which it has no ID for
-/// (`master::reverts_past`): the act that says where.
+/// A timer changed the address the server sends to.
 pub open spec fn strays(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
-    &&& u is Timer && on_road(old, new, c) && road(new, c) != road(old, c)
-    &&& old.slots[c].q.h3s.conn.paths.paths.last_validated_spec() != Some(new.slots[c].q.h3s.conn.paths.paths.active_spec())
+    u is Timer && on_road(old, new, c) && road(new, c) != road(old, c)
 }
 
-/// Not where the acts are there already: the last of them opened a packet that the connection follows, from that very address.
+/// The acts `g` of `l` have the connection on the path to `x`, or hold that path to have failed (`road_upto::road_view`).
+pub open spec fn stated_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, x: Addr) -> bool {
+    current_path(h, cfg, l, g) == x || path_failed(h, cfg, l, g, x)
+}
+
+/// The acts do not have the server where it is. `current_path` reads of a life its transport parameters, which the slot has, and of the
+/// history only what `g` names, which is in the slot's own: said for any life and longer history, so that a proof need not carry the one to
+/// the other.
+pub open spec fn off_stated(new: SpecServer, c: ConnId, g: Seq<Act>) -> bool {
+    exists|h: Seq<Ev>, l: Life| new.hist.is_prefix_of(h) && l.tp == new.slots[c].q.tls.tp && !#[trigger] stated_at(h, new.cfg, l, g, road(new, c))
+}
+
+/// Where a timer changed the path, the act that says to where: if it is not the path validated last, which failing a validation takes the
+/// server back to (RFC 9000 §9.3.2), or if the acts do not have it there (`master::reverts_past`: a path found to carry no 1200 bytes, that a
+/// later packet came from, is no failed one to the statement, and the server does not go back to it). Not where the last act opened a packet that
+/// the connection follows, from that very address.
 pub open spec fn strayed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, g: Seq<Act>) -> Seq<Act> {
-    if strays(old, u, new, c) && g.len() > 0 && !(crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c)) {
+    if strays(old, u, new, c) && g.len() > 0 && !(crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c))
+        && (old.slots[c].q.h3s.conn.paths.paths.last_validated_spec() != Some(new.slots[c].q.h3s.conn.paths.paths.active_spec())
+        || off_stated(new, c, g)) {
         g.push(Act::Path { to: road(new, c) })
     } else {
         g

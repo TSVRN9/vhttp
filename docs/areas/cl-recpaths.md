@@ -1113,3 +1113,14 @@ Found on the way: a `hide` in a body over this run cost more than it saved in mo
 
 The joined induction needed none of `lemma_lives_upto`, `lemma_followed_unfailed`, `lemma_unfailed_kept` and `lemma_waits_sent`
 (named above), so they are gone and `proof-callers` passes again.
+
+## cl-recpaths17
+
+Split first: `Paths::abandon_at` (7.98M) and `roads::lemma_new_opened` (7.74M) are under 4.1M on seeds 0-4.
+
+The timer's arm of `road_left` is proved and gone from the premise. It was false of a lawful run, by the account: see
+docs/rca/2027-01-01-a-revert-the-account-left-out.md. `strays` is now any timer that changes the path, and `strayed` writes
+the act if the new path is not the one validated last, as before, or if the acts do not have the server there (`off_stated`).
+The second is said for any longer history and any life with the slot's transport parameters, so that no lemma has to carry
+`current_path` from the slot's history to the run's. Of a run whose account said enough it adds no act: `current_path` reads
+of a life its parameters (and, through `keys_of`'s Initial keys, which no round trip reads, `odcid`).
