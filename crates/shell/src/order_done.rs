@@ -40,15 +40,6 @@ pub proof fn lemma_done_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     lemma_over_settled(h, cfg, l, a.take(n));
 }
 
-pub proof fn lemma_done_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
-    ensures
-        done(h, cfg, l, Seq::empty()),
-{
-    reveal(done);
-    reveal(over);
-    reveal(all_over);
-}
-
 /// `all_over` one act on.
 proof fn lemma_over_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
     requires
