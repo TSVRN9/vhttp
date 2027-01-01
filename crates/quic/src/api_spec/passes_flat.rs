@@ -986,6 +986,8 @@ proof fn lemma_placed_cons(w: PassCx, off: nat, next: nat, kp: Option<SpecKeyPha
     ensures
         placed_all(w, off, kp, seq![x] + rest, seq![off] + o2),
 {
+    hide(refused_at);
+    hide(opened_at);
     let (all, offs) = (seq![x] + rest, seq![off] + o2);
     assert forall|i: int| 0 <= i < all.len() implies off <= #[trigger] offs[i] < w.d.len() by {
         if i > 0 {
