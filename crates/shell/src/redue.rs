@@ -1,6 +1,6 @@
-//! RFC 9000 §5.1.1 over the run: at every view an open connection short of a connection ID has its redraw due now, or a timer unit
-//! refused its draw and no datagram with a packet has reached it since (`lemma_due`). No unit but the timer's leaves a due redraw
-//! not due (`quic::api_spec::conn_paths::v_due_kept`).
+//! RFC 9000 §5.1.1 over the run: an open connection short of a connection ID has its redraw due now, or a ground: a timer unit
+//! refused its draw and no datagram with a packet has reached it since, or a turn recorded why it was left (`grounded`, kept from turn
+//! to turn by `marks`). No unit but the timer's leaves a due redraw not due (`quic::api_spec::conn_paths::v_due_kept`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -66,6 +66,17 @@ pub open spec fn turn_from(run: Seq<SpecServer>, units: Seq<Unit>, k: int, q: in
 pub open spec fn no_issue(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int) -> bool {
     forall|i: int|
         a <= i < b ==> !(#[trigger] units[i] is Timer) && forall|d: ConnId| #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d)
+}
+
+/// Unit `j` is a timer's whose part of the draw was not fresh: it issues nothing, and arms the redraw all the same.
+pub open spec fn stale_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int) -> bool {
+    units[j] matches Unit::Timer { now, rnd } && !crate::theorem::conn_fresh(run[j].route, rnd.conn)
+}
+
+/// A turn from view `i0` to view `i1` with such a unit recorded why.
+#[verifier::opaque]
+pub open spec fn stales_noted(run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int) -> bool {
+    (exists|j: int| i0 <= j < i1 && #[trigger] stale_at(run, units, j)) ==> exists|j: int| #[trigger] noted(run, units, i0, j, i1)
 }
 
 /// The turn that began at view `k0` recorded, by unit `j` before view `k`, its first pool, which holds a bad candidate for
@@ -255,10 +266,11 @@ proof fn lemma_chain_due(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
     }
 }
 
-/// One unit on a slot there was: a due redraw stays due, or the unit refused a draw, or the slot was short, not due, and stays so.
-proof fn lemma_unit_due(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+/// One unit on a slot there was, its part of the draw fresh if a timer's: a due redraw stays due, or the unit refused a draw, or the slot was short, not due, and stays so.
+pub(crate) proof fn lemma_unit_due(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
+        u matches Unit::Timer { now, rnd } ==> crate::theorem::conn_fresh(old.route, rnd.conn),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         short(new.slots[c].q),
     ensures
@@ -358,63 +370,6 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, c: Con
             reveal(v_due);
         },
         _ => {},
-    }
-}
-
-/// One step of the induction (split from `lemma_due` for the rlimit): a slot not due after unit `k - 1`.
-proof fn lemma_due_step(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        0 < k < run.len(),
-        run[k - 1].slots.contains_key(c),
-        run[k].slots.contains_key(c),
-        !v_due(run[k].slots[c].q.h3s.conn),
-        refused(run[k - 1], units[k - 1], run[k], c) || !heard(run[k - 1], run[k], c) && accounted(run, units, k - 1, c)
-            && !v_due(run[k - 1].slots[c].q.h3s.conn),
-    ensures
-        accounted(run, units, k, c),
-{
-    reveal(unheard_since);
-    if refused(run[k - 1], units[k - 1], run[k], c) {
-        assert(unheard_since(run, units, k - 1, k, c));
-    } else {
-        let j = choose|j: int| #[trigger] unheard_since(run, units, j, k - 1, c);
-        assert(unheard_since(run, units, j, k, c));
-    }
-}
-
-/// At every view, an open slot short of an ID is due, or was refused a draw and not heard from since.
-pub proof fn lemma_due(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        run_ok(h, cfg, run, units),
-        0 <= k < run.len(),
-        run[k].slots.contains_key(c),
-        short(run[k].slots[c].q),
-    ensures
-        accounted(run, units, k, c),
-    decreases k,
-{
-    if k == 0 {
-        assert(run[0].slots =~= Map::empty());
-    } else {
-        let (old, u, new) = (run[k - 1], units[k - 1], run[k]);
-        assert(unit_ok(old, u, new) && unit_turn(old, u));
-        if !old.slots.contains_key(c) {
-            let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
-            lemma_armed_accept(d, 0, now, r, tp, new.slots[c].q, ev);
-        } else {
-            lemma_unit_due(old, u, new, c);
-            let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
-            if !v_due(b) {
-                assert(!heard(old, new, c));
-                if !refused(old, u, new, c) {
-                    assert(short(old.slots[c].q) && !v_due(a)) by {
-                        reveal(v_due);
-                    }
-                    lemma_due(h, cfg, run, units, k - 1, c);
-                }
-                lemma_due_step(run, units, k, c);
-            }
-        }
     }
 }
 
