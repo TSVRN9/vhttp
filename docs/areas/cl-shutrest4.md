@@ -22,7 +22,8 @@ The cost was its `hide`s (verus-proof-techniques, move 14). Contracts are unchan
    ended the connection. Needed: `gone_ok` for an ending unit that took the last packet, asking no new reason at that packet (the probe
    timeout bound of `closed_by_packet`'s proof), beside the stopping server's `Part` that `gone_stopped` has.
 4. **Failed handshakes.** `max_ack_delay` over 25 ms: a reading in an earlier unit is covered (`read_before`). Left is a reading and a
-   failure in one unit; it needs an ensures of quictls' accept that parameters read by a call that raised no alert are applied
-   (`hs.peer_tp` is `Some`), which `qsg_known_ok` gives only between calls. Two ACK frames of one space: `goneshut-acks`, untouched.
+   failure in one unit. Between TLS calls `qsg_known_ok` gives that the parameters are applied (`hs.peer_tp` is `Some`), but no step
+   relation carries it out of the unit: quictls' accept, or an invariant over the TLS log, must say that parameters read by an earlier
+   call of the unit were applied. Two ACK frames of one space: `goneshut-acks`, untouched.
 
 None of these showed the statement or the server wrong.
