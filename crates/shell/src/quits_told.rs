@@ -1509,6 +1509,61 @@ proof fn lemma_unit_lone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
 }
 
+/// ... where the unit ended it by a packet: the life is woven with the history before it.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        j < led_of(run, units, i + 1).0.ls.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        stayed(h, led_of(run, units, i).0, j, x),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        up(run, units, i, j),
+        !up(run, units, i + 1, j),
+        led(led_of(run, units, i).0, j),
+        run[i].slots[leader(led_of(run, units, i).0, j)].q.h3s.conn.v_phase_spec() is Open,
+        cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        held_ok(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+        rest(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let l = ls[j];
+    let w = led_of(run, units, i).0;
+    let (b, xs) = (had(run, units, i, j), gained(run, units, i, j));
+    lemma_unit_shape(h, cfg, run, units, i, j);
+    let c = leader(w, j);
+    lemma_home_done(h, cfg, ls, run, units, i, c, x);
+    assert(!ended(run, units, i, j));
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let w2 = led_of(run, units, i + 1).0;
+        let d = leader(w2, j);
+        lemma_unit_at(h, cfg, run, units, i);
+        lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
+        let (z, o) = (weave_ld(old, u, new, d), old.slots[d].q.h3s.conn.ld.steps.len() as int);
+        assert(front_done(h, cfg, l, z, new.slots[d].addrs, o, b, xs)) by {
+            let (zs, us) = lemma_cut_done(h, cfg, ls, run, units, i, j, x);
+            let n = zs.len() as int;
+            assert(xs == zs + us) by {
+                reveal(gained);
+            }
+            assert(xs.take(n) =~= zs && xs.skip(n) =~= us);
+            assert forall|v: int| 0 < v < xs.len() - n implies !((#[trigger] xs.skip(n)[v]) is Opened) by {
+                assert(xs.skip(n)[v] == us[v]);
+            }
+        }
+        lemma_cut_pure(h, cfg, l, z, new.slots[d].addrs, o, b, xs);
+        lemma_whole_next_of(run, units, i);
+        assert(whole_of(run, units, i + 1)[j] == woven(z, new.slots[d].addrs, false, o, b, xs)) by {
+            reveal(gained);
+            assert(j < w.ls.len() && b == whole_of(run, units, i)[j]);
+        }
+        lemma_pure_held(h, cfg, l, whole_of(run, units, i + 1)[j]);
+}
+
 /// The unit that ended the connection.
 #[verifier::spinoff_prover]
 proof fn lemma_ended_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, i: int, j: int, x: Addr)
@@ -1557,28 +1612,7 @@ proof fn lemma_ended_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         let (old, u, new) = (run[i], units[i], run[i + 1]);
         let w2 = led_of(run, units, i + 1).0;
         if cuts_here(old, u, new, w2, j) {
-            let d = leader(w2, j);
-            lemma_unit_at(h, cfg, run, units, i);
-            lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
-            let (z, o) = (cut_ld(old, u->Datagram_now, new, d), old.slots[d].q.h3s.conn.ld.steps.len() as int);
-            assert(front_done(h, cfg, l, z, new.slots[d].addrs, o, b, xs)) by {
-                let (zs, us) = lemma_cut_done(h, cfg, ls, run, units, i, j, x);
-                let n = zs.len() as int;
-                assert(xs == zs + us) by {
-                    reveal(gained);
-                }
-                assert(xs.take(n) =~= zs && xs.skip(n) =~= us);
-                assert forall|v: int| 0 < v < xs.len() - n implies !((#[trigger] xs.skip(n)[v]) is Opened) by {
-                    assert(xs.skip(n)[v] == us[v]);
-                }
-            }
-            lemma_cut_pure(h, cfg, l, z, new.slots[d].addrs, o, b, xs);
-            lemma_whole_next_of(run, units, i);
-            assert(whole_of(run, units, i + 1)[j] == woven(z, new.slots[d].addrs, false, o, b, xs)) by {
-                reveal(gained);
-                assert(j < w.ls.len() && b == whole_of(run, units, i)[j]);
-            }
-            lemma_pure_held(h, cfg, l, whole_of(run, units, i + 1)[j]);
+            lemma_ended_cut(h, cfg, run, units, ls, i, j, x);
         } else {
             if units[i] is Transmit {
                 assert(front_open(xs)) by {
