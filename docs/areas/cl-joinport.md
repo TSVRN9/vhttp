@@ -34,6 +34,6 @@ Not ready. The shell type-checks but does not verify.
 - Its `units::on_timer` Deferred ensures (the tip never puts a timer off).
 
 ## To merge after this, in order
-shutrest3 482449330, shutrest4 d82dbe395, asleep25 9e236ec58, pathact4 24682d505 (re-measure `Paths::on_response`,
+shutrest3 482449330, shutrest4 d82dbe395, asleep25 9e236ec58, pathact4 1e5e15cba (accepted head; was 24682d505) (re-measure `Paths::on_response`,
 `lemma_path_open`, `sat_qs_rx_kp`, `receive_kept`, `lemma_pipe_grown` on five seeds), asleep26 5d08848df, recpaths16 317ef8e27,
 shutrest5 f93d4205e.

@@ -2063,6 +2063,7 @@ pub proof fn lemma_how_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             ||| exists|m: int| #[trigger] timed_slot(run, units, m, i, c)
         }),
 {
+    hide(server_ok_run);
     assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
         reveal(run_told);
     }
@@ -2074,7 +2075,7 @@ pub proof fn lemma_how_unheld(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_view_logs(h, cfg, run, units, ls, i, c);
     assert(stays(run, c, i, i));
     lemma_unretired_at(run, c, i, i);
-    if closed_sent(q) || peer_end(q) || token_end(s.hist, q) {
+    if closed_sent(q) || peer_end(q) || tok_since(run, units, i, c) {
         return;
     }
     let x = since(run, units, i, c);
