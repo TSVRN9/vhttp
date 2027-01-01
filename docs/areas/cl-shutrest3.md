@@ -36,4 +36,14 @@ from the acts alone there.
 
 ## Checked
 
-(filled in below)
+`quick.sh`, seed 0, every changed module and its direct users: `quic/{api_spec::held,api_spec::conn_vocab::sat,conn::api_impl,conn::moved,
+conn::rx,conn::rx_gone}`, `quictls/qsg::{born_frames,born_rtt}`, and in `shell` `over_why`, `gone_{halt,stop,stopped,idle,probed,probed_room,
+fits,past,held,brought,closed,late,later,lead,lift,spaced,still,tls,tls_born,told,woken,pn,aead,app,early}`, `born_shut`, `closing_period`,
+`critic::{acts,cut_short,ended,goodbye}`, `dgram_order`, `late_room`, `answers`, `moved_over`, `shut_silent`, `shut_ticks`,
+`early_{acts,facts,period,view}`, `roads`, `uses_held`. Seeds 1 to 4: `shell/{gone_brought,gone_stopped,gone_past,gone_fits,gone_held,
+dgram_order,gone_halt,gone_stop,gone_idle,over_why}`, and `quic/{api_spec::held,api_spec::conn_vocab::sat}`. `cargo test --workspace`; the
+text gates. Not run: a whole crate, ct-check, `mutants`.
+
+**Over 8M, not mended**: `shell::gone_brought::lemma_from_packet`, about 130% of 8M on seed 0. It is the accepted text of `phase-cl-shutrest2`
+unchanged, passes under `--rlimit 4` on seeds 0 to 4, and `quick.sh` does not hold `shell` to 8M. Its cost is the quantifiers over prefixes of
+the acts (`brought_at`, the times of `a.take(i)`, `a.take(j)`) in one context; splitting it left each part over 8M, so it was left as it was.

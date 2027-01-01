@@ -876,3 +876,11 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
   Prove it from the parts in a lemma of its own, with the parts as its `requires` (150% to under 3%). Bisect with a temporary `assume(false)`
   and `scripts/dev.sh CRATE/MOD/FN`; take it out again. `quick.sh` had passed the fn that `dev.sh` showed at 148%: run the seeds before
   trusting a module.
+
+## From cl-shutrest3
+
+- The same two-line step (`reveal(shut_unsaid)`, then `gone_ok`) took 0.4M in `gone_held` and over 12M in `gone_past`: when a trivial lemma is
+  dear, try it in a leaner module before cutting it further.
+- `strip(a) == strip(f)` in the same context as `whole(..)[j]` and `whole_of(..)[j]` looped. Put the facts about a view behind an opaque
+  predicate (`gone_stopped::slot_shown`) and the comparison in a lemma that sees nothing else.
+- `dev.sh` remembers the `hide`s it dropped for a set of targets, so its warning stays after the `hide` is gone. `quick.sh` is what tells.
