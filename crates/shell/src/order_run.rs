@@ -7,14 +7,13 @@ use crate::home_ack::lemma_pkt_flown;
 use crate::judged_run::lemma_flights_cat;
 use crate::master::*;
 use crate::order_done::*;
-use crate::order_end::lemma_done_shut;
+use crate::quits_told::{lemma_done_dead, lemma_up_back, up};
 use crate::paths_fits_run::carried_views;
 use crate::act_ok::is_turning;
 use crate::gone_latest::lemma_late_grow;
 use crate::wrote::lemma_led_step;
 use crate::woven::{lemma_wholes_upto, wholes};
 use crate::exact::*;
-use crate::fits_run::lemma_open_any;
 use crate::home_rtt::tps_as;
 use crate::paths_all::*;
 use crate::paths_born::lemma_born_done;
@@ -249,18 +248,18 @@ pub proof fn lemma_done_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     }
 }
 
-/// Unit `i` adds nothing to life `j` but as a transmit of its connection `c`.
-pub open spec fn sends_only(run: Seq<SpecServer>, units: Seq<Unit>, j: int, c: ConnId, i: int) -> bool {
-    ||| 0 <= j < whole_of(run, units, i).len() && whole_of(run, units, i + 1)[j] == whole_of(run, units, i)[j]
-    ||| (units[i] matches Unit::Transmit { slot, .. } && slot == c) && led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j
+/// Unit `i` is not one that, no transmit, leaves no open connection leading life `j` where one did before it.
+pub open spec fn keeps_done(run: Seq<SpecServer>, units: Seq<Unit>, j: int, i: int) -> bool {
+    !(units[i] is Transmit) && up(run, units, i, j) ==> up(run, units, i + 1, j)
 }
 
-/// View `k` shows act `n` of life `j`: its slot `c` was open at view `k0`, and only its transmits have added to the life since.
+/// View `k` shows act `n` of life `j`: its slot `c` was open at view `k0`, and since then only a transmit has closed the connection, if
+/// anything has.
 pub open spec fn viewed_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int, k0: int, k: int, c: ConnId) -> bool {
     &&& 0 <= k0 <= k <= units.len()
     &&& open_led(run, units, k0, c)
     &&& led_of(run, units, k0).0.who[c] == j
-    &&& forall|i: int| k0 <= i < k ==> #[trigger] sends_only(run, units, j, c, i)
+    &&& forall|i: int| k0 <= i < k ==> #[trigger] keeps_done(run, units, j, i)
     &&& 0 <= j < whole_of(run, units, k0).len()
     &&& n < whole_of(run, units, k)[j].len()
 }
@@ -281,7 +280,7 @@ proof fn lemma_done_since(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         0 <= k0 <= k <= units.len(),
         open_led(run, units, k0, c),
         led_of(run, units, k0).0.who[c] == j,
-        forall|i: int| k0 <= i < k ==> #[trigger] sends_only(run, units, j, c, i),
+        forall|i: int| k0 <= i < k ==> #[trigger] keeps_done(run, units, j, i),
         0 <= j < whole_of(run, units, k0).len(),
     ensures
         0 <= j < whole_of(run, units, k).len(),
@@ -295,27 +294,27 @@ proof fn lemma_done_since(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     } else {
         let i = k - 1;
         lemma_done_since(h, cfg, ls, run, units, j, k0, i, c);
-        assert(sends_only(run, units, j, c, i));
-        if whole_of(run, units, i + 1)[j] != whole_of(run, units, i)[j] {
-            lemma_lasting_views(h, cfg, ls, run, units);
-            lemma_paths_carried(h, cfg, ls, run, units);
-            lemma_tps_upto(h, cfg, ls, run, units, i);
-            if run[k].slots[c].q.h3s.conn.v_phase_spec() is Open {
-                assert(open_led(run, units, k, c)) by {
-                    lemma_led_step(h, cfg, run, units, i);
-                }
-                lemma_was_open(h, cfg, run, units, i, c);
-                lemma_open_any(h, cfg, run, units, i, c);
-                lemma_tps_upto(h, cfg, ls, run, units, k);
-                lemma_news(h, cfg, ls, run, units, k);
-                lemma_held_upto(h, cfg, ls, run, units, k);
-                lemma_done_next(h, cfg, ls, run, units, i, c);
-            } else {
-                assert(carried_views(h, cfg, ls, run, units)) by {
-                    reveal(carried_views);
-                }
-                lemma_done_shut(h, cfg, ls, run, units, i, c);
+        assert(keeps_done(run, units, j, i));
+        lemma_lasting_views(h, cfg, ls, run, units);
+        lemma_paths_carried(h, cfg, ls, run, units);
+        lemma_tps_upto(h, cfg, ls, run, units, i);
+        lemma_acts_go_on(h, cfg, run, units, k0, i, j);
+        assert(0 <= j < led_of(run, units, i).0.ls.len() && j < led_of(run, units, k).0.ls.len()) by {
+            lemma_wholes_upto(h, cfg, run, units, i, i);
+            lemma_wholes_upto(h, cfg, run, units, k, k);
+            reveal(wholes);
+        }
+        if up(run, units, k, j) {
+            let d = lemma_up_back(h, cfg, run, units, i, j);
+            lemma_tps_upto(h, cfg, ls, run, units, k);
+            lemma_news(h, cfg, ls, run, units, k);
+            lemma_held_upto(h, cfg, ls, run, units, k);
+            lemma_done_next(h, cfg, ls, run, units, i, d);
+        } else {
+            assert(carried_views(h, cfg, ls, run, units)) by {
+                reveal(carried_views);
             }
+            lemma_done_dead(h, cfg, ls, run, units, i, j);
         }
     }
 }

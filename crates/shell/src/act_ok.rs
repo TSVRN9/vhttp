@@ -163,7 +163,8 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 }
 
 /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled). Nothing of an act that `walked` says a view
-/// of the run shows, or only transmits have followed one with (`order_run::viewed`): there it is proved, on every path.
+/// of the run shows, or that no datagram or timer has closed the connection before (`order_run::viewed`): there it is proved, on every
+/// path.
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool) -> bool {
     // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told

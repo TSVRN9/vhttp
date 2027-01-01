@@ -13,6 +13,8 @@ use crate::settling::all_settled;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::LdRun;
 use crate::exact::*;
+#[cfg(verus_keep_ghost)]
+use crate::paths_fits_run::carried_views;
 use crate::decided::decided;
 use crate::heard::is_rx;
 use crate::home::*;
@@ -795,7 +797,7 @@ spec fn gained(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> Seq<Ac
 
 /// Life `j` is led at view `k` by an open connection.
 #[verifier::opaque]
-spec fn up(run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int) -> bool {
+pub open spec fn up(run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int) -> bool {
     let w = led_of(run, units, k).0;
     led(w, j) && run[k].slots[leader(w, j)].q.h3s.conn.v_phase_spec() is Open
 }
@@ -1622,6 +1624,156 @@ proof fn lemma_ended_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lemma_shut_sends(h, cfg, run, units, i, j);
     }
     lemma_unit_held(h, cfg, ls[j], b, xs);
+}
+
+// =====================================================================================================================
+// `order_done::done` after a connection is not open
+// =====================================================================================================================
+
+/// The connection that leads a life after a unit led it before, if the life was there.
+#[verifier::spinoff_prover]
+proof fn lemma_leader_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        led(led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let (w, c) = (led_of(run, units, i).0, leader(led_of(run, units, i + 1).0, j));
+            &&& w.who.contains_key(c) && w.who[c] == j
+            &&& leader(w, j) == c
+            &&& led_of(run, units, i + 1).0.who.contains_key(c) && led_of(run, units, i + 1).0.who[c] == j
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let c = leader(w2, j);
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(world_ok(run[i], w)) by {
+        reveal(unit_at);
+    }
+    assert(w2.who == acts_next(run[i], units[i], run[i + 1], w).who) by {
+        reveal(led_next);
+    }
+    lemma_who(run[i], units[i], run[i + 1], w, c);
+    assert(w.who.contains_key(c) && w.who[c] == j);
+    lemma_view_leads(h, cfg, run, units, i, c);
+}
+
+/// A life that an open connection leads after a unit was led by an open one before it, the same.
+#[verifier::spinoff_prover]
+pub proof fn lemma_up_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> (c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        up(run, units, i + 1, j),
+    ensures
+        up(run, units, i, j),
+        crate::paths_run::open_led(run, units, i, c),
+        crate::paths_run::open_led(run, units, i + 1, c),
+        led_of(run, units, i).0.who[c] == j,
+        led_of(run, units, i + 1).0.who[c] == j,
+{
+    hide(server_ok_run);
+    let w2 = led_of(run, units, i + 1).0;
+    assert(led(w2, j) && run[i + 1].slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open) by {
+        reveal(up);
+    }
+    let c = leader(w2, j);
+    lemma_leader_back(h, cfg, run, units, i, j);
+    assert(crate::paths_run::open_led(run, units, i + 1, c));
+    crate::paths_run::lemma_was_open(h, cfg, run, units, i, c);
+    lemma_view_leads(h, cfg, run, units, i, c);
+    assert(up(run, units, i, j)) by {
+        reveal(up);
+    }
+    c
+}
+
+/// Acts that take no packet and send nothing decide nothing.
+proof fn lemma_done_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        crate::order_done::done(h, cfg, l, b),
+        forall|v: int| 0 <= v < xs.len() ==> !is_rec(#[trigger] xs[v]) && !is_rx(xs[v]) && !(xs[v] is Sent),
+    ensures
+        crate::order_done::done(h, cfg, l, put_all(b, xs)),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        let (u, y) = (xs.drop_last(), xs.last());
+        assert forall|v: int| 0 <= v < u.len() implies !is_rec(#[trigger] u[v]) && !is_rx(u[v]) && !(u[v] is Sent) by {
+            assert(u[v] == xs[v]);
+        }
+        lemma_done_unsaid(h, cfg, l, b, u);
+        let p = put_all(b, u);
+        assert(y == xs[xs.len() - 1]);
+        assert(put_all(b, xs) == p.push(y));
+        crate::order_done::lemma_done_flat(h, cfg, l, p, y);
+    }
+}
+
+/// So a unit after which no open connection leads the life keeps it, if it transmits or none led it before either.
+#[verifier::spinoff_prover]
+pub proof fn lemma_done_dead(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        carried_views(h, cfg, ls, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        j < led_of(run, units, i + 1).0.ls.len(),
+        !up(run, units, i + 1, j),
+        units[i] is Transmit || !up(run, units, i, j),
+        crate::order_done::done(h, cfg, ls[j], whole_of(run, units, i)[j]),
+    ensures
+        crate::order_done::done(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let (b, xs) = (whole_of(run, units, i)[j], gained(run, units, i, j));
+    assert(had(run, units, i, j) == b);
+    lemma_unit_shape(h, cfg, run, units, i, j);
+    if u is Transmit {
+        let c = u->Transmit_slot;
+        crate::home_end::lemma_transmit_acts(h, cfg, run, units, i, j);
+        if w.who[c] == j {
+            lemma_view_leads(h, cfg, run, units, i, c);
+            lemma_view_leads(h, cfg, run, units, i + 1, c);
+            assert(!(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)) by {
+                reveal(up);
+            }
+            crate::order_end::lemma_done_shut(h, cfg, ls, run, units, i, c);
+        } else {
+            assert(!ended(run, units, i, j));
+            assert(!cuts_here(old, u, new, w2, j));
+            assert(xs.len() == 0);
+            assert(put_all(b, xs) == b);
+        }
+    } else {
+        assert(!cuts_here(old, u, new, w2, j)) by {
+            if cuts_here(old, u, new, w2, j) {
+                lemma_leader_back(h, cfg, run, units, i, j);
+                lemma_view_leads(h, cfg, run, units, i, leader(w2, j));
+                reveal(up);
+                reveal(ending_unit);
+            }
+        }
+        let ts = led_of(run, units, units.len() as int).0.ls;
+        assert(lives_are(run, units, ts)) by {
+            reveal(lives_are);
+        }
+        lemma_unit_deaf_on(h, cfg, run, units, ts, i, j);
+        assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) && !is_rx(xs[v]) && !(xs[v] is Sent) by {
+            reveal(quitting);
+            reveal(unsaid);
+            reveal(deaf);
+        }
+        lemma_done_unsaid(h, cfg, ls[j], b, xs);
+    }
 }
 
 // =====================================================================================================================
