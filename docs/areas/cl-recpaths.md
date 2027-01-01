@@ -1132,3 +1132,7 @@ connection found its timers served (`wake::routed_run`, `moved_run`), so by the 
 the slot as it was appends nothing and moves nothing (`road_joined::lemma_road_quiet`). The joined induction now takes no premise
 and gives the road step (`settled_joined::lemma_joined_roads`). Deleted as uncalled: `lemma_chals_upto`, `lemma_told_failed`,
 `lemma_wait_over` and what only they called.
+
+Measured (seeds 0-4, the changed modules and their users together): all verify. Nearest the 8,000,000 cap:
+`chal_live_run::lemma_else_same` at 7.49M (seed 3; not changed here, and `hide`s in it make it run out) and
+`paths_lasts::lemma_queued_step` at 7.03M.
