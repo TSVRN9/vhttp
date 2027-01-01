@@ -34,3 +34,11 @@ part of the first.
 - `due_at` of an ending connection takes `end_at`: an ACK in a later packet that raises the PTO makes the server's period longer than that.
   Neither tested nor proved.
 
+
+## Checked
+
+At 08bcfb479, one Verus run per crate and seed (rlimit 4, `--no-cheating`), seeds 0 to 4, every fn under 8M: all of `quic`'s `conn` modules, 1823
+verified, 0 errors (dearest `poll_transmit`, 7.55M); the `shell` modules this branch changed and their users, 1488 verified, 0 errors (dearest
+`dgram_order::lemma_moved_ordered`, 7.58M). `cargo test -p quic -p quictls -p shell`: 617 passed. `textgate`, `check-quotes`, `proof-callers`,
+`exec-callers`, `ask-sites`, `gates-wired`, `stub-gate`, `cost-charge`, `deps-gate` pass. `rfc-quantity` fails on two vouches of `quictls`'s
+`allowed_qs_*_err` as it does on the base (d71de3a6e). Not run: a whole crate, ct-check, prepush.
