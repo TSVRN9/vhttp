@@ -7,6 +7,10 @@ use crate::home_ack::lemma_pkt_flown;
 use crate::judged_run::lemma_flights_cat;
 use crate::master::*;
 use crate::order_done::*;
+use crate::act_ok::is_turning;
+use crate::gone_latest::lemma_late_grow;
+use crate::wrote::lemma_led_step;
+use crate::woven::{lemma_wholes_upto, wholes};
 use crate::exact::*;
 use crate::home_rtt::tps_as;
 use crate::paths_all::*;
@@ -16,7 +20,8 @@ use crate::paths_cases::lemma_heard_is_dg;
 use crate::paths_heard::{dg_case, dg_of, lasting_new, lemma_dg_held, lemma_dg_next, pg_queue};
 #[cfg(verus_keep_ghost)]
 use crate::paths_q_quiet::queue_at;
-use crate::paths_run::{lasting_views, lemma_tps_upto, lemma_was_open, open_led};
+use crate::paths_lasts::lemma_lasting_views;
+use crate::paths_run::{lemma_tps_upto, lemma_was_open, open_led};
 use crate::paths_unit::roads_kept;
 use crate::fits_run::roaded;
 use crate::paths_carry::shut;
@@ -200,7 +205,6 @@ pub proof fn lemma_done_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         tps_as(led_of(run, units, units.len() as int).0, ls),
         dg_held(h, cfg, ls, run, units),
         open_carried(h, cfg, ls, run, units),
-        lasting_views(h, cfg, ls, run, units),
         0 <= k <= units.len(),
         open_led(run, units, k, c),
     ensures
@@ -215,6 +219,7 @@ pub proof fn lemma_done_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         if led_of(run, units, i).0.who.contains_key(c) {
             lemma_was_open(h, cfg, run, units, i, c);
             lemma_done_upto(h, cfg, ls, run, units, i, c);
+            lemma_lasting_views(h, cfg, ls, run, units);
             lemma_paths_carried(h, cfg, ls, run, units);
             lemma_tps_upto(h, cfg, ls, run, units, i);
             lemma_tps_upto(h, cfg, ls, run, units, k);
@@ -225,6 +230,68 @@ pub proof fn lemma_done_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
             lemma_born_done(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, i, c);
         }
     }
+}
+
+/// A view of the run shows act `n` of life `j`: its slot is open there.
+pub open spec fn viewed_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int, k: int, c: ConnId) -> bool {
+    &&& 0 <= k <= units.len()
+    &&& open_led(run, units, k, c)
+    &&& led_of(run, units, k).0.who[c] == j
+    &&& 0 <= j < whole_of(run, units, k).len()
+    &&& n < whole_of(run, units, k)[j].len()
+}
+
+/// Some view of the run shows it.
+pub open spec fn viewed(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int) -> bool {
+    exists|k: int, c: ConnId| #[trigger] viewed_at(run, units, j, n, k, c)
+}
+
+/// The acts of a life go on from view to view.
+proof fn lemma_acts_go_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= m <= units.len(),
+        0 <= j < whole_of(run, units, k).len(),
+    ensures
+        j < whole_of(run, units, m).len(),
+        whole_of(run, units, k)[j].is_prefix_of(whole_of(run, units, m)[j]),
+    decreases m - k,
+{
+    if k < m {
+        lemma_acts_go_on(h, cfg, run, units, k, m - 1, j);
+        let (a, b) = (whole_of(run, units, m - 1), whole_of(run, units, m));
+        lemma_wholes_upto(h, cfg, run, units, m - 1, m - 1);
+        lemma_wholes_upto(h, cfg, run, units, m, m);
+        lemma_led_step(h, cfg, run, units, m - 1);
+        assert(a.len() == led_of(run, units, m - 1).0.ls.len() && b.len() == led_of(run, units, m).0.ls.len()) by {
+            reveal(wholes);
+        }
+        lemma_late_grow(h, cfg, run, units, m - 1, j);
+    }
+}
+
+/// So before each turning act that a view shows, everything that the last packet decided is done.
+pub proof fn lemma_viewed_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        dg_held(h, cfg, ls, run, units),
+        open_carried(h, cfg, ls, run, units),
+        viewed(run, units, j, n),
+        0 <= n,
+        0 <= j < ls.len(),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        is_turning(ls[j].acts[n]),
+    ensures
+        settled(h, cfg, ls[j], ls[j].acts.take(n)),
+{
+    let (k, c) = choose|k: int, c: ConnId| #[trigger] viewed_at(run, units, j, n, k, c);
+    let a = whole_of(run, units, k)[j];
+    lemma_done_upto(h, cfg, ls, run, units, k, c);
+    lemma_acts_go_on(h, cfg, run, units, k, units.len() as int, j);
+    assert(a.take(n) =~= ls[j].acts.take(n));
+    assert(a[n] == ls[j].acts[n]);
+    lemma_done_settled(h, cfg, ls[j], a, n);
 }
 
 } // verus!

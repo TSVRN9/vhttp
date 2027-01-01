@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
+use crate::order_run::viewed;
 use crate::aborted::*;
 #[allow(unused_imports)]
 use crate::came::*;
@@ -145,12 +146,12 @@ pub open spec fn window_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 
 /// What stays open of act `n` of life `l`, of a client with several addresses, besides what `paths_join` proves: a window's growth nothing,
 /// if `uncut` (`paths_met_run::uncut`), a datagram sent `window_held` of its window.
-pub open spec fn act_left_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bool) -> bool {
+pub open spec fn act_left_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bool, walked: bool) -> bool {
     &&& 0 < n
     &&& !stays(h, l)
     &&& match l.acts[n] {
         Act::Counted { .. } => uncut,
-        Act::Sent { at, ps, gens } => order_left(h, cfg, l, n) && window_held(h, cfg, l, l.acts.take(n), at, ps),
+        Act::Sent { at, ps, gens } => order_left(h, cfg, l, n, walked) && window_held(h, cfg, l, l.acts.take(n), at, ps),
         _ => false,
     }
 }
@@ -161,14 +162,15 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
     act_ok(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
-/// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
+/// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled). Nothing of an act that `walked` says a view
+/// of the run shows (`order_run::viewed`): there it is proved, on every path.
 #[verifier::opaque]
-pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool) -> bool {
     // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told
     is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && match l.acts[n] {
         Act::Tick { at } => went_silent(h, l.acts.take(n), at),
         _ => false,
-    }) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
+    }) && !walked ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -229,8 +231,8 @@ pub open spec fn path_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to
 }
 
 /// Of act `n` of life `l`: what of `act_ok` is not proved (carryover mm-rec-paths, mm-path-act, and those of the arms).
-pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    &&& order_left(h, cfg, l, n)
+pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool) -> bool {
+    &&& order_left(h, cfg, l, n, walked)
     &&& match l.acts[n] {
         Act::Tick { .. } | Act::Opened { .. } | Act::Refused { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } | Act::Reset { .. } => true,
         // mm-rec-paths: all of it, of a client that does not stay at one address
@@ -1394,11 +1396,12 @@ proof fn lemma_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// A `Tick`, an `Opened` or a `Sent` finds all that the last packet decided done.
 #[verifier::spinoff_prover]
-proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool)
     requires
         rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l),
         crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l),
-        order_left(h, cfg, l, n),
+        order_left(h, cfg, l, n, walked),
+        walked && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)),
         0 < n < l.acts.len(),
         // a 1-RTT packet is opened only once the handshake is complete (`opened_ok`)
         l.acts[n] matches Act::Opened { p, .. } && p.kind is OneRtt ==> hs_complete(h, cfg, l, l.acts.take(n)),
@@ -1407,7 +1410,8 @@ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 {
     reveal(order_left);
     reveal(may_go_on);
-    if stays(h, l) && !quits(l.acts, n) {
+    if walked {
+    } else if stays(h, l) && !quits(l.acts, n) {
         lemma_ruled(h, cfg, l, n);
         reveal(ruled);
     } else if stays(h, l) && l.acts[n] is Tick && !went_silent(h, l.acts.take(n), l.acts[n]->Tick_at) {
@@ -1863,10 +1867,11 @@ proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// A packet opened, or refused.
 #[verifier::spinoff_prover]
-proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool)
     requires
         life_had(h, cfg, l),
-        act_left(h, cfg, l, n),
+        act_left(h, cfg, l, n, walked),
+        walked && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)),
         0 < n < l.acts.len(),
         l.acts[n] is Opened || l.acts[n] is Refused,
     ensures
@@ -1885,7 +1890,7 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     assert(l.acts[n] matches Act::Opened { p, .. } && p.kind is OneRtt ==> hs_complete(h, cfg, l, l.acts.take(n))) by {
         reveal(taken_fine);
     }
-    lemma_order_arm(h, cfg, l, n);
+    lemma_order_arm(h, cfg, l, n, walked);
     // a server that only closes opens nothing
     assert(!shuts(h, cfg, l, l.acts.take(n), l.acts[n])) by { reveal(shuts) }
     assert(!(l.acts[n - 1] is Gone)) by {
@@ -1912,10 +1917,11 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// Loss recovery's.
 #[verifier::spinoff_prover]
-proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool)
     requires
         life_had(h, cfg, l),
-        act_left(h, cfg, l, n),
+        act_left(h, cfg, l, n, walked),
+        walked && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)),
         0 < n < l.acts.len(),
         l.acts[n] is Acked || l.acts[n] is Lost || l.acts[n] is Counted || l.acts[n] is Pto || l.acts[n] is Persist,
     ensures
@@ -1927,7 +1933,7 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
-    lemma_order_arm(h, cfg, l, n);
+    lemma_order_arm(h, cfg, l, n, walked);
     assert(!(l.acts[n - 1] is Gone)) by {
         reveal(life_had);
         reveal(ends_there);
@@ -1972,11 +1978,11 @@ proof fn lemma_path_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// The drop, the last act.
 #[verifier::spinoff_prover]
-proof fn lemma_gone_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+proof fn lemma_gone_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool)
     requires
         life_had(h, cfg, l),
         off_road(h, l.acts),
-        act_left(h, cfg, l, n),
+        act_left(h, cfg, l, n, walked),
         0 < n < l.acts.len(),
         l.acts[n] is Gone,
         !(l.acts[n - 1] is Gone),
@@ -1998,11 +2004,12 @@ proof fn lemma_gone_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// Every act but the first.
 #[verifier::spinoff_prover]
-proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool)
     requires
         life_had(h, cfg, l),
         off_road(h, l.acts),
-        act_left(h, cfg, l, n),
+        act_left(h, cfg, l, n, walked),
+        walked && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)),
         0 < n < l.acts.len(),
     ensures
         act_fine(h, cfg, l, n),
@@ -2015,7 +2022,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
     // a packet taken gets its order in `lemma_later_taken`, which first says what it needs of TLS
     if !(l.acts[n] is Opened) {
-        lemma_order_arm(h, cfg, l, n);
+        lemma_order_arm(h, cfg, l, n, walked);
     }
     assert(!(l.acts[n - 1] is Gone) && (l.acts[n] matches Act::Gone { at } ==> gone_in(h, l.acts.take(n), at))) by {
         reveal(life_had);
@@ -2028,7 +2035,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             lemma_is_sent(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
         },
         Act::Opened { .. } | Act::Refused { .. } => {
-            lemma_later_taken(h, cfg, l, n);
+            lemma_later_taken(h, cfg, l, n, walked);
         },
         Act::Tick { .. } => {
             reveal(life_had);
@@ -2051,7 +2058,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             lemma_is_reply(h, cfg, l, n);
         },
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => {
-            lemma_later_ruled(h, cfg, l, n);
+            lemma_later_ruled(h, cfg, l, n, walked);
         },
         Act::Path { .. } => {
             if !act_fine(h, cfg, l, n) {
@@ -2059,7 +2066,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
             }
         },
         Act::Gone { at } => {
-            lemma_gone_arm(h, cfg, l, n);
+            lemma_gone_arm(h, cfg, l, n, walked);
         },
         Act::Reset { .. } => {
             reveal(life_had);
@@ -2076,17 +2083,18 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// `act_ok` of every act.
 #[verifier::spinoff_prover]
-pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool)
     requires
         life_had(h, cfg, l),
         off_road(h, l.acts),
-        act_left(h, cfg, l, n),
+        act_left(h, cfg, l, n, walked),
+        walked && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)),
         0 <= n < l.acts.len(),
     ensures
         act_fine(h, cfg, l, n),
 {
     if n > 0 {
-        lemma_later_ok(h, cfg, l, n);
+        lemma_later_ok(h, cfg, l, n, walked);
     } else {
         assert(all_came(h, cfg, l) && crate::born_on::begun_asked(h, l) && taken_fine(h, cfg, l, l.acts.take(0), l.acts[0])) by {
             reveal(life_had);
@@ -2108,14 +2116,16 @@ pub proof fn lemma_act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// `life_ok`, but for what is left of its acts (`act_left`) and for how long the server slept (`asleep_ok`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, uncut: bool)
+pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, uncut: bool, walked: spec_fn(int) -> bool)
     requires
         life_had(h, cfg, l),
         off_road(h, l.acts),
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
         data_fits(h, cfg, l) && (uncut ==> grows_met(h, cfg, l)),
         aimed(h, cfg, l),
-        forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n) || act_left_held(h, cfg, l, n, uncut),
+        forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n, walked(n)) || act_left_held(h, cfg, l, n, uncut, walked(n)),
+        // before each turning act that `walked` says, all that the last packet decided is done
+        forall|n: int| 0 <= n < l.acts.len() && #[trigger] walked(n) && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)),
         slept_well(h, cfg, l),
     ensures
         life_ok(h, cfg, l),
@@ -2124,17 +2134,19 @@ pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, uncut: bool)
         reveal(life_had);
     }
     assert forall|n: int| 0 <= n < l.acts.len() implies act_fine(h, cfg, l, n) by {
-        let _ = act_left(h, cfg, l, n);
+        let w = walked(n);
+        let _ = act_left(h, cfg, l, n, w);
+        assert(w && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)));
         if !act_fine(h, cfg, l, n) {
-            if !act_left(h, cfg, l, n) {
+            if !act_left(h, cfg, l, n, w) {
                 if l.acts[n] is Sent {
-                    lemma_held_sent(h, cfg, l, n, uncut);
+                    lemma_held_sent(h, cfg, l, n, uncut, w);
                 } else {
                     lemma_held_counted(h, cfg, l, n);
                 }
             }
             if !act_fine(h, cfg, l, n) {
-                lemma_act_ok(h, cfg, l, n);
+                lemma_act_ok(h, cfg, l, n, w);
             }
         }
     }
@@ -2322,9 +2334,9 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
 /// client with several addresses does (`act_left_held`; `uncut` says of which lives the windows' growth is proved). It asks no more than `act_ok` of every act does; a premise of the master theorem
 /// (`assembly::unproved`, carryover cl-final).
 #[verifier::opaque]
-pub open spec fn acts_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, uncut: spec_fn(int) -> bool) -> bool {
-    forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() ==> act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n) || act_left_held(h, cfg, ls[j],
-        n, uncut(j))
+pub open spec fn acts_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, uncut: spec_fn(int) -> bool, walked: spec_fn(int, int) -> bool) -> bool {
+    forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() ==> act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n, walked(j, n)) || act_left_held(h, cfg,
+        ls[j], n, uncut(j), walked(j, n))
 }
 
 /// A window that grew of a client with several addresses grew where it was used.
@@ -2354,15 +2366,15 @@ proof fn lemma_held_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// What a datagram sent has of `window_left` where it fit its path's window and went where it may.
 #[verifier::spinoff_prover]
-proof fn lemma_held_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bool)
+proof fn lemma_held_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bool, walked: bool)
     requires
         data_fits(h, cfg, l),
         aimed(h, cfg, l),
-        act_left_held(h, cfg, l, n, uncut),
+        act_left_held(h, cfg, l, n, uncut, walked),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
     ensures
-        act_left(h, cfg, l, n),
+        act_left(h, cfg, l, n, walked),
 {
     hide(stays);
     hide(none_kept);
@@ -2405,13 +2417,54 @@ proof fn lemma_off_lives(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     }
 }
 
+/// ... of one.
+#[verifier::spinoff_prover]
+proof fn lemma_life_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
+    requires
+        accounted_by(h, cfg, y),
+        one_clock(h),
+        crate::tp_ids::params_plain(cfg),
+        acts_left(h, cfg, y.whole(), |j: int| uncut(y.run, y.units, j), |j: int, n: int| viewed(y.run, y.units, j, n)),
+        0 <= j < y.whole().len(),
+        off_road(h, y.whole()[j].acts),
+        slept_well(h, cfg, y.whole()[j]),
+    ensures
+        life_ok(h, cfg, y.whole()[j]),
+{
+    hide(viewed);
+    lemma_life_had(h, cfg, y, j);
+    crate::paths_join::lemma_paths_join(h, cfg, y, j);
+    let whole_uncut = uncut(y.run, y.units, j);
+    let walked = |n: int| viewed(y.run, y.units, j, n);
+    let l = y.whole()[j];
+    assert forall|n: int| 0 <= n < l.acts.len() implies act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n, walked(n)) || act_left_held(h, cfg, l, n, whole_uncut, walked(n)) by {
+        lemma_left_at(h, cfg, y.whole(), |j: int| uncut(y.run, y.units, j), |j: int, n: int| viewed(y.run, y.units, j, n), j, n);
+    }
+    assert forall|n: int| 0 <= n < l.acts.len() && #[trigger] walked(n) && is_turning(l.acts[n]) implies settled(h, cfg, l, l.acts.take(n)) by {
+        assert(viewed(y.run, y.units, j, n));
+    }
+    lemma_life_ok(h, cfg, l, whole_uncut, walked);
+}
+
+/// `acts_left` of one act.
+proof fn lemma_left_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, uncut: spec_fn(int) -> bool, walked: spec_fn(int, int) -> bool, j: int, n: int)
+    requires
+        acts_left(h, cfg, ls, uncut, walked),
+        0 <= j < ls.len(),
+        0 <= n < ls[j].acts.len(),
+    ensures
+        act_fine(h, cfg, ls[j], n) || act_left(h, cfg, ls[j], n, walked(j, n)) || act_left_held(h, cfg, ls[j], n, uncut(j), walked(j, n)),
+{
+    reveal(acts_left);
+}
+
 /// `life_ok` of every life, but for what is left (`act_left`, `slept_well`).
 pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),
         one_clock(h),
         crate::tp_ids::params_plain(cfg),
-        acts_left(h, cfg, y.whole(), |j: int| uncut(y.run, y.units, j)),
+        acts_left(h, cfg, y.whole(), |j: int| uncut(y.run, y.units, j), |j: int, n: int| viewed(y.run, y.units, j, n)),
         forall|j: int| 0 <= j < y.whole().len() ==> slept_well(h, cfg, #[trigger] y.whole()[j]),
     ensures
         forall|j: int| 0 <= j < y.whole().len() ==> life_ok(h, cfg, #[trigger] y.whole()[j]),
@@ -2424,15 +2477,7 @@ pub proof fn lemma_lives_ok(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     }
     lemma_off_lives(h, cfg, y);
     assert forall|j: int| 0 <= j < y.whole().len() implies life_ok(h, cfg, #[trigger] y.whole()[j]) by {
-        lemma_life_had(h, cfg, y, j);
-        assert(off_road(h, y.whole()[j].acts));
-        crate::paths_join::lemma_paths_join(h, cfg, y, j);
-        let whole_uncut = uncut(y.run, y.units, j);
-        assert forall|n: int| 0 <= n < y.whole()[j].acts.len() implies act_fine(h, cfg, y.whole()[j], n) || #[trigger] act_left(h, cfg, y.whole()[j], n) || act_left_held(h,
-            cfg, y.whole()[j], n, whole_uncut) by {
-            reveal(acts_left);
-        }
-        lemma_life_ok(h, cfg, y.whole()[j], whole_uncut);
+        lemma_life_of(h, cfg, y, j);
     }
 }
 

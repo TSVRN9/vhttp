@@ -3,7 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::act_ok::{act_fine, act_left};
+use crate::act_ok::{act_fine, act_left, is_turning};
+use crate::order_run::{lemma_viewed_settled, viewed};
 use crate::exact::*;
 use crate::home_ack::apart_all;
 use crate::home_rtt::tps_as;
@@ -135,6 +136,9 @@ pub proof fn lemma_paths_join(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         data_fits(h, cfg, y.whole()[j]),
         aimed(h, cfg, y.whole()[j]),
         uncut(y.run, y.units, j) ==> grows_met(h, cfg, y.whole()[j]),
+        // (row mm-rec-paths) before each turning act that a view shows, all that the last packet decided is done
+        forall|n: int| 0 <= n < y.whole()[j].acts.len() && #[trigger] viewed(y.run, y.units, j, n) && is_turning(y.whole()[j].acts[n]) ==> settled(h, cfg, y.whole()[j],
+            y.whole()[j].acts.take(n)),
 {
     hide(server_ok_run);
     let (run, units, ls) = (y.run, y.units, y.ls);
@@ -160,6 +164,10 @@ pub proof fn lemma_paths_join(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::sent_aimed::lemma_aimed_end(h, cfg, run, units, ms, j);
     if uncut(run, units, j) {
         lemma_join_grows(h, cfg, ms, run, units, j);
+    }
+    assert forall|v: int| 0 <= v < ms[j].acts.len() && #[trigger] viewed(run, units, j, v) && is_turning(ms[j].acts[v]) implies settled(h, cfg, ms[j],
+        ms[j].acts.take(v)) by {
+        lemma_viewed_settled(h, cfg, ms, run, units, j, v);
     }
 }
 

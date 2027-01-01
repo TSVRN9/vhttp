@@ -30,7 +30,7 @@ verus! {
 
 /// The premise of `unproved` that is said of the history and the lives alone.
 pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, uncut)
+    forall|uncut: spec_fn(int) -> bool, walked: spec_fn(int, int) -> bool| #[trigger] acts_left(h, cfg, ls, uncut, walked)
 }
 
 /// `life_ok`, by name alone: what is made of it must not unfold it.
@@ -54,12 +54,12 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
     ensures
-        forall|uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, uncut),
+        forall|uncut: spec_fn(int) -> bool, walked: spec_fn(int, int) -> bool| #[trigger] acts_left(h, cfg, ls, uncut, walked),
 {
-    assert forall|uncut: spec_fn(int) -> bool| #[trigger] acts_left(h, cfg, ls, uncut) by {
+    assert forall|uncut: spec_fn(int) -> bool, walked: spec_fn(int, int) -> bool| #[trigger] acts_left(h, cfg, ls, uncut, walked) by {
         reveal(acts_left);
-        assert forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() implies act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n)
-            || crate::act_ok::act_left_held(h, cfg, ls[j], n, uncut(j)) by {
+        assert forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() implies act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n, walked(j, n))
+            || crate::act_ok::act_left_held(h, cfg, ls[j], n, uncut(j), walked(j, n)) by {
             assert(life_fine(h, cfg, ls[j]));
             lemma_act_allowed(h, cfg, ls[j], n);
         }
