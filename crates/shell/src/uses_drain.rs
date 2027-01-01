@@ -249,7 +249,7 @@ proof fn lemma_none_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 
 /// What the unit `m` that took the packet left: a period that ends no later than the longest PTO after it says.
 #[verifier::opaque]
-spec fn left_in_time(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, n: SpecQuicServer) -> bool {
+pub(crate) open spec fn left_in_time(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, n: SpecQuicServer) -> bool {
     let b = n.h3s.conn;
     &&& !(b.v_phase_spec() is Open)
     &&& 3 * b.v_pto_spec() <= ended_for(g, cfg, z, a.take(s + 1), true)
@@ -259,7 +259,7 @@ spec fn left_in_time(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, 
 
 /// The period of view `i`'s connection ends in time.
 #[verifier::spinoff_prover]
-proof fn lemma_left_place(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int,
+pub(crate) proof fn lemma_left_place(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int,
     x: Addr, s: int)
     requires
         server_ok_run(h, cfg, run, units),

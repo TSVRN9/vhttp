@@ -428,6 +428,8 @@ mod took_case;
 #[cfg(verus_keep_ghost)]
 mod uses_drain;
 #[cfg(verus_keep_ghost)]
+mod drain_read;
+#[cfg(verus_keep_ghost)]
 mod ended_took;
 #[cfg(verus_keep_ghost)]
 pub mod pto_one;

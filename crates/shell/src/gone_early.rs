@@ -20,6 +20,12 @@ use quictls::ends::ended_in;
 
 verus! {
 
+/// The acts `f` and `g` keep a connection as long and are of one time: what the unit that ended one added to `f` changes neither.
+#[verifier::opaque]
+pub open spec fn same_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, g: Seq<Act>) -> bool {
+    kept_for(h, cfg, l, f, false) == kept_for(h, cfg, l, g, false) && time_of(h, f) == time_of(h, g)
+}
+
 /// The end of the period, as the slot has it: three of the probe timeout that unit `m` left, after its time or the connection's, the
 /// later. And with the one path three of that are what the whole acts `g` of the unit say.
 #[verifier::spinoff_prover]
@@ -42,6 +48,7 @@ pub proof fn lemma_end_exact(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             let (a, b) = (run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn);
             &&& 3 * b.v_pto_spec() == kept_for(h, cfg, ls[j], g, false)
             &&& time_of(h, g) == run[m].last_now
+            &&& same_end(h, cfg, ls[j], whole_of(run, units, m)[j], g)
             &&& b.v_phase_spec() is Closing || b.v_phase_spec() is Draining ==> b.lc.lc.deadline_spec() == Some(quic::lifecycle::spec_sat_add(
                 quic::api_spec::ld_run::clamped(run[m].last_now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
         }),
@@ -56,6 +63,9 @@ pub proof fn lemma_end_exact(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_ender_pto(h, cfg, run, units, ls[j], f, m, c, timed, x);
     assert(kept_for(h, cfg, ls[j], g, false) == kept_for(h, cfg, ls[j], f, false) && time_of(h, g) == run[m].last_now) by {
         reveal(said_like);
+    }
+    assert(same_end(h, cfg, ls[j], f, g)) by {
+        reveal(same_end);
     }
     assert(ended_in(s.q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, timed)) by {
         reveal(unit_ended);
