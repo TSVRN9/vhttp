@@ -93,7 +93,7 @@ new rule of a history: `val_may` lets a validated path `Asked` only with `padded
 5. `validated(h, a, x) && !carried_full(h, a, x)`: no answer to any 1200-byte challenge of `x` among those frames. A path keeps only
    `MAX_PAST` challenges given up, so an answer to one dropped from `past` is not taken; whether a run gets that far was not looked at.
 
-**The shell's side, first steps** (`shell::mtu_acts`): item 1 is `lemma_full_sent` (`amps::ev_at` now says of a challenge asked in 1200 bytes
+**The shell's side, first steps** (`shell::mtu_acts`): item 1 was `lemma_full_sent`, since replaced by `chal_wait::chal_told`, (`amps::ev_at` now says of a challenge asked in 1200 bytes
 that such a datagram is an act, `full_to`), `validated` of item 5 is `lemma_failed_valid`, and `lemma_too_small` gives `too_small` from the rest
 taken as its `requires`. It has no caller.
 

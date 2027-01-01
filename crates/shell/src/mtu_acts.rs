@@ -5,7 +5,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::amps::{amp_told, ev_at, full_to};
+use crate::amps::amp_told;
 use crate::asked_from::lemma_frame_there;
 use crate::chal_wait::chal_told;
 use crate::exact::led_of;
@@ -29,31 +29,6 @@ use quic::frame::SpecFrame;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
-
-/// Item (1): a challenge that the path's history has as sent in 1200 bytes went to the path's address in an act of at least that size.
-pub proof fn lemma_full_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId, s: int)
-        -> (i: int)
-    requires
-        amp_told(h, o, j, n, a, q, m),
-        q.h3s.conn.paths.paths.ever(p),
-        0 <= s < tr(q.h3s.conn.paths.paths, p).len(),
-        tr(q.h3s.conn.paths.paths, p)[s] is Asked,
-        tr(q.h3s.conn.paths.paths, p)[s]->Asked_padded,
-    ensures
-        m.contains_key(p),
-        asks_at(h, a, i, tr(q.h3s.conn.paths.paths, p)[s]->Asked_data@, m[p]),
-        ev_data(h[a[i]->Sent_at]).len() >= 1200,
-{
-    let c = q.h3s.conn;
-    let t = tr(c.paths.paths, p);
-    assert(m.contains_key(p) && ev_at(h, a, c.rx_log, p, t[s], m)) by {
-        reveal(amp_told);
-    }
-    let d = t[s]->Asked_data@;
-    assert(full_to(h, a, d, m[p]));
-    reveal(full_to);
-    choose|i: int| #[trigger] asks_at(h, a, i, d, m[p]) && ev_data(h[a[i]->Sent_at]).len() >= 1200
-}
 
 /// The acts' address of a path marked `mtu_failed` is validated (the first half of item (5)).
 pub proof fn lemma_failed_valid(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, p: PathId)
