@@ -331,7 +331,7 @@ fn a_closing_connection_reverts_when_the_validation_fails() {
 
 /// The client's path 1 is validated in small datagrams, and `rounds` challenges of 1200 bytes there have no answer in time, the client going on
 /// to use it (§8.2.4, §14.2). Then the answer to the first of them comes. The path the server is on afterwards, the client using path 1.
-fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
+fn late_answer_to_the_first_full_challenge(rounds: u64) -> Client {
     let mut t = open();
     let id = t.ids[0].clone();
     t.send_len(1, &id, vec![Frame::Ping], 100 * MS, 60);
@@ -360,7 +360,7 @@ fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
     t.send(1, &id, vec![Frame::PathResponse(first)], now + MS);
     t.send(1, &id, vec![Frame::Ping], now + 2 * MS);
     assert_eq!(t.c.phase(), Phase::Open);
-    t.c.active_path()
+    t
 }
 
 /// An answer to a challenge given up is taken while the path keeps it (§8.2.3): until `path::MAX_PAST` later ones went out, whether or not
@@ -368,8 +368,25 @@ fn late_answer_to_the_first_full_challenge(rounds: u64) -> PathId {
 /// After nine later ones the answer to the first is dropped, and the path stays without its 1200 bytes.
 #[test]
 fn an_answer_to_a_challenge_no_longer_kept_is_not_taken() {
-    assert_eq!(late_answer_to_the_first_full_challenge(9), 1);
-    assert_eq!(late_answer_to_the_first_full_challenge(10), 0);
+    assert_eq!(late_answer_to_the_first_full_challenge(9).c.active_path(), 1);
+    assert_eq!(late_answer_to_the_first_full_challenge(10).c.active_path(), 0);
+}
+
+/// The client then has the server retire the ID it sends with on path 0. Whether the connection ends: path 1 has its own.
+fn retired_after(rounds: u64) -> Phase {
+    let mut t = late_answer_to_the_first_full_challenge(rounds);
+    let again = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xd1; 8], reset_token: [1; 16] };
+    let one = t.ids[0].clone();
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: one.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![again] };
+    let now = t.out.last().unwrap().0 + MS;
+    t.c.on_datagram_b(1, 1200, vec![p], None, now, &rnd(5), true, Tracked::assume_new());
+    t.c.phase()
+}
+
+#[test]
+fn a_path_without_its_1200_bytes_is_none_to_go_to() {
+    assert_eq!(retired_after(9), Phase::Open);
+    assert_eq!(retired_after(10), Phase::Closed);
 }
 
 /// Paths 1 to 3 each get a short challenge (the client's datagrams from there are small, so the amplification limit allows no more), and one

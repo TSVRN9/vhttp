@@ -139,8 +139,7 @@ proof fn lemma_time_low(h: Seq<Ev>, l: Life, a: Seq<Act>)
 }
 
 /// `too_small` of the address of a path marked `mtu_failed`, given what no lemma says of a run yet, of the challenge given up (asked at `s`,
-/// given up at `e`): (2) the statement waits no longer for it than the server did; (3) the connection's clock is not after the acts'; (4) no packet opened answers it; (5) no answer to a challenge of 1200 bytes, and no Handshake packet, came from there. A run
-/// in which (5) does not hold: quic tests/path_given_up.rs `an_answer_to_a_challenge_no_longer_kept_is_not_taken`.
+/// given up at `e`): (2) the statement waits no longer for it than the server did; (3) the connection's clock is not after the acts'; (4) no packet opened answers it; (5) no answer to a challenge of 1200 bytes, and no Handshake packet, came from there.
 pub proof fn lemma_too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer,
     m: Map<PathId, Addr>, p: PathId)
     requires
