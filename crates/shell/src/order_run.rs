@@ -261,7 +261,8 @@ pub open spec fn viewed_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: in
     &&& led_of(run, units, k0).0.who[c] == j
     &&& forall|i: int| k0 <= i < k ==> #[trigger] keeps_done(run, units, j, i)
     &&& 0 <= j < whole_of(run, units, k0).len()
-    &&& n < whole_of(run, units, k)[j].len()
+    // the act after them too, before which they have all done
+    &&& n <= whole_of(run, units, k)[j].len() && n < whole_of(run, units, units.len() as int)[j].len()
 }
 
 /// Some view of the run shows it.
@@ -356,7 +357,8 @@ proof fn lemma_viewed_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     ensures
         done(h, cfg, ls[j], a),
         a.is_prefix_of(whole_of(run, units, units.len() as int)[j]),
-        n < a.len(),
+        n <= a.len(),
+        n < whole_of(run, units, units.len() as int)[j].len(),
 {
     hide(server_ok_run);
     let (k0, k, c) = choose|k0: int, k: int, c: ConnId| #[trigger] viewed_at(run, units, j, n, k0, k, c);
@@ -366,21 +368,27 @@ proof fn lemma_viewed_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     whole_of(run, units, k)[j]
 }
 
-/// `done` of the acts `a` says so of each turning act in them, whatever comes after.
+/// `done` of the acts `a` says so of each turning act in them, and of the one after them, whatever comes after.
 #[verifier::spinoff_prover]
 proof fn lemma_done_prefix(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         done(h, cfg, l, a),
         a.is_prefix_of(b),
-        0 <= n < a.len(),
+        0 <= n <= a.len(),
+        n < b.len(),
         is_turning(b[n]),
     ensures
         settled(h, cfg, l, b.take(n)),
 {
     hide(settled);
     assert(a.take(n) =~= b.take(n));
-    assert(a[n] == b[n]);
-    lemma_done_settled(h, cfg, l, a, n);
+    if n < a.len() {
+        assert(a[n] == b[n]);
+        lemma_done_settled(h, cfg, l, a, n);
+    } else {
+        assert(a.take(n) =~= a);
+        crate::order_done::lemma_done_end(h, cfg, l, a);
+    }
 }
 
 /// So before each turning act that a view shows, everything that the last packet decided is done.
@@ -403,7 +411,9 @@ pub proof fn lemma_viewed_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ru
     hide(viewed);
     hide(settled);
     let a = lemma_viewed_done(h, cfg, ls, run, units, j, n);
-    lemma_done_prefix(h, cfg, ls[j], a, ls[j].acts, n);
+    let b = ls[j].acts;
+    assert(a.is_prefix_of(b) && n <= a.len() && n < b.len());
+    lemma_done_prefix(h, cfg, ls[j], a, b, n);
 }
 
 } // verus!

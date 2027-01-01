@@ -1,17 +1,26 @@
-//! What a connection that is not open does after it has sent a CONNECTION_CLOSE, on whatever path (`act_ok::order_left`, row
-//! mm-rec-paths): its clock reads and datagrams find the reason of that close, and nothing of an open connection comes (`master::shuts`).
+//! The order of the acts once a connection is no longer open, on whatever path (`act_ok::order_left`, row mm-rec-paths). After it has sent a
+//! CONNECTION_CLOSE, its clock reads and datagrams find the reason of that close and nothing of an open connection comes (`master::shuts`); a
+//! clock read finds that reason before the close is sent too, and once the client's close was taken nothing more is asked of it (`may_go_on`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::act_ok::is_turning;
+use crate::blind_rest::alike;
+use crate::critic::acts::may_go_on;
 use crate::exact::*;
+use crate::gone::peer_end;
+use crate::gone_told::run_told;
+use crate::outs::lives_told;
 use crate::heard::is_rx;
 use crate::lives::*;
 use crate::master::*;
 use crate::quits_told::{lemma_close_shuts, lemma_unit_still, still_act, up};
+use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
 use quic::datagram::SpecOutPacket;
+use quic::payload::PacketKind;
+use quic::route::ConnId;
 
 verus! {
 
@@ -29,10 +38,28 @@ pub open spec fn shut_sent(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: in
     exists|i: int, q: int| #[trigger] shut_at(run, units, j, n, i, q)
 }
 
+/// At view `k` slot `c` leads life `j`, and its act `n` comes after all it had done: the client's CONNECTION_CLOSE was taken, or
+/// the connection is closing and has sent nothing yet, so the act is a clock read.
+pub open spec fn told_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int, k: int, c: ConnId) -> bool {
+    let v = run[k].slots[c].q.h3s.conn;
+    &&& 0 <= k <= units.len()
+    &&& led_of(run, units, k).0.who.contains_key(c)
+    &&& led_of(run, units, k).0.who[c] == j
+    &&& 0 <= j < led_of(run, units, k).0.ls.len()
+    &&& run[k].slots.contains_key(c)
+    &&& whole_of(run, units, k)[j].len() <= n < whole_of(run, units, units.len() as int)[j].len()
+    &&& peer_end(v) || v.v_phase_spec() is Closing && v.v_closes() == 0 && !up(run, units, k, j) && whole_of(run, units, units.len() as int)[j][n] is Tick
+}
+
+/// Some view of the run says why act `n` of life `j` finds nothing left to do.
+pub open spec fn told_why(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int) -> bool {
+    exists|k: int, c: ConnId| #[trigger] told_at(run, units, j, n, k, c)
+}
+
 /// Where the order of the acts is proved on every path (`act_ok::order_left`).
 #[verifier::opaque]
 pub open spec fn walked_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int) -> bool {
-    crate::order_run::viewed(run, units, j, n) || shut_sent(run, units, j, n)
+    crate::order_run::viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n)
 }
 
 /// From a view at which no open connection leads a life on, it takes nothing in and only closes.
@@ -129,6 +156,226 @@ pub proof fn lemma_shut_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spec
     lemma_still_on(h, cfg, run, units, j, i, units.len() as int);
     assert forall|v: int| q <= v < l.acts.len() implies still_act(#[trigger] l.acts[v]) by {}
     lemma_tail_shuts(h, cfg, l, q, n);
+}
+
+// =====================================================================================================================
+// A connection that took the client's close, or closes and has sent nothing yet
+// =====================================================================================================================
+
+proof fn lemma_last_stays(f: Seq<Fr>, g: Seq<Fr>)
+    requires
+        last_close(f) is Some,
+    ensures
+        last_close(f + g) is Some,
+    decreases g.len(),
+{
+    if g.len() == 0 {
+        assert(f + g =~= f);
+    } else {
+        lemma_last_stays(f, g.drop_last());
+        assert((f + g).drop_last() =~= f + g.drop_last());
+        assert((f + g).last() == g.last());
+    }
+}
+
+/// A close once heard stays heard.
+proof fn lemma_heard_stays(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        last_close(frames_in(h, a)) is Some,
+    ensures
+        last_close(frames_in(h, b)) is Some,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        let d = b.drop_last();
+        assert(a.is_prefix_of(d));
+        lemma_heard_stays(h, a, d);
+        match b.last() {
+            Act::Opened { at, p, .. } => {
+                lemma_last_stays(frames_in(h, d), frs(p.kind, p.pn, time_of(h, b), ev_peer(h[at]), p.frames));
+            },
+            _ => {
+                assert(frames_in(h, b) =~= frames_in(h, d));
+            },
+        }
+    }
+}
+
+/// The client's close that the connection took is in the acts of the view.
+#[verifier::spinoff_prover]
+proof fn lemma_view_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        peer_end(run[k].slots[c].q.h3s.conn),
+    ensures
+        last_close(frames_in(h, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts)) is Some,
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let w = led_of(run, units, k).0;
+    let (l, q) = (w.ls[w.who[c]], run[k].slots[c].q);
+    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
+    crate::gone_told::lemma_logs_as(h, run[k], l, q);
+    crate::gone_told::lemma_peer_told(h, l.acts, q.h3s.conn);
+}
+
+/// The view's acts, in the final life `m` with loss recovery's among them, are the life's first.
+#[verifier::spinoff_prover]
+proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: Life, j: int, k: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k <= units.len(),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        0 <= j < ls.len(),
+        m == whole(run, units, ls)[j],
+        same_life(ls[j], m),
+    ensures
+        alike(ls[j], m, led_of(run, units, k).0.ls[j].acts, whole_of(run, units, k)[j]),
+        led_of(run, units, k).0.ls[j].acts.is_prefix_of(ls[j].acts),
+        whole_of(run, units, k)[j].is_prefix_of(m.acts),
+        m.acts == whole_of(run, units, units.len() as int)[j],
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    let n = units.len() as int;
+    crate::received::lemma_lives_then(h, cfg, run, units, ls, k, j);
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    lemma_wholes_upto(h, cfg, run, units, k, n);
+    reveal(wholes);
+    let (a, b) = (led_of(run, units, k).0.ls[j].acts, whole_of(run, units, k)[j]);
+    assert(m == (Life { acts: m.acts, ..ls[j] }) && starts(ls[j].acts) && starts(m.acts)) by {
+        reveal(same_life);
+    }
+    assert(starts(a) && starts(b)) by {
+        assert(a.len() > 0 ==> ls[j].acts.take(a.len() as int)[0] == ls[j].acts[0]);
+        assert(b.len() > 0 ==> m.acts.take(b.len() as int)[0] == m.acts[0]);
+    }
+}
+
+/// A clock read after acts `b` that had a reason once `v` of them were done, and did nothing since that an open connection does.
+#[verifier::spinoff_prover]
+proof fn lemma_reason_shuts(h: Seq<Ev>, cfg: SpecConfig, m: Life, b: Seq<Act>, v: int, n: int, s: PacketKind, app: bool, y: u64)
+    requires
+        b.is_prefix_of(m.acts),
+        0 <= v <= b.len() <= n < m.acts.len(),
+        !works_on(b, v),
+        close_known(h, cfg, m, b.take(v), s, app, y),
+        forall|i: int| b.len() <= i < m.acts.len() ==> still_act(#[trigger] m.acts[i]),
+        m.acts[n] is Tick,
+    ensures
+        shuts(h, cfg, m, m.acts.take(n), m.acts[n]),
+{
+    hide(close_known);
+    let a = m.acts.take(n);
+    assert(a.take(v) =~= b.take(v)) by {
+        assert forall|i: int| 0 <= i < v implies a.take(v)[i] == b.take(v)[i] by {
+            assert(b[i] == m.acts[i]);
+        }
+    }
+    assert(!works_on(a, v)) by {
+        if works_on(a, v) {
+            let i = choose|i: int| v <= i < a.len() && #[trigger] live_act(a[i]);
+            if i < b.len() {
+                assert(a[i] == b[i]);
+                assert(live_act(b[i]));
+            } else {
+                assert(a[i] == m.acts[i] && still_act(m.acts[i]));
+            }
+        }
+    }
+    assert(shut_from(h, cfg, m, a, v));
+    assert(!works_on(m.acts, n)) by {
+        if works_on(m.acts, n) {
+            let i = choose|i: int| n <= i < m.acts.len() && #[trigger] live_act(m.acts[i]);
+            assert(still_act(m.acts[i]));
+        }
+    }
+    assert(quits(m.acts, n)) by {
+        assert forall|i: int| n <= i < m.acts.len() implies still_act(#[trigger] m.acts[i]) by {}
+    }
+    reveal(shuts);
+}
+
+/// A clock read of a life whose connection is closing and has sent nothing yet finds the reason.
+#[verifier::spinoff_prover]
+proof fn lemma_told_closing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: Life, j: int, n: int, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+        m == whole(run, units, ls)[j],
+        same_life(ls[j], m),
+        life_timed(h, ls[j]) && life_timed(h, m),
+        told_at(run, units, j, n, k, c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        run[k].slots[c].q.h3s.conn.v_closes() == 0,
+        !up(run, units, k, j),
+        m.acts[n] is Tick,
+    ensures
+        shuts(h, cfg, m, m.acts.take(n), m.acts[n]),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    let N = units.len() as int;
+    let (a0, b) = (led_of(run, units, k).0.ls[j].acts, whole_of(run, units, k)[j]);
+    lemma_there(h, cfg, run, units, ls, m, j, k);
+    crate::shut_ticks::lemma_closing_reason(h, cfg, run, units, ls, k, c);
+    assert(a0.take(a0.len() as int) =~= a0);
+    assert(!works_on(a0, a0.len() as int));
+    let v = crate::moved_over::lemma_reason_carried(h, cfg, ls[j], m, a0, b, a0.len() as int);
+    let (s, app, y) = choose|s: PacketKind, app: bool, y: u64| #[trigger] close_known(h, cfg, m, b.take(v), s, app, y);
+    lemma_still_on(h, cfg, run, units, j, k, N);
+    assert forall|i: int| b.len() <= i < m.acts.len() implies still_act(#[trigger] m.acts[i]) by {}
+    lemma_reason_shuts(h, cfg, m, b, v, n, s, app, y);
+}
+
+/// So each act that `told_why` says.
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: Life, j: int, n: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+        m == whole(run, units, ls)[j],
+        same_life(ls[j], m),
+        life_timed(h, ls[j]) && life_timed(h, m),
+        told_why(run, units, j, n),
+    ensures
+        may_go_on(h, cfg, m, m.acts.take(n)) || shuts(h, cfg, m, m.acts.take(n), m.acts[n]),
+{
+    let (k, c) = choose|k: int, c: ConnId| #[trigger] told_at(run, units, j, n, k, c);
+    assert(told_at(run, units, j, n, k, c));
+    let v = run[k].slots[c].q.h3s.conn;
+    if peer_end(v) {
+        let (a0, b) = (led_of(run, units, k).0.ls[j].acts, whole_of(run, units, k)[j]);
+        lemma_there(h, cfg, run, units, ls, m, j, k);
+        lemma_view_heard(h, cfg, run, units, ls, k, c);
+        assert(frames_in(h, b) == frames_in(h, a0)) by {
+            crate::strip::lemma_blind(h, a0);
+            crate::strip::lemma_blind(h, b);
+        }
+        let a = m.acts.take(n);
+        assert(b.is_prefix_of(a)) by {
+            assert forall|i: int| 0 <= i < b.len() implies b[i] == a[i] by {
+                assert(b[i] == m.acts[i]);
+            }
+        }
+        lemma_heard_stays(h, b, a);
+        reveal(may_go_on);
+    } else {
+        lemma_told_closing(h, cfg, run, units, ls, m, j, n, k, c);
+    }
 }
 
 } // verus!

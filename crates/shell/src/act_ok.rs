@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::order_run::viewed;
-use crate::shut_after::{lemma_shut_sent, shut_sent, walked_at};
+use crate::shut_after::{lemma_shut_sent, lemma_told_why, shut_sent, told_why, walked_at};
 use crate::aborted::*;
 #[allow(unused_imports)]
 use crate::came::*;
@@ -165,7 +165,8 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 
 /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled). Nothing of an act that `walked` says is
 /// proved on every path: one that no datagram has closed the connection before (`order_run::viewed`), or that is or follows a datagram
-/// sent after the connection was open (`shut_after::shut_sent`).
+/// sent after the connection was open (`shut_after::shut_sent`), or finds that the client closed or the reason of a close not yet sent
+/// (`shut_after::told_why`).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool) -> bool {
     // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told
@@ -2456,17 +2457,24 @@ proof fn lemma_life_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     assert(server_ok_run(h, cfg, y.run, y.units) && l.acts == whole_of(y.run, y.units, y.units.len() as int)[j]) by {
         reveal(accounted_by);
     }
-    lemma_walked_done(h, cfg, l, y.run, y.units, j);
+    lemma_walked_of(h, cfg, y, j);
+    lemma_walked_done(h, cfg, l, y.run, y.units, y.ls, j);
     lemma_life_ok(h, cfg, l, whole_uncut, walked);
 }
 
 /// What `walked_at` says of the turning acts of a life is so.
 #[verifier::spinoff_prover]
-proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, j: int)
+proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         closes_known(h, cfg, l),
         l.acts == whole_of(run, units, units.len() as int)[j],
+        crate::gone_told::run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+        l == crate::woven::whole(run, units, ls)[j],
+        same_life(ls[j], l),
+        life_timed(h, ls[j]) && life_timed(h, l),
         // as `paths_join` gives it
         forall|n: int| 0 <= n < l.acts.len() && #[trigger] viewed(run, units, j, n) && is_turning(l.acts[n]) ==> settled(h, cfg, l, l.acts.take(n)),
     ensures
@@ -2476,9 +2484,10 @@ proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSe
     hide(closes_known);
     hide(viewed);
     hide(shut_sent);
+    hide(told_why);
     hide(settled);
     assert forall|n: int| 0 <= n < l.acts.len() && #[trigger] walked_at(run, units, j, n) && is_turning(l.acts[n]) implies turn_done(h, cfg, l, n) by {
-        assert(viewed(run, units, j, n) || shut_sent(run, units, j, n)) by {
+        assert(viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n)) by {
             reveal(walked_at);
         }
         if viewed(run, units, j, n) {
@@ -2486,10 +2495,41 @@ proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSe
             assert(may_go_on(h, cfg, l, l.acts.take(n))) by {
                 reveal(may_go_on);
             }
-        } else {
+        } else if shut_sent(run, units, j, n) {
             lemma_shut_sent(h, cfg, l, run, units, j, n);
+        } else {
+            lemma_told_why(h, cfg, run, units, ls, l, j, n);
         }
         reveal(turn_done);
+    }
+}
+
+/// What `lemma_walked_done` takes of the account.
+#[verifier::spinoff_prover]
+proof fn lemma_walked_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
+    requires
+        accounted_by(h, cfg, y),
+        one_clock(h),
+        0 <= j < y.whole().len(),
+    ensures
+        crate::gone_told::run_told(h, cfg, y.run, y.units, y.ls),
+        0 <= j < y.ls.len(),
+        y.whole()[j] == crate::woven::whole(y.run, y.units, y.ls)[j],
+        same_life(y.ls[j], y.whole()[j]),
+        life_timed(h, y.ls[j]) && life_timed(h, y.whole()[j]),
+{
+    assert(life_timed(h, y.whole()[j]) && same_lives(y.ls, y.whole()) && life_timed(h, y.ls[j])) by {
+        reveal(accounted_by);
+    }
+    assert(same_life(y.ls[j], y.whole()[j])) by {
+        reveal(same_lives);
+    }
+    assert(crate::gone_told::run_told(h, cfg, y.run, y.units, y.ls)) by {
+        reveal(accounted_by);
+        assert(run_ok(h, cfg, y.run, y.units)) by {
+            reveal(server_ok_run);
+        }
+        reveal(crate::gone_told::run_told);
     }
 }
 

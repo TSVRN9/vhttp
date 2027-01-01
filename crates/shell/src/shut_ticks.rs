@@ -791,7 +791,7 @@ proof fn lemma_view_reason_moves(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_closing_reason(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+pub proof fn lemma_closing_reason(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
