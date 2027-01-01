@@ -21,7 +21,18 @@ The argument, as the route in docs/areas/cl-asleep24.md:
 - `Wake` is owed at `end_at`, which is the period of the first ending prefix, and none before the packet ends
   (`unended_upto`). The timer is no later than the deadline (`lemma_wake_none`).
 
-### What the case leaves
+## Out: `Wake` where our close answered that packet before the next clock read
+`uses_drain::answered_at_once`, `lemma_wake_answered`: the ordinary error path, a bad packet of the client's and our
+CONNECTION_CLOSE in the same turn. Closing or Draining, whatever it counts. The first close may restart the deadline
+(`shut::conn_shut`), to three PTOs after a time that is the packet's own, so `gone_wake`'s run lemmas for a period that a
+close restarts (`held`, `lemma_run_held`) give the same bound. `ended_took::lemma_took_unended` now asks that we had closed
+nothing before the packet only, not in all of the acts (a weaker `requires`).
+
+The case is stated of the acts: our close has the packet's time (`closes_for`). That it does is not proved. It need not:
+`uses_held::close_held` excuses a close that the amplification limit holds, and one sent after a later clock read restarts the
+deadline past `end_at`. Whether a run of ours does that was not checked.
+
+### What the first case leaves
 - Draining with a close counted that the connection's log does not have. The code counts only what `transmit` sends, but no
   relation quic exports says so of a move from Closing to Draining in the same call. It would take one more clause in quic.
 - A reason that only a `Read` after the packet shows (HTTP/3 read the bytes). `uses_took::took_and_ended` has the reading act
@@ -32,21 +43,13 @@ From the exclusions of `uses_rest::lives_asleep_rest`:
 
 | duty | state | what is left |
 |---|---|---|
-| `Wake` | Closing, Draining | ended by a `Read` after the last packet; by a stateless reset; by TLS or HTTP/3 with no packet; our close after another end; after `spent`; the Draining remainder above |
+| `Wake` | Closing, Draining | ended by a `Read` after the last packet; by a stateless reset; by TLS or HTTP/3 with no packet; our close after a later clock read than the packet that ended it; after `spent`; the Draining remainder above |
 | `Close` | Closing | one with no close sent that `uses_held::close_held` does not cover |
 | `Close` | Closed | ends that `spoke_and_ended`, `took_and_ended` and `tls_shut` do not cover |
 | received (`uses`) | not open, no end shown, `unshown` | none owed: asked by the premise's second half |
 | other than `Wake`, `Close` | Open | what `settled_duty`, `hs_settled`, `queued_duty`, `again_owed`, `unarmed_duty` and `rested_duty` do not cover |
 
 A client that moved waits for the path branches.
-
-**The largest of these by far** is the ordinary one: a packet of the client's breaks a rule and we answer with a
-CONNECTION_CLOSE. `closed_first` asks that every ending prefix of the acts has our close, which the prefix up to the bad packet
-has not, and `shut_by_packet` asks that we sent none. The first ending prefix is the packet's, so the period counts from its
-time, while quic restarts the deadline at the first close sent (`shut::conn_shut`). So the case needs the close to have gone
-before the next clock read: what `uses_close` proves for the `Close` duty is the place to look. It does not always: `uses_held::close_held` excuses a
-close that the amplification limit holds, and one sent later restarts the deadline past `end_at`. Whether a run of ours does
-that was not checked. Read, not proved.
 
 ## `spent` (`ended_arms::unended_left`): a finding on the statement, not proved
 `master::ending` holds from the first prefix at which `spent` held, for ever. Our server can be `spent` and still open: it

@@ -167,7 +167,7 @@ pub(crate) proof fn lemma_took_unended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
             &&& starts(a) && starts(b)
             &&& all_within(a, g.len() as int)
             &&& a.is_prefix_of(ms[j].acts)
-            &&& closed_by_us(g, a) is None
+            &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
             &&& 0 < s < a.len() && strip(b.take(v)) == strip(a.take(s))
             &&& 0 < v < b.len()
             &&& unended_left(g, cfg, ms[j], a, s)
@@ -319,7 +319,7 @@ proof fn lemma_rest(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, t: Life, a
         reads_heard(h, z),
         reads_heard(h, t),
         y.is_prefix_of(t.acts),
-        closed_by_us(g, a) is None,
+        closed_by_us(g, a.take(s)) is None,
         0 <= s < a.len(),
         0 <= v <= y.len(),
         alike(z, t, a.take(s), y.take(v)),
@@ -336,8 +336,7 @@ proof fn lemma_rest(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, t: Life, a
         assert(a.take(s).is_prefix_of(z.acts));
         lemma_front_within(a, g.len() as int, s);
         if closed_by_us(g, e) is Some {
-            crate::gone_wake::lemma_closed_stays(g, a, i, a.len() as int);
-            assert(a.take(a.len() as int) =~= a);
+            crate::gone_wake::lemma_closed_stays(g, a, i, s);
         }
         if closed_by_them(g, e) {
             lemma_them_on(g, a.take(s), i);

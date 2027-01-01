@@ -473,7 +473,7 @@ proof fn lemma_ends_late(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Se
 
 /// No view from the unit that ended the connection to view `i` that has sent no close is later than the first act by which we closed.
 #[verifier::spinoff_prover]
-proof fn lemma_views_in_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, e1: int)
+pub(crate) proof fn lemma_views_in_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, e1: int)
     requires
         one_clock(h),
         server_ok_run(h, cfg, run, units),

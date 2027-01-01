@@ -14,6 +14,7 @@ use crate::fair::view_sound;
 use crate::gone::*;
 use crate::gone_closed::lemma_same_kept;
 use crate::gone_first::{ended_first, lemma_first_before, lemma_first_place, lemma_took_blind, long_pto, took_far};
+use crate::gone_idle::clocked;
 use crate::gone_kept::*;
 use crate::gone_late::lemma_unit_at;
 use crate::gone_told::*;
@@ -33,7 +34,7 @@ use crate::took_run::{lemma_cut_at, lemma_packet_first, lemma_took_in, took_in};
 use crate::turn_lives::leads;
 use crate::uses_ended::*;
 use crate::outs::sent_log;
-use crate::uses_wake::{lemma_one_path, lemma_open_noted, lemma_timer_by, lemma_view_acts};
+use crate::uses_wake::{lemma_one_path, lemma_open_noted, lemma_timer_by, lemma_view_acts, lemma_views_in_time};
 use crate::wake::{armed, timer_of};
 use crate::woven::*;
 use crate::wrote::lemma_led_heard;
@@ -67,6 +68,22 @@ pub open spec fn still_ends(p: SpecQuicServer, q: SpecQuicServer) -> bool {
         &&& a.v_closes() == 0
         &&& b.lc.lc.deadline_spec() == a.lc.lc.deadline_spec()
     }
+}
+
+/// We closed for what the client's last packet brought before the clock was read again: the client stayed at one address, nothing was
+/// `spent` before that packet, we had sent no close before it, and our first came at the packet's own time. The period may restart then
+/// (`shut::conn_shut`), and ends no later.
+pub open spec fn answered_at_once(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    until_tick(l, n) matches Some(a) && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)) && exists|s: int, e: int| #[trigger] closes_for(
+        h.take(n), a, s, e) && took_far(a, s) && unended_left(h.take(n), cfg, l, a, s) && (closed_by_them(h.take(n), a.take(s + 1))
+        || must_close(h.take(n), cfg, l, a.take(s + 1)))
+}
+
+/// Act `e` of `a` has our first close or one after it, at the time of packet `s`, and none was sent before that packet.
+pub open spec fn closes_for(g: Seq<Ev>, a: Seq<Act>, s: int, e: int) -> bool {
+    &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
+    &&& 0 < e <= a.len() && closed_by_us(g, a.take(e)) is Some
+    &&& time_of(g, a.take(e)) == time_of(g, a.take(s + 1))
 }
 
 #[verifier::spinoff_prover]
@@ -219,8 +236,9 @@ proof fn lemma_none_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 spec fn left_in_time(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, n: SpecQuicServer) -> bool {
     let b = n.h3s.conn;
     &&& !(b.v_phase_spec() is Open)
-    &&& b.v_phase_spec() is Closing || b.v_phase_spec() is Draining ==> (b.lc.lc.deadline_spec() matches Some(d) && d <= time_of(g, a.take(s + 1))
-        + ended_for(g, cfg, z, a.take(s + 1), true))
+    &&& 3 * b.v_pto_spec() <= ended_for(g, cfg, z, a.take(s + 1), true)
+    &&& b.v_phase_spec() is Closing || b.v_phase_spec() is Draining ==> (b.lc.lc.deadline_spec() matches Some(d) && d <= spec_sat_add(
+        time_of(g, a.take(s + 1)), spec_sat3(b.v_pto_spec())))
 }
 
 /// The period of view `i`'s connection ends in time.
@@ -457,8 +475,7 @@ proof fn lemma_drain_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         ms == whole(run, units, ls),
         0 <= i < units.len(),
         run[i].slots.contains_key(c),
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining
-            && run[i].slots[c].q.h3s.conn.v_closes() == 0,
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
         armed(run[i], c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
@@ -473,7 +490,7 @@ proof fn lemma_drain_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             &&& strip(a) == strip(b) && starts(a) && starts(b)
             &&& all_within(a, g.len() as int)
             &&& a.is_prefix_of(ms[j].acts)
-            &&& closed_by_us(g, a) is None
+            &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
             &&& took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)))
         }),
     ensures
@@ -523,8 +540,7 @@ proof fn lemma_drain_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ms == whole(run, units, ls),
         0 <= i < units.len(),
         run[i].slots.contains_key(c),
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining
-            && run[i].slots[c].q.h3s.conn.v_closes() == 0,
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
         armed(run[i], c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
@@ -539,7 +555,7 @@ proof fn lemma_drain_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             &&& strip(a) == strip(b) && starts(a) && starts(b)
             &&& all_within(a, g.len() as int)
             &&& a.is_prefix_of(ms[j].acts)
-            &&& closed_by_us(g, a) is None
+            &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
             &&& took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)))
         }),
     ensures
@@ -636,6 +652,7 @@ proof fn lemma_drain_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& all_within(a, g.len() as int)
             &&& a.is_prefix_of(ms[j].acts)
             &&& closed_by_us(g, a) is None
+            &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
             &&& took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)))
         }),
     ensures
@@ -721,7 +738,165 @@ pub(crate) proof fn lemma_wake_drain(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: S
         }
     }
     crate::uses_took::lemma_lives(t, h, cfg, ls, ms, j);
+    assert(0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None) by {
+        assert(took_far(a, s));
+        if closed_by_us(g, a.take(s)) is Some {
+            lemma_closed_stays(g, a, s, a.len() as int);
+            assert(a.take(a.len() as int) =~= a);
+        }
+    }
     lemma_drain_run(h, cfg, run, units, ls, ms, i, c, j, x, s);
+    assert forall|tt: int| !#[trigger] owing(h, cfg, ms[j], pos(t.r, k), timer_of(v, c), Duty::Wake(tt)) by {
+        reveal(owing);
+        assert(!owes(g, cfg, ms[j], a, timer_of(v, c), Duty::Wake(tt)));
+    }
+}
+
+/// Its timer is due within the period, our close restarting it or not.
+#[verifier::spinoff_prover]
+proof fn lemma_answer_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, j: int, x: Addr, s: int, e: int) -> (u: u64)
+    requires
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        run[i].slots.contains_key(c),
+        run[m].slots.contains_key(c),
+        run[m].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        armed(run[i], c),
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ms.len(),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        clocked(h, ms[j]),
+        run[i].hist.is_prefix_of(h) && run[i].hist == h.take(run[i].hist.len() as int),
+        all_within(whole_of(run, units, i)[j], run[i].hist.len() as int),
+        whole_of(run, units, i)[j].is_prefix_of(ms[j].acts),
+        closes_for(run[i].hist, whole_of(run, units, i)[j], s, e),
+        left_in_time(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], s, run[m + 1].slots[c].q),
+    ensures
+        timer_of(run[i], c) == Some(u),
+        u <= time_of(run[i].hist, whole_of(run, units, i)[j].take(s + 1)) + ended_for(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j].take(s + 1), true),
+{
+    hide(server_ok_run);
+    let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+    let t1 = time_of(g, a.take(e));
+    let q = run[m + 1].slots[c].q;
+    let pto = q.h3s.conn.v_pto_spec();
+    lemma_run_len(h, cfg, run, units);
+    assert(stays(run, c, m, i)) by {
+        assert forall|k: int| m <= k <= i implies (#[trigger] run[k]).slots.contains_key(c) by {
+            if k > m {
+                assert(stays(run, c, m + 1, i));
+            }
+        }
+    }
+    lemma_views_in_time(h, cfg, run, units, ms, i, m, c, j, x, e);
+    lemma_open_noted(h, cfg, run, units, m, c);
+    lemma_run_noted(h, cfg, run, units, m, c);
+    assert(held(q, pto, t1)) by {
+        reveal(held);
+        reveal(noted);
+        reveal(left_in_time);
+    }
+    assert(stays(run, c, m + 1, i));
+    lemma_run_held(h, cfg, run, units, m + 1, i, c, pto, t1);
+    let d = run[i].slots[c].q.h3s.conn.lc.lc.deadline_spec();
+    assert(d matches Some(y) && y <= spec_sat_add(t1, spec_sat3(pto))) by {
+        reveal(held);
+    }
+    assert(3 * pto <= ended_for(g, cfg, ms[j], a.take(s + 1), true)) by {
+        reveal(left_in_time);
+    }
+    lemma_timer_by(run[i], c, d->0)
+}
+
+/// The case of our answer, over the run.
+#[verifier::spinoff_prover]
+proof fn lemma_answer_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, s: int, e: int)
+    requires
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        ms == whole(run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        armed(run[i], c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        reads_heard(h, ms[j]),
+        same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        clocked(h, ms[j]),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& g.is_prefix_of(h) && g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& strip(a) == strip(b) && starts(a) && starts(b)
+            &&& all_within(a, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& closes_for(g, a, s, e)
+            &&& took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)))
+        }),
+    ensures
+        forall|tt: int| !#[trigger] owes(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], timer_of(run[i], c), Duty::Wake(tt)),
+{
+    hide(server_ok_run);
+    let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+    let z = ms[j];
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    let m = lemma_drain_left(h, cfg, run, units, ls, ms, i, c, j, x, s);
+    let u = lemma_answer_timer(h, cfg, run, units, ms, i, m, c, j, x, s, e);
+    lemma_wake_none(h, g, cfg, z, a, s, u, u as int);
+}
+
+/// `Duty::Wake` of such a connection.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_wake_answered(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int)
+    requires
+        one_clock(h),
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        lives_told(h, cfg, ls),
+        reads_at(t.r, k),
+        0 <= j < ms.len(),
+        leads(t.run, t.units, t.at[k], c, j),
+        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closing || t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        answered_at_once(h, cfg, ms[j], pos(t.r, k)),
+    ensures
+        forall|tt: int| !#[trigger] owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Wake(tt)),
+{
+    let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
+    let a = until_tick(ms[j], n)->0;
+    let g = h.take(n);
+    let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
+    let (s, e) = choose|s: int, e: int| #[trigger] closes_for(g, a, s, e) && took_far(a, s) && unended_left(g, cfg, ms[j], a, s)
+        && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)));
+    lemma_ended_facts(t, h, cfg, ls, ms, j, c, k);
+    let v = t.r.views[k];
+    assert(armed(v, c)) by {
+        crate::soon::lemma_view_at(t, h, cfg, ls, ms, j, c, k);
+        assert(over_all(t.r, h)) by {
+            reveal(told_ok);
+        }
+        assert(view_sound(v)) by {
+            reveal(over_all);
+        }
+    }
+    crate::uses_took::lemma_lives(t, h, cfg, ls, ms, j);
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(told_ok);
+    }
+    crate::uses_ended::lemma_home_clocked(h, cfg, run, units, ls, i, j, ms[j], a, x);
+    lemma_answer_run(h, cfg, run, units, ls, ms, i, c, j, x, s, e);
     assert forall|tt: int| !#[trigger] owing(h, cfg, ms[j], pos(t.r, k), timer_of(v, c), Duty::Wake(tt)) by {
         reveal(owing);
         assert(!owes(g, cfg, ms[j], a, timer_of(v, c), Duty::Wake(tt)));
