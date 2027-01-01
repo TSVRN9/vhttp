@@ -283,6 +283,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
+            !(old(self).phase_spec() is Closed),
             old(bud).n() >= c_frame(f@),
             old(self).wf(),
             frame_wf(f@),
@@ -362,6 +363,7 @@ impl Connection {
     fn on_new_cid_frame(&mut self, Ghost(dcid): Ghost<Seq<u8>>, seq: u64, retire_prior_to: u64, cid: &[u8], reset_token: [u8; 16], rand: &[u8; RAND_LEN],
         Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
+            !(old(self).phase_spec() is Closed),
             old(bud).n() >= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             old(self).wf(),
             frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
@@ -460,7 +462,7 @@ impl Connection {
         }
         let ghost u0 = *self;
         proof {
-            if retire_prior_to == 0 && !s0.pend@.stranding {
+            if retire_prior_to == 0 && !s0.pend@.stranding && !s0.closed_spec() {
                 s0.lemma_weak_of_wf();
                 s0.paths.lemma_wf();
                 assert(s0.not_stale(s0.paths.active_spec()));

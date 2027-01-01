@@ -658,6 +658,7 @@ impl Connection {
     /// A 1-RTT packet on the active path goes to an active connection ID of the client's (RFC 9000 §19.16: none it retires).
     proof fn lemma_goes_active(&self, p: SpecOutPacket, q: PeerCids)
         requires
+            !self.closed_spec(),
             self.wf(),
             p.dcid == self.space_dcid(p.kind),
             q.entries() == self.peer_cids.entries(),
@@ -675,6 +676,7 @@ impl Connection {
     /// `p`, numbered from `c`'s space `p.kind`, joins `s` once `self` has taken its number.
     pub(super) proof fn lemma_built_push(&self, c: Connection, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket)
         requires
+            !c.closed_spec(),
             c.wf(),
             !c.pend@.stranding,
             c.built_ok(o, s),

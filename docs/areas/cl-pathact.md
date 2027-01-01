@@ -420,12 +420,11 @@ close (a connection that is not open logs no packet; that `peer_cids` stands is 
 `stopped_short`; and of `ids_kept`, that each path's record has the ID it has now, which quic's `ids_logged` says only of a connection
 that may still send. `lemma_road_timed` still assumes `unretired`.
 
-The last one, settled in quic (`conn_stranded`, `api_spec::p10a::records_but`): of a connection closed for want of an ID every path
-but the active one has its ID in its record. The active one has not, and stays so: it is given the current ID after the close, nothing
-goes under it there, and recording it would break the join of an ID's holders (`wf_hist`) with no fact gained. Test
-`stranded::the_active_path_of_a_silent_close_holds_an_id_nothing_went_under` (the ID had gone out under another path, which loses it).
-For shell this means `ids_kept`'s new conjunct is to be said of every path but the active one when the connection is stranded, and of
-the active one the current ID counts only by the record of the path that held it before; that step is not proved.
+The last one, settled in the server (docs/rca/2027-01-01-a-close-gave-an-id-nothing-went-under.md): a close for want of an ID moves
+none. The active path keeps the retired one (`wf_dcids` lets a closed connection's), and the current one stays with the path it went
+out under; if no other path holds it, the active one takes it and the connection stays open (`settle_without`). So of a stranded close
+every path's ID is in its record (`conn_stranded`, `api_spec::p10a::all_recorded`), which is `no_id::ids_kept`'s conjunct as it stands,
+and no invariant about paths that once sent the current ID is needed.
 
 Unusable paths, by reading (nothing proved). `paths_agree` has "the path is Validated iff the acts validate its address", so a
 validated address whose path cannot be used is one whose path is `mtu_failed`: `mtu_acts::lemma_too_small`. It takes four facts that no

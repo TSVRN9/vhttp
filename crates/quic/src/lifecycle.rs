@@ -537,6 +537,13 @@ impl Lifecycle {
         self.phase is Closing && self.owed && (self.closes == 0 || self.closes < CLOSES_MAX && n <= self.budget.budget_spec())
     }
 
+    /// One that may go is of a connection still closing.
+    pub proof fn lemma_may_send_closing(&self, n: u64)
+        ensures
+            self.may_send_spec(n) ==> self.phase_spec() is Closing,
+    {
+    }
+
     /// None goes but one that is owed.
     pub proof fn lemma_may_owed(&self, n: u64)
         ensures

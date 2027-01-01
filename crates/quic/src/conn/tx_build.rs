@@ -1361,6 +1361,7 @@ impl Connection {
             Connection::tx_ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
+        proof { reveal(parts::wf_dcids); }
         broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         proof { reveal(Connection::tx_frame); }
@@ -3891,6 +3892,7 @@ impl Connection {
             forall|now: u64| #[trigger] final(self).acks_later(now),
             Connection::streams_tx(Connection::unpolled(o), *final(self)),
     {
+        proof { reveal(parts::wf_dcids); }
         broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }

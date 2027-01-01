@@ -1127,7 +1127,7 @@ impl Connection {
                 self.paths.has(q) implies (self.paths.path(q).dcid matches Some(c) ==> used_cid(
                 self.peer_cids.entries(),
                 c,
-            ) || self.pend@.stranding && q == self.paths.active_spec() && !peer_has_cid(self.peer_cids.entries(), c)) by {
+            ) || (self.pend@.stranding || self.closed_spec()) && q == self.paths.active_spec() && !peer_has_cid(self.peer_cids.entries(), c)) by {
                 assert(o.paths.has(q));
             }
             assert(o.paths.path(o.paths.active_spec()).dcid is Some);

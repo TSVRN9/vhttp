@@ -1502,7 +1502,7 @@ impl Connection {
     }
 
     closed spec fn wf_dcids(&self) -> bool {
-        parts::wf_dcids(self.paths, self.peer_cids, self.pend@.stranding)
+        parts::wf_dcids(self.paths, self.peer_cids, self.pend@.stranding || self.lc.phase_spec() is Closed)
     }
 
     closed spec fn wf_pieces(&self) -> bool {

@@ -459,11 +459,11 @@ fn an_error_after_the_last_id_is_gone_ends_the_connection_silently() {
     assert!(t.c.close_info().is_none());
 }
 
-/// At that silent close the active path is given the current ID, D2, which went out under path 1 with its challenge, and path 1 loses it
-/// (§9.5). Nothing ever goes under it on path 0, and the record of the IDs path 0 was given does not take it; every other path's ID is in
-/// its record (`conn_stranded`, `api_spec::p10a::records_but`).
+/// At that silent close no ID changes paths: the active path keeps the retired one, and the current ID, D2, stays with path 1, under which
+/// it went out. The close used to give D2 to the active path, which nothing ever went under there
+/// (docs/rca/2027-01-01-a-close-gave-an-id-nothing-went-under.md).
 #[test]
-fn the_active_path_of_a_silent_close_holds_an_id_nothing_went_under() {
+fn a_silent_close_moves_no_id() {
     let mut t = open();
     t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
     t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
@@ -473,6 +473,6 @@ fn the_active_path_of_a_silent_close_holds_an_id_nothing_went_under() {
     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 2, D2)] };
     t.c.on_datagram_b(0, 1200, vec![p], None, 5_000, &rnd(40), true, Tracked::assume_new());
     assert_eq!(t.c.phase(), Phase::Closed);
-    assert_eq!((t.c.path_dcid(0), t.c.path_dcid(1)), (Some(D2.to_vec()), None));
+    assert_eq!((t.c.path_dcid(0), t.c.path_dcid(1)), (Some(D1.to_vec()), Some(D2.to_vec())));
     assert!(t.c.poll_transmit_b(6_000, Tracked::assume_new()).is_none());
 }
