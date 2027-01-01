@@ -3,6 +3,10 @@
 From `phase-cl-asleep23` (24aa8e881), as the task says. `phase-cl-joinlives` not merged. No change to master, no premise added,
 no server fault found.
 
+Ready: 05a17b753 (all the cases below). `quick.sh` of each changed shell module, its users and `h3::api_spec::h3_uni_on`, seeds 0-4;
+`cargo test -p shell -p h3`; textgate, proof-callers, stub-gate, check-quotes, duvet. No whole-crate run. The comment gate was not
+run on the last two code commits.
+
 ## Out: ends before the last datagram (row asleep-tls-end, second half), all arms of `must_close`
 `uses_ended::spoke_and_ended` no longer asks that no prefix of the acts until the last datagram sent had to close. It asks
 `ended_arms::unended_left`, which is `master::spent` alone. The argument: a reason that holds of a prefix holds of the whole acts,
