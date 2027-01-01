@@ -1,6 +1,6 @@
 # cl-joinport: phase-cl-joinlives (86f3125ad) ported onto phase-cl-batch15 (4b20d25de)
 
-Not ready. The shell type-checks but does not verify.
+The port verifies module by module; the merges listed at the end are not in it yet.
 
 ## Checked
 (filled in at the hand-over)
@@ -10,6 +10,10 @@ Not ready. The shell type-checks but does not verify.
   the turn's whole draw succeeded (docs/rca/2027-01-01-timer-draw-all-or-nothing.md).
 - The step relation: a timer unit with a fresh part (`theorem::conn_fresh`) ensures `v_short_refused`; with none, it
   issues nothing. joinlives instead had `timer_fresh` of every timer unit in `unit_turn`.
+
+## State of the gates
+- `scripts/proof-callers.sh` fails on the count alone (104 lines, `MAX_UNCALLED` = 98), and the rfc-quantity check on the allow list's digest
+  (joinlives' `allowed_qs_tp_err` line and its quictls vouch digests). Both are left to the merge.
 
 ## Open
 1. The new connection ID of a connection short of one is proved only where its redraw is not due and every timer so far had a fresh part
@@ -44,4 +48,5 @@ Not ready. The shell type-checks but does not verify.
 shutrest3 482449330, shutrest4 d82dbe395, asleep25 9e236ec58, pathact4 da15c4af2 (accepted head; was 1e5e15cba) (re-measure `Paths::on_response`,
 `lemma_path_open`, `sat_qs_rx_kp`, `receive_kept`, `lemma_pipe_grown` on five seeds), asleep26 5d08848df, recpaths16 317ef8e27, asleep27 f2f3a5f87, shutrest6 d71de3a6e,
 shutrest5 f93d4205e, recpaths17 ea568fc53 (road_left proved and gone; acts_left no longer takes held),
-sent1 1c6e77571 (aimed datagrams; `window_held` asks the path of closes alone).
+sent1 1c6e77571 (aimed datagrams; `window_held` asks the path of closes alone),
+shutrest7 427fe8e2d (server fix in quic: a later ACK does not shorten the closing period), sent2 39175a6d6, asleep28 bfc79a897.

@@ -2912,6 +2912,60 @@ proof fn lemma_sampled_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_due_upto(h, cfg, ls, run, units, k, led_of(run, units, k).0.who[c], x);
 }
 
+/// Where a timer unit begins: its connection's acts after it are those before it woven with what it did.
+proof fn lemma_timer_woven(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
+        units[i] matches Unit::Timer { now, rnd } && exists|ev: Seq<quic::h3s_event::AppEvent>| #[trigger] quictls::api_spec::qs_step::timeout_step(run[i].slots[c].q, now, rnd.conn,
+            run[i + 1].slots[c].q, ev),
+    ensures
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+            let j = w.who[c];
+            let (a, s, n) = (fs[j], old.slots[c], new.slots[c]);
+            let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+            let o = e.steps.len() as int;
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            &&& led_of(run, units, i + 1).0.who[c] == j && 0 <= j < w.ls.len()
+            &&& whole_of(run, units, i + 1)[j] == woven(r, n.addrs, false, o, a, xs)
+            &&& ld_ok(r) && all_judged(h, a) && 0 <= o <= r.steps.len()
+            &&& unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && grows(w.ls, w2.ls)
+            &&& acts_as(w2, acts_next(old, u, new, w))
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    let (a, s, n) = (fs[j], old.slots[c], new.slots[c]);
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_cfg_upto(h, cfg, run, units, i);
+    lemma_seen_at(h, cfg, run, units, i);
+    lemma_same_who(h, old, u, new, w, w2, c);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, false, o, a, xs));
+    assert(ld_ok(r) && all_judged(h, a) && 0 <= o <= r.steps.len()) by {
+        reveal(starts_at);
+    }
+    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+}
+
 /// The unit that ran the slot's timer, as the lemmas of one unit take it: at the unit's time, then what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
 pub proof fn lemma_timer_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr) -> (got: (LdEnv, Seq<Act>))
@@ -2942,21 +2996,8 @@ pub proof fn lemma_timer_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_unit_at(h, cfg, run, units, i);
     lemma_cfg_upto(h, cfg, run, units, i);
     lemma_seen_at(h, cfg, run, units, i);
-    lemma_same_who(h, old, u, new, w, w2, c);
-    lemma_unit_before(h, old, u, new, w, w2, c);
-    lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    lemma_timer_woven(h, cfg, run, units, i, c, x);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, false, o, a, xs));
-    assert(ld_ok(r) && all_judged(h, a) && 0 <= o <= r.steps.len()) by {
-        reveal(starts_at);
-    }
-    assert(unit_ok(old, u, new) && unit_turn(old, u) && world_ok(old, w) && grows(w.ls, w2.ls)) by {
-        reveal(unit_at);
-    }
-    assert(acts_as(w2, acts_next(old, u, new, w))) by {
-        reveal(led_next);
-    }
     lemma_stayed_back(h, old, u, new, w, w2, j, x);
     lemma_tps_grown(w, w2, ls);
     lemma_sampled_at(h, cfg, ls, run, units, i, c, x);
