@@ -502,6 +502,7 @@ impl Connection {
             gate_kept(o.view_spec(), b.view_spec(), path, len),
             gate_reads(o.view_spec(), b.view_spec(), path),
             no_room(b.view_spec(), path) == no_room(o.view_spec(), path),
+            crate::path::stays_home(o.paths, b.paths),
         ensures
             c.took_all(o, path, len, ps, e),
     {
@@ -548,6 +549,7 @@ impl Connection {
             c.now == b.now,
             c.peer_tp == b.peer_tp,
             c.peer_cids == b.peer_cids && c.hs_path == b.hs_path,
+            crate::path::stays_home(b.paths, c.paths),
         ensures
             c.took_all(o, path, len, ps, e),
     {

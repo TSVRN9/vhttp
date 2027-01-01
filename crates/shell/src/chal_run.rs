@@ -57,7 +57,7 @@ pub open spec fn sends_settled(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// A connection born in the unit has no challenge: none of its life's acts is a send.
 #[verifier::spinoff_prover]
-proof fn lemma_chal_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_chal_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -69,6 +69,8 @@ proof fn lemma_chal_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             let ps = run[k + 1].slots[c].q.h3s.conn.paths.paths;
             forall|q: PathId, s: int| ps.ever(q) && 0 <= s < tr(ps, q).len() ==> !((#[trigger] tr(ps, q)[s]) is Asked)
         }),
+        // and it has sent nothing
+        crate::amps::unsent_from(led_of(run, units, k + 1).0.ls[led_of(run, units, k + 1).0.who[c]].acts, 0),
 {
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (w, g) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
@@ -244,7 +246,7 @@ proof fn lemma_chain_first(old: SpecServer, c: ConnId, now: u64, new: SpecServer
 
 /// What a transmit's view says of the connection it is of, from the run.
 #[verifier::spinoff_prover]
-proof fn lemma_starts_run(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64,
+pub(crate) proof fn lemma_starts_run(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64,
     chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -309,7 +311,7 @@ proof fn lemma_starts_run(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 
 /// The unit's sends, as the led life has them.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_parts(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, w2: World, chain: Seq<SpecQuicServer>,
+pub(crate) proof fn lemma_sent_parts(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, w2: World, chain: Seq<SpecQuicServer>,
     paths: Seq<PathId>, j: int)
     requires
         world_ok(old, w),
@@ -359,7 +361,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new:
 
 /// The acts that the unit leaves connection `c`'s life keep its challenges waited.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_acts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, g: World,
+pub(crate) proof fn lemma_sent_acts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, g: World,
     fs: Seq<Seq<Act>>, chain: Seq<SpecQuicServer>, paths: Seq<PathId>)
     requires
         unit_at(h, old, Unit::Transmit { slot: c, now }, new, w, g),
@@ -379,6 +381,8 @@ proof fn lemma_sent_acts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSer
         settled_on(h, cfg, l, fs[w.who[c]], now, current_path(h, cfg, l, fs[w.who[c]])),
     ensures
         chal_told(h, cfg, l, whole_next(old, Unit::Transmit { slot: c, now }, new, w, g, fs)[w.who[c]], new.slots[c].q.h3s.conn.paths.paths, new.slots[c].addrs),
+        whole_next(old, Unit::Transmit { slot: c, now }, new, w, g, fs)[w.who[c]] == woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, true,
+            old.slots[c].q.h3s.conn.ld.steps.len() as int, fs[w.who[c]], g.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
 {
     let u = Unit::Transmit { slot: c, now };
     let j = w.who[c];
@@ -408,7 +412,7 @@ proof fn lemma_sent_acts_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecSer
 
 /// A transmit of `c`'s: the slot it is of, and its life, led before the unit and after it.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64) -> (j: int)
+pub(crate) proof fn lemma_sent_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, now: u64) -> (j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -570,52 +574,6 @@ pub proof fn lemma_chals_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             }
         }
     }
-}
-
-/// At the first view, where no connection is open.
-pub proof fn lemma_chals_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
-    ensures
-        chals_upto(h, cfg, ls, run, units, 0),
-{
-    reveal(chals_upto);
-    assert forall|k: int, c: ConnId| 0 <= k <= 0 && #[trigger] open_one(run, units, k, c) implies chals_at(h, cfg, ls, run, units, k, c) by {
-        lemma_no_slot(h, cfg, run, units, c);
-    }
-}
-
-#[verifier::spinoff_prover]
-pub proof fn lemma_chals_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        tps_as(led_of(run, units, units.len() as int).0, ls),
-        sends_settled(h, cfg, ls, run, units),
-        road_upto(h, cfg, ls, run, units, m),
-        rtts_upto(h, cfg, ls, run, units, m),
-        0 <= m <= units.len(),
-    ensures
-        chals_upto(h, cfg, ls, run, units, m),
-    decreases m,
-{
-    hide(server_ok_run);
-    if m == 0 {
-        lemma_chals_first(h, cfg, ls, run, units);
-    } else {
-        assert(road_upto(h, cfg, ls, run, units, m - 1) && rtts_upto(h, cfg, ls, run, units, m - 1)) by {
-            reveal(road_upto);
-            reveal(rtts_upto);
-        }
-        lemma_chals_upto(h, cfg, ls, run, units, m - 1);
-        assert(sends_settled_at(h, cfg, ls, run, units, m - 1));
-        lemma_chals_step(h, cfg, ls, run, units, m - 1);
-    }
-}
-
-/// No connection is open at the first view.
-proof fn lemma_no_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId)
-    ensures
-        !open_one(run, units, 0, c),
-{
 }
 
 } // verus!

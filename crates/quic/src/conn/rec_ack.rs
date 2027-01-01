@@ -593,6 +593,7 @@ fn rs_ack_sample(
 /// `rs_on_ack` once a range moved a record (RFC 9002 A.7 past its early return): the RTT sample when the Largest
 /// Acknowledged was held (`sample`, looked up before the ranges), the PTO backoff reset, the loss pass and the loss
 /// time: `rec_ack_after` at `now`.
+#[verifier::spinoff_prover]
 fn rs_ack_after(
     r: &mut RecSpaces,
     k: PacketKind,

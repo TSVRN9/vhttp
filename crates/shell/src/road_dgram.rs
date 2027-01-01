@@ -137,7 +137,7 @@ pub proof fn lemma_heard_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 
 /// The acts after the last packet move nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_went_stops(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, m: int)
+pub(crate) proof fn lemma_went_stops(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, m: int)
     requires
         0 <= n < m <= a.len(),
         a[m - 1] is Opened,
@@ -167,7 +167,7 @@ proof fn lemma_went_stops(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, m: int)
 
 /// No 1-RTT packet, no move.
 #[verifier::spinoff_prover]
-proof fn lemma_went_none(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr)
+pub(crate) proof fn lemma_went_none(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr)
     requires
         forall|i: int| 0 <= n <= i < a.len() && (#[trigger] a[i]) is Opened ==> !(a[i]->Opened_p.kind is OneRtt),
         0 <= n,
@@ -846,7 +846,7 @@ proof fn lemma_done_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServ
 
 /// The whole acts of the connection a datagram unit reaches: its own `heard_acts`, with the `Path` act where they need one.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_unit_pathed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1027,7 +1027,7 @@ proof fn lemma_view_address(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_view_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, g: Seq<Act>)
+pub(crate) proof fn lemma_view_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, g: Seq<Act>)
     requires
         j == led_of(run, units, k).0.who[c],
         g == whole_of(run, units, k)[j],
@@ -1067,7 +1067,7 @@ proof fn lemma_pathed_on(hn: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, b: S
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_pathed_road(hn: Seq<Ev>, h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, g: Seq<Act>)
+pub(crate) proof fn lemma_pathed_road(hn: Seq<Ev>, h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, g: Seq<Act>)
     requires
         0 <= n <= a.len(),
         hn.is_prefix_of(h),

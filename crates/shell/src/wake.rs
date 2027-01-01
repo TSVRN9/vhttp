@@ -11,6 +11,8 @@ use vstd::prelude::*;
 use crate::theorem::*;
 #[allow(unused_imports)]
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use crate::served_paths::{may_send, paths_served};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::{deadline_ok, timer_due};
 #[allow(unused_imports)]
@@ -86,12 +88,39 @@ pub open spec fn moved_run(old: SpecServer, now: u64, new: SpecServer) -> bool {
         ==> timers_run(old, c, now)
 }
 
+/// An open connection that a transmit's unit polled, whether it sent or not, had no validation over on any of its paths.
+#[verifier::opaque]
+pub open spec fn sent_run(old: SpecServer, c: ConnId, now: u64) -> bool {
+    now < u64::MAX && old.slots.contains_key(c) && conn_open(old.slots[c].q) ==> paths_served(old.slots[c].q, now)
+}
+
+/// A transmit of a slot that is not open needs nothing.
+pub proof fn lemma_sent_none(old: SpecServer, c: ConnId, now: u64)
+    requires
+        old.slots.contains_key(c) ==> !conn_open(old.slots[c].q),
+    ensures
+        sent_run(old, c, now),
+{
+    reveal(sent_run);
+}
+
+/// `sent_run` from what may be sent (`served_paths::may_send`).
+pub proof fn lemma_sent_run(old: SpecServer, c: ConnId, now: u64)
+    requires
+        now < u64::MAX && old.slots.contains_key(c) ==> may_send(old.slots[c].q, now),
+    ensures
+        sent_run(old, c, now),
+{
+    reveal(sent_run);
+}
+
 /// The connection a datagram's or a backlog's unit works for had its due timers served before it: the datagram's is the one
-/// its route names, the backlog's the one the unit moved.
+/// its route names, the backlog's the one the unit moved. So before a send: no path's validation is over (`served_paths`).
 pub open spec fn worked_run(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     match u {
         Unit::Datagram { d, now, .. } => routed_run(old, d, now),
         Unit::Pump { now, .. } => moved_run(old, now, new),
+        Unit::Transmit { slot, now } => sent_run(old, slot, now),
         _ => true,
     }
 }

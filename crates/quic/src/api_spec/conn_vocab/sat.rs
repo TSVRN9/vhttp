@@ -430,6 +430,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         n.lc.idle == o.lc.idle,
         n.hs.ids == o.hs.ids,
         packets.len() == 0,
+        crate::path::stays_home(o.paths.paths, n.paths.paths),
     ensures
         crate::conn::rx_rec_steps(o.rs, n.rs, o.ld, n.ld, path, packets, now, tp, n.v_rx_rec_req(o, path), crate::conn::paths_in(n.v_rx_paths(o, len, rand), first)),
         n.v_crypto_came(o, packets),
@@ -602,6 +603,7 @@ proof fn lemma_sat_moved_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, t
         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
         o.hs.hs_path == 0,
         o.paths.paths.wf() ==> n.paths.paths.wf(),
+        crate::path::stays_home(o.paths.paths, n.paths.paths),
     ensures
         crate::api_spec::ld_resp::dgram_moved(o.ld, n.ld, o.paths.paths, n.paths.paths, o.hs.hs_path, 0, seq![p], seq![true], now, tp),
 {
@@ -670,6 +672,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         o.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         o.hs.hs_path == 0,
         crate::rfc_conn::conn_took_logged(o, n, 0, 1200, 0, seq![p], None, seq![true]),
+        crate::path::stays_home(o.paths.paths, n.paths.paths),
     ensures
         n.v_crypto_came(o, seq![p]),
         exists|took: Seq<bool>| took.len() == 1 && #[trigger] n.v_dgram_in(o, seq![p], took, None) && (n.v_phase_spec() is Open

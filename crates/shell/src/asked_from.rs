@@ -211,7 +211,7 @@ proof fn lemma_in_len(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// A frame of a datagram's packets is a frame of one of them.
-proof fn lemma_frame_in(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, k: int) -> (j: int)
+pub(crate) proof fn lemma_frame_in(now: u64, to: Addr, ps: Seq<quic::datagram::SpecOutPacket>, k: int) -> (j: int)
     requires
         0 <= k < frames_of(now, to, ps).len(),
     ensures

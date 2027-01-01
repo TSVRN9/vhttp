@@ -97,7 +97,7 @@ proof fn lemma_dated_on(h: Seq<Ev>, a: Seq<Act>, x: Seq<RxPkt>, b: Seq<Act>, y: 
 }
 
 /// While no clock is read the time stays.
-proof fn lemma_time_stays(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int)
+pub(crate) proof fn lemma_time_stays(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         a.len() > 0,
         a.is_prefix_of(b),

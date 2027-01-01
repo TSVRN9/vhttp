@@ -969,7 +969,7 @@ fn handshake_through_every_call_then_retire() {
     let (mut s, mut c, log) = established();
     assert!(done(&log), "no HANDSHAKE_DONE");
     assert!(est(&s));
-    s.on_timeout(NOW, &[0u8; quic::conn::RAND_LEN], Tracked::assume_new());
+    s.on_timeout(NOW, &[0u8; quic::conn::RAND_LEN], true, Tracked::assume_new());
     let mut log = Vec::new();
     pull_server(&mut s, &mut c, &mut log);
     let _ = s.next_timeout(Tracked::assume_new());

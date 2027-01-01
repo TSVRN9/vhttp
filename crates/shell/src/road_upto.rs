@@ -293,7 +293,7 @@ pub proof fn lemma_tick_road(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, 
 }
 
 /// No step ran, so the acts are put as they came.
-proof fn lemma_woven_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
+pub(crate) proof fn lemma_woven_stepless(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
     ensures
         woven(r, addrs, tx, r.steps.len() as int, b, xs) == put_all(b, xs),
 {
@@ -686,8 +686,9 @@ pub(crate) proof fn lemma_active_address(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     assert(s.addrs.dom().contains(q));
 }
 
-/// A timer after which the unit writes where it went (`woven::strays`) keeps the road: the last act says the server's path, or
-/// opened a packet from there that the connection follows.
+/// A timer that changed the server's path keeps the road: the last act says the server's path or opened a packet from there that the
+/// connection follows, or the acts have the server there already (`woven::strayed`).
+#[verifier::spinoff_prover]
 pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         0 <= k < units.len(),
@@ -696,6 +697,9 @@ pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
         led_of(run, units, k + 1).0.who.contains_key(c),
         0 <= led_of(run, units, k + 1).0.who[c] < led_of(run, units, k + 1).0.ls.len(),
         run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k + 1].slots[c].addrs.contains_key(run[k + 1].slots[c].q.h3s.conn.paths.paths.active_spec()),
+        run[k + 1].cfg == cfg,
+        ls[led_of(run, units, k + 1).0.who[c]].tp == run[k + 1].slots[c].q.tls.tp,
         whole_of(run, units, k + 1)[led_of(run, units, k + 1).0.who[c]].len() > 0,
         run[k + 1].hist.is_prefix_of(h),
         ({
@@ -722,14 +726,18 @@ pub proof fn lemma_road_strayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
         if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 }, b, w2.ls[j].acts.skip(n)), b.len() as int,
         road(old, c), road(new, c));
     assert(a == strayed(old, u, new, c, g));
-    if g.len() > 0 && !(crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c)) {
-        assert(a.last() == Act::Path { to: road(new, c) });
-    } else {
+    if crate::pathed::follows(g) && ev_peer(new.hist[g.last()->Opened_at]) == road(new, c) {
         assert(a == g);
-        assert(crate::pathed::follows(a));
         assert(new.hist[a.last()->Opened_at] == h[a.last()->Opened_at]);
+        assert(current_path(h, cfg, ls[j], a) == road(new, c));
+    } else if a != g {
+        assert(a.last() == Act::Path { to: road(new, c) });
+        assert(current_path(h, cfg, ls[j], a) == road(new, c));
+    } else {
+        assert(g.len() > 0);
+        assert(!off_stated(new, c, g));
+        assert(stated_at(h, new.cfg, ls[j], g, road(new, c)));
     }
-    assert(current_path(h, cfg, ls[j], a) == road(new, c));
 }
 
 } // verus!

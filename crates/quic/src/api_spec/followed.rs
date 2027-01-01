@@ -34,6 +34,34 @@ pub open spec fn rx_followed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
     &&& n.v_phase_spec() is Open && n.rx_log.len() > o.rx_log.len() && n.rx_log.last().p.kind is OneRtt && highest(n.rx_log, n.rx_log.last().p.pn)
         ==> path_followed(n.paths.paths, path, n.rx_log.last().p.frames, n.cids.peer_cids, n.hs.hs_path)
     &&& n.v_phase_spec() is Open && n.rx_log.len() <= o.rx_log.len() ==> n.paths.paths.active_spec() == o.paths.paths.active_spec()
+    &&& n.v_phase_spec() is Open ==> homed_since(o.paths.paths, n.paths.paths, path, n.rx_log, o.rx_log.len() as int)
+}
+
+/// A packet of `l` from `from` on was a 1-RTT packet that did more than probe.
+pub open spec fn moved_since(l: Seq<RxPkt>, from: int) -> bool {
+    exists|i: int| from <= i < l.len() && (#[trigger] l[i]).p.kind is OneRtt && !frames_probe(l[i].p.frames)
+}
+
+/// From `a` to `b`, over the packets of `l` from `from` on: the connection left no usable active path for one that is not,
+/// but for `path`, on a packet that did more than probe.
+pub open spec fn homed_since(a: crate::path::Paths, b: crate::path::Paths, path: PathId, l: Seq<RxPkt>, from: int) -> bool {
+    crate::path::stays_home(a, b) || b.active_spec() == path && moved_since(l, from)
+}
+
+proof fn lemma_homed_push(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, path: PathId, l: Seq<RxPkt>, x: RxPkt, from: int)
+    requires
+        0 <= from <= l.len(),
+        homed_since(a, b, path, l, from),
+        crate::api_spec::ld_resp::homed(b, c, path, x.p.kind, x.p.frames),
+    ensures
+        homed_since(a, c, path, l.push(x), from),
+{
+    let m = l.push(x);
+    assert(m[l.len() as int] == x);
+    if moved_since(l, from) {
+        let i = choose|i: int| from <= i < l.len() && (#[trigger] l[i]).p.kind is OneRtt && !frames_probe(l[i].p.frames);
+        assert(m[i] == l[i]);
+    }
 }
 
 /// The 1-RTT record of `v` holds packets of `l` alone, and its largest number is one of them.
@@ -58,15 +86,18 @@ proof fn lemma_has_push(l: Seq<RxPkt>, x: RxPkt, k: PacketKind, q: u64)
 
 /// The packets `ps` from `v` to `v2`, `l` processed before them: the last one processed, if any.
 proof fn lemma_marks_followed(l: Seq<RxPkt>, now: u64, sent: nat, v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>,
-    v2: SpecConn)
+    v2: SpecConn, o: crate::path::Paths, from: int)
     requires
         marks_run(v, path, len, first, ps, took, v2),
         top_in(v, l),
+        0 <= from <= l.len(),
+        homed_since(o, v.paths.paths, path, l, from),
     ensures
         ({
             let a = marked_pkts(path, now, sent, ps, took);
             let x = (l + a).last();
             &&& top_in(v2, l + a)
+            &&& homed_since(o, v2.paths.paths, path, l + a, from)
             &&& a.len() == 0 ==> v2 == v
             &&& a.len() > 0 && x.p.kind is OneRtt && highest(l + a, x.p.pn) ==> path_followed(v2.paths.paths, path, x.p.frames, v2.cids.peer_cids, v2.hs.hs_path)
         }),
@@ -80,13 +111,14 @@ proof fn lemma_marks_followed(l: Seq<RxPkt>, now: u64, sent: nat, v: SpecConn, p
         let p = ps.last();
         let m = choose|m: SpecConn| marks_run(v, path, len, first, ps.drop_last(), took.drop_last(), m) && #[trigger] packet_runs(m, path, len, first, p, v2)
             && took.last() == packet_taken(m, path, len, first, p);
-        lemma_marks_followed(l, now, sent, v, path, len, first, ps.drop_last(), took.drop_last(), m);
+        lemma_marks_followed(l, now, sent, v, path, len, first, ps.drop_last(), took.drop_last(), m, o, from);
         lemma_marked_less(path, now, sent, ps, took.drop_last());
         reveal(packet_runs);
         let b = marked_pkts(path, now, sent, ps, took.drop_last());
         if took.last() {
             lemma_one_followed(l + b, RxPkt { path, now, sent, p }, m, v2);
             assert(l + a =~= (l + b).push(RxPkt { path, now, sent, p }));
+            lemma_homed_push(o, m.paths.paths, v2.paths.paths, path, l + b, RxPkt { path, now, sent, p }, from);
         }
     }
 }
@@ -112,6 +144,7 @@ proof fn lemma_one_followed(l: Seq<RxPkt>, x: RxPkt, m: SpecConn, v2: SpecConn)
     ensures
         top_in(v2, l.push(x)),
         x.p.kind is OneRtt && highest(l.push(x), x.p.pn) ==> path_followed(v2.paths.paths, x.path, x.p.frames, v2.cids.peer_cids, v2.hs.hs_path),
+        crate::api_spec::ld_resp::homed(m.paths.paths, v2.paths.paths, x.path, x.p.kind, x.p.frames),
 {
     reveal(gate_moves);
     let k = PacketKind::OneRtt;
@@ -164,7 +197,7 @@ pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: u
             }
             assert(rec_plain(o.v_recv(k)));
         }
-        lemma_marks_followed(o.rx_log, now, sent, v0, path, len, ps[0].dcid, ps.take(i), took.take(i), v);
+        lemma_marks_followed(o.rx_log, now, sent, v0, path, len, ps[0].dcid, ps.take(i), took.take(i), v, o.paths.paths, o.rx_log.len() as int);
         lemma_marked_prefix(path, now, sent, ps, took, i);
         assert(paths_stand(n.paths.paths, v.paths.paths)) by {
             reveal(crate::conn::packets_from);
@@ -238,6 +271,7 @@ pub proof fn lemma_followed_next(a: SpecConn, b: SpecConn, c: SpecConn, path: Pa
     requires
         a.rx_log.len() <= b.rx_log.len() <= c.rx_log.len(),
         c.rx_log.len() == b.rx_log.len() ==> c.rx_log == b.rx_log,
+        b.rx_log == c.rx_log.take(b.rx_log.len() as int),
         b.rx_log.len() > a.rx_log.len() ==> !(b.rx_log.last().p.kind is OneRtt),
         rx_followed(b, c, path),
         rx_followed(a, b, path),
@@ -246,6 +280,17 @@ pub proof fn lemma_followed_next(a: SpecConn, b: SpecConn, c: SpecConn, path: Pa
         rx_followed(a, c, path),
 {
     reveal(rx_followed);
+    if c.v_phase_spec() is Open {
+        let from = a.rx_log.len() as int;
+        if moved_since(b.rx_log, from) {
+            let i = choose|i: int| from <= i < b.rx_log.len() && (#[trigger] b.rx_log[i]).p.kind is OneRtt && !frames_probe(b.rx_log[i].p.frames);
+            assert(c.rx_log[i] == b.rx_log[i]);
+        }
+        if moved_since(c.rx_log, b.rx_log.len() as int) {
+            let i = choose|i: int| b.rx_log.len() <= i < c.rx_log.len() && (#[trigger] c.rx_log[i]).p.kind is OneRtt && !frames_probe(c.rx_log[i].p.frames);
+            assert(from <= i);
+        }
+    }
 }
 
 } // verus!

@@ -176,6 +176,8 @@ pub mod paths_fits;
 #[cfg(verus_keep_ghost)]
 pub mod paths_fits_run;
 #[cfg(verus_keep_ghost)]
+pub mod sent_aimed;
+#[cfg(verus_keep_ghost)]
 pub mod paths_run;
 #[cfg(verus_keep_ghost)]
 pub mod paths_carry;
@@ -401,11 +403,47 @@ pub mod paths_join;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod calm_road;
+// No validation on a path is over when the connection sends (rows mm-late-answer, mm-rec-paths).
+pub mod served_paths;
+#[cfg(verus_keep_ghost)]
+pub mod served_run;
 // `master::waits_until` against the connection's `conn_chal_pto`, at a view (row mm-rec-paths).
 #[cfg(verus_keep_ghost)]
 pub mod chal_wait;
 #[cfg(verus_keep_ghost)]
+pub mod chal_answered;
+#[cfg(verus_keep_ghost)]
+pub mod chal_sends;
+#[cfg(verus_keep_ghost)]
+pub mod chal_live_run;
+#[cfg(verus_keep_ghost)]
 pub mod chal_due;
+#[cfg(verus_keep_ghost)]
+pub mod met_paths;
+#[cfg(verus_keep_ghost)]
+pub mod met_road;
+#[cfg(verus_keep_ghost)]
+pub mod met_steps;
+#[cfg(verus_keep_ghost)]
+pub mod met_units;
+#[cfg(verus_keep_ghost)]
+pub mod met_sends;
+#[cfg(verus_keep_ghost)]
+pub mod met_chain;
+#[cfg(verus_keep_ghost)]
+pub mod met_timer;
+#[cfg(verus_keep_ghost)]
+pub mod met_table;
+#[cfg(verus_keep_ghost)]
+pub mod met_born;
+#[cfg(verus_keep_ghost)]
+pub mod met_views;
+#[cfg(verus_keep_ghost)]
+pub mod met_waits;
+#[cfg(verus_keep_ghost)]
+pub mod met_waits_chain;
+#[cfg(verus_keep_ghost)]
+pub mod met_waits_table;
 #[cfg(verus_keep_ghost)]
 pub mod chal_dgram;
 #[cfg(verus_keep_ghost)]
@@ -424,6 +462,15 @@ pub mod chal_still;
 pub mod chal_unit;
 #[cfg(verus_keep_ghost)]
 pub mod chal_went;
+// the one induction over the run that gives `sends_settled` and `dg_left`
+#[cfg(verus_keep_ghost)]
+pub mod settled_due;
+#[cfg(verus_keep_ghost)]
+mod settled_joined;
+#[cfg(verus_keep_ghost)]
+pub mod settled_run;
+#[cfg(verus_keep_ghost)]
+pub mod settled_waits;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]

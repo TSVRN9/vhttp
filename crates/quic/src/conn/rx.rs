@@ -391,6 +391,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             paths_idle(old(self).paths, final(self).paths),
             final(self).wf(),
             final(self).settled(),
@@ -480,6 +481,7 @@ impl Connection {
             old(self).complete,
             cx.path == path,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
             forall|k: PacketKind| #[trigger] final(self).recv(k) == old(self).recv(k),
@@ -619,6 +621,7 @@ impl Connection {
             // The PTO that a closing period was given stays (RFC 9000 §10.2): a path is added only to an open connection.
             old(self).phase_spec() is Open,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
             paths_idle(old(self).paths, final(self).paths),
@@ -662,7 +665,14 @@ impl Connection {
             return true;
         }
         let ok = self.admit_path(path);
-        proof { reveal(Connection::dgram_frame); }
+        proof {
+            reveal(Connection::dgram_frame);
+            assert(old(self).paths.wf()) by { reveal(parts::wf_parts); }
+            old(self).paths.lemma_wf();
+            let a = old(self).paths.active_spec();
+            assert(old(self).paths.has(a));
+            assert(self.paths.path(a) == old(self).paths.path(a));
+        }
         ok
     }
 
@@ -901,6 +911,7 @@ impl Connection {
             old(self).settled(),
             old(self).paths.has(path),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             paths_idle(old(self).paths, final(self).paths),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -1945,6 +1956,7 @@ impl Connection {
             c.phase_spec() is Open ==> sc.phase_spec() is Open,
             c.took_all(sc, path, len, ps, e),
             conn_frames_judged(sc.view_spec(), c.view_spec(), path, len, ps, e),
+            crate::path::stays_home(o.paths, sc.paths),
         ensures
             c.took_all(o, path, len, ps, e),
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, e),
@@ -1987,6 +1999,7 @@ impl Connection {
             c.took_all(sc, cx.path, len, cx.packets, e),
             conn_frames_judged(sc.view_spec(), c.view_spec(), cx.path, len, cx.packets, e),
             exists|v: Seq<RxRecEv>| #[trigger] Connection::rx_work(sc, c, v, cx),
+            crate::path::stays_home(o.paths, sc.paths),
         ensures
             c.took_all(o, cx.path, len, cx.packets, e),
             conn_frames_judged(o.view_spec(), c.view_spec(), cx.path, len, cx.packets, e),
@@ -3330,6 +3343,7 @@ impl Connection {
                 Connection::lemma_quiet_streams(*old(self), *self, SpecFrame::Ping);
                 Connection::lemma_idle_none(*old(self), *self);
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+                assert(crate::path::stays_home(old(self).paths, self.paths));
                 Connection::lemma_admitted_took(*old(self), *self, path, cx.packets[i]);
             }
         }
@@ -3469,6 +3483,7 @@ impl Connection {
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
@@ -3766,6 +3781,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
@@ -3950,6 +3966,9 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
         ensures
+            // RFC 9000 §9.3: no move but to a usable path, or to that of a packet that did more than probe.
+            final(self).paths.active_spec() != old(self).paths.active_spec() || crate::path::usable(old(self).paths.path(old(self).paths.active_spec()))
+                ==> crate::path::usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).paths.active_spec() == path && k is OneRtt && non_probing,
             final(bud).asked() <= old(bud).asked() + 8 * crate::ask::m_cid() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
@@ -4283,6 +4302,8 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
+            // RFC 9000 §9.3.2: a frame moves the connection only to a usable path.
+            crate::path::stays_home(old(self).paths, final(self).paths),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frame_load(f@),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
@@ -4436,6 +4457,7 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frame_load(f@),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
             r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
@@ -4554,6 +4576,7 @@ impl Connection {
             cx.tp == old(self).peer_ack_tp_spec(),
             frame_still(f@),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
             final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
             final(self).amp_grew(*old(self)),
@@ -4640,6 +4663,7 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_frame(f@) + old(self).open_debt() + c_open(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frame_load(f@),
             r is Ok && final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
             r is Ok && final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, seq![f@]),

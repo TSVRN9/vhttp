@@ -16,6 +16,7 @@ impl Connection {
         requires
             old(self).streams matches Some(s) ==> s.wf() && old(self).dead is None,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             Connection::n9_kept(*old(self), *final(self)),
             *final(self) == (Connection { streams: None, dead: final(self).dead, ..*old(self) }),
             old(self).streams is None ==> final(self).dead == old(self).dead,

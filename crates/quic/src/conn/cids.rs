@@ -633,6 +633,7 @@ impl Connection {
             old(self).paths.has(q),
             old(self).may_drop(q),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             Connection::ids_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
@@ -707,6 +708,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
             old(bud).n() - final(bud).n() <= c_assign(),
             final(self).lc == old(self).lc,
@@ -753,6 +755,7 @@ impl Connection {
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             final(self).lc == old(self).lc,
@@ -1001,6 +1004,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_assign_bare(),
             final(self).lc == old(self).lc,
@@ -1086,6 +1090,7 @@ impl Connection {
             old(bud).n() >= c_owed(),
             old(self).wf(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 640 + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_owed(),
             final(self).lc == old(self).lc,
@@ -1108,6 +1113,7 @@ impl Connection {
         while i < n
             invariant
                 bud.asked() <= old(bud).asked() + 40 * i + 2 * m_cid(),
+                crate::path::stays_home(old(self).paths, self.paths),
                 self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
@@ -1552,6 +1558,7 @@ impl Connection {
             old(self).paths.has(path),
             forall|q: PathId| #[trigger] old(self).paths.has(q) ==> old(self).not_stale(q),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_part(),
             final(self).lc == old(self).lc,
@@ -1603,6 +1610,7 @@ impl Connection {
             forall|q: PathId| #[trigger] old(self).paths.has(q) && !old(self).pair_ok(q, path)
                 ==> Connection::rank_of(old(self).paths.path(q)) <= Connection::rank_of(old(self).paths.path(g)),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_path_walk() + crate::cid::c_pc_walk(),
             final(self).lc == old(self).lc,
@@ -1652,6 +1660,7 @@ impl Connection {
                 }
             }
             Connection::lemma_parted(s0, s2, *self, path, w, wins);
+            Connection::lemma_parted_home(s0, s2, *self, path, wins);
         }
     }
 
@@ -1676,6 +1685,7 @@ impl Connection {
             final(self).paths.active_spec() == a || *final(self) == *old(self) && old(self).paths.path(a).dcid is None
                 && crate::api_spec::p10a::all_used(old(self).peer_cids.entries()),
             Connection::parting(*old(self), *final(self)),
+            forall|q: PathId| #[trigger] Connection::same_proof(old(self).paths.path(q), final(self).paths.path(q)),
     {
         proof {
             reveal(Connection::parting);
@@ -1705,6 +1715,24 @@ impl Connection {
                 assert(self.paths.path(q) == s1.paths.path(q));
             }
         }
+    }
+
+    /// The split, and the way back, moved no proof of a path: an active path that stays was as usable as before.
+    proof fn lemma_parted_home(o: Connection, m: Connection, c: Connection, path: PathId, wins: bool)
+        requires
+            o.paths.has(o.paths.active_spec()),
+            wins ==> Connection::yielded(o, m, path),
+            !wins ==> forall|q: PathId| q != path ==> #[trigger] m.paths.path(q) == o.paths.path(q),
+            !wins ==> Connection::same_proof(o.paths.path(path), m.paths.path(path)),
+            forall|q: PathId| #[trigger] c.paths.has(q) == o.paths.has(q),
+            forall|q: PathId| #[trigger] Connection::same_proof(m.paths.path(q), c.paths.path(q)),
+            c.paths.active_spec() != o.paths.active_spec() ==> crate::path::usable(c.paths.path(c.paths.active_spec())),
+        ensures
+            crate::path::stays_home(o.paths, c.paths),
+    {
+        let a = o.paths.active_spec();
+        assert(Connection::same_proof(m.paths.path(a), c.paths.path(a)));
+        assert(Connection::same_proof(o.paths.path(a), m.paths.path(a)));
     }
 
     /// `part_paths` robbed no path: the split left `m`, `w` with the ID, and the active path of `o` then took one or did not.
@@ -2091,6 +2119,7 @@ impl Connection {
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 3 * m_cid(),
             old(bud).n() - final(bud).n() <= c_part(),
             // C8: no close here (docs/design/rfcq-verus.md).
@@ -2464,6 +2493,7 @@ impl Connection {
             cur@.len() <= MAX_CID_LEN,
             peer_has_cid(old(self).peer_cids.entries(), cur@),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_path_walk(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
@@ -2601,6 +2631,7 @@ impl Connection {
                 #[trigger] old(self).paths.has(r) && r != a && old(self).paths.path(r).dcid == Some(cur@)
                     ==> old(self).paths.path(r).peer_used == old(self).paths.path(a).peer_used,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= m_cid(),
             final(self).lc == old(self).lc,
@@ -2644,6 +2675,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             !old(self).not_stale(a),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
             old(bud).n() - final(bud).n() <= c_rw_active(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
@@ -2678,6 +2710,7 @@ impl Connection {
         hide(Connection::peer_used_kept);
         hide(kept);
         hide(Connection::stranded);  // opened where it is proved (rlimit)
+        hide(crate::path::stays_home);  // each branch's callee states it whole (rlimit)
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -2720,6 +2753,7 @@ impl Connection {
             forall|i: int| 0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3,
             old(self).two_paths(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + m_cid(),
             old(bud).n() - final(bud).n() <= c_home() + c_path_walk(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
@@ -2782,6 +2816,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_rw_path(),
             final(self).lc == old(self).lc,
@@ -2854,6 +2889,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
             old(bud).n() - final(bud).n() <= c_home_first(),
             final(self).lc == old(self).lc,
@@ -2926,6 +2962,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 8 * m_cid(),
             old(bud).n() - final(bud).n() <= c_home_first() + crate::cid::c_pc_walk() + c_rw_active(),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -2971,6 +3008,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 8 * m_cid() + 640,
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
@@ -3006,6 +3044,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 8 * m_cid() + 640,
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -3047,6 +3086,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 640,
             old(bud).n() - final(bud).n() <= c_path_walk() * (1 + c_rw_path()),
             final(self).lc == old(self).lc,
@@ -3075,6 +3115,7 @@ impl Connection {
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
                 self.close_spec() == old(self).close_spec() && self.closes() == old(self).closes(),
                 old(self).phase_spec() is Closed && old(self).stranded() ==> self.stranded(),
+                crate::path::stays_home(old(self).paths, self.paths),
                 self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
@@ -3158,6 +3199,7 @@ impl Connection {
             old(self).paths.has(path),
             old(self).slack(path),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -3215,6 +3257,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             // §9.4: a path is validated only by an answer that its own history records.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
                 ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
@@ -3301,6 +3344,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             // §9.4: a path is validated only by an answer that its own history records.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
                 ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
@@ -3438,6 +3482,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             // §9.4: a path is validated only by an answer that its own history records.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
                 ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
@@ -3647,6 +3692,35 @@ impl Connection {
         Some(c)
     }
 
+    /// A validation started on a path with no challenge out replaces none (`timer_free`).
+    proof fn lemma_challenged_free(a: crate::path::Paths, b: crate::path::Paths, q: PathId, e: AmpEv)
+        requires
+            a.wf(),
+            a.has(q),
+            a.path(q).challenge is None,
+            b.ever(q),
+            b.amp_trace(q) == a.amp_trace(q).push(e),
+            forall|r: PathId| r != q ==> #[trigger] crate::api_spec::path_heard::tr(b, r) == crate::api_spec::path_heard::tr(a, r),
+        ensures
+            crate::api_spec::path_heard::timer_free(a, b),
+    {
+        a.lemma_wf();
+        assert(a.ever(q));
+        assert(crate::path::path_ok(a.path(q)));
+        assert(crate::api_spec::path_run::val_run(a.amp_trace(q)).challenge is None) by {
+            reveal(crate::api_spec::path_run::path_ran);
+        }
+        assert forall|r: PathId| crate::api_spec::path_met::started_free(crate::api_spec::path_heard::tr(a, r), #[trigger] crate::api_spec::path_heard::tr(b, r)) by {
+            if r == q {
+                let (t, t2) = (crate::api_spec::path_heard::tr(a, q), crate::api_spec::path_heard::tr(b, q));
+                assert forall|n: int| t.len() <= n < t2.len() && (#[trigger] t2[n]) is Started implies crate::api_spec::path_run::val_run(t2.take(n)).owed
+                    || crate::api_spec::path_run::val_run(t2.take(n)).challenge is None by {
+                    assert(t2.take(n) =~= t);
+                }
+            }
+        }
+    }
+
     /// Starts a challenge on `q` from the next slice of `rand`, if one is left.
     #[verifier::spinoff_prover]
     pub(super) fn challenge_path(&mut self, q: PathId, now: u64, rand: &[u8; RAND_LEN])
@@ -3657,6 +3731,7 @@ impl Connection {
             // a challenge that went and whose time runs is not replaced (RFC 9000 §8.2.3)
             crate::path::timed(old(self).paths.path(q)) ==> crate::path::expired(old(self).paths.path(q), now),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -3698,6 +3773,8 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, chal_used: final(self).chal_used, ..*old(self) }),
             crate::path::kept(old(self).paths, final(self).paths, q),
             final(self).paths.hist_spec() == old(self).paths.hist_spec(),
+            // over no challenge out: no timed one is replaced (§8.2.4)
+            old(self).paths.path(q).challenge is None ==> crate::api_spec::path_heard::timer_free(old(self).paths, final(self).paths),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -3733,6 +3810,9 @@ impl Connection {
                 }
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 Connection::lemma_probes_step(o, *self, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                if o.paths.path(q).challenge is None {
+                    Connection::lemma_challenged_free(o.paths, self.paths, q, AmpEv::Started { data: c, now });
+                }
             }
         } else {
             proof {
@@ -3741,6 +3821,7 @@ impl Connection {
                 assert(o.paths.wf()) by { reveal(parts::wf_parts); }
                 assert(self.paths == o.paths);
                 Connection::lemma_probes_same(o, *self);
+                crate::api_spec::path_heard::lemma_free_same(o.paths, self.paths);
             }
         }
     }
@@ -3761,6 +3842,9 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            // RFC 9000 §9.3: no move but to a usable path, or to that of a packet that did more than probe.
+            final(self).paths.active_spec() != old(self).paths.active_spec() || crate::path::usable(old(self).paths.path(old(self).paths.active_spec()))
+                ==> crate::path::usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).paths.active_spec() == path && non_probing,
             final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
             old(bud).n() - final(bud).n() <= c_assign(),
             // C8: no close here (docs/design/rfcq-verus.md).
@@ -3852,6 +3936,7 @@ impl Connection {
             old(self).paths.has(path),
             old(self).paths.path(path).dcid is Some,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).paths.path(path).dcid is Some,
             final(self).lc == old(self).lc,
             Connection::n9_from(*old(self), *final(self), rand@),
@@ -3938,6 +4023,8 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            final(self).paths.active_spec() != old(self).paths.active_spec() || crate::path::usable(old(self).paths.path(old(self).paths.active_spec()))
+                ==> crate::path::usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).paths.active_spec() == path,
             final(self).lc == old(self).lc,
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -4051,6 +4138,7 @@ impl Connection {
             old(self).paths.active_spec() != before,
             now == old(self).now,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(self).asked(before),
             // §8.2.3: the challenge out to the path left is not replaced while its time runs, so its answer is still taken.
             old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now)
@@ -4192,6 +4280,7 @@ impl Connection {
             go ==> old(self).paths.may_ask(q),
             go && crate::path::timed(old(self).paths.path(q)) ==> crate::path::expired(old(self).paths.path(q), now),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             Connection::asks(*old(self), *final(self), now, rand@),
             final(self).wf(),
             final(self).paths.ids() == old(self).paths.ids(),

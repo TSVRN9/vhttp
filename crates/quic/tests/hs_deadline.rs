@@ -29,7 +29,7 @@ fn run_to(c: &mut Connection, now: u64) -> Option<u64> {
     for _ in 0..1000 {
         match c.next_timeout() {
             Some(t) if t <= now => {
-                c.on_timeout_b(t, &rnd(3), Tracked::assume_new());
+                c.on_timeout_b(t, &rnd(3), true, Tracked::assume_new());
                 if c.phase() == Phase::Closed {
                     return Some(t);
                 }

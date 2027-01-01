@@ -49,15 +49,22 @@ pub open spec fn entry_left(g: Dg, k: int) -> bool {
 ///   the acts are on, which failed, stays theirs over the datagram's entries (`entry_left`);
 /// - a path the acts already hold failed before the datagram, the server's timers not having seen it (`road_view`'s second case),
 ///   is the one the acts are on.
+/// Of the datagram of unit `i`.
 #[verifier::opaque]
-pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    forall|i: int, c: ConnId|
-        0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && dg_case(run, units, i, c)
-            && carried(h, cfg, ls, run, units, i, c) ==> {
-            let g = #[trigger] dg_of(cfg, ls, run, units, h, i, c);
+pub open spec fn dg_left_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
+    forall|c: ConnId|
+        led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && #[trigger] dg_case(run, units, i, c)
+            && carried(h, cfg, ls, run, units, i, c) && run[i + 1].slots[c] != run[i].slots[c] ==> {
+            let g = dg_of(cfg, ls, run, units, h, i, c);
             &&& forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got ==> entry_left(g, k)
             &&& path_failed(h, cfg, g.l, g.b, road(run[i], c)) ==> road(run[i], c) == current_path(h, cfg, g.l, g.b)
         }
+}
+
+/// ... of every datagram of the run.
+#[verifier::opaque]
+pub open spec fn dg_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|i: int| 0 <= i < units.len() ==> #[trigger] dg_left_at(h, cfg, ls, run, units, i)
 }
 
 /// `dg_held` of the units before `m`, from the road at the views up to `m`.
@@ -68,7 +75,7 @@ pub(crate) proof fn lemma_dg_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ru
         tps_as(led_of(run, units, units.len() as int).0, ls),
         open_carried_upto(h, cfg, ls, run, units, units.len() as int),
         0 <= m <= units.len(),
-        dg_left(h, cfg, ls, run, units),
+        forall|i: int| 0 <= i < m ==> #[trigger] dg_left_at(h, cfg, ls, run, units, i),
         road_upto(h, cfg, ls, run, units, m),
     ensures
         dg_held_upto(h, cfg, ls, run, units, m),
@@ -112,14 +119,14 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         dg_case(run, units, i, c),
         carried(h, cfg, ls, run, units, i, c),
         road_view(h, cfg, ls, run, units, i, c),
-        dg_left(h, cfg, ls, run, units),
+        dg_left_at(h, cfg, ls, run, units, i),
     ensures
         roads_kept(dg_of(cfg, ls, run, units, h, i, c)),
 {
     hide(server_ok_run);
     let g = dg_of(cfg, ls, run, units, h, i, c);
     crate::paths_rtt::lemma_apart_at(h, cfg, run, units, i, c);
-    reveal(dg_left);
+    reveal(dg_left_at);
     reveal(roads_kept);
     if units[i] is Datagram {
         assert(hears(run[i], units[i], run[i + 1], c) && run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open);
@@ -132,6 +139,10 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         crate::paths_heard::lemma_pg_short(h, cfg, run, units, i, c);
         assert(g == crate::paths_pumped::pg_of(cfg, ls, run, units, h, i, c));
         assert(g.log == run[i + 1].slots[c].q.log && g.n0 == run[i].slots[c].q.log.len());
+    }
+    // a unit that left the slot as it was entered nothing
+    if run[i + 1].slots[c] == run[i].slots[c] {
+        return;
     }
     assert forall|k: int| g.n0 <= k < g.log.len() && (#[trigger] g.log[k]) is Got implies current_path(g.h, g.cfg, g.l, g.laid(k))
         == current_path(g.h, g.cfg, g.l, g.b) by {
@@ -162,6 +173,34 @@ proof fn lemma_roads_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     assert(g.m[g.w] == current_path(h, cfg, g.l, g.b));
 }
 
+/// The round-trip step at one view, from the datagrams before it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rtts_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        open_carried_upto(h, cfg, ls, run, units, units.len() as int),
+        0 <= m <= units.len(),
+        forall|i: int| 0 <= i < m ==> #[trigger] dg_left_at(h, cfg, ls, run, units, i),
+        road_upto(h, cfg, ls, run, units, m),
+        rtts_upto(h, cfg, ls, run, units, m - 1),
+    ensures
+        rtts_upto(h, cfg, ls, run, units, m),
+{
+    hide(server_ok_run);
+    crate::resting::lemma_tps_back(h, cfg, run, units, ls, m, units.len() as int);
+    lemma_upto_less(h, cfg, ls, run, units, m, units.len() as int);
+    lemma_dg_road(h, cfg, ls, run, units, m);
+    lemma_rtt_upto(h, cfg, ls, run, units, m);
+    reveal(rtts_upto);
+    assert forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] open_one(run, units, k, c) implies rtts_at(h, cfg, ls, run, units, k, c) by {
+        assert(open_led(run, units, k, c));
+        reveal(rtts_at);
+        reveal(rtt_view);
+        reveal(rtt_told);
+    }
+}
+
 /// The round-trip step (RFC 9002 §5).
 #[verifier::spinoff_prover]
 pub proof fn lemma_rtts_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
@@ -177,17 +216,10 @@ pub proof fn lemma_rtts_step(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     reveal(rtts_step);
     assert forall|m: int| 0 <= m <= units.len() && #[trigger] road_upto(h, cfg, ls, run, units, m) && rtts_upto(h, cfg, ls, run, units, m - 1)
         implies rtts_upto(h, cfg, ls, run, units, m) by {
-        crate::resting::lemma_tps_back(h, cfg, run, units, ls, m, units.len() as int);
-        lemma_upto_less(h, cfg, ls, run, units, m, units.len() as int);
-        lemma_dg_road(h, cfg, ls, run, units, m);
-        lemma_rtt_upto(h, cfg, ls, run, units, m);
-        reveal(rtts_upto);
-        assert forall|k: int, c: ConnId| 0 <= k <= m && #[trigger] open_one(run, units, k, c) implies rtts_at(h, cfg, ls, run, units, k, c) by {
-            assert(open_led(run, units, k, c));
-            reveal(rtts_at);
-            reveal(rtt_view);
-            reveal(rtt_told);
+        assert forall|i: int| 0 <= i < m implies #[trigger] dg_left_at(h, cfg, ls, run, units, i) by {
+            reveal(dg_left);
         }
+        lemma_rtts_next(h, cfg, ls, run, units, m);
     }
 }
 

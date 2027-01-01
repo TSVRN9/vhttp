@@ -10,6 +10,8 @@ use super::conn_paths::path_unprobed;
 #[cfg(verus_keep_ghost)]
 use super::path_run::{val_run, PathVal};
 #[cfg(verus_keep_ghost)]
+use super::path_met::started_free;
+#[cfg(verus_keep_ghost)]
 use crate::conn::{rx_frame, RxCx, RxRecEv};
 #[cfg(verus_keep_ghost)]
 use crate::conn::{path_frames_of, sent_entries};
@@ -294,13 +296,32 @@ pub open spec fn chals_held(a: Paths, b: Paths) -> bool {
     forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, q), crate::conn::known_path(b, q))
 }
 
-/// From `a` to `b` no path came or went, and each event is `w`'s. The timer only abandons (RFC 9000 §8.2.4: `chals_held`).
+/// No path of `a` had a timed challenge replaced on the way to `b` (RFC 9000 §8.2.4: it is given up first).
+pub open spec fn timer_free(a: Paths, b: Paths) -> bool {
+    forall|q: PathId| started_free(tr(a, q), #[trigger] tr(b, q))
+}
+
+/// Histories that did not move started nothing.
+pub proof fn lemma_free_same(a: Paths, b: Paths)
+    requires
+        tr_same(a, b),
+    ensures
+        timer_free(a, b),
+{
+    reveal(tr_same);
+    assert forall|q: PathId| started_free(tr(a, q), #[trigger] tr(b, q)) by {
+        assert(tr(b, q) == tr(a, q));
+    }
+}
+
+/// From `a` to `b` no path came or went, and each event is `w`'s. The timer only abandons (RFC 9000 §8.2.4: `chals_held`), and what it
+/// starts, it starts over no timed challenge (`timer_free`).
 #[verifier::opaque]
 pub open spec fn paths_step(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<u8>) -> bool {
     &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> why_ok(w, #[trigger] tr(b, q)[n], now, rand)
-    &&& w is Timer ==> chals_held(a, b)
+    &&& w is Timer ==> chals_held(a, b) && timer_free(a, b)
     &&& claims_kept(a, b)
     &&& answers_alone(a, b)
 }
@@ -314,6 +335,11 @@ pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq
 {
     reveal(paths_step);
     reveal(tr_same);
+    assert(timer_free(a, b)) by {
+        assert forall|q: PathId| started_free(tr(a, q), #[trigger] tr(b, q)) by {
+            assert(tr(b, q) == tr(a, q));
+        }
+    }
 }
 
 /// What a packet could start, the timer may (RFC 9000 §8.2.1's second validation).
@@ -322,6 +348,7 @@ pub proof fn lemma_step_timed(a: Paths, b: Paths, pto_us: u64, now: u64, rand: S
         paths_step(a, b, PathWhy::Packet, now, rand),
         // a challenge drawn now is owed, not sent: no path answers for data that it did not
         chals_held(a, b),
+        timer_free(a, b),
     ensures
         paths_step(a, b, PathWhy::Timer(pto_us), now, rand2),
 {
@@ -339,7 +366,7 @@ pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy
         kept(a, b, id),
         b.amp_trace(id) == a.amp_trace(id).push(e),
         why_ok(w, e, now, rand),
-        w is Timer ==> crate::conn::chal_same(a.path(id), b.path(id)),
+        w is Timer ==> crate::conn::chal_same(a.path(id), b.path(id)) && !(e is Started),
         e matches AmpEv::Answered(x) ==> !sent_elsewhere(b, id, x),
         !(e is Asked),
         a.wf(),
@@ -362,6 +389,17 @@ pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy
         }
     }
     if w is Timer {
+        assert forall|q: PathId| started_free(tr(a, q), #[trigger] tr(b, q)) by {
+            if q == id {
+                assert(a.ever(id));
+                assert(tr(b, id) == tr(a, id).push(e));
+                assert forall|n: int| tr(a, q).len() <= n < tr(b, q).len() implies !((#[trigger] tr(b, q)[n]) is Started) by {
+                    assert(tr(b, q)[n] == e);
+                }
+            } else {
+                assert(tr(b, q) == tr(a, q));
+            }
+        }
         assert forall|q: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, q), crate::conn::known_path(b, q)) by {
             if q != id {
                 assert(b.path(q) == a.path(q));
@@ -392,6 +430,19 @@ pub proof fn lemma_step_trans(a: Paths, b: Paths, c: Paths, w1: PathWhy, w2: Pat
         assert(tr_grew(tr(b, q), tr(c, q)));
         if n < tr(b, q).len() {
             assert(tr(c, q)[n] == tr(b, q)[n]);
+        }
+    }
+    if w is Timer {
+        assert forall|q: PathId| started_free(tr(a, q), #[trigger] tr(c, q)) by {
+            assert(tr_grew(tr(a, q), tr(b, q)) && tr_grew(tr(b, q), tr(c, q)));
+            assert(started_free(tr(a, q), tr(b, q)) && started_free(tr(b, q), tr(c, q)));
+            assert forall|e: int| tr(a, q).len() <= e < tr(c, q).len() && (#[trigger] tr(c, q)[e]) is Started implies val_run(tr(c, q).take(e)).owed
+                || val_run(tr(c, q).take(e)).challenge is None by {
+                if e < tr(b, q).len() {
+                    assert(tr(c, q)[e] == tr(b, q)[e]);
+                    assert(tr(c, q).take(e) =~= tr(b, q).take(e));
+                }
+            }
         }
     }
     assert forall|q: PathId| #[trigger] c.ever(q) == a.ever(q) by {
@@ -941,10 +992,12 @@ pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
 
 /// The paths' step over a poll that sent `r` at `now`: its path sent each PATH frame of the datagram and then the
 /// datagram's bytes, nothing else happened to it, and nothing happened to any other path; no PATH frame is anywhere
-/// else in the datagram. A poll that sent nothing did nothing to any path.
+/// else in the datagram. A poll that sent nothing did nothing to any path. Only a datagram of PATH frames leaves the
+/// active path (`goes_active`).
 #[verifier::opaque]
 pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now: u64) -> bool {
     &&& b.active_spec() == a.active_spec()
+    &&& r matches Some(d) ==> goes_active(a, d)
     &&& match r {
         None => tr_same(a, b),
         Some(d) => {
@@ -960,6 +1013,12 @@ pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now:
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j])
         },
     }
+}
+
+/// Datagram `d` goes on the active path of `a`, or holds PATH_CHALLENGE and PATH_RESPONSE alone (RFC 9000 §9.3).
+pub open spec fn goes_active(a: Paths, d: SpecOutDatagram) -> bool {
+    d.path == a.active_spec() || forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> path_frame(#[trigger] d.packets[i].frames[j])
 }
 
 /// Each challenge a poll added to path `d`'s history, from `a` to `b`, is to be waited for three times `pto` (RFC 9000 §8.2.4).
@@ -1044,6 +1103,7 @@ proof fn lemma_unsent(t: Seq<AmpEv>, es: Seq<AmpEv>)
 pub proof fn lemma_sent_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64)
     requires
         a.has(d.path),
+        d.path == a.active_spec(),
         kept(a, b, d.path),
         b.amp_trace(d.path) == a.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
         forall|i: int, j: int|
@@ -1086,6 +1146,16 @@ pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, p
     let fs = path_frames_of(p);
     let es = owed_evs(p, padded, now, pto_us);
     let (t, u) = (tr(a, d.path), tr(b, d.path));
+    assert(goes_active(a, d)) by {
+        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies path_frame(
+            #[trigger] d.packets[i].frames[j],
+        ) by {
+            assert(i == 0);
+            if j < p.responses.len() {
+                assert(fs[j] == SpecFrame::PathResponse(p.responses[j]@));
+            }
+        }
+    }
     assert(b.ids() == a.ids());
     assert forall|q: PathId| q != d.path implies #[trigger] tr(b, q) == tr(a, q) by {
         assert(m.path(q) == a.path(q));

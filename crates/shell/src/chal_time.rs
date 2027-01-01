@@ -420,7 +420,7 @@ proof fn lemma_lives_observed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// A connection whose due timers were served at `now` holds no sent challenge whose deadline is not past `now`.
-proof fn lemma_served(s: SpecServer, c: ConnId, p: PathId, now: u64)
+pub(crate) proof fn lemma_served(s: SpecServer, c: ConnId, p: PathId, now: u64)
     requires
         crate::wake::timers_run(s, c, now),
         now < u64::MAX,

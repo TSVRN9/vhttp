@@ -645,43 +645,32 @@ pub trait Units<'a>: Sized + private::Sealed {
         ensures
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
-            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
-                old(self).view(),
-                Unit::Deferred { pool: old(rnd)@ },
-                r.2@[0],
-            ),
+            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]),
             tail_ok(r, final(self).view()),
             unit_served(old(self).view(), r.1@, r.2@),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             // the schedule's view of the backlog ring (`fair`)
             ring_grew(old(self).view().backlog, final(self).view().backlog),
-            // the due slot's timers are then later than `now` (or the unit is deferred)
-            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || r.0 is None && starved(
-                old(rnd)@,
-                old(self).view().route,
-                None,
-            ),
+            // the due slot's timers are then later than `now`
+            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()),
             // slot `at`, if it is due
             slot_due(old(self).view(), at, now) && r.0 is Some ==> r.0 == Some(at),
-            // it ran on a pool whose every range is new to the table, and issued from the first four alone; or it was put off
-            fresh_pool(final(rnd)@, old(self).view().route, None) && r.0 == Some(r.1@) && cids_drawn(
-                old(self).view().route,
-                final(self).view().route,
-                final(rnd)@,
-                4,
-            ) || starved(old(rnd)@, old(self).view().route, None) && final(self).view() == old(self).view() && r.0 is None,
+            // it is never put off: it issued from the pool's first four ranges alone, every range new to the table, or (no draw
+            // gave such ones) issued none
+            r.0 == Some(r.1@) && cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, 4),
+            fresh_pool(final(rnd)@, old(self).view().route, None) || starved(old(rnd)@, old(self).view().route, None),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
     ;
 
-    /// `on_timer` for slot `c`, due, with connection IDs known to be fresh (`part_fresh`): no draw, so it is never put off.
+    /// `on_timer` for slot `c`, due, with no draw of its own: it issues connection IDs if its part of `rnd` holds fresh ones
+    /// (`part_fresh`) and none else (RFC 9000 §5.1.1), so it is never put off.
     fn on_timer_of(&mut self, c: ConnId, now: u64, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             slot_due(old(self).view(), c, now),
-            part_fresh(rnd@, old(self).view().route),
-            old(b).n() >= x_timer(old(self).size()),
+            old(b).n() >= x_spare() + x_timer(old(self).size()),
         ensures
             final(self).wf(),
             r.0 == Some(c) && r.1@ == c,
@@ -698,19 +687,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             // it issued from the pool's first four ranges alone, and no update of the connection's IDs or reset tokens waits
             cids_drawn(old(self).view().route, final(self).view().route, rnd@, 4),
             quictls::api_spec::qs_ensures::qs_swept(final(self).view().slots[c].q),
-            old(b).n() - final(b).n() <= x_timer(old(self).size()),
+            old(b).n() - final(b).n() <= x_spare() + x_timer(old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_timer(),
-    ;
-
-    /// Whether the connection's part of `rnd` holds four IDs new to the table (`part_fresh`): a look at each, no draw.
-    fn spare(&self, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
-        requires
-            self.wf(),
-            old(b).n() >= x_spare(),
-        ensures
-            r == part_fresh(rnd@, self.view().route),
-            old(b).n() - final(b).n() <= x_spare(),
-            Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 
     /// The slot the turn's work is about to act for: the one the datagram `d` routes to, or without one the backlog's head.

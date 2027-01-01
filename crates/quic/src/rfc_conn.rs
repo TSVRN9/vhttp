@@ -1498,6 +1498,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
         new.ld == old.ld,
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, ISet::empty()),
         crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, false),
+        new.v_phase_spec() is Open && ps.len() == 0 ==> crate::path::stays_home(old.paths.paths, new.paths.paths),
     ensures
         conn_rx_logged(old, new, path, len, now, ps, err),
         conn_took_logged(old, new, path, len, now, ps, err, Seq::new(ps.len(), |i: int| false)),

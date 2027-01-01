@@ -6,7 +6,7 @@ use vstd::prelude::*;
 
 use crate::chal_dgram::{acts_of, heard_before, lemma_live_unit};
 use crate::chal_kept::lemma_unit_fed;
-use crate::chal_live::{lemma_live_failed, lemma_live_grown, live_at, meets};
+use crate::chal_live::{lemma_live_grown, live_at, meets};
 use crate::exact::led_of;
 use crate::idled::{idled_at, lemma_idled};
 use crate::judged_run::{lemma_unit_at, unit_at};
@@ -33,7 +33,16 @@ verus! {
 /// The acts `a` have a live send for the challenge that path `q`, at `x`, times.
 #[verifier::opaque]
 pub open spec fn send_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Paths, q: PathId, x: Addr) -> bool {
-    exists|n: int| #[trigger] live_at(h, cfg, l, a, n, x, (ps.path(q).challenge->0).0@, expiry(ps.path(q)) as int)
+    exists|n: int, t: int| #[trigger] live_at(h, cfg, l, a, n, x, (ps.path(q).challenge->0).0@, t) && expiry(ps.path(q)) == clock(t)
+}
+
+/// The time `t` on the server's clock, which stops at its largest value.
+pub open spec fn clock(t: int) -> int {
+    if t <= u64::MAX {
+        t
+    } else {
+        u64::MAX as int
+    }
 }
 
 /// The acts `b` past `a` opened a packet.
@@ -108,13 +117,13 @@ pub proof fn lemma_told_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         assert(m.contains_key(q) && m2[q] == m[q]);
         assert(send_live(h, cfg, l, a, ps, q, m[q]));
         reveal(send_live);
-        let (d, t) = ((ps.path(q).challenge->0).0@, expiry(ps.path(q)) as int);
-        let n = choose|n: int| #[trigger] live_at(h, cfg, l, a, n, m[q], d, t);
+        let d = (ps.path(q).challenge->0).0@;
+        let (n, t) = choose|n: int, t: int| #[trigger] live_at(h, cfg, l, a, n, m[q], d, t) && expiry(ps.path(q)) == clock(t);
         assert forall|i: int| a.len() <= i < b.len() implies !#[trigger] meets(h, b, i, m[q], d, t) by {
             assert(!(b[i] is Sent) && !(b[i] is Opened));
         }
         lemma_live_grown(h, cfg, l, a, b, n, m[q], d, t);
-        assert(live_at(h, cfg, l, b, n, m2[q], (ps2.path(q).challenge->0).0@, expiry(ps2.path(q)) as int));
+        assert(live_at(h, cfg, l, b, n, m2[q], (ps2.path(q).challenge->0).0@, t) && expiry(ps2.path(q)) == clock(t));
     }
 }
 
@@ -169,7 +178,7 @@ pub proof fn lemma_told_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spec
 
 /// A unit that opened nothing sent nothing either.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_silent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_unit_silent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -262,19 +271,23 @@ proof fn lemma_path_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     let x = run[i].slots[c].addrs[q];
     let (ps, ps2) = (run[i].slots[c].q.h3s.conn.paths.paths, run[i + 1].slots[c].q.h3s.conn.paths.paths);
     let e = (ps.path(q).challenge->0).0;
-    let t = expiry(ps.path(q)) as int;
-    let n = choose|n: int| #[trigger] live_at(h, cfg, l, a, n, x, e@, t);
+    let (n, t) = choose|n: int, t: int| #[trigger] live_at(h, cfg, l, a, n, x, e@, t) && expiry(ps.path(q)) == clock(t);
     assert(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open) by {
         reveal(open_slot);
     }
-    lemma_heard_early(h, cfg, run, units, i, c, q, x, t);
+    let due = expiry(ps.path(q)) as int;
+    lemma_heard_early(h, cfg, run, units, i, c, q, x, due);
+    // A packet from `x` at the challenge's own time or later is one at the clock's reading of it or later.
+    assert forall|k: int| a.len() <= k < b.len() implies !#[trigger] came_from(h, b, k, x, t) by {
+        assert(!came_from(h, b, k, x, due));
+    }
     assert(heard_before(h, a, b, x, t)) by {
         reveal(heard_some);
         reveal(heard_before);
     }
     assert(quic::path::answers(ps2.path(q), e));
     lemma_live_unit(h, cfg, l, run, units, i, c, q, n, x, e, t);
-    assert(live_at(h, cfg, l, b, n, x, (ps2.path(q).challenge->0).0@, expiry(ps2.path(q)) as int));
+    assert(live_at(h, cfg, l, b, n, x, (ps2.path(q).challenge->0).0@, t) && expiry(ps2.path(q)) == clock(t));
 }
 
 /// The acts go on.
@@ -297,7 +310,7 @@ proof fn lemma_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 
 /// A unit that is no transmit feeds the connection, and keeps its paths' addresses.
 #[verifier::spinoff_prover]
-proof fn lemma_fed_so(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (r: (Option<PathId>, nat))
+pub(crate) proof fn lemma_fed_so(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (r: (Option<PathId>, nat))
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -375,79 +388,6 @@ pub proof fn lemma_served_pump(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     assert(crate::wake::timers_run(run[i], c, now)) by {
         reveal(crate::wake::moved_run);
     }
-}
-
-/// At a view, a challenge that a path times past the server's clock, to an address the server has not validated: the acts
-/// say that the address has failed (RFC 9000 §8.2.4).
-#[verifier::spinoff_prover]
-pub proof fn lemma_told_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, q: PathId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
-        run[k].slots.contains_key(c),
-        open_slot(run[k], c),
-        led_of(run, units, k).0.who.contains_key(c),
-        told_at(h, cfg, l, run, units, k, c, k),
-        run[k].slots[c].q.h3s.conn.paths.paths.has(q),
-        run[k].slots[c].addrs.contains_key(q),
-        timed(run[k].slots[c].q.h3s.conn.paths.paths.path(q)),
-        expiry(run[k].slots[c].q.h3s.conn.paths.paths.path(q)) <= run[k].last_now,
-        !crate::paths_valid::path_told(run[k], c, run[k].slots[c].addrs[q]),
-    ensures
-        path_failed(h, cfg, l, acts_of(run, units, k, c, k), run[k].slots[c].addrs[q]),
-{
-    let a = acts_of(run, units, k, c, k);
-    let x = run[k].slots[c].addrs[q];
-    let ps = run[k].slots[c].q.h3s.conn.paths.paths;
-    lemma_view_time(h, cfg, run, units, k, c);
-    assert(!validated(h, a, x)) by {
-        crate::paths_valid::lemma_paths_same(h, cfg, run, units, k, c);
-        reveal(acts_of);
-    }
-    assert(send_live(h, cfg, l, a, ps, q, x)) by {
-        reveal(told_at);
-        reveal(live_told);
-    }
-    reveal(send_live);
-    let d = (ps.path(q).challenge->0).0@;
-    let t = expiry(ps.path(q)) as int;
-    let n = choose|n: int| #[trigger] live_at(h, cfg, l, a, n, x, d, t);
-    lemma_live_failed(h, cfg, l, a, n, x, d, t);
-}
-
-/// The acts of a view say the server's clock.
-#[verifier::spinoff_prover]
-proof fn lemma_view_time(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-    ensures
-        time_of(h, acts_of(run, units, k, c, k)) == run[k].last_now,
-{
-    lemma_unit_at(h, cfg, run, units, k);
-    lemma_idled(h, cfg, run, units, k);
-    lemma_wholes_upto(h, cfg, run, units, k, k);
-    let w = led_of(run, units, k).0;
-    let j = w.who[c];
-    assert(world_ok(run[k], w)) by {
-        reveal(unit_at);
-    }
-    assert(0 <= j < w.ls.len() && w.ls[j].acts.len() > 0 && ticks_ok(run[k].hist, w.ls[j])) by {
-        reveal(world_ok);
-    }
-    let x = w.ls[j].acts;
-    assert(time_of(h, x) == run[k].last_now) by {
-        reveal(idled_at);
-        assert(w.who.contains_key(c));
-    }
-    let a = acts_of(run, units, k, c, k);
-    assert(strip(a) == strip(x) && starts(a)) by {
-        reveal(acts_of);
-        reveal(wholes);
-    }
-    lemma_blind(h, a);
-    lemma_blind(h, x);
 }
 
 } // verus!

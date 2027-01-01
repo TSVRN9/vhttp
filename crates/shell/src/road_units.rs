@@ -773,7 +773,7 @@ pub proof fn lemma_road_said(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
 
 /// A connection led after a call on its slot holds its slot (apart from `lemma_shell_path` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_slot_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_slot_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -795,7 +795,7 @@ proof fn lemma_slot_stays(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The reset token told to a connection leaves its active path (apart from `lemma_shell_path` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_told_active(q: SpecQuicServer, dg: Seq<u8>, now: u64, q2: SpecQuicServer)
+pub(crate) proof fn lemma_told_active(q: SpecQuicServer, dg: Seq<u8>, now: u64, q2: SpecQuicServer)
     requires
         exists|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(q, dg.subrange(dg.len() - 16, dg.len() as int), now, q2, ev),
     ensures
@@ -892,7 +892,7 @@ proof fn lemma_poll_active(a: SpecH3Server, b: SpecH3Server, now: u64, dg: Optio
 
 /// Nor does the key update, or the close at the AEAD's limit.
 #[verifier::spinoff_prover]
-proof fn lemma_closed_active(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
+pub(crate) proof fn lemma_closed_active(a: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
     requires
         qs_poll_close(qs_updated(a, now, sends), m, now),
     ensures
@@ -907,7 +907,7 @@ proof fn lemma_closed_active(a: SpecQuicServer, m: SpecQuicServer, now: u64, sen
 
 /// The two halves of a send.
 #[verifier::spinoff_prover]
-proof fn lemma_send_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
+pub(crate) proof fn lemma_send_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
     requires
         transmit_step(a, now, b, p, out),
     ensures
@@ -944,7 +944,7 @@ proof fn lemma_send_active(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Op
 }
 
 /// ... and so do those of a chain.
-proof fn lemma_chain_active(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int)
+pub(crate) proof fn lemma_chain_active(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int)
     requires
         0 <= i <= k < chain.len(),
         forall|j: int| 0 <= j < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, j),
@@ -961,7 +961,7 @@ proof fn lemma_chain_active(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: 
 
 /// A transmit leaves the slot's path, and the address of it.
 #[verifier::spinoff_prover]
-proof fn lemma_transmit_path(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+pub(crate) proof fn lemma_transmit_path(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
     ensures

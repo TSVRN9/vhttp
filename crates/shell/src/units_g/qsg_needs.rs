@@ -153,6 +153,11 @@ pub proof fn lemma_qsg_issues(
         receive_step(old, d, path, now, r, new, ev) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
         receive_step(old, d, path, now, r, new, ev) && quictls::cids::rand_own(old, r) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         timeout_step(old, now, rand, new, ev) ==> issues_from(qlog(old), qlog(new), part_ranges(rand)),
+        timeout_step(old, now, rand, new, ev) && quictls::drawn::draws_of(new) == quictls::drawn::draws_of(old) ==> issues_from(
+            qlog(old),
+            qlog(new),
+            Seq::empty(),
+        ),
         pump_step(old, now, r, new, ev, prog) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
         quictls::api::qs_reset_step(old, d, now, new, ev) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         transmit_step(old, now, new, p, o) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
@@ -167,6 +172,9 @@ pub proof fn lemma_qsg_issues(
             )->Some_0,
 {
     quictls::api::lemma_issues(old, new, d, path, now, r, rand, ev, prog, tp, p, o);
+    if timeout_step(old, now, rand, new, ev) && quictls::drawn::draws_of(new) == quictls::drawn::draws_of(old) {
+        quictls::cids::lemma_issues_held(old, now, rand, new, ev);
+    }
     if receive_step(old, d, path, now, r, new, ev) && quictls::cids::rand_own(old, r) {
         quictls::cids::lemma_receive_own(old, d, path, now, r, new, ev);
     }

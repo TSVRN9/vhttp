@@ -367,3 +367,16 @@ and the critic lemmas that build an address from nothing then need it to share `
   server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
 - **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
   response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.
+
+## From cl-recpaths16: a joined induction over the run
+- **Write the composed step first, the one unproved case a `requires` of the internal lemmas with a name of its own** (`settled_joined::dg_moved_fine`): it shows that the
+  invariant closes before the last case costs anything. It is no premise of the theorem until something public calls it, and nothing may.
+- **A per-unit lemma of one fact of one path: first split on what needs no case** (the new path usable; its time over), then per kind show only "the active path's id kept
+  and the old one's time not over" (`settled_due::lemma_due_active`). Five kinds of unit then take a few lines each.
+- **A fact of the active path that a state does not show can often come from a packet**: a wait that is over is answered by a later packet from the address (`came_from`).
+
+
+## From cl-sent1
+- **A clause on each act of a life, over the run**: `paths_fits_run::lemma_each_other` and `lemma_each_quiet` take any `p` that holds of what is no datagram (`of_sends`); what is left to write is
+  the transmit (open after, ending, closed). For where a transmit's datagrams are, `chal_went::lemma_went_settled` with `chal_unit::lemma_went_weave` has the client stay put at each of them
+  (`sent_aimed`). Look in `chal_*` before you write a lemma about the weave.
