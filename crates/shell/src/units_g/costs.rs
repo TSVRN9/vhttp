@@ -262,7 +262,7 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
         ),
         x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) + 2 * x_tm() + super::draw::x_draw()
             + x_finish() <= x_pump(n),
-        x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
+        x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + super::draw::x_draw() + 4 * x_rt() + x_finish() <= x_timer(n),
         x_q(MAX_DATAGRAM as nat) <= x_unit(n),
         5 * x_q(0) + 2 * x_tm() <= x_unit(n),
 {

@@ -510,6 +510,9 @@ struct MockIo {
     flat: Option<u8>,
     /// The same of the first pool's public bytes alone: no timer unit gets IDs, and the two pools still share none.
     flat_first: Option<u8>,
+    /// Every byte of the first pool's public ones after the first `RAND_LEN` is this one: a turn's draw runs out of spares,
+    /// though the four candidates a timer unit takes are fresh.
+    flat_tail: Option<u8>,
     idle: u32,
     /// Every `send` fails, as a full or unreachable socket's does.
     down: bool,
@@ -525,7 +528,7 @@ struct MockIo {
 
 impl MockIo {
     fn new() -> MockIo {
-        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, flat_first: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
+        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, flat_first: None, flat_tail: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
     }
 }
 
@@ -578,6 +581,9 @@ impl Io for MockIo {
         }
         if let Some(x) = self.flat_first {
             out.open.fill(x);
+        }
+        if let Some(x) = self.flat_tail {
+            out.open[quic::conn::RAND_LEN..].fill(x);
         }
     }
     fn stopped(&mut self) -> bool {
@@ -1644,6 +1650,49 @@ fn dropped_connection_is_reset_with_the_issued_token() {
         assert_eq!(out[0].len(), 43);
         assert!(out[0].ends_with(token));
     }
+}
+
+/// A turn's timer draws new connection IDs whenever its own part of the pool is fresh, even if the turn's whole draw ran
+/// out: the ID owed after a retirement is issued then (RFC 9000 §5.1.1).
+#[test]
+fn a_timer_with_a_fresh_part_issues_the_id_owed() {
+    let mut r = Rig::new();
+    let (from, mut c) = (addr(50001), Client::new());
+    let mut ids = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut Vec::new());
+    for _ in 0..3 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        for d in r.exchange(from.clone(), ds) {
+            for (_, fs) in c.absorb(&d) {
+                for f in fs {
+                    if let Frame::NewConnectionId { seq, .. } = f {
+                        ids.push(seq);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(ids.len(), 3);
+    // the retirement comes in a turn with no fresh ID at all: one is owed, and drawn for later
+    r.io.flat = Some(0xaa);
+    let ds = c.datagrams(Some(vec![Frame::RetireConnectionId(ids[0])]));
+    r.io.inq.extend(ds.into_iter().map(|d| (d, from)));
+    r.io.out.clear();
+    r.turn();
+    assert!(r.io.inq.is_empty());
+    r.io.flat = None;
+    r.io.flat_tail = Some(0xaa);
+    r.io.now += 1_000;
+    for _ in 0..3 {
+        r.turn();
+    }
+    let mut issued = false;
+    for (d, _) in std::mem::take(&mut r.io.out) {
+        for (_, fs) in c.absorb(&d) {
+            issued |= fs.iter().any(|f| matches!(f, Frame::NewConnectionId { .. }));
+        }
+    }
+    assert!(issued, "no new connection ID though the timer's part of the pool was fresh");
 }
 
 /// Turns until the server waits with nothing due, then returns that wait's deadline.

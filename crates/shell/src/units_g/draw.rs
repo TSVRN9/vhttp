@@ -837,10 +837,10 @@ pub(crate) fn clash(p: &Pool, q: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r:
 pub(crate) fn part_new<R: RouteApi>(p: &Pool, route: &R, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
         route.wf(),
-        old(b).n() >= x_spare(),
+        old(b).n() >= 4 * x_rt(),
     ensures
         r == part_fresh(p@, route.view()),
-        old(b).n() - final(b).n() <= x_spare(),
+        old(b).n() - final(b).n() <= 4 * x_rt(),
         R::capped() ==> final(b).asked() <= old(b).asked(),
 {
     proof {
@@ -854,8 +854,7 @@ pub(crate) fn part_new<R: RouteApi>(p: &Pool, route: &R, Tracked(b): Tracked<&mu
             j <= 4,
             route.wf(),
             none is None,
-            x_draw() <= x_spare(),
-            old(b).n() >= x_spare(),
+            old(b).n() >= 4 * x_rt(),
             old(b).n() - b.n() <= j * x_rt(),
             forall|k: int| 0 <= k < j ==> find_key(route.view().cids, #[trigger] cand(p@, k)) is None,
             forall|i: int, k: int| 0 <= i < k < j ==> #[trigger] cand(p@, i) != #[trigger] cand(p@, k),

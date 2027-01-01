@@ -2322,17 +2322,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         }
         let none: Option<Vec<u8>> = None;
         // with no fresh IDs to give, the timer is served all the same and issues none
-        let ids = draw(rnd, &self.route, &none, Tracked(b));
+        draw(rnd, &self.route, &none, Tracked(b));
+        // it takes the first part's four alone, which may be fresh though the draw ran out of spares (`on_timer_of`)
+        let ids = part_new(rnd, &self.route, Tracked(b));
         let c = if self.due(at, now) {
             at as usize
         } else {
             self.timer_slot(now)
         };
-        proof {
-            if ids {
-                lemma_fresh_part(rnd@, v0.route, None);
-            }
-        }
         self.timer_unit(c, now, rnd, ids, Tracked(b))
     }
 
