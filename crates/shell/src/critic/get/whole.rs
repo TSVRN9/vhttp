@@ -1077,7 +1077,29 @@ proof fn lemma_good_close(r: Run)
     lemma_kinds(r);
     assert(takes(l.acts[2], 4 + z(r)) && takes(l.acts[6], 8 + z(r)) && takes(l.acts[13], 12 + z(r)));
     assert(lossy(r) ==> takes(l.acts[19], 15 + z(r)));
-    assert(close_last(l)) by {
+    lemma_good_last(r);
+    lemma_good_first(r);
+}
+
+/// ... it is the last.
+#[verifier::spinoff_prover]
+proof fn lemma_good_last(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+        sends_good(r),
+        waited(r),
+    ensures
+        close_last(life(r)),
+{
+    let h = hist(r);
+    let l = life(r);
+    lemma_life(r);
+    lemma_one_clock(r);
+    lemma_clocks_le(h);
+    lemma_event(r);
+    lemma_kinds(r);
         let n: nat = if lossy(r) { 19 } else { 16 };
         if lossy(r) {
             crate::critic::get::lost::lemma_tail_open(r);
@@ -1086,8 +1108,27 @@ proof fn lemma_good_close(r: Run)
         }
         assert(l.acts.take(n as int) =~= upto(r, n));
         crate::critic::shut::lemma_open_last(h, l, n as int);
-    }
-    assert(closes_first(h, r.cfg, l) && crate::critic::first::none_piled(h, r.cfg, l)) by {
+}
+
+/// ... and no close stands before it.
+#[verifier::spinoff_prover]
+proof fn lemma_good_first(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+        shapes_good(r),
+        sends_good(r),
+        waited(r),
+    ensures
+        closes_first(hist(r), r.cfg, life(r)) && crate::critic::first::none_piled(hist(r), r.cfg, life(r)),
+{
+    let h = hist(r);
+    let l = life(r);
+    lemma_life(r);
+    lemma_one_clock(r);
+    lemma_clocks_le(h);
+    lemma_event(r);
+    lemma_kinds(r);
         let n: nat = if lossy(r) { 19 } else { 16 };
         if lossy(r) {
             crate::critic::get::lost::lemma_tail_open(r);
@@ -1101,7 +1142,6 @@ proof fn lemma_good_close(r: Run)
         }
         assert(l.acts.take(n as int) =~= upto(r, n));
         crate::critic::first::lemma_open_first(h, r.cfg, l, n as int);
-    }
 }
 
 /// The whole run, on the wire and in between.

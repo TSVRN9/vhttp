@@ -1444,7 +1444,7 @@ proof fn lemma_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         leads(t.run, t.units, t.at[k], c, j),
         owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
     ensures
-        keeps(t.r.views[k], c, d),
+        keeps(t.r.views[k], c, d) || may_leave(h.take(pos(t.r, k)), ms, until_tick(ms[j], pos(t.r, k))->0, d),
         uses(d) ==> t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
 {
     if d is Wake && t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Closed {
