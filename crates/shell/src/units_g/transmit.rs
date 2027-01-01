@@ -1432,6 +1432,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.inv(),
             drained_to(a.v@, slot, vs.update(vs.len() - 1, self.v@), self.v@),
     {
+        hide(unit_ok);
         reveal(drain_ok);
         let n = vs.len() - 1;
         let prev = vs[n - 1];
