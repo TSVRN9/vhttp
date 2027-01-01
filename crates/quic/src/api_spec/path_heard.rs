@@ -992,10 +992,12 @@ pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
 
 /// The paths' step over a poll that sent `r` at `now`: its path sent each PATH frame of the datagram and then the
 /// datagram's bytes, nothing else happened to it, and nothing happened to any other path; no PATH frame is anywhere
-/// else in the datagram. A poll that sent nothing did nothing to any path.
+/// else in the datagram. A poll that sent nothing did nothing to any path. Only a datagram of PATH frames leaves the
+/// active path (`goes_active`).
 #[verifier::opaque]
 pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now: u64) -> bool {
     &&& b.active_spec() == a.active_spec()
+    &&& r matches Some(d) ==> goes_active(a, d)
     &&& match r {
         None => tr_same(a, b),
         Some(d) => {
@@ -1011,6 +1013,12 @@ pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now:
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j])
         },
     }
+}
+
+/// Datagram `d` goes on the active path of `a`, or holds PATH_CHALLENGE and PATH_RESPONSE alone (RFC 9000 §9.3).
+pub open spec fn goes_active(a: Paths, d: SpecOutDatagram) -> bool {
+    d.path == a.active_spec() || forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> path_frame(#[trigger] d.packets[i].frames[j])
 }
 
 /// Each challenge a poll added to path `d`'s history, from `a` to `b`, is to be waited for three times `pto` (RFC 9000 §8.2.4).
@@ -1095,6 +1103,7 @@ proof fn lemma_unsent(t: Seq<AmpEv>, es: Seq<AmpEv>)
 pub proof fn lemma_sent_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64)
     requires
         a.has(d.path),
+        d.path == a.active_spec(),
         kept(a, b, d.path),
         b.amp_trace(d.path) == a.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
         forall|i: int, j: int|
@@ -1137,6 +1146,16 @@ pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, p
     let fs = path_frames_of(p);
     let es = owed_evs(p, padded, now, pto_us);
     let (t, u) = (tr(a, d.path), tr(b, d.path));
+    assert(goes_active(a, d)) by {
+        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies path_frame(
+            #[trigger] d.packets[i].frames[j],
+        ) by {
+            assert(i == 0);
+            if j < p.responses.len() {
+                assert(fs[j] == SpecFrame::PathResponse(p.responses[j]@));
+            }
+        }
+    }
     assert(b.ids() == a.ids());
     assert forall|q: PathId| q != d.path implies #[trigger] tr(b, q) == tr(a, q) by {
         assert(m.path(q) == a.path(q));
