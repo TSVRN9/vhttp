@@ -749,6 +749,7 @@ impl Connection {
             forall|q: PathId| #[trigger] a.paths.has(q) ==> b.paths.has(q),
             a.paths.has(path) ==> b.paths.ids() == a.paths.ids(),
             crate::api_spec::ld_resp::gap_path(a.ld_run(), b.ld_run(), a.paths, b.paths, path),
+            crate::path::stays_home(a.paths, b.paths),
         ensures
             Connection::packet_took(a, b, path, p, false),
     {
@@ -939,6 +940,7 @@ impl Connection {
             b.idle == o.idle,
             c.dgram_took(b, path, ps, took),
             c.amp_grew(b),
+            crate::path::stays_home(o.paths, b.paths),
         ensures
             c.dgram_took(o, path, ps, took),
     {

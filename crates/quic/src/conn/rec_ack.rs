@@ -1598,6 +1598,7 @@ impl Connection {
             crate::frame::frame_wf(SpecFrame::Ack(a@)),
             old(bud).n() >= c_rs_ack(a.ranges@.len() as nat),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + ack_ask(a.ranges@.len()),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,

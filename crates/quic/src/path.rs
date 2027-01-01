@@ -684,6 +684,11 @@ pub open spec fn usable(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_failed
 }
 
+/// From `a` to `b` an active path that was usable stayed so, and a move went to a usable one. Steps compose.
+pub open spec fn stays_home(a: Paths, b: Paths) -> bool {
+    b.active_spec() != a.active_spec() || usable(a.path(a.active_spec())) ==> usable(b.path(b.active_spec()))
+}
+
 /// A path that has proved all a validation asks (RFC 9000 §8.2, §8.2.1): its address, and that it carries 1200 bytes. It stays so.
 pub open spec fn proven(p: SpecPath) -> bool {
     p.state is Validated && p.mtu_ok

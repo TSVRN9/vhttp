@@ -775,6 +775,8 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial).holds_as(v.v_recv(PacketKind::Initial))
     &&& p.kind is Handshake ==> v2.v_recv(PacketKind::Initial) == v.v_recv(PacketKind::Initial) || !v2.v_live(PacketKind::Initial)
     &&& v2.v_has_path(path)
+    // RFC 9000 §9.3: where the packet left the connection.
+    &&& crate::api_spec::ld_resp::homed(v.paths.paths, v2.paths.paths, path, p.kind, p.frames)
     &&& v2.paths.paths.path(path).responses.len() == (if v.v_has_path(path) {
         v.paths.paths.path(path).responses.len()
     } else {
@@ -1701,6 +1703,7 @@ impl Connection {
         super::bridge::lemma_bridge_has_path();
         super::bridge::lemma_bridge_count_ch_at(p.frames@);
         super::bridge::lemma_bridge_now_spec();
+        crate::api_spec::ld_resp::lemma_end_homed(o.ld_run(), c.ld_run(), o.paths, c.paths, o.hs_path, path, p@, c.now, c.peer_ack_tp_spec());
         assert(b.recv(p.kind) == o.recv(p.kind) && b.recv(PacketKind::Initial) == o.recv(PacketKind::Initial));
         lemma_challenges_len(p@.frames);
         assert(c.view_spec().hs == o.view_spec().hs);
