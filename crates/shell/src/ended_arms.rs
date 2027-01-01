@@ -1,16 +1,18 @@
 //! For `uses_ended`: what had to end a connection stays so as acts are added, and a datagram sent after it carries closes alone
 //! (`master::errors_end`). So an end by such a reason is not before a datagram of an open connection. Proved of a packet refused or with a
-//! frame that breaks a rule, of a failure of TLS, of the client's transport parameters, which TLS reports once, and of CRYPTO data left
-//! behind: what would take it away fails TLS. `arms_left` names the rest (row asleep-tls-end).
+//! frame that breaks a rule, of a failure of TLS, of the client's transport parameters, which TLS reports once, of CRYPTO data left
+//! behind (what would take it away fails TLS), and of all that is HTTP/3's (`ended_h3`). `arms_left` names the rest (row asleep-tls-end).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::ended_h3::{lemma_app_front, reads_fine};
 use crate::gone_tls::lemma_stopped;
 use crate::heard_fold::{lemma_once_step, once};
+use h3::api_spec::h3_refused::rfc_h3_close;
 use quic::payload::PacketKind;
 use tls::handshake::rfc_next_message;
 use crate::master::*;
-use crate::still::{all_within, app_must, lemma_folds_then, packet_must, within};
+use crate::still::{all_within, app_must, lemma_folds_then, lemma_heeded_then, packet_must, within};
 use crate::theorem::*;
 use quic::tp::rfc_transport_params;
 use tls::flight::{Level, SpecTlsEvent};
@@ -32,7 +34,7 @@ pub open spec fn params_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
 
 /// The reasons to end a connection of which it is not proved here that they last as acts are added.
 pub open spec fn arms_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    app_must(h, cfg, l, a) || spent(h, cfg, l, a)
+    spent(h, cfg, l, a)
 }
 
 /// None of them held at the acts until `s`, nor before.
@@ -488,7 +490,28 @@ proof fn lemma_chunks_on(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
     }
 }
 
+/// The same with one more act of any kind.
+#[verifier::spinoff_prover]
+proof fn lemma_behind_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, x: Act)
+    requires
+        left_behind(h, cfg, l, b) || tls(h, cfg, l, b).2 is Some,
+    ensures
+        left_behind(h, cfg, l, b.push(x)) || tls(h, cfg, l, b.push(x)).2 is Some,
+{
+    hide(tls);
+    hide(left_behind);
+    let a = b.push(x);
+    if tls(h, cfg, l, b).2 is Some {
+        assert(b =~= a.take(b.len() as int));
+        lemma_stopped(h, cfg, l, a, b.len() as int);
+    } else {
+        lemma_tls_once(h, cfg, l, b);
+        lemma_behind_push(h, cfg, l, b, x);
+    }
+}
+
 /// The same with all the acts that came after.
+#[verifier::spinoff_prover]
 proof fn lemma_behind_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
     requires
         0 <= i <= a.len(),
@@ -497,6 +520,8 @@ proof fn lemma_behind_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: i
         left_behind(h, cfg, l, a) || tls(h, cfg, l, a).2 is Some,
     decreases a.len(),
 {
+    hide(tls);
+    hide(left_behind);
     if i == a.len() {
         assert(a.take(i) =~= a);
     } else {
@@ -504,13 +529,7 @@ proof fn lemma_behind_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: i
         assert(b.take(i) =~= a.take(i));
         lemma_behind_on(h, cfg, l, b, i);
         assert(b.push(a.last()) =~= a);
-        if tls(h, cfg, l, b).2 is Some {
-            assert(b =~= a.take(b.len() as int));
-            lemma_stopped(h, cfg, l, a, b.len() as int);
-        } else {
-            lemma_tls_once(h, cfg, l, b);
-            lemma_behind_push(h, cfg, l, b, a.last());
-        }
+        lemma_behind_one(h, cfg, l, b, a.last());
     }
 }
 
@@ -562,6 +581,126 @@ proof fn lemma_no_behind_before(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life
     }
 }
 
+/// The two histories say the same of what HTTP/3 has read by acts of the shorter.
+#[verifier::spinoff_prover]
+proof fn lemma_seen_then(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, b: Seq<Act>)
+    requires
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(b, g.len() as int),
+    ensures
+        frames_in(g, b) == frames_in(h, b),
+        frames_out(g, b) == frames_out(h, b),
+        h3_seen(g, z, b) == h3_seen(h, z, b),
+        forall|id: u64| #[trigger] read_bytes(g, b, id) == read_bytes(h, b, id),
+        forall|id: u64| #[trigger] request_ends(g, z, b, id) == request_ends(h, z, b, id),
+{
+    hide(frames_in);
+    hide(frames_out);
+    lemma_folds_then(h, g, cfg, z, b);
+    assert forall|id: u64| #[trigger] read_bytes(g, b, id) == read_bytes(h, b, id) by {}
+    let (s, t) = (h3_seen(g, z, b), h3_seen(h, z, b));
+    assert(s.req =~= t.req);
+    assert(s.uni =~= t.uni);
+    assert(s == t);
+    assert forall|id: u64| #[trigger] request_ends(g, z, b, id) == request_ends(h, z, b, id) by {
+        lemma_heeded_then(h, g, cfg, z, b, id);
+    }
+}
+
+/// A unidirectional stream's error, by acts that both histories say the same of.
+proof fn lemma_uni_then(h: Seq<Ev>, g: Seq<Ev>, z: Life, b: Seq<Act>)
+    requires
+        h3_seen(g, z, b) == h3_seen(h, z, b),
+        uni_ends(g, z, b),
+    ensures
+        uni_ends(h, z, b),
+{
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 2 && h3_read(b, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(g, z, b), id, h3_read(b, id).1, c);
+    assert(rfc_h3_close(h3_seen(h, z, b), id, h3_read(b, id).1, c));
+}
+
+/// The same of a request stream's.
+proof fn lemma_req_then(h: Seq<Ev>, g: Seq<Ev>, z: Life, b: Seq<Act>)
+    requires
+        h3_seen(g, z, b) == h3_seen(h, z, b),
+        forall|id: u64| #[trigger] request_ends(g, z, b, id) == request_ends(h, z, b, id),
+        req_ends(g, z, b),
+    ensures
+        req_ends(h, z, b),
+{
+    let (id, c) = choose|id: u64, c: u64| id % 4 == 0 && h3_read(b, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(g, z, b), id, h3_read(b, id).1, c)
+        && request_ends(g, z, b, id);
+    assert(rfc_h3_close(h3_seen(h, z, b), id, h3_read(b, id).1, c));
+    assert(request_ends(h, z, b, id));
+}
+
+/// A reason of HTTP/3's by the history `g` is one by `h`.
+#[verifier::spinoff_prover]
+proof fn lemma_app_ends_then(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, b: Seq<Act>)
+    requires
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(b, g.len() as int),
+        uni_ends(g, z, b) || req_ends(g, z, b) || critical_ends(g, b),
+    ensures
+        must_end(h, cfg, z, b),
+{
+    lemma_seen_then(h, g, cfg, z, b);
+    if uni_ends(g, z, b) {
+        lemma_uni_then(h, g, z, b);
+    } else if req_ends(g, z, b) {
+        lemma_req_then(h, g, z, b);
+    } else {
+        assert(critical_ends(h, b));
+    }
+}
+
+/// HTTP/3 read as `master::reads_heard` says, by the acts before one of the life's.
+proof fn lemma_reads_fine(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, b: Seq<Act>)
+    requires
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(b, g.len() as int),
+        b.is_prefix_of(z.acts),
+        reads_heard(h, z),
+    ensures
+        reads_fine(g, b),
+{
+    assert forall|k: int| 0 <= k < b.len() implies ((#[trigger] b[k]) matches Act::Read { id, n, fin } ==> id % 2 == 0 && read_ok(g, b.take(k), id, n, fin)) by {
+        assert(z.acts[k] == b[k]);
+        assert(z.acts.take(k) =~= b.take(k));
+        lemma_within_front(b, g.len() as int, k);
+        lemma_folds_then(h, g, cfg, z, b.take(k));
+    }
+}
+
+/// The same of HTTP/3's reasons.
+#[verifier::spinoff_prover]
+proof fn lemma_no_app_before(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, i: int)
+    requires
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(a, g.len() as int),
+        a.is_prefix_of(z.acts),
+        errors_end(h, cfg, z),
+        reads_heard(h, z),
+        0 <= i <= s < a.len(),
+        a[s] is Sent && live_act(a[s]),
+    ensures
+        !app_must(g, cfg, z, a.take(i)),
+{
+    lemma_live_unended(h, cfg, z, a, s);
+    if app_must(g, cfg, z, a.take(i)) {
+        let b = a.take(s);
+        assert(b.take(i) =~= a.take(i));
+        lemma_within_front(a, g.len() as int, s);
+        lemma_reads_fine(h, g, cfg, z, b);
+        lemma_app_front(g, cfg, z, b, i);
+        lemma_app_ends_then(h, g, cfg, z, b);
+    }
+}
+
 /// So nothing had ended it by act `s`, if none of `arms_left` had.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_unended(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int)
@@ -571,6 +710,7 @@ pub(crate) proof fn lemma_unended(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Li
         all_within(a, g.len() as int),
         a.is_prefix_of(z.acts),
         errors_end(h, cfg, z),
+        reads_heard(h, z),
         closed_by_us(g, a) is None,
         !closed_by_them(g, a),
         0 <= s < a.len(),
@@ -594,6 +734,7 @@ pub(crate) proof fn lemma_unended(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Li
             lemma_no_stop_before(h, g, cfg, z, a, s, i);
             lemma_no_params_before(h, g, cfg, z, a, s, i);
             lemma_no_behind_before(h, g, cfg, z, a, s, i);
+            lemma_no_app_before(h, g, cfg, z, a, s, i);
             crate::still::lemma_must_split(g, cfg, z, b);
         }
     }

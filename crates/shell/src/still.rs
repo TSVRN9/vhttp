@@ -404,7 +404,7 @@ proof fn lemma_stop_then(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-proof fn lemma_heeded_then(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+pub(crate) proof fn lemma_heeded_then(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         g == h.take(g.len() as int),
         g.len() <= h.len(),

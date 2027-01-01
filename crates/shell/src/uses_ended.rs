@@ -709,8 +709,15 @@ pub proof fn lemma_ended_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
             assert(run_ok(h, cfg, run, units)) by {
                 reveal(server_ok_run);
             }
-            crate::ends_on::lemma_lift_ends(h, cfg, run, units, ls, j);
+            crate::lifted::lemma_lift_each(h, cfg, run, units, ls, j);
             crate::blind_rest::lemma_rest_errors(h, cfg, ls[j], z);
+        }
+        assert(reads_heard(h, z)) by {
+            assert(run_ok(h, cfg, run, units)) by {
+                reveal(server_ok_run);
+            }
+            crate::lifted::lemma_lift_each(h, cfg, run, units, ls, j);
+            crate::blind::lemma_blind_heard(h, cfg, ls[j], z);
         }
         lemma_unended(h, g, cfg, z, a, s);
         lemma_ended_case(h, cfg, run, units, ls, ms, i, c, j, x, s);

@@ -404,6 +404,8 @@ mod uses_initial;
 #[cfg(verus_keep_ghost)]
 mod ended_arms;
 #[cfg(verus_keep_ghost)]
+mod ended_h3;
+#[cfg(verus_keep_ghost)]
 mod uses_ended;
 #[cfg(verus_keep_ghost)]
 mod uses_took;
