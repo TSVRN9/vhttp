@@ -18,6 +18,8 @@ use crate::paths_view::*;
 use crate::paths_walk::*;
 use crate::paths_win::*;
 #[cfg(verus_keep_ghost)]
+use crate::ruling::{lemma_fate_none, lemma_fated_rec, over};
+use crate::strip::is_rec;
 use crate::paths_walk::no_path;
 use crate::recs::{flights, recorded, tied};
 use crate::slot_paths::addrs_apart;
@@ -884,6 +886,7 @@ pub proof fn lemma_all_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             &&& ledger(h, c, r, e1.steps.len() as int, m)
             &&& pkts(h, c) == pkts(h, a)
             &&& flights(h, c) == flights(h, a)
+            &&& over(h, cfg, l, c)
         }),
 {
     hide(rtt);
@@ -910,6 +913,67 @@ pub proof fn lemma_all_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             lemma_packet_other(h, cfg, l, a, o, r, e0, e1, m, w, k, at, tp);
         }
     }
+    assert(over(h, cfg, l, c)) by {
+        lemma_packet_over(h, cfg, l, a, o, ys, t, m);
+    }
+}
+
+/// So nothing that the packet decided is left: what is undecided is still in flight, by the model too.
+#[verifier::spinoff_prover]
+proof fn lemma_packet_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, ys: Seq<Act>, t: LdState, m: Map<PathId, Addr>)
+    requires
+        o is Opened,
+        forall|v: int| 0 <= v < ys.len() ==> decides(#[trigger] ys[v]),
+        pkts(h, a.push(o) + ys) == pkts(h, a),
+        space_tab(h, a.push(o) + ys, o->Opened_p.kind, t, m),
+        mid_tab(h, cfg, l, a, o, o->Opened_p.frames.len() as int, t, m),
+    ensures
+        over(h, cfg, l, a.push(o) + ys),
+{
+    hide(fate);
+    hide(pkts);
+    let k = o->Opened_p.kind;
+    let n = o->Opened_p.frames.len() as int;
+    let c = a.push(o) + ys;
+    assert forall|v: int| 0 <= v < ys.len() implies is_rec(#[trigger] ys[v]) by {
+        assert(decides(ys[v]));
+    }
+    lemma_fated_rec(h, cfg, l, a, o, ys);
+    let q = a.push(cut_to(o, n));
+    assert(cut_to(o, n) == o) by {
+        assert(o->Opened_p.frames.take(n) =~= o->Opened_p.frames);
+    }
+    lemma_cut_pkts(h, a, o, n);
+    let xs = pkts(h, a);
+    assert(aloft_tab(h, c, k, t, m, |x: Pkt| !decided(c, x.k, x.pn))) by {
+        reveal(space_tab);
+    }
+    assert(aloft_tab(h, q, k, t, m, |x: Pkt| fate(h, cfg, l, a, o, n, x) is None)) by {
+        reveal(mid_tab);
+    }
+    reveal(over);
+    assert forall|j: int| 0 <= j < pkts(h, c).len() && (#[trigger] pkts(h, c)[j]).counts && !decided(c, pkts(h, c)[j].k, pkts(h, c)[j].pn)
+        implies fated(h, cfg, l, c, pkts(h, c)[j]) is None by {
+        let x = xs[j];
+        assert(fated(h, cfg, l, c, x) == fate(h, cfg, l, a, o, n, x));
+        if x.k == k {
+            assert((pkts(h, q)[j]) == x);
+        } else {
+            lemma_undecided_before(a, o, ys, x.k, x.pn);
+            lemma_fate_none(h, cfg, l, a, o, n, x);
+        }
+    }
+}
+
+/// What acts do not decide, those before them did not.
+proof fn lemma_undecided_before(a: Seq<Act>, o: Act, ys: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        !decided(a.push(o) + ys, k, pn),
+    ensures
+        !decided(a, k, pn),
+{
+    let c = a.push(o) + ys;
+    assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {}
 }
 
 /// The packet's steps run no backlog, fire no PTO and evict nothing.

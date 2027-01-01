@@ -307,6 +307,33 @@ proof fn lemma_pkts_sent(h: Seq<Ev>, a: Seq<Act>, y: Act)
     assert(pkts(h, e) =~= m);
 }
 
+/// A datagram sent under numbers above every one named leaves nothing decided undone.
+pub proof fn lemma_over_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+    requires
+        over(h, cfg, l, a),
+        y is Sent,
+        risen(h, a, seq![y]),
+    ensures
+        over(h, cfg, l, a.push(y)),
+{
+    let (b, e) = (a.push(y), seq![y]);
+    let n = pkts(h, a).len();
+    lemma_unopened_push(h, cfg, l, a, y);
+    lemma_one_more(a, y);
+    lemma_pkts_sent(h, a, y);
+    reveal(over);
+    reveal(risen);
+    assert forall|j: int| 0 <= j < pkts(h, b).len() && (#[trigger] pkts(h, b)[j]).counts && !decided(b, pkts(h, b)[j].k, pkts(h, b)[j].pn)
+        implies fated(h, cfg, l, b, pkts(h, b)[j]) is None by {
+        if j < n {
+            assert(pkts(h, b)[j] == pkts(h, a)[j]);
+        } else {
+            assert(pkts(h, b)[j] == pkts(h, e)[j - n]);
+            lemma_fated_unnamed(h, cfg, l, a, pkts(h, b)[j]);
+        }
+    }
+}
+
 /// A datagram sent.
 pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act)
     requires
@@ -316,25 +343,8 @@ pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     ensures
         rulings(h, cfg, l, at, a.push(y)),
 {
-    let (b, e) = (a.push(y), seq![y]);
-    let n = pkts(h, a).len();
-    lemma_unopened_push(h, cfg, l, a, y);
-    lemma_one_more(a, y);
     lemma_all_ruled_push(h, cfg, l, at, a, y);
-    lemma_pkts_sent(h, a, y);
-    assert(over(h, cfg, l, b)) by {
-        reveal(over);
-        reveal(risen);
-        assert forall|j: int| 0 <= j < pkts(h, b).len() && (#[trigger] pkts(h, b)[j]).counts && !decided(b, pkts(h, b)[j].k, pkts(h, b)[j].pn)
-            implies fated(h, cfg, l, b, pkts(h, b)[j]) is None by {
-            if j < n {
-                assert(pkts(h, b)[j] == pkts(h, a)[j]);
-            } else {
-                assert(pkts(h, b)[j] == pkts(h, e)[j - n]);
-                lemma_fated_unnamed(h, cfg, l, a, pkts(h, b)[j]);
-            }
-        }
-    }
+    lemma_over_sent(h, cfg, l, a, y);
 }
 
 /// Of the acts before the last, and of the last (split from `lemma_risen_at` for the rlimit).
