@@ -400,3 +400,11 @@ A frame that retires the active path's last ID marks the connection (`PendPieces
 last frame (`settle_stranding`): another path with a live ID, else `strand_here`, silently. RCA:
 docs/rca/2027-01-01-stranded-before-the-packets-last-frame.md. Witness: `tests/stranded.rs`. So a Closed, stranded connection has
 every frame of its last packet applied, and `conn_stranded` speaks of all its NEW_CONNECTION_ID frames. master is unchanged.
+
+Checks (part 1): quic whole on seed 0 (8642 verified, 0 errors, every function under 8,000,000) and on seeds 1-4 (0 errors; the
+overruns found there in `part_from`, `rewrite_active`, `take_frames_b`, `pump_rec_pop` split or hidden and their modules rechecked
+on seeds 0-4); quictls whole (2577, 0 errors); cargo test. Over 8M as on b2c24465d, with the same numbers, in files not changed
+here: `Paths::on_response` (9.29M seed 3), `conn_counted::lemma_path_open` (8.08M seed 3), `quictls::api::sat_qs_rx_kp` (9.40M),
+`QuicServerG::receive_kept` (8.84M), `pipe::lemma_pipe_grown` (8.11M). `strand_active` is 7.99M on seed 3. The acceptance baseline
+has `on_frames_b` without its `split-of on_frames` (that fn is gone) and `take_frames_b` split from it. Gates failing as on the
+base: check-quotes, proof-callers, carryovers (chals_by.rs), requirements history (shallow clone), doclint, mutants offsets.
