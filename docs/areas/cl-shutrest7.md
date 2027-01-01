@@ -32,3 +32,14 @@ part of the first.
 - The pump's kept 1-RTT packet (`gone_fed::fed_kept`), untouched.
 - `due_at` of an ending connection takes `end_at`: an ACK in a later packet that raises the PTO makes the server's period longer than that.
   Neither tested nor proved.
+
+## For the merge
+
+`critic::clauses::lemma_gone_alive_rejects` takes one more premise, `!datagram_period_over`: the widened `gone_ok` forces it.
+
+## Checked
+
+At 6f946e973: the `shell` modules that changed and their users in one Verus run per seed (rlimit 4, `--no-cheating`), seeds 0 to 4: 1492
+verified, 0 errors each, every fn under 8M, the dearest `dgram_order::lemma_moved_ordered` (7.58M). `cargo test -p shell -p quictls` (101
+passed), `textgate` and `check-quotes` again on this commit; `proof-callers`, `exec-callers`, `ask-sites`, `gates-wired` and
+`stub-gate` at 2ec0574d4. Not run: a whole crate, ct-check, prepush.
