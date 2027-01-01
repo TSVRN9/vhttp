@@ -1785,7 +1785,6 @@ pub proof fn lemma_sched_turn(
         t.late || slot_looked(v0, v4, slot_at(r.ts)),
         t.late ==> starved(p, v2.route, None),
         run2.len() == run0.len() + 2 && run2.last() == v2,
-        crate::redue::stales_noted(run4, units4, run0.len() - 1, units4.len() as int),
     ensures
         run_at(q, v4, zn),
         run_step(r, q, timer_due(v0, now)),

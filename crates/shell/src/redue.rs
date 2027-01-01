@@ -69,59 +69,30 @@ pub open spec fn no_issue(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int
         a <= i < b ==> !(#[trigger] units[i] is Timer) && forall|d: ConnId| #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d)
 }
 
-/// Unit `j` is a timer's whose part of the draw was not fresh (it issues nothing, and arms the redraw all the same), on a slot
-/// that view `i0` had.
-pub open spec fn stale_at(run: Seq<SpecServer>, units: Seq<Unit>, i0: int, j: int) -> bool {
-    &&& units[j] matches Unit::Timer { now, rnd } && !crate::theorem::conn_fresh(run[j].route, rnd.conn)
-    &&& exists|c: ConnId| #[trigger] run[i0].slots.contains_key(c) && run[j + 1].slots[c] != run[j].slots[c]
-}
-
-/// A turn from view `i0` to view `i1` with such a unit recorded why.
-#[verifier::opaque]
-pub open spec fn stales_noted(run: Seq<SpecServer>, units: Seq<Unit>, i0: int, i1: int) -> bool {
-    (exists|j: int| i0 <= j < i1 && #[trigger] stale_at(run, units, i0, j)) ==> exists|j: int| #[trigger] noted(run, units, i0, j, i1)
-}
-
-/// The turn that began at view `k0` recorded, by unit `j` before view `k`, its first pool, which holds a bad candidate for
-/// the table as it is, no ID having been issued in the turn before.
-#[verifier::opaque]
-pub open spec fn noted(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int) -> bool {
-    let q = run[k0].hist.len() + 1int;
-    &&& turn_from(run, units, k0, q)
-    &&& k0 + 2 <= j < k && j < units.len()
-    &&& turn_draw(run[j].hist, q)
-    &&& units[j] == (Unit::Deferred { pool: crate::io::first_of(run[j].hist[q]->Rand_bytes) })
-    &&& exists|x: int| 0 <= x < n_cands() && #[trigger] bad_cand(crate::io::first_of(run[j].hist[q]->Rand_bytes), run[j].route, None, x)
-    &&& no_issue(run, units, k0, j)
-}
-
 /// Slot `c` is there at every view from `a` to `b`.
 #[verifier::opaque]
 pub open spec fn present(run: Seq<SpecServer>, a: int, b: int, c: ConnId) -> bool {
     forall|x: int| a <= x <= b ==> (#[trigger] run[x]).slots.contains_key(c)
 }
 
-/// The redraw of slot `c` was left due in that turn (`noted`), and no packet of `c`'s has been logged in a later turn.
-#[verifier::opaque]
-pub open spec fn left_by(run: Seq<SpecServer>, units: Seq<Unit>, k0: int, j: int, k: int, c: ConnId) -> bool {
-    let q = run[k0].hist.len() + 1int;
-    &&& noted(run, units, k0, j, k)
-    &&& present(run, k0, k, c)
-    &&& forall|i: int| j < i < k ==> #[trigger] heard(run[i], run[i + 1], c) ==> turn_draw(run[i + 1].hist, q)
-}
-
-/// The redraw of slot `c` has its ground at view `i`: the draw was refused and no packet of `c`'s logged since, or a turn
-/// recorded why it was left.
+/// The redraw of slot `c` has its ground at view `i`: the draw was refused and no packet of `c`'s logged since.
 pub open spec fn grounded(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
-    ||| exists|j: int| #[trigger] unheard_since(run, units, j, i, c)
-    ||| exists|k0: int, j: int| #[trigger] left_by(run, units, k0, j, i, c)
+    exists|j: int| #[trigger] unheard_since(run, units, j, i, c)
 }
 
-/// At view `i`, every open slot short of an ID whose redraw is not due has its ground: a due one the timer's unit comes for.
+/// Every timer's unit before view `i` ran on a part of its draw that was fresh. One that is not (the turn's draw was starved, or its two pools had an
+/// ID in common) issues nothing and arms the redraw all the same, with no record of why (docs/areas/cl-joinport.md, "Open").
+#[verifier::opaque]
+pub open spec fn fresh_timers(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
+    forall|j: int| 0 <= j < i ==> (#[trigger] units[j] matches Unit::Timer { now, rnd } ==> crate::theorem::conn_fresh(run[j].route, rnd.conn))
+}
+
+/// At view `i`, if every timer so far had a fresh part, every open slot short of an ID whose redraw is not due has its ground: a due one the
+/// timer's unit comes for.
 #[verifier::opaque]
 pub open spec fn marked(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
-    forall|c: ConnId| #[trigger] run[i].slots.contains_key(c) && short(run[i].slots[c].q) && !v_due(run[i].slots[c].q.h3s.conn)
-        ==> grounded(run, units, i, c)
+    fresh_timers(run, units, i) ==> forall|c: ConnId| #[trigger] run[i].slots.contains_key(c) && short(run[i].slots[c].q) && !v_due(
+        run[i].slots[c].q.h3s.conn) ==> grounded(run, units, i, c)
 }
 
 proof fn lemma_dgram_due(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
