@@ -1,14 +1,15 @@
 # cl-shutrest7
 
-Takes over from cl-shutrest6 (`cl-shutrest6.md`). The server did not change.
+Takes over from cl-shutrest6 (`cl-shutrest6.md`). No file under `master/` differs from the base.
 
-## A statement change: the period of a datagram that ended a connection
+## A server defect: a later ACK shortened the closing period
 
-`master::gone_ok` counted three PTOs from the first act that ended the connection, by the acts up to it. An ACK in a later packet of the same
-datagram can lower the probe timeout, and the server counts by the lowered one: a test shows 975 ms against 3072 ms
-(`quictls` `an_ack_behind_a_superseded_byte_shortens_the_period`). RFC 9000 §10.2 asks for the current PTO and §12.2 for every coalesced packet to be
-processed, so the statement was wrong. `gone_ok` also takes `datagram_period_over`, with witnesses that refuse the near cases
-(`critic::ended`). `docs/rca/2027-01-01-period-from-before-the-datagrams-ack.md` has what quiche, quinn and ngtcp2 do.
+A close decided after its datagram (TLS's refusals among them) took the probe timeout after whatever ACK came behind the packet that ended the
+connection: 975 ms against 3072 ms. `master::gone_ok` counts from that packet. RFC 9000 §10.2 asks at least three PTOs, so the server was changed:
+`close_body` takes the longest probe timeout an ACK of the datagram began from, or the current one if longer.
+`docs/rca/2027-01-01-period-shortened-by-a-later-packet.md`.
+
+A first answer widened `gone_ok` (24ed0b9f6); it was not accepted and is reverted (434a86727, 6d809a7c3).
 
 ## Taken out of the premise
 
@@ -33,13 +34,3 @@ part of the first.
 - `due_at` of an ending connection takes `end_at`: an ACK in a later packet that raises the PTO makes the server's period longer than that.
   Neither tested nor proved.
 
-## For the merge
-
-`critic::clauses::lemma_gone_alive_rejects` takes one more premise, `!datagram_period_over`: the widened `gone_ok` forces it.
-
-## Checked
-
-At 6f946e973: the `shell` modules that changed and their users in one Verus run per seed (rlimit 4, `--no-cheating`), seeds 0 to 4: 1492
-verified, 0 errors each, every fn under 8M, the dearest `dgram_order::lemma_moved_ordered` (7.58M). `cargo test -p shell -p quictls` (101
-passed), `textgate` and `check-quotes` again on this commit; `proof-callers`, `exec-callers`, `ask-sites`, `gates-wired` and
-`stub-gate` at 2ec0574d4. Not run: a whole crate, ct-check, prepush.
