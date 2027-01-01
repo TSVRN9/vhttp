@@ -109,7 +109,7 @@ pub open spec fn carried_views(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// ... so of one open slot, and its windows.
 #[verifier::spinoff_prover]
-proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         carried_views(h, cfg, ls, run, units),

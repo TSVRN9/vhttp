@@ -1730,6 +1730,7 @@ mod crates/shell/src/lib.rs pub slept ;
 mod crates/shell/src/lib.rs pub live_rx ;
 mod crates/shell/src/lib.rs pub keys_live ;
 mod crates/shell/src/lib.rs pub order_done ;
+mod crates/shell/src/lib.rs pub order_end ;
 mod crates/shell/src/lib.rs pub order_run ;
 mod crates/shell/src/lib.rs pub settling ;
 mod crates/shell/src/lib.rs pub firsts ;

@@ -535,6 +535,8 @@ pub mod keys_live;
 #[cfg(verus_keep_ghost)]
 pub mod order_done;
 #[cfg(verus_keep_ghost)]
+pub mod order_end;
+#[cfg(verus_keep_ghost)]
 pub mod order_run;
 #[cfg(verus_keep_ghost)]
 pub mod settling;
