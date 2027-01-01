@@ -668,7 +668,22 @@ impl Connection {
         ensures
             o.closed_retired() == n.closed_retired(),
     {
-        assert(forall|k: PacketKind| #[trigger] o.crypto_held(k) == n.crypto_held(k));
+        assert forall|k: PacketKind| #[trigger] o.crypto_held(k) == n.crypto_held(k) by {
+            assert(o.crx_spec(k) == n.crx_spec(k));
+        }
+        assert(o.ctx_i == n.ctx_i && o.ctx_h == n.ctx_h && o.recv_1 == n.recv_1 && o.events == n.events);
+        if o.closed_retired() {
+            assert forall|k: PacketKind| #[trigger] n.crypto_held(k) == 0 by {
+                assert(o.crypto_held(k) == 0);
+            }
+            assert(n.closed_retired());
+        }
+        if n.closed_retired() {
+            assert forall|k: PacketKind| #[trigger] o.crypto_held(k) == 0 by {
+                assert(n.crypto_held(k) == 0);
+            }
+            assert(o.closed_retired());
+        }
     }
 
     /// A teardown slot holds something: a CRYPTO level's, a CRYPTO send context's, or a closed connection's streams.
