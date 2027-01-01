@@ -4342,30 +4342,6 @@ impl Connection {
     {
     }
 
-    /// `rewrite_active`'s end: `m` gives the active path of a stranded `o` a CID, and no other path gains one after.
-    proof fn lemma_still_stranded(o: Connection, m: Connection, c: Connection)
-        requires
-            o.stranded_open(),
-            m.peer_cids == o.peer_cids,
-            m.paths.active_spec() == o.paths.active_spec(),
-            crate::path::kept(o.paths, m.paths, o.paths.active_spec()),
-            Connection::no_new_home(m, c),
-            forall|q: PathId| #[trigger] o.paths.has(q) ==> c.paths.has(q),
-        ensures
-            c.stranded_open(),
-    {
-        assert(c.two_paths()) by {
-            let (p, q) = choose|p: PathId, q: PathId| #[trigger] o.paths.has(p) && #[trigger] o.paths.has(q) && p != q;
-            assert(c.paths.has(p) && c.paths.has(q));
-        }
-        assert forall|r: PathId| #[trigger] c.paths.has(r) && r != c.paths.active_spec() implies !c.is_home(r) by {
-            assert(m.paths.has(r));
-            assert(o.paths.has(r));
-            assert(m.paths.path(r) == o.paths.path(r));
-            assert(!o.is_home(r));
-        }
-    }
-
     /// `strand_active`'s IDs: the current one `cur` is some path's, and nothing of the paths changed.
     proof fn lemma_strand_held(s2: Connection, c: Connection, cur: Seq<u8>)
         requires
