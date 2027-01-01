@@ -191,7 +191,6 @@ proof fn lemma_born_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(f1.is_prefix_of(l.acts)) by {
         lemma_viewed_prefix(h, cfg, run, units, ls, m + 1, c, j);
     }
-    lemma_born_mad(h, cfg, run, units, ls, m, c, j, e);
     let b = l.acts.drop_last().take(e);
     assert(pkts(h, b).len() == 0) by {
         lemma_born_unsent(h, cfg, run, units, ls, m, c, j);
@@ -216,7 +215,6 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         pkts(h, b).len() == 0,
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
-        their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1) <= 25_000,
     ensures
         run[m + 1].slots[c].q.h3s.conn.v_pto_spec() >= rtt_base(rtt(h, cfg, ls[j], b, x), their_mad(tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).1), PacketKind::OneRtt),
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
