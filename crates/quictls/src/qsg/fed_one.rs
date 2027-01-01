@@ -377,6 +377,7 @@ proof fn lemma_pump_found(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         tp_told(v2.h3s.conn, v2.tls),
         crate::api_spec::qs_tls::params_ok(v2.log, v2.tls),
 {
+    hide(qs_ensures_settle);
     reveal(last_got);
     assert(pump_feed(v1, v2, now, r) && pump_refeed(v2, v3, now, r) && qs_ensures_settle(v3, new, Seq::empty(), ev) && mid_told(v2)) by {
         reveal(pump_mid);
