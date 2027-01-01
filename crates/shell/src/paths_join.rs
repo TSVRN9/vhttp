@@ -29,6 +29,23 @@ pub open spec fn paths_held(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     road_left(h, cfg, y.whole(), y.run, y.units)
 }
 
+/// What is named of the delivered datagrams follows of the road's premise (`settled_joined`).
+#[verifier::spinoff_prover]
+proof fn lemma_join_left(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ms),
+        road_left(h, cfg, ms, run, units),
+    ensures
+        dg_left(h, cfg, ms, run, units),
+{
+    hide(server_ok_run);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    crate::settled_joined::lemma_joined_run(h, cfg, ms, run, units);
+}
+
 /// The delivered datagrams and the other units of a run whose paths are held keep the views: the two premises of `paths_run`.
 #[verifier::spinoff_prover]
 proof fn lemma_join_views(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>)
@@ -45,13 +62,13 @@ proof fn lemma_join_views(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<S
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
     }
-    crate::settled_joined::lemma_joined_run(h, cfg, ms, run, units);
     crate::road_joined::lemma_road_step(h, cfg, ms, run, units);
     crate::paths_cases::lemma_open_carried(h, cfg, ms, run, units);
     assert(open_carried_upto(h, cfg, ms, run, units, n)) by {
         reveal(open_carried);
         reveal(open_carried_upto);
     }
+    lemma_join_left(h, cfg, ms, run, units);
     lemma_join_dg(h, cfg, ms, run, units);
 }
 
