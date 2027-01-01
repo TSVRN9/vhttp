@@ -20,6 +20,7 @@ use crate::master::*;
 use crate::paths_home::{burst_fits, counts_right, lost_counted};
 use crate::paths_fits::path_fits;
 use crate::paths_fits_run::data_fits;
+use crate::sent_aimed::{aimed, goes_there};
 use crate::paths_met_run::uncut;
 #[allow(unused_imports)]
 use crate::outs::all_fresh;
@@ -135,9 +136,10 @@ pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 }
 
 /// Of a datagram sent after `a` to a client that has used several addresses: what stays open where the run shows that it fit its
-/// path's window (`paths_fits_run::data_fits`). Its path (`window_left`), and that persistent congestion was counted by then.
+/// path's window (`paths_fits_run::data_fits`) and went where it may (`sent_aimed::aimed`). Where one that only closes went
+/// (`window_left`), and that persistent congestion was counted by then.
 pub open spec fn window_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    &&& ev_peer(h[at]) == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    &&& only_closes(ps) ==> ev_peer(h[at]) == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
     &&& weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)
 }
 
@@ -2112,6 +2114,7 @@ pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, uncut: bool)
         off_road(h, l.acts),
         tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
         data_fits(h, cfg, l) && (uncut ==> grows_met(h, cfg, l)),
+        aimed(h, cfg, l),
         forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n) || #[trigger] act_left(h, cfg, l, n) || act_left_held(h, cfg, l, n, uncut),
         slept_well(h, cfg, l),
     ensures
@@ -2349,11 +2352,12 @@ proof fn lemma_held_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     lemma_is_counted(h, cfg, l, a, k, pn, grow);
 }
 
-/// What a datagram sent has of `window_left` where it fit its path's window.
+/// What a datagram sent has of `window_left` where it fit its path's window and went where it may.
 #[verifier::spinoff_prover]
 proof fn lemma_held_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bool)
     requires
         data_fits(h, cfg, l),
+        aimed(h, cfg, l),
         act_left_held(h, cfg, l, n, uncut),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
@@ -2370,6 +2374,7 @@ proof fn lemma_held_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bo
     let a = l.acts.take(n);
     let (at, ps) = (l.acts[n]->Sent_at as int, l.acts[n]->Sent_ps);
     assert(weighs_any(h, at, ps) ==> path_fits(h, cfg, l, a, at, ps));
+    assert(goes_there(h, cfg, l, a, ev_peer(h[at]), ps));
     if none_kept(h, cfg, l, a) && persists_counted(h, cfg, l, a) {
         lemma_lost_let(h, cfg, l, a);
     }

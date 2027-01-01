@@ -135,10 +135,15 @@ proof fn lemma_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecSer
     lemma_told_at(h, cfg, ls, run, units, i, c);
 }
 
+/// `p` says something of datagrams alone.
+pub(crate) open spec fn of_sends(p: spec_fn(Seq<Act>, Act) -> bool) -> bool {
+    &&& forall|f: Seq<Act>, y: Act| !(y is Sent) ==> #[trigger] p(f, y)
+    &&& forall|f: Seq<Act>, y: Act| is_rec(y) ==> #[trigger] p(f, y)
+}
+
 proof fn lemma_fit_unsent(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
-        forall|f: Seq<Act>, y: Act| !(y is Sent) ==> #[trigger] fitting(h, cfg, l)(f, y),
-        forall|f: Seq<Act>, y: Act| is_rec(y) ==> #[trigger] fitting(h, cfg, l)(f, y),
+        of_sends(fitting(h, cfg, l)),
 {
     assert forall|f: Seq<Act>, y: Act| !(y is Sent) implies #[trigger] fitting(h, cfg, l)(f, y) by {
         reveal(data_fit);
@@ -167,20 +172,19 @@ proof fn lemma_fit_light(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: A
 // One unit
 // =====================================================================================================================
 
-/// Acts that are no datagrams keep the clause.
+/// Acts that are no datagrams keep a clause about datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_fit_quiet(
-    h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Ev>, from: Addr, to: Addr)
+pub(crate) proof fn lemma_each_quiet(
+    p: spec_fn(Seq<Act>, Act) -> bool, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Ev>, from: Addr, to: Addr)
     requires
-        fit_all(h, cfg, l, b),
+        of_sends(p),
+        each_act(p, b),
         forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Sent),
     ensures
-        fit_all(h, cfg, l, woven(r, m, tx, o, b, xs)),
-        fit_all(h, cfg, l, pathed(g, woven(r, m, tx, o, b, xs), b.len() as int, from, to)),
-        fit_all(h, cfg, l, put_all(b, xs)),
+        each_act(p, woven(r, m, tx, o, b, xs)),
+        each_act(p, pathed(g, woven(r, m, tx, o, b, xs), b.len() as int, from, to)),
+        each_act(p, put_all(b, xs)),
 {
-    let p = fitting(h, cfg, l);
-    lemma_fit_unsent(h, cfg, l);
     assert forall|f: Seq<Act>, v: int| 0 <= v < xs.len() implies p(f, #[trigger] moved(f, xs[v])) && !(moved(f, xs[v]) is Sent) by {
         assert(!(xs[v] is Sent));
     }
@@ -247,17 +251,18 @@ proof fn lemma_fit_sends(
 
 /// What `whole_next` makes of a life whose unit did no datagram of it.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_next(
-    h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, n: int)
+pub(crate) proof fn lemma_quiet_next(
+    p: spec_fn(Seq<Act>, Act) -> bool, h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, n: int)
     requires
+        of_sends(p),
         unit_at(h, old, u, new, w, w2),
         !ends_here(old, u, new, w2, j),
         0 <= j < w2.ls.len(),
-        fit_all(h, cfg, l, if j < w.ls.len() { fs[j] } else { Seq::empty() }),
+        each_act(p, if j < w.ls.len() { fs[j] } else { Seq::empty() }),
         n == (if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }),
         forall|v: int| 0 <= v < w2.ls[j].acts.skip(n).len() ==> !((#[trigger] w2.ls[j].acts.skip(n)[v]) is Sent),
     ensures
-        fit_all(h, cfg, l, whole_next(old, u, new, w, w2, fs)[j]),
+        each_act(p, whole_next(old, u, new, w, w2, fs)[j]),
 {
     let b = if j < w.ls.len() { fs[j] } else { Seq::empty() };
     let xs = w2.ls[j].acts.skip(n);
@@ -265,33 +270,34 @@ proof fn lemma_quiet_next(
         let c = leader(w2, j);
         let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
         lemma_next_pathed(h, old, u, new, w, w2, fs, c);
-        lemma_fit_quiet(h, cfg, l, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.hist, road(old, c), road(new, c));
-        lemma_fit_unsent(h, cfg, l);
-        lemma_each_strayed(fitting(h, cfg, l), old, u, new, c,
+        lemma_each_quiet(p, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.hist, road(old, c), road(new, c));
+        lemma_each_strayed(p, old, u, new, c,
             pathed(new.hist, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs), b.len() as int, road(old, c), road(new, c)));
     } else if cuts_here(old, u, new, w2, j) {
         let c = leader(w2, j);
         lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
-        lemma_fit_quiet(h, cfg, l, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs,
+        lemma_each_quiet(p, cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, xs,
             arbitrary(), arbitrary(), arbitrary());
     } else {
         lemma_put_shape(old, u, new, w, w2, fs, j);
-        lemma_fit_quiet(h, cfg, l, arbitrary(), arbitrary(), false, 0, b, xs, arbitrary(), arbitrary(), arbitrary());
+        lemma_each_quiet(p, arbitrary(), arbitrary(), false, 0, b, xs, arbitrary(), arbitrary(), arbitrary());
     }
 }
 
 /// A unit that is no transmit of the life's own slot.
 #[verifier::spinoff_prover]
-proof fn lemma_fit_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, b: Seq<Act>)
+pub(crate) proof fn lemma_each_other(
+    p: spec_fn(Seq<Act>, Act) -> bool, h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, b: Seq<Act>)
     requires
+        of_sends(p),
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         !(units[i] is Transmit && led_of(run, units, i).0.who[units[i]->Transmit_slot] == j),
         b == (if j < led_of(run, units, i).0.ls.len() { whole_of(run, units, i)[j] } else { Seq::empty() }),
-        fit_all(h, cfg, l, b),
+        each_act(p, b),
     ensures
-        fit_all(h, cfg, l, whole_of(run, units, i + 1)[j]),
+        each_act(p, whole_of(run, units, i + 1)[j]),
 {
     hide(server_ok_run);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
@@ -305,7 +311,7 @@ proof fn lemma_fit_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServ
             assert(w2.who[leader(w2, j)] == j);
         }
     }
-    lemma_quiet_next(h, cfg, l, run[i], units[i], run[i + 1], w, w2, whole_of(run, units, i), j, n);
+    lemma_quiet_next(p, h, run[i], units[i], run[i + 1], w, w2, whole_of(run, units, i), j, n);
 }
 
 /// The acts before a transmit forget no path, and discard what recovery has given up.
@@ -657,7 +663,8 @@ proof fn lemma_fit_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
                 lemma_fit_shut(h, cfg, ls, run, units, i, c);
             }
         } else {
-            lemma_fit_other(h, cfg, ls[j], run, units, i, j, b);
+            lemma_fit_unsent(h, cfg, ls[j]);
+            lemma_each_other(fitting(h, cfg, ls[j]), h, cfg, run, units, i, j, b);
         }
     }
 }

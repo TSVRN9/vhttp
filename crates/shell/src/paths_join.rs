@@ -11,7 +11,9 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::lives_told;
 use crate::paths_all::*;
+use crate::chal_run::sends_settled;
 use crate::paths_fits_run::data_fits;
+use crate::sent_aimed::aimed;
 use crate::paths_met_run::{grow_ok, uncut};
 use crate::road_upto::{road_step, road_upto};
 use crate::rtts_step::dg_left;
@@ -122,7 +124,7 @@ proof fn lemma_join_grows(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<S
     crate::paths_met_run::lemma_paths_grows_met(h, cfg, ms, run, units, j);
 }
 
-/// Of every life of the account: what was sent fits its path's window (RFC 9002 §7), and, unless a datagram cut it, a window grew only
+/// Of every life of the account: what was sent goes where it may (RFC 9000 §9.3), fits its path's window (RFC 9002 §7), and, unless a datagram cut it, a window grew only
 /// where it was used (§7.8).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_join(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
@@ -131,6 +133,7 @@ pub proof fn lemma_paths_join(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         0 <= j < y.whole().len(),
     ensures
         data_fits(h, cfg, y.whole()[j]),
+        aimed(h, cfg, y.whole()[j]),
         uncut(y.run, y.units, j) ==> grows_met(h, cfg, y.whole()[j]),
 {
     hide(server_ok_run);
@@ -147,6 +150,14 @@ pub proof fn lemma_paths_join(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     assert(tps_as(led_of(run, units, n).0, ms));
     lemma_join_views(h, cfg, ms, run, units);
     crate::paths_fits_run::lemma_data_fits_end(h, cfg, run, units, ls, j);
+    assert(sends_settled(h, cfg, ms, run, units)) by {
+        assert(run_ok(h, cfg, run, units)) by {
+            reveal(server_ok_run);
+        }
+        crate::settled_joined::lemma_joined_run(h, cfg, ms, run, units);
+    }
+    assert(ms[j].acts == whole_of(run, units, n)[j]);
+    crate::sent_aimed::lemma_aimed_end(h, cfg, run, units, ms, j);
     if uncut(run, units, j) {
         lemma_join_grows(h, cfg, ms, run, units, j);
     }
