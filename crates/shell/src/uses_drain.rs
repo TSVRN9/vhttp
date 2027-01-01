@@ -536,14 +536,55 @@ proof fn lemma_drain_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
     }
     lemma_was_there(h, cfg, run, units, i, m, c, v, j);
-    assert(0 < s < a.len() && a[s] is Opened && 0 < v < b.len()) by {
+    assert(0 < s < a.len() && a[s] is Opened && 0 < v < b.len() && b[v] is Opened && blank(b[v]) == blank(a[s])) by {
         assert(took_far(a, s));
         assert(took_far(b, v));
     }
+    lemma_drain_late(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
+    (m, v)
+}
+
+/// The packet was not among the acts of the view the ending unit began at.
+#[verifier::spinoff_prover]
+proof fn lemma_drain_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId,
+    v: int, j: int, x: Addr, s: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        ms == whole(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_life(ls[j], ms[j]),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        run[i].slots.contains_key(c),
+        run[m].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        armed(run[i], c),
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        reads_heard(h, ms[j]),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& g.is_prefix_of(h) && g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& strip(a) == strip(b) && starts(a) && starts(b)
+            &&& all_within(a, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& 0 < s < a.len() && strip(b.take(v)) == strip(a.take(s))
+            &&& a[s] is Opened && 0 < v < b.len() && b[v] is Opened && blank(b[v]) == blank(a[s])
+            &&& closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1))
+        }),
+    ensures
+        led_of(run, units, m).0.ls[j].acts.len() <= v,
+{
     if v < led_of(run, units, m).0.ls[j].acts.len() {
         lemma_took_not_before(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
     }
-    (m, v)
 }
 
 /// The unit that ended it left it not open, and no longer than its period.

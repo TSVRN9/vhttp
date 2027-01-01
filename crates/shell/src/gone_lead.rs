@@ -341,6 +341,7 @@ pub open spec fn led_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
     let p = n.q.h3s.conn.v_pto_spec();
     &&& p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
     &&& crate::gone_first::long_pto(h, cfg, l, q, y, n)
+    &&& crate::gone_first::whole_pto(h, cfg, l, q, y, n)
 }
 
 #[verifier::spinoff_prover]
