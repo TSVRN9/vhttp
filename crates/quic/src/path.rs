@@ -3393,6 +3393,50 @@ impl Paths {
         assert(b.paths@ =~= a.paths@.update(i, b.paths@[i]));
     }
 
+    /// `abandon_at`'s first step: entry `i`'s challenge is kept among the past ones and cleared (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn retire_challenge(&mut self, i: usize)
+        requires
+            i < old(self).paths@.len(),
+            old(self).paths.wf(),
+            old(self).paths@[i as int].past.wf(),
+            old(self).paths@[i as int]@.challenge is Some,
+        ensures
+            final(self).paths.wf() && final(self).paths.cap() == old(self).paths.cap(),
+            final(self).paths@.len() == old(self).paths@.len(),
+            forall|k: int| 0 <= k < old(self).paths@.len() && k != i ==> final(self).paths@[k] == old(self).paths@[k],
+            final(self).paths@[i as int].id == old(self).paths@[i as int].id,
+            final(self).paths@[i as int].past.wf(),
+            final(self).paths@[i as int].amp == old(self).paths@[i as int].amp,
+            final(self).paths@[i as int].sent == old(self).paths@[i as int].sent,
+            final(self).paths@[i as int].responses == old(self).paths@[i as int].responses,
+            final(self).paths@[i as int]@ == (SpecPath {
+                challenge: None,
+                lost: lost_after(old(self).paths@[i as int]@),
+                past: past_push(old(self).paths@[i as int]@.past, (old(self).paths@[i as int]@.challenge.unwrap().0,
+                    old(self).paths@[i as int]@.challenge.unwrap().2)),
+                ..old(self).paths@[i as int]@
+            }),
+            final(self).active == old(self).active,
+            final(self).names == old(self).names,
+            final(self).nn == old(self).nn,
+            final(self).retired == old(self).retired,
+            final(self).next == old(self).next,
+            final(self).nh == old(self).nh,
+            final(self).hist == old(self).hist,
+    {
+        if let Some((d, _, padded)) = self.paths.index(i).challenge {
+            let full = self.paths.index(i).past.full();
+            self.paths.at_mut(i).past.push((d, padded));
+            if padded && !self.paths.index(i).mtu_ok {
+                self.paths.at_mut(i).lost = self.paths.index(i).past.older_count();
+            } else if full && self.paths.index(i).lost > 0 {
+                self.paths.at_mut(i).lost = self.paths.index(i).lost - 1;
+            }
+        }
+        self.paths.at_mut(i).challenge = None;
+    }
+
     /// `on_timeout`'s abandon step: entry `i` is the lowest expired one; its challenge is
     /// cleared (split from `on_timeout` for the rlimit).
     #[verifier::spinoff_prover]
@@ -3445,16 +3489,7 @@ impl Paths {
             assert(path_wf(self.paths@[i as int]));
             Paths::lemma_lowest_expired(a, i as int, now, pto_us);
         }
-        if let Some((d, _, padded)) = self.paths.index(i).challenge {
-            let full = self.paths.index(i).past.full();
-            self.paths.at_mut(i).past.push((d, padded));
-            if padded && !self.paths.index(i).mtu_ok {
-                self.paths.at_mut(i).lost = self.paths.index(i).past.older_count();
-            } else if full && self.paths.index(i).lost > 0 {
-                self.paths.at_mut(i).lost = self.paths.index(i).lost - 1;
-            }
-        }
-        self.paths.at_mut(i).challenge = None;
+        self.retire_challenge(i);
         match self.paths.index(i).state {
             PathState::Validated => {
                 if !self.paths.index(i).mtu_ok {

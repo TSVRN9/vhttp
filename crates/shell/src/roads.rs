@@ -466,6 +466,77 @@ proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m:
     }
 }
 
+/// What `lemma_new_opened` says of an act the unit puts.
+pub open spec fn new_put(on: bool, ix: int) -> spec_fn(Act) -> bool {
+    |y: Act| (y is Opened ==> on && y->Opened_at == ix) && (on ==> !(y is Sent || y is Tick))
+}
+
+/// Every act the unit puts beside recovery's is one (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_new_puts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        puts_all(w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int), new_put(hears(old, u, new, c), unit_ix(old, u, w, c))),
+{
+    let j = w.who[c];
+    crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let on = hears(old, u, new, c);
+    let ix = unit_ix(old, u, w, c);
+    let q = new_put(on, ix);
+    assert(puts_all(xs, q)) by {
+        reveal(puts_all);
+        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
+            if on {
+                let ss = crate::home_unit::lemma_more_heard(old, u, new, w, w2, c);
+                assert(!(u is Transmit) && !(u is Observe)) by {
+                    reveal(hears);
+                }
+                crate::idled::lemma_unit_unmoved(h, old, u, new, w, w2, c);
+                assert(!(xs[i] is Tick));
+                let ys = heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, ix, draw_ix(old.hist));
+                lemma_log_at(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
+                assert(xs == ys + ss);
+                lemma_log_unsent(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
+                if i < ys.len() {
+                    assert(xs[i] == ys[i]);
+                } else {
+                    assert(xs[i] == ss[i - ys.len()]);
+                }
+            } else {
+                crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
+            }
+        }
+    }
+}
+
+/// ... and every act of recovery's steps (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_new_steps(r: LdRun, m: Map<PathId, Addr>, o: int, on: bool, ix: int)
+    requires
+        0 <= o <= r.steps.len(),
+    ensures
+        steps_all(r, m, o, new_put(on, ix)),
+{
+    let q = new_put(on, ix);
+    assert(steps_all(r, m, o, q)) by {
+        reveal(steps_all);
+        assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m).contains(y) implies q(y) by {
+            let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m);
+            lemma_step_rec(r.at(v), r.steps[v].act, r.steps[v].to, m);
+            let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
+            assert(is_rec(ys[i]));
+        }
+    }
+}
+
 /// Every packet the unit put into the life is of its datagram, and a unit that heard put no datagram sent there.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
@@ -493,45 +564,12 @@ pub(crate) proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, 
     let (b, r, m) = (fs[j], new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    let on = hears(old, u, new, c);
-    let ix = unit_ix(old, u, w, c);
-    let q = |y: Act| (y is Opened ==> on && y->Opened_at == ix) && (on ==> !(y is Sent || y is Tick));
+    let q = new_put(hears(old, u, new, c), unit_ix(old, u, w, c));
     assert(0 <= o <= r.steps.len()) by {
         reveal(LdRun::grew);
     }
-    assert(puts_all(xs, q)) by {
-        reveal(puts_all);
-        assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
-            if on {
-                let ss = crate::home_unit::lemma_more_heard(old, u, new, w, w2, c);
-                assert(!(u is Transmit) && !(u is Observe)) by {
-                    reveal(hears);
-                }
-                crate::idled::lemma_unit_unmoved(h, old, u, new, w, w2, c);
-                assert(!(xs[i] is Tick));
-                let ys = heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, ix, draw_ix(old.hist));
-                lemma_log_at(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
-                assert(xs == ys + ss);
-                lemma_log_unsent(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
-                if i < ys.len() {
-                    assert(xs[i] == ys[i]);
-                } else {
-                    assert(xs[i] == ss[i - ys.len()]);
-                }
-            } else {
-                crate::home_unit::lemma_more_quiet(old, u, new, w, w2, c);
-            }
-        }
-    }
-    assert(steps_all(r, m, o, q)) by {
-        reveal(steps_all);
-        assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m).contains(y) implies q(y) by {
-            let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, m);
-            lemma_step_rec(r.at(v), r.steps[v].act, r.steps[v].to, m);
-            let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
-            assert(is_rec(ys[i]));
-        }
-    }
+    lemma_new_puts(h, old, u, new, w, w2, c);
+    lemma_new_steps(r, m, o, hears(old, u, new, c), unit_ix(old, u, w, c));
     crate::home_full::lemma_on_woven(r, m, u is Transmit, o, b, xs, q);
     let a = woven(r, m, u is Transmit, o, b, xs);
     assert(b.len() <= a.len() && a.take(b.len() as int) == b && forall|i: int| b.len() <= i < a.len() ==> q(#[trigger] a[i])) by {
