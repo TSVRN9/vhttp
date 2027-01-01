@@ -34,7 +34,7 @@ fn open() -> Connection {
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     // our IDs are drawn by the timer that the handshake arms, due at once
-    c.on_timeout_b(10, &rnd(2), Tracked::assume_new());
+    c.on_timeout_b(10, &rnd(2), true, Tracked::assume_new());
     drain(&mut c, 20);
     let id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xd1; 8], reset_token: TOKEN };
     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: 0, frames: vec![id] };

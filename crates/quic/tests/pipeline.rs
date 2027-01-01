@@ -392,7 +392,7 @@ fn refeed_other_dcid_ignored() {
     let mut c = gated(&d);
     c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     // our IDs are drawn by the timer that the handshake arms, due at once
-    c.on_timeout_b(10, &rnd(3), Tracked::assume_new());
+    c.on_timeout_b(10, &rnd(3), true, Tracked::assume_new());
     refeed_one_rtt(&mut c, &d, 0, 10, &rnd(4), &K2);
     assert_eq!(c.largest_pn(PacketKind::OneRtt), None);
     // The same packet alone is processed: its CID is active.

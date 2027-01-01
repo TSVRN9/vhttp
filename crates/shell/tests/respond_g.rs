@@ -1175,6 +1175,9 @@ fn a_validation_over_is_acted_on_before_a_part() {
 fn a_backlog_step_without_ids_is_taken() {
     let (mut r, mut c, from, mut got) = (Rig::new(), Client::new(), addr(52020), Vec::new());
     handshake(&mut r, &mut c, &from, &mut got);
+    // complete at the server too, its IDs drawn: the turn below has no timer of its own, whose unit would take the step
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    step(&mut r, &mut c, from, ds, &mut got);
     let frames = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 0, &get(), true)];
     let ds = c.datagrams(Some(frames));
     // one turn takes them, sends the first response and leaves the second to a backlog step

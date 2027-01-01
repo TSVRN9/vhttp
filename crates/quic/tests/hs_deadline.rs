@@ -68,7 +68,7 @@ fn completed_handshake_outlives_the_deadline() {
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     // our IDs are drawn by the timer that the handshake arms, due at once
-    c.on_timeout_b(10, &rnd(2), Tracked::assume_new());
+    c.on_timeout_b(10, &rnd(2), true, Tracked::assume_new());
     assert!(run_to(&mut c, 20 * SEC).is_none());
     assert_eq!(c.phase(), Phase::Open);
 }

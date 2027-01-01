@@ -27,7 +27,7 @@ fn completed() -> Connection {
     c.on_peer_params(&tp, 0);
     c.on_handshake_complete_b(b"h3", 0, &rnd(2), Tracked::assume_new());
     // our IDs are drawn by the timer that the handshake arms, due at once
-    c.on_timeout_b(0, &rnd(2), Tracked::assume_new());
+    c.on_timeout_b(0, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open, "{:?}", c.close_info());
     c
 }

@@ -25,7 +25,7 @@ fn a_client_that_is_gone_is_forgotten() {
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     // our IDs are drawn by the timer that the handshake arms, due at once
-    c.on_timeout_b(10, &rnd(2), Tracked::assume_new());
+    c.on_timeout_b(10, &rnd(2), true, Tracked::assume_new());
     assert_eq!((ltp().max_idle_timeout, ptp().max_idle_timeout), (30_000, 0));
     // the HANDSHAKE_DONE, which nobody acknowledges
     while c.poll_transmit_b(20, Tracked::assume_new()).is_some() {}

@@ -106,7 +106,7 @@ fn many_held(n: usize) -> Run {
     c.on_peer_params(&p, 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     // our IDs are drawn by the timer that the handshake arms, due at once
-    c.on_timeout_b(10, &rnd(2), Tracked::assume_new());
+    c.on_timeout_b(10, &rnd(2), true, Tracked::assume_new());
     let mut r = Run { c, pn: 0, now: 20, held: vec![], responses: 0, small: vec![] };
     r.drain();
     for i in 0..STREAMS {

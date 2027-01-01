@@ -52,7 +52,7 @@ fn open() -> Client {
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     // our IDs are drawn by the timer that the handshake arms, due at once
-    c.on_timeout_b(10, &rnd(2), Tracked::assume_new());
+    c.on_timeout_b(10, &rnd(2), true, Tracked::assume_new());
     let mut t = Client { c, pn: 0, ids: vec![] };
     t.drain(20);
     t
