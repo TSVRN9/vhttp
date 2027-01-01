@@ -68,6 +68,9 @@ use crate::api_spec::qs_tls::*;
 #[allow(unused_imports)]
 use crate::api_spec::mem_ask::*;
 
+#[cfg(verus_keep_ghost)]
+use tls::api_spec::SpecTls;
+
 verus! {
 
 /// One event's charge, less its bytes: at most `on_complete`'s, plus two packet-key derivations (`Secrets`). The
@@ -493,11 +496,19 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& !c.v_live(PacketKind::OneRtt) && !no_pp_before(dv, i) ==> c.v_peer_tp_known_spec()
         && c.v_streams_known_spec()
     &&& c.v_live(PacketKind::OneRtt) <==> o.v_live(PacketKind::OneRtt) || !no_done_before(dv, i)
+    // The parameters on TLS's record are the connection's, or still to come (`tp_applied`).
+    &&& tp_rest(c, v.tls, dv, i)
+}
+
+/// `tp_applied`, but for the parameters the events from `i` on bring.
+pub open spec fn tp_rest(c: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>, i: int) -> bool {
+    super::inv::tp_applied(c, t) || exists|j: int| i <= j < dv.len() && (#[trigger] dv[j]) is PeerParams
 }
 
 /// `apply_inv` before the first event.
 proof fn lemma_apply_begin(s: SpecQuicServer, dv: Seq<SpecTlsEvent>)
     requires
+        super::inv::tp_pending(s.h3s.conn, s.tls, dv),
         qsg_batch_ok(s),
         told_at(s, dv, 0),
         s.h3s.conn.v_phase_spec() is Open,
@@ -1332,6 +1343,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.ready(tls_events(ev@)),
             dv == tls_events(ev@),
             qsg_batch_ok(old(self).view()),
+            super::inv::tp_pending(old(self).view().h3s.conn, old(self).view().tls, dv),
             events_ok(old(self).view(), dv),
             level_due(old(self).view(), dv),
             told_at(old(self).view(), dv, 0),
@@ -1406,6 +1418,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             ev@.len() <= EV_CAP,
             qsg_batch_ok(old(self).view()),
+            super::inv::tp_pending(old(self).view().h3s.conn, old(self).view().tls, tls_events(ev@)),
             events_ok(old(self).view(), tls_events(ev@)),
             told_at(old(self).view(), tls_events(ev@), 0),
             level_due(old(self).view(), tls_events(ev@)),

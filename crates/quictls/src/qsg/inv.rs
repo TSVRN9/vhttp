@@ -17,6 +17,10 @@ use crate::glue::level_rank;
 use quic::aead::MAX_UDP_PAYLOAD;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use quic::tp::rfc_transport_params;
+#[cfg(verus_keep_ghost)]
+use tls::flight::SpecTlsEvent;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
@@ -59,6 +63,66 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_phase_spec() is Open ==> super::out::qsg_out_open(c, t)
     // And with that alert (out.rs).
     &&& alert_closed(c, t.wire)
+    // Open or not, it was given the parameters TLS read, if they parse: its PTO is of the client's max_ack_delay (RFC 9000 §10.2).
+    &&& tp_applied(c, t)
+}
+
+/// Events with no `PeerParams` leave TLS's record of them.
+proof fn lemma_no_params_kept(w: tls::rfc8446::SpecHsWire, evs: Seq<SpecTlsEvent>)
+    requires
+        forall|i: int| 0 <= i < evs.len() ==> !((#[trigger] evs[i]) is PeerParams),
+    ensures
+        tls::rfc8446::wire_events(w, evs).peer_tp == w.peer_tp,
+    decreases evs.len(),
+{
+    if evs.len() > 0 {
+        assert(evs.last() == evs[evs.len() - 1]);
+        assert forall|i: int| 0 <= i < evs.drop_last().len() implies !((#[trigger] evs.drop_last()[i]) is PeerParams) by {
+            assert(evs.drop_last()[i] == evs[i]);
+        }
+        lemma_no_params_kept(w, evs.drop_last());
+    }
+}
+
+/// A call of TLS: the parameters it read are among its events, and a call that failed read none.
+pub proof fn lemma_tp_pending(c: SpecConn, t: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        tp_applied(c, t),
+    ensures
+        match tls::server::spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand).1 {
+            Ok(evs) => tp_pending(c, tls::api_spec::tls_next(t, l, data, rand), evs),
+            Err(_) => tp_applied(c, tls::api_spec::tls_next(t, l, data, rand)),
+        },
+{
+    if let Ok(evs) = tls::server::spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand).1 {
+        if forall|i: int| 0 <= i < evs.len() ==> !((#[trigger] evs[i]) is PeerParams) {
+            lemma_no_params_kept(tls::rfc8446::wire_rx(t.wire, l, data, rand), evs);
+        }
+    }
+}
+
+/// `lemma_tp_pending` of a state between calls.
+pub proof fn lemma_feed_params(c: SpecConn, t: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        qsg_known_ok(c, t),
+    ensures
+        match tls::server::spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand).1 {
+            Ok(evs) => tp_pending(c, tls::api_spec::tls_next(t, l, data, rand), evs),
+            Err(_) => tp_applied(c, tls::api_spec::tls_next(t, l, data, rand)),
+        },
+{
+    reveal(qsg_known_ok);
+    lemma_tp_pending(c, t, l, data, rand);
+}
+
+/// `tp_applied`, or `dv`, not yet applied, brings the parameters.
+pub open spec fn tp_pending(c: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>) -> bool {
+    tp_applied(c, t) || exists|i: int| 0 <= i < dv.len() && (#[trigger] dv[i]) is PeerParams
+}
+
+/// The connection holds the client's transport parameters once TLS has read ones that parse.
+pub open spec fn tp_applied(c: SpecConn, t: SpecTls) -> bool {
+    t.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) is Ok ==> c.hs.peer_tp is Some
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2

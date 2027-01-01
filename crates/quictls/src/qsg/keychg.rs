@@ -202,12 +202,33 @@ proof fn lemma_closed_known(c: SpecConn, o: SpecConn, t: SpecTls)
         !o.v_live(PacketKind::OneRtt),
         t.hs.phase is WaitFinished,
         !(t.wire.out is Alert),
+        super::inv::tp_applied(c, t),
     ensures
         qsg_known_ok(c, t),
         qsg_done_ok(c, t),
 {
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
+}
+
+/// No parameters that parse came: `tp_pending` is `tp_applied`.
+proof fn lemma_unparsed(c: SpecConn, t: SpecTls, got: Option<Result<TransportParams, u64>>, dv: Seq<SpecTlsEvent>)
+    requires
+        super::inv::tp_pending(c, t, dv),
+        tls::rfc8446_run::params_all(t.wire, dv),
+        forall|i: int| 0 <= i < dv.len() && (#[trigger] dv[i]) is PeerParams ==> (got matches Some(r) && super::tls_tp::tp_parsed(
+            r,
+            dv[i]->PeerParams_0,
+        )),
+        (exists|i: int| 0 <= i < dv.len() && (#[trigger] dv[i]) is PeerParams) ==> !(got matches Some(Ok(_))),
+    ensures
+        super::inv::tp_applied(c, t),
+{
+    if exists|i: int| 0 <= i < dv.len() && (#[trigger] dv[i]) is PeerParams {
+        let i = choose|i: int| 0 <= i < dv.len() && (#[trigger] dv[i]) is PeerParams;
+        reveal(tls::rfc8446_run::params_all);
+        assert(t.wire.peer_tp == Some(dv[i]->PeerParams_0));
+    }
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
@@ -308,6 +329,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             code <= 0x3fff_ffff_ffff_ffff,
             done == v_spec_key_events(dv).1,
             done ==> tp_known(old(self).view().h3s.conn) && installed(old(self).view().log, Level::OneRtt),
+            super::inv::tp_pending(old(self).view().h3s.conn, old(self).view().tls, dv),
             old(self).view().tls.hs.phase is Complete ==> done || old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             done || old(self).view().h3s.conn.v_live(PacketKind::OneRtt) ==> old(self).view().tls.hs.phase is Complete,
             old(b).n() >= k_bytes(0) + (if done { k_bytes(2) } else { 2 * k_bytes(0) }),
@@ -351,6 +373,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
                 lemma_kp_same(v0, self.view());
                 lemma_upto_kept(v0, self.view(), m);
+                lemma_unfold_v_peer_tp_known_spec(self.view().h3s.conn);
             }
         }
         let ghost v1 = self.view();
@@ -380,6 +403,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             code <= 0x3fff_ffff_ffff_ffff,
             old(self).view().tls.hs.phase is Complete ==> old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             old(self).view().h3s.conn.v_live(PacketKind::OneRtt) ==> old(self).view().tls.hs.phase is Complete,
+            super::inv::tp_pending(old(self).view().h3s.conn, old(self).view().tls, dv),
+            done ==> super::inv::tp_applied(old(self).view().h3s.conn, old(self).view().tls),
             // `lemma_unread_shut` of the steps so far
             kp_step(v0, old(self).view()),
             conn_cids_by(v0.h3s.conn, old(self).view().h3s.conn, ks),
@@ -456,9 +481,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open && !(old(self).view().tls.wire.out is Alert),
             old(self).view().h3s.conn.v_live(PacketKind::OneRtt) ==> old(self).view().tls.hs.phase is Complete,
+            super::inv::tp_pending(old(self).view().h3s.conn, old(self).view().tls, dv),
             code <= 0x3fff_ffff_ffff_ffff,
             old(b).n() >= 2 * k_bytes(0),
         ensures
+            super::inv::tp_applied(final(self).view().h3s.conn, final(self).view().tls),
             open == (final(self).view().h3s.conn.v_phase_spec() is Open),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
@@ -517,6 +544,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     lemma_base_elim(c, c0);
                     crate::api_spec::tls_broke::lemma_scid_same(c, c0);
                     lemma_unfold_v_peer_tp_known_spec(c0);
+                    lemma_unfold_v_peer_tp_known_spec(c);
                     super::out::lemma_tp_taken(c, c0, v0.tls, tp, t@);
                     // TLS still waits for the Finished, so no ID is owed yet (`v_armed`).
                     reveal(quic::api_spec::conn_paths::v_armed);
@@ -536,6 +564,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 let ph = self.s.phase(Tracked(b));
                 return matches!(ph, Phase::Open);
             }
+        }
+        proof {
+            lemma_unparsed(c0, v0.tls, self.tls.got, dv);
         }
         true
     }
@@ -564,6 +595,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             forall|k: int| 0 <= k < tls_events(ev@).len() && (#[trigger] tls_events(ev@)[k]) is PeerParams
                 ==> old(self).view().tls.hs.phase is WaitFinished,
             qsg_batch_ok(old(self).view()),
+            super::inv::tp_pending(old(self).view().h3s.conn, old(self).view().tls, tls_events(ev@)),
             crate::api_spec::qs_tls::told_at(old(self).view(), tls_events(ev@), 0),
             old(self).view().h3s.conn.v_phase_spec() is Open && !(old(self).view().tls.wire.out is Alert),
             v_spec_key_events(tls_events(ev@)).1 ==> tp_known(old(self).view().h3s.conn) && installed(old(self).view().log, Level::OneRtt),

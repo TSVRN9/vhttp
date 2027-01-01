@@ -1434,6 +1434,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(self).view().tls.wire.out == tls::rfc8446::SpecHsOut::Alert(code),
             old(self).view().tls.hs.phase is Failed,
+            super::inv::tp_applied(old(self).view().h3s.conn, old(self).view().tls),
             // A complete handshake keeps its keys: its close goes in a 1-RTT packet (RFC 9000 §10.2.3).
             !was ==> !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             old(b).n() >= k_bytes(0),
@@ -1510,6 +1511,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             now <= old(self).view().h3s.conn.now,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
+            super::inv::tp_applied(old(self).view().h3s.conn, old(self).view().tls),
             told_at(old(self).view(), Seq::empty(), 0),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
             old(self).view().tls == tls_next(v0.tls, l, data, rt),
@@ -1569,6 +1571,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             tls_send_bytes(tls_events(ev@)) <= send_max(l),
             old(self).tls.ready(tls_events(ev@)),
             qsg_batch_ok(old(self).view()),
+            super::inv::tp_pending(old(self).view().h3s.conn, old(self).view().tls, tls_events(ev@)),
             told_at(old(self).view(), tls_events(ev@), 0),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
             kp_step(v0, old(self).view()),
@@ -1668,6 +1671,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0));
                     // `tls_left_ok`: the alert is on the record, so TLS has failed.
                     self.tls.lemma_wf();
+                    super::inv::lemma_feed_params(v0.h3s.conn, v0.tls, l, data@, r.tls@);
                 }
                 self.feed_tls_err(code, was, now, Ghost(v0), Ghost(l), Ghost(data@), Ghost(r.tls@),
                     Ghost(tls_events(ev@)), Tracked(b));
@@ -1675,6 +1679,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             Ok(u) => {
                 assert(u == ());
+                proof {
+                    super::inv::lemma_feed_params(v0.h3s.conn, v0.tls, l, data@, r.tls@);
+                }
                 self.feed_tls_ok(&ev, was, now, r, Ghost(v0), Ghost(l), Ghost(data@), Tracked(b))
             },
         }

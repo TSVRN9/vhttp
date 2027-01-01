@@ -340,6 +340,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             code <= 0x3fff_ffff_ffff_ffff,
+            super::inv::tp_applied(old(self).view().h3s.conn, old(self).view().tls),
             old(self).view().tls.hs.phase is Complete ==> old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             old(self).view().h3s.conn.v_live(PacketKind::OneRtt) ==> old(self).view().tls.hs.phase is Complete || old(self).view().tls.hs.phase is Failed,
             // TLS's own code, if it ended the handshake.
@@ -515,6 +516,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
             qsg_batch_ok(final(self).view()),
+            super::inv::tp_applied(final(self).view().h3s.conn, final(self).view().tls),
             final(self).view().h3s.conn.v_crypto_kept_base(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
@@ -568,6 +570,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             Some(Ok(t)) => {
                 self.s.on_peer_params(t, None, now, Tracked(b));
                 proof {
+                    lemma_unfold_v_peer_tp_known_spec(self.view().h3s.conn);
                     // TLS has not completed (`WaitFinished`), so no ID is owed yet.
                     reveal(quic::api_spec::conn_paths::v_armed);
                     lemma_unfold_v_live(c0, PacketKind::OneRtt);
