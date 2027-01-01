@@ -5750,6 +5750,7 @@ impl Connection {
             let ghost s1 = *self;
             if q != a && self.is_stale(q, Tracked(bud)) {
                 proof { self.lemma_rest_but(None); }
+                proof { Budget::ask(bud, 0); }
                 self.hold_dcid(q, None);
                 proof {
                     Connection::lemma_rx_quiet_trans(*old(self), s1, *self);

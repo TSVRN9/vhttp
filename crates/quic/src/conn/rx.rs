@@ -287,16 +287,6 @@ impl Connection {
         }
     }
 
-    /// `frames_kept_g` composes, the growths adding up.
-    pub(super) proof fn lemma_frames_kept_g_trans(a: Connection, b: Connection, c: Connection, g1: nat, g2: nat)
-        requires
-            b.frames_kept_g(a, g1),
-            c.frames_kept_g(b, g2),
-        ensures
-            c.frames_kept_g(a, g1 + g2),
-    {
-    }
-
     /// `frames_marked_g` composes, the growths adding up.
     pub(super) proof fn lemma_frames_marked_g_trans(a: Connection, b: Connection, c: Connection, g1: nat, g2: nat)
         requires
@@ -351,16 +341,6 @@ impl Connection {
         Connection::lemma_rx_trans(a, b, c, src);
         Connection::lemma_frames_marked_g_trans(a, b, c, frames_crypto(fs.take(x)), frame_crypto(fs[x]));
         Connection::lemma_frames_marked_g_mono(c, a, frames_crypto(fs.take(x + 1)), frames_crypto(fs));
-    }
-
-    /// `frames_kept_g` for a larger growth.
-    pub(super) proof fn lemma_frames_kept_g_mono(c: Connection, o: Connection, g1: nat, g2: nat)
-        requires
-            c.frames_kept_g(o, g1),
-            g1 <= g2,
-        ensures
-            c.frames_kept_g(o, g2),
-    {
     }
 
     /// What `gate_packet` accepts. Biconditional, so what is absent is proved absent: no size rule
