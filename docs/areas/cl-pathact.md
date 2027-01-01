@@ -408,3 +408,10 @@ here: `Paths::on_response` (9.29M seed 3), `conn_counted::lemma_path_open` (8.08
 `QuicServerG::receive_kept` (8.84M), `pipe::lemma_pipe_grown` (8.11M). `strand_active` is 7.99M on seed 3. The acceptance baseline
 has `on_frames_b` without its `split-of on_frames` (that fn is gone) and `take_frames_b` split from it. Gates failing as on the
 base: check-quotes, proof-callers, carryovers (chals_by.rs), requirements history (shallow clone), doclint, mutants offsets.
+
+Step 3, not proved; what (b) needs, by reading (nothing run). `shell::no_id::lemma_in_table` and `cid_table::lemma_given_known` take
+an Open connection for two facts: `rfc_given::ids_given` (the last conjunct of `rfc_tokens::tokens_given`, said of Open alone) and
+`rfc_cids::none_evicted` with number 0 recorded (from `q_tied`, Open alone). A stranded close has every frame of its packet applied
+(part 1), so both hold of it; a close for a frame error mid-packet does not keep them, so the conjunct cannot be said of every Closed
+connection. It needs a condition that tells a silent close from Open apart from one through Closing, then the conjunct carried through
+quic's ops. `lemma_road_timed` still assumes `unretired`.
