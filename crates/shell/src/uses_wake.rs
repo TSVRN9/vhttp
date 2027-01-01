@@ -12,6 +12,7 @@ use crate::fair::view_sound;
 use crate::gone::*;
 use crate::gone_closed::lemma_same_kept;
 use crate::gone_early::lemma_end_exact;
+use crate::gone_took::lemma_longest_first;
 use crate::gone_idle::{clocked, lemma_time_on};
 use crate::gone_kept::*;
 use crate::gone_told::*;
@@ -112,7 +113,7 @@ proof fn lemma_addrs_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// After the unit that ended it the connection still has the one path: what it took in came from where the client stayed.
 #[verifier::spinoff_prover]
-proof fn lemma_one_path(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int, x: Addr)
+pub(crate) proof fn lemma_one_path(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int, x: Addr)
     requires
         server_ok_run(g, cfg, run, units),
         0 <= i <= units.len(),
@@ -236,7 +237,7 @@ proof fn lemma_hist_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 /// The acts `f` of a view between the unit that ended the connection and view `i`: the first of view `i`'s, up to the view's time, and by
 /// them we closed just when the connection's log has a CONNECTION_CLOSE.
 #[verifier::spinoff_prover]
-proof fn lemma_view_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, k: int)
+pub(crate) proof fn lemma_view_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -327,21 +328,6 @@ proof fn lemma_said_before(a: Seq<Act>, b: Seq<Act>, f: Seq<Act>, b1: Seq<Act>, 
     }
 }
 
-proof fn lemma_longest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
-    requires
-        0 < n <= a.len(),
-        (a[0] matches Act::Opened { at, .. } && ev_peer(h[at]) == x) || (a[0] matches Act::Refused { at, .. } && ev_peer(h[at]) == x),
-    ensures
-        longest_ptos(h, cfg, l, a, n) >= 3 * rtt_base(rtt(h, cfg, l, a, x), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt),
-    decreases n,
-{
-    if n > 1 {
-        lemma_longest_first(h, cfg, l, a, (n - 1) as nat, x);
-    } else {
-        assert(longest_ptos(h, cfg, l, a, 0) == 0);
-    }
-}
-
 proof fn lemma_upto_high(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat)
     ensures
         kept_upto(h, cfg, l, a, n, true) >= kept_for(h, cfg, l, a, true),
@@ -389,7 +375,7 @@ proof fn lemma_no_wake(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64
 
 /// What the case has of the server's end: the timer is no later than the period.
 #[verifier::spinoff_prover]
-proof fn lemma_timer_by(s: SpecServer, c: ConnId, d: u64) -> (u: u64)
+pub(crate) proof fn lemma_timer_by(s: SpecServer, c: ConnId, d: u64) -> (u: u64)
     requires
         armed(s, c),
         s.slots[c].q.h3s.conn.v_phase_spec() is Closing || s.slots[c].q.h3s.conn.v_phase_spec() is Draining,
@@ -780,7 +766,7 @@ proof fn lemma_open_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// So the count of closes it has, none, is what its log says.
 #[verifier::spinoff_prover]
-proof fn lemma_open_noted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+pub(crate) proof fn lemma_open_noted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

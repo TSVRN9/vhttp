@@ -87,7 +87,7 @@ pub proof fn lemma_took_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 
 /// HTTP/3 of the whole life read what the server was given.
 #[verifier::spinoff_prover]
-proof fn lemma_lives(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
+pub(crate) proof fn lemma_lives(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         ms == whole(t.run, t.units, ls),

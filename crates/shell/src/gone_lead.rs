@@ -339,7 +339,8 @@ proof fn lemma_log_led(log: Seq<TlsCall>, n: int, at: int, r: int, m: nat, w: in
 #[verifier::opaque]
 pub open spec fn led_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot) -> bool {
     let p = n.q.h3s.conn.v_pto_spec();
-    p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
+    &&& p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
+    &&& crate::gone_first::long_pto(h, cfg, l, q, y, n)
 }
 
 #[verifier::spinoff_prover]
@@ -397,6 +398,12 @@ proof fn lemma_led_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
         reveal(home_slot);
     }
     lemma_whole_cut(h, cfg, l, q, y, x);
+    crate::gone_took::lemma_left_long(h, cfg, l, q, y, c, x);
+    crate::gone_took::lemma_upto_cut(h, cfg, l, q.push(y), c, y->Opened_p.frames.len());
+    if forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0 {
+        crate::pto_one::lemma_pto_one(n);
+    }
+    assert(q.push(y).last() == y);
     reveal(led_pto);
 }
 

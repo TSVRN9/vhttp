@@ -43,7 +43,7 @@ pub(crate) open spec fn open_before(g: Seq<Ev>, cfg: SpecConfig, z: Life, y: Seq
 
 /// It holds of the view the ending unit `m` began at, by the history `g` of the later view `i`.
 #[verifier::spinoff_prover]
-proof fn lemma_open_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, m: int, c: ConnId, j: int)
+pub(crate) proof fn lemma_open_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, m: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -193,6 +193,72 @@ pub(crate) proof fn lemma_took_unended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     lemma_rest(h, g, cfg, z, ls[j], a, y, s, v);
 }
 
+/// The packet that ends the connection was not among the acts of the view the ending unit began at: those had nothing that had to end it.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_took_not_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId,
+    v: int, j: int, x: Addr, s: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        ms == whole(run, units, ls),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        led_of(run, units, m).0.who.contains_key(c) && led_of(run, units, m).0.who[c] == j,
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        same_life(ls[j], ms[j]),
+        reads_heard(h, ms[j]),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        took_far(led_of(run, units, i).0.ls[j].acts, v),
+        v < led_of(run, units, m).0.ls[j].acts.len(),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& g.is_prefix_of(h) && g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& starts(a) && starts(b)
+            &&& all_within(a, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& 0 < s < a.len() && strip(b.take(v)) == strip(a.take(s))
+            &&& blank(b[v]) == blank(a[s]) && a[s] is Opened
+            &&& 0 < v < b.len()
+            &&& closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1))
+        }),
+    ensures
+        false,
+{
+    hide(server_ok_run);
+    let (g, a, b) = (run[i].hist, whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
+    let (z, y) = (ms[j], led_of(run, units, m).0.ls[j].acts);
+    assert(i > m);
+    lemma_open_before(h, cfg, run, units, ls, i, m, c, j);
+    lemma_took_places(h, cfg, run, units, ls, i, m, j, v);
+    lemma_took_places(h, cfg, run, units, ls, i, m, j, v + 1);
+    let p = a.take(s + 1);
+    let q = y.take(v + 1);
+    assert(strip(b.take(v + 1)) == strip(p)) by {
+        assert(b.take(v + 1).drop_last() =~= b.take(v) && p.drop_last() =~= a.take(s));
+        assert(b.take(v + 1).last() == b[v] && p.last() == a[s]);
+        assert(!is_rec(a[s]) && !is_rec(b[v]));
+    }
+    assert(alike(z, ls[j], p, q)) by {
+        lemma_took_alike(z, ls[j], a, b, y, s + 1, v + 1);
+    }
+    assert(reads_heard(h, ls[j])) by {
+        reveal(same_life);
+        crate::blind::lemma_blind_heard(h, cfg, z, ls[j]);
+    }
+    if closed_by_them(g, p) {
+        lemma_them_not(g, cfg, z, ls[j], p, y, v + 1);
+    } else {
+        lemma_front_within(a, g.len() as int, s + 1);
+        lemma_must_not(h, g, cfg, z, ls[j], p, y, v + 1);
+    }
+}
+
 /// The view's acts stand first in the later ones, and in the final life's.
 #[verifier::spinoff_prover]
 proof fn lemma_took_places(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, m: int, j: int, v: int)
@@ -225,7 +291,7 @@ proof fn lemma_took_alike(z: Life, t: Life, a: Seq<Act>, b: Seq<Act>, y: Seq<Act
     requires
         same_life(t, z),
         starts(a) && starts(b),
-        0 < s < a.len(),
+        0 < s <= a.len(),
         0 < v <= y.len(),
         v <= b.len(),
         b.take(v) == y.take(v),

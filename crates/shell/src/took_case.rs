@@ -132,7 +132,7 @@ proof fn lemma_both(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, e
 
 /// The slot held the connection before the unit that ended it: the packet `v` is its datagram's first, so it was not born of that one.
 #[verifier::spinoff_prover]
-proof fn lemma_was_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, m: int, c: ConnId, v: int, j: int)
+pub(crate) proof fn lemma_was_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, m: int, c: ConnId, v: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),

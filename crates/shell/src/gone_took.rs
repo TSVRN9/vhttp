@@ -427,4 +427,60 @@ pub proof fn lemma_left_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     reveal(kept_cut);
 }
 
+/// The longest PTO of the acts' addresses is no less than that of the one the first act came from.
+pub(crate) proof fn lemma_longest_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
+    requires
+        0 < n <= a.len(),
+        (a[0] matches Act::Opened { at, .. } && ev_peer(h[at]) == x) || (a[0] matches Act::Refused { at, .. } && ev_peer(h[at]) == x),
+    ensures
+        longest_ptos(h, cfg, l, a, n) >= 3 * rtt_base(rtt(h, cfg, l, a, x), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt),
+    decreases n,
+{
+    if n > 1 {
+        lemma_longest_first(h, cfg, l, a, (n - 1) as nat, x);
+    } else {
+        assert(longest_ptos(h, cfg, l, a, 0) == 0);
+    }
+}
+
+/// ... so with `long` the cut says no less of a client at `x` than without: one address, and the longest.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_left_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, x: Addr)
+    requires
+        y is Opened,
+        home_act(h, y, x),
+        homebody(h, q, x),
+        q.len() > 0,
+        q[0] is Opened || q[0] is Refused,
+        0 <= n <= y->Opened_p.frames.len(),
+    ensures
+        kept_cut(h, cfg, l, q.push(y), n, true) >= kept_cut(h, cfg, l, q.push(y), n, false),
+{
+    let (a, c) = (q.push(y), cut_to(y, n));
+    let b = q.push(c);
+    assert(a.drop_last() =~= q && a.last() == y);
+    crate::home::lemma_home_push(h, q, y, x);
+    lemma_home_path(h, cfg, l, q, x);
+    lemma_home_path(h, cfg, l, a, x);
+    assert(home_act(h, q[0], x)) by {
+        reveal(homebody);
+    }
+    assert(b[0] == q[0]);
+    lemma_longest_first(h, cfg, l, b, b.len(), x);
+    reveal(kept_cut);
+}
+
+/// The most of the cuts is no less than any of them.
+pub(crate) proof fn lemma_upto_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f: int, n: nat)
+    requires
+        0 <= f <= n,
+    ensures
+        kept_upto(h, cfg, l, a, n, true) >= kept_cut(h, cfg, l, a, f, true),
+    decreases n,
+{
+    if f < n {
+        lemma_upto_cut(h, cfg, l, a, f, (n - 1) as nat);
+    }
+}
+
 } // verus!
