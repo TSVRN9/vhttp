@@ -192,7 +192,7 @@ proof fn lemma_whole_put(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& 0 <= j < w.ls.len() && j < w2.ls.len()
             &&& w.ls[j].acts.is_prefix_of(w2.ls[j].acts)
             &&& !(units[i] is Transmit && ending_unit(run[i], run[i + 1], c)) && !(units[i] is Datagram && ending_unit(run[i], run[i + 1], c))
-                ==> whole_of(run, units, i + 1)[j] == put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+                && !(units[i] is Pump && ending_unit(run[i], run[i + 1], c)) ==> whole_of(run, units, i + 1)[j] == put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
         }),
 {
     hide(server_ok_run);
