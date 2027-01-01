@@ -25,3 +25,11 @@ failure shows, by the longest PTO until then:
 - `Wake` ended by a stateless reset; after `spent`; our close by choice after a later clock read than its packet; an end that
   only a `Read` after a later clock read shows.
 - Other duties than `Wake` and `Close` of an open connection that the premise's named cases do not cover (cl-asleep25's table).
+
+## Checked
+`quick.sh` on shell `uses_tls_wake`, `uses_tls`, `gone_tls`, `mad_heard`, `uses_rest`, `uses_drain`, `shut_ticks`, `assembly`,
+`critic::premises`, seeds 0-4: all verified, the dearest fn 7.71M (`uses_tls::lemma_tls_why`). `cargo test -p shell`; textgate
+(its pins gain `uses_tls_wake`), proof-callers, stub-gate, check-quotes, duvet, comment gate. No whole-crate run.
+
+Near the cap: `uses_tls::lemma_tls_why`, `lemma_tls_acts`, `lemma_cut_failed`, `lemma_cut_base` (7.2M to 7.7M). `lemma_tls_acts`
+and `gone_tls::lemma_call_rtt` went over 8M with the change and were split.
