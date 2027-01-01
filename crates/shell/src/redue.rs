@@ -32,10 +32,10 @@ pub open spec fn heard(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
     new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len()
 }
 
-/// Unit `u`, a timer's, left slot `c` short: a draw of its randomness held a real repeat.
+/// Unit `u`, a timer's, left slot `c` short: its part was fresh, and a draw of its randomness held a real repeat.
 #[verifier::opaque]
 pub open spec fn refused(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
-    u matches Unit::Timer { now, rnd } && short(new.slots[c].q) && quic::cid::draw_repeated(
+    u matches Unit::Timer { now, rnd } && short(new.slots[c].q) && crate::theorem::conn_fresh(old.route, rnd.conn) && quic::cid::draw_repeated(
         new.slots[c].q.h3s.conn.cids.local_cids, old.slots[c].q.h3s.conn.cids.local_cids.ever_spec().len() as int, rnd.conn)
 }
 
@@ -274,7 +274,9 @@ proof fn lemma_unit_due(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         Unit::Timer { now, rnd } => {
             let (e, ev) = choose|e: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(e) && old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] timeout_step(
-                    old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e));
+                    old.slots[e].q, now, rnd.conn, new.slots[e].q, ev) && units_frame(old, new, Some(e))
+                    && (crate::theorem::conn_fresh(old.route, rnd.conn) && new.slots[e].q.h3s.conn.v_phase_spec() is Open
+                    ==> quic::api_spec::conn_paths::v_short_refused(old.slots[e].q.h3s.conn, new.slots[e].q.h3s.conn, rnd.conn));
             if e == c {
                 lemma_short_timeout(a, now, rnd.conn, b, ev);
                 reveal(v_due);

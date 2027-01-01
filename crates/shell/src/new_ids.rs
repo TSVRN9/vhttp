@@ -495,7 +495,9 @@ pub proof fn lemma_refused_repeats(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert(unit_ok(old, u, new) && unit_turn(old, u));
     let (now, rnd) = (u->Timer_now, u->Timer_rnd);
     let conn = rnd.conn;
-    assert(routes_held(old) && timer_fresh(old.route, conn));
+    assert(routes_held(old) && conn_fresh(old.route, conn)) by {
+        reveal(crate::redue::refused);
+    }
     crate::redue::lemma_unit_issued(old, u, new, c);
     // the turn's draw, and the part of its first pool that the unit took
     let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);

@@ -9,20 +9,21 @@ Not ready. The shell type-checks but does not verify.
 - Merged since: phase-land-paths 1b8c0bdb4 (splits `gone_told::lemma_addrs_step`); not re-checked in the shell.
 - Not run: seeds 1-4, cargo test, cheap gates, the whole shell on five seeds (asked for once the merged tree verifies).
 
+## What the server does differently
+- `UnitsG::on_timer` gives its timer unit IDs whenever the unit's own part of the pool is fresh (`part_new`), not only when
+  the turn's whole draw succeeded (docs/rca/2027-01-01-timer-draw-all-or-nothing.md).
+- The step relation: a timer unit with a fresh part (`theorem::conn_fresh`) ensures `v_short_refused`; with none, it
+  issues nothing. joinlives instead had `timer_fresh` of every timer unit in `unit_turn`.
+
 ## Open
-1. `paths_lasts.rs` (the tip's own module) proves `paths_lasting::ripe` with persistent congestion judged at a batch's end.
-   joinlives judges it while a batch is being taken (`pump_acts`: `b.lost && pc_due(v, b)`, over the records up to `next`), and its
-   `ripe` asks also for `counted_at`, `fresh` and the path's RTT at earlier views. joinlives takes `ripe` as a premise of
-   `lemma_tab_step_lasting` and no module of it proves it. So this needs a new argument; whether `counted_at`'s second clause holds
-   of a second lot of one 1-RTT batch on path 0 is not checked.
-2. `server.rs` is the tip's form. The merged step relation and run predicate ask what joinlives' server proved and it does not
-   yet: `order::kept` / `order::timers_first`, `redue::no_issue` / `turn_left`, and `theorem::timer_fresh` in `unit_turn`.
-3. `timer_fresh` is not true of every timer unit of the tip's server, which serves a due timer with `ids` false and draws nothing.
-   Proposed: `UnitsG::on_timer` takes `ids = part_new(rnd)` as `on_timer_of` does; drop `timer_fresh` from `unit_turn`; the timer's
-   `unit_ok` says `timer_fresh ==> v_short_refused`; `redue::refused` gets the arm "the part was not fresh", excused because a held
-   or doubled candidate is a repeat.
-4. Other failing modules of the run: critic/get/whole, gone_pn, home_rtt, home_tidy, uses_rest (rlimit); gone_woken, home_owed,
-   paths_counted, paths_fresh, redue.
+1. `redue::lemma_unit_due`: a timer unit whose part is not fresh leaves an ID owed with no record. Needs the excuse
+   (a repeated draw, or a client's chosen ID: `left_id` has it for a recorded `Deferred`), and then `marks`.
+2. `server.rs`: 11 errors at fa41a1d13 (marks at boot and stop, `redue::no_issue` into `fair`, `served_calm` through the
+   drain, three rlimits).
+3. `paths_lasts.rs` proves `paths_lasting::ripe` with persistent congestion judged at a batch's end; joinlives judges it
+   while a batch is taken, asks more of `ripe`, and no module of it proves it. A new argument is needed.
+4. Other modules that failed in the run at e285962f6: critic/get/whole, gone_pn, home_rtt, home_tidy, uses_rest (rlimit);
+   gone_woken, home_owed, paths_counted, paths_fresh.
 
 ## Left out of joinlives (so far)
 - `chals_by::lemma_taken_recent` (the tip's `lemma_taken_newest` is used).

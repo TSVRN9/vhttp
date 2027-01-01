@@ -1078,7 +1078,12 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             new.slots[c].q,
             ev,
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist && new.route == old.route
-            && new.slots[c].started == old.slots[c].started && new.slots[c].addrs == old.slots[c].addrs,
+            && new.slots[c].started == old.slots[c].started && new.slots[c].addrs == old.slots[c].addrs
+            // RFC 9000 §5.1.1: with its part of the draw fresh, an ID still short was refused a real repeat, or its redraw is not due
+            && (conn_fresh(old.route, rnd.conn) && new.slots[c].q.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::conn_paths::v_short_refused(
+            old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, rnd.conn))
+            // and with it not fresh, none is issued
+            && (!conn_fresh(old.route, rnd.conn) ==> new.slots[c].q.h3s.conn.cids.issued_g == old.slots[c].q.h3s.conn.cids.issued_g),
         Unit::Pump { now, rnd } => exists|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
             old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
             old.slots[c].q,
@@ -1256,7 +1261,7 @@ pub open spec fn queue_counted(q: SpecQuicServer) -> bool {
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
-            && (u matches Unit::Timer { rnd, .. } ==> routes_held(old) && timer_fresh(old.route, rnd.conn))
+            && (u matches Unit::Timer { .. } ==> routes_held(old))
             && (u matches Unit::Datagram { d, rnd, .. } ==> routes_held(old) && tokens_synced(old) && rnd_taken(old, d, rnd))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
@@ -1277,9 +1282,11 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     }
 }
 
-/// The four connection IDs that a timer's step may issue from its part `conn` of a draw are new to table `t` (RFC 9000 §5.1.1).
-pub open spec fn timer_fresh(t: SpecTable, conn: Seq<u8>) -> bool {
-    forall|j: int| 0 <= j < 4 ==> find_key(t.cids, #[trigger] conn.subrange(24 * j, 24 * j + 8)) is None
+/// The four connection IDs that a timer's step may issue from its part `conn` of a draw are new to table `t` and no two alike
+/// (`units::part_fresh` of the pool whose first part it is; RFC 9000 §5.1.1).
+pub open spec fn conn_fresh(t: SpecTable, conn: Seq<u8>) -> bool {
+    &&& forall|j: int| 0 <= j < 4 ==> find_key(t.cids, #[trigger] conn.subrange(24 * j, 24 * j + 8)) is None
+    &&& forall|i: int, j: int| 0 <= i < j < 4 ==> #[trigger] conn.subrange(24 * i, 24 * i + 8) != #[trigger] conn.subrange(24 * j, 24 * j + 8)
 }
 
 /// The operator asked the server to stop, and the clock was read since.

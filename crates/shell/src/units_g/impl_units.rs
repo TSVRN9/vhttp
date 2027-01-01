@@ -519,6 +519,20 @@ proof fn lemma_part_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQu
     lemma_pre_slot::<S>(v0, c, q, Seq::empty());
 }
 
+/// A part fresh as it stands (`part_fresh`) is a fresh `conn` of the unit's randomness, and no other is.
+proof fn lemma_conn_fresh(p: Seq<u8>, t: SpecTable)
+    requires
+        p.len() == RAND_POOL,
+    ensures
+        conn_fresh(t, rand_of(p).conn) == part_fresh(p, t),
+{
+    let c = rand_of(p).conn;
+    assert forall|j: int| 0 <= j < 4 implies #[trigger] c.subrange(24 * j, 24 * j + 8) == cand(p, j) by {
+        assert(c.subrange(24 * j, 24 * j + 8) =~= cand(p, j));
+    }
+    assert forall|j: int| 0 <= j < 4 implies #[trigger] cand(p, j) == c.subrange(24 * j, 24 * j + 8) by {}
+}
+
 /// The timer unit's step (`unit_step`'s `Timer` arm) from its main step's view `s1`.
 proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, rs: SpecRand, ev: Seq<AppEvent>)
     requires
@@ -533,6 +547,9 @@ proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, r
         s1.slots[cc].addrs == v0.slots[cc].addrs,
         s1.hist == v0.hist,
         s1.route == v0.route,
+        conn_fresh(v0.route, rs.conn) && s1.slots[cc].q.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::conn_paths::v_short_refused(
+            v0.slots[cc].q.h3s.conn, s1.slots[cc].q.h3s.conn, rs.conn),
+        !conn_fresh(v0.route, rs.conn) ==> s1.slots[cc].q.h3s.conn.cids.issued_g == v0.slots[cc].q.h3s.conn.cids.issued_g,
     ensures
         unit_step(v0, Unit::Timer { now, rnd: rs }, s1),
         admitted_ok(v0, s1),
@@ -1834,6 +1851,9 @@ proof fn lemma_timer_done(v0: SpecServer, s1: SpecServer, v3: SpecServer, cc: Co
         s1.hist == v0.hist,
         s1.route == v0.route,
         cids_in(v0.route, v3.route, part_ranges(rand_of(rnd).conn)),
+        conn_fresh(v0.route, rand_of(rnd).conn) && s1.slots[cc].q.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::conn_paths::v_short_refused(
+            v0.slots[cc].q.h3s.conn, s1.slots[cc].q.h3s.conn, rand_of(rnd).conn),
+        !conn_fresh(v0.route, rand_of(rnd).conn) ==> s1.slots[cc].q.h3s.conn.cids.issued_g == v0.slots[cc].q.h3s.conn.cids.issued_g,
     ensures
         unit_ok(v0, Unit::Timer { now, rnd: rand_of(rnd) }, s1),
         cids_drawn(v0.route, v3.route, rnd, 4),
@@ -1858,7 +1878,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).inv(),
             slot_due(old(self).v@, c as u64, now),
-            ids ==> part_fresh(rnd@, old(self).v@.route),
+            ids == part_fresh(rnd@, old(self).v@.route),
             old(b).n() >= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
         ensures
             final(self).inv(),
@@ -1921,6 +1941,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             assert(rr@ == rand_of(rnd@).conn);
+            lemma_conn_fresh(rnd@, v0.route);
             lemma_timer_done(v0, r.2@[0], self.v@, cc, now, rnd@, ev@);
             super::tail_view::lemma_slots_at(self.v@);
             super::routes::lemma_timer_route::<S>(v0, cc, now, rr@, ev@, r.2@);
