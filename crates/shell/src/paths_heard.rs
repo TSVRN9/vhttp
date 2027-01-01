@@ -6,6 +6,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::order_done::done;
+use crate::paths_pumped::opens_done;
 use crate::paths_q_ack::queued;
 use crate::decided::{agrees, all_judged};
 use crate::exact::*;
@@ -762,10 +763,11 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
                 && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
             &&& g.b == whole_of(run, units, i)[j] && g.l == ls[j] && g.h == h && g.cfg == cfg
-            &&& done(h, cfg, ls[j], g.b) ==> done(h, cfg, ls[j], g.opening())
+            &&& opens_done(g)
         }),
 {
     hide(server_ok_run);
+    reveal(opens_done);
     if units[i] is Pump {
         assert(pg_case(run, units, i, c));
         lemma_pg_of(h, cfg, ls, run, units, i, c);
@@ -1686,6 +1688,7 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 {
     hide(server_ok_run);
     lemma_dg_of(h, cfg, ls, run, units, i, c);
+    reveal(opens_done);
     let g = dg_of(cfg, ls, run, units, h, i, c);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     let j = w.who[c];

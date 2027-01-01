@@ -267,6 +267,24 @@ proof fn lemma_persists(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<P
     }
 }
 
+/// So what was done stays done.
+#[verifier::spinoff_prover]
+proof fn lemma_pg_opens(g: Dg, t: Seq<Act>)
+    requires
+        counted_only(t),
+        g.opening() == g.b + t,
+    ensures
+        opens_done(g),
+{
+    reveal(opens_done);
+    if done(g.h, g.cfg, g.l, g.b) {
+        assert forall|v: int| 0 <= v < t.len() implies !((#[trigger] t[v]) is Opened) && !(t[v] is Sent) by {
+            assert(t[v] is Counted || t[v] is Persist);
+        }
+        lemma_done_flats(g.h, g.cfg, g.l, g.b, t);
+    }
+}
+
 /// So the packets, TLS and the clock are as they were.
 #[verifier::spinoff_prover]
 proof fn lemma_pg_bare(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>)
@@ -367,7 +385,7 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
     ensures
         g.begun(),
         queued(g.h, g.opening(), g.c.now_state(), g.m),
-        done(g.h, g.cfg, g.l, g.b) ==> done(g.h, g.cfg, g.l, g.opening()),
+        opens_done(g),
 {
     hide(view_all);
     hide(queue_ok);
@@ -378,12 +396,7 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
     lemma_pg_decided(e, x, r, m);
     assert(g.opening() == a);
     lemma_pg_bare(h, cfg, l, b, t);
-    if done(h, cfg, l, b) {
-        assert forall|v: int| 0 <= v < t.len() implies !((#[trigger] t[v]) is Opened) && !(t[v] is Sent) by {
-            assert(t[v] is Counted || t[v] is Persist);
-        }
-        lemma_done_flats(h, cfg, l, b, t);
-    }
+    lemma_pg_opens(g, t);
     lemma_pg_quiet(h, cfg, l, e, x, m, b);
     assert(x.now_state().clock == e.now_state().clock) by {
         if x.steps != e.steps {
@@ -683,6 +696,12 @@ pub open spec fn pg_case(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
     &&& new.slots[c].addrs.contains_key(path_slot(old.slots[c].q.h3s.conn.paths.paths.active_spec()))
 }
 
+/// What is done before the pump is done where its entries begin.
+#[verifier::opaque]
+pub open spec fn opens_done(g: Dg) -> bool {
+    done(g.h, g.cfg, g.l, g.b) ==> done(g.h, g.cfg, g.l, g.opening())
+}
+
 /// ... its `Dg`.
 pub open spec fn pg_of(cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, h: Seq<Ev>, i: int, c: ConnId) -> Dg {
     let w = led_of(run, units, i).0;
@@ -855,7 +874,7 @@ proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
             &&& g.begun()
             &&& g.state(old.slots[c].q.log.len() as int).1 == old.slots[c].q.h3s.conn.paths.paths
             &&& queued(h, g.opening(), g.c.now_state(), g.m)
-            &&& done(h, cfg, l, b) ==> done(h, cfg, l, g.opening())
+            &&& opens_done(g)
         }),
 {
     let e = old.slots[c].q.h3s.conn.ld;
@@ -921,8 +940,7 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
                 && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
             &&& queued(h, g.opening(), g.c.now_state(), g.m)
-            &&& g.b == whole_of(run, units, i)[j] && g.l == ls[j] && g.h == h && g.cfg == cfg
-            &&& done(h, cfg, ls[j], g.b) ==> done(h, cfg, ls[j], g.opening())
+            &&& opens_done(g)
         }),
 {
     hide(server_ok_run);

@@ -2014,6 +2014,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bo
     ensures
         act_fine(h, cfg, l, n),
 {
+    hide(settled);
     assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l) && crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l)) by {
         reveal(life_had);
     }
