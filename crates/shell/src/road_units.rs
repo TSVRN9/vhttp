@@ -823,6 +823,7 @@ proof fn lemma_shell_path(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[k + 1].slots[c].addrs.contains_key(run[k + 1].slots[c].q.h3s.conn.paths.paths.active_spec()),
         units[k] matches Unit::Slot { c: d } ==> run[k].slots.contains_key(d),
 {
+    hide(run_ok);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     lemma_active_address(h, cfg, run, units, k, c);
     let q = old.slots[c].q;
