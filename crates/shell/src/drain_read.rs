@@ -113,6 +113,86 @@ proof fn lemma_left_taken(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(quictls::ends::ended_in);
 }
 
+/// What the ending unit left, counted by the acts it began at: three PTOs of it are what they say, from their time.
+spec fn period_of(g: Seq<Ev>, cfg: SpecConfig, z: Life, f: Seq<Act>, o: SpecSlot, n: SpecSlot, now: u64) -> bool {
+    let b = n.q.h3s.conn;
+    &&& !(b.v_phase_spec() is Open)
+    &&& 3 * b.v_pto_spec() == kept_for(g, cfg, z, f, false)
+    &&& time_of(g, f) == now
+    &&& b.v_phase_spec() is Closing || b.v_phase_spec() is Draining ==> b.lc.lc.deadline_spec() == Some(spec_sat_add(
+        quic::api_spec::ld_run::clamped(now, o.q.h3s.conn.now), spec_sat3(b.v_pto_spec())))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_early_period(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        took_far(led_of(run, units, i).0.ls[j].acts, v),
+        led_of(run, units, i).0.ls[j].acts[v] is Opened,
+        v < led_of(run, units, m).0.ls[j].acts.len(),
+    ensures
+        period_of(run[i].hist, cfg, ms[j], whole_of(run, units, m)[j], run[m].slots[c], run[m + 1].slots[c], run[m].last_now),
+{
+    hide(server_ok_run);
+    let (g, b) = (run[i].hist, led_of(run, units, i).0.ls[j].acts);
+    let f = whole_of(run, units, m)[j];
+    assert(last_word(b, v, led_of(run, units, m).0.ls[j].acts.len())) by {
+        assert(took_far(b, v));
+    }
+    lemma_ended_deadline(h, cfg, run, units, ms, i, m, c, v, j, x);
+    assert(kept_for(g, cfg, ms[j], f, false) == kept_for(g, cfg, ms[j], whole_of(run, units, m + 1)[j], false) && time_of(g, f) == run[m].last_now) by {
+        reveal(crate::gone_early::same_end);
+    }
+    assert(!(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)) by {
+        assert(stays(run, c, m + 1, i));
+    }
+}
+
+/// And the acts the ending unit began at say what those until the packet do.
+#[verifier::spinoff_prover]
+proof fn lemma_early_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, z: Life, i: int, m: int, c: ConnId, v: int, j: int,
+    x: Addr, s: int, t: int, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        0 <= j < led_of(run, units, m).0.ls.len(),
+        took_far(led_of(run, units, i).0.ls[j].acts, v),
+        v < led_of(run, units, m).0.ls[j].acts.len() <= n < led_of(run, units, i).0.ls[j].acts.len(),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& took_far(a, s) && strip(b.take(v)) == strip(a.take(s))
+            &&& reads_on(a, s, t) && s < t && strip(b.take(n)) == strip(a.take(t))
+            &&& read_far(g, a, s, t, x)
+        }),
+    ensures
+        ({
+            let (g, a, f) = (run[i].hist, whole_of(run, units, i)[j], whole_of(run, units, m)[j]);
+            &&& kept_for(g, cfg, z, f, false) == kept_for(g, cfg, z, a.take(s + 1), false)
+            &&& time_of(g, f) == time_of(g, a.take(s + 1))
+        }),
+{
+    hide(server_ok_run);
+    let (g, a, f) = (run[i].hist, whole_of(run, units, i)[j], whole_of(run, units, m)[j]);
+    assert(0 <= t < a.len() && !is_rec(a[t]) && 0 < s) by {
+        assert(reads_on(a, s, t) && took_far(a, s));
+    }
+    lemma_front_short(h, cfg, run, units, ls, i, m, c, v, j, s, t, n);
+    lemma_calm_front(g, cfg, z, a, f, s, t, x);
+}
+
 /// The unit that ended the connection found the packet taken already.
 #[verifier::spinoff_prover]
 proof fn lemma_left_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int,
@@ -148,19 +228,14 @@ proof fn lemma_left_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         left_by(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], s, run[m + 1].slots[c]),
 {
     hide(server_ok_run);
-    let (g, a, b) = (run[i].hist, whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
+    let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
     let z = ms[j];
     let f = whole_of(run, units, m)[j];
-    assert(b[v] is Opened && last_word(b, v, led_of(run, units, m).0.ls[j].acts.len())) by {
-        assert(took_far(b, v));
+    assert(led_of(run, units, i).0.ls[j].acts[v] is Opened) by {
+        assert(took_far(led_of(run, units, i).0.ls[j].acts, v));
     }
-    lemma_ended_deadline(h, cfg, run, units, ms, i, m, c, v, j, x);
-    assert(kept_for(g, cfg, z, f, false) == kept_for(g, cfg, z, whole_of(run, units, m + 1)[j], false) && time_of(g, f) == run[m].last_now) by {
-        reveal(crate::gone_early::same_end);
-    }
-    lemma_front_short(h, cfg, run, units, ls, i, m, c, v, j, s, t, n);
-    lemma_calm_front(g, cfg, z, a, f, s, t, x);
-    assert(!(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open));
+    lemma_early_period(h, cfg, run, units, ms, i, m, c, v, j, x);
+    lemma_early_same(h, cfg, run, units, ls, z, i, m, c, v, j, x, s, t, n);
     lemma_view_clock(h, cfg, run, units, m, c);
     assert(quic::api_spec::ld_run::clamped(run[m].last_now, run[m].slots[c].q.h3s.conn.now) == run[m].last_now) by {
         reveal(quic::api_spec::ld_run::clamped);

@@ -118,7 +118,8 @@ pub open spec fn done_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// nor of a Closing one, or a Draining one that counts no close, whose client closed or broke it while we had sent none (`uses_drain::shut_by_packet`),
 /// nor of one where our close for that packet went before the clock was read again (`uses_drain::answered_at_once`);
 /// nor of one whose close is none the server was free not to send, if such a packet ended it, whenever our close went
-/// (`uses_drain::shut_for_good`: only a close by choice restarts the period).
+/// (`uses_drain::shut_for_good`: only a close by choice restarts the period; also where only a later `Read` with no clock read
+/// between shows the end).
 #[verifier::opaque]
 pub open spec fn lives_asleep_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {

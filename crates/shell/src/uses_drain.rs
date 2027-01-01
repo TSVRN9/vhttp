@@ -1,5 +1,6 @@
 //! `Duty::Wake` of a connection that is Closing or Draining and that a packet ended: one that sent no CONNECTION_CLOSE (the client closed,
-//! or the packet had to end it and the amplification limit holds the close back), or whose close is none the server was free not to send,
+//! or the packet had to end it and the amplification limit holds the close back), or whose close is none the server was free not to send
+//! (there also where only a later `Read` of the packet's unit shows the end, `drain_read`),
 //! so that it leaves the period's end where the packet's unit put it, whenever it goes (`shut_for_good`). The unit that took the packet left the period three PTOs from
 //! then, by a PTO no longer than the longest the acts allow (`gone_first::long_pto`), and with no close sent nothing moves it (RFC 9000
 //! §10.2: a closing or draining period ends when it was to end; only a first close restarts it). So the server's timer is no later than the
@@ -33,6 +34,7 @@ use crate::theorem::*;
 use crate::took_case::lemma_was_there;
 use crate::took_run::{lemma_cut_at, lemma_packet_first, lemma_took_in, took_in};
 use crate::turn_lives::leads;
+use crate::uses_took::{ended_first_at, reads_on};
 use crate::uses_ended::*;
 use crate::outs::sent_log;
 use crate::uses_wake::{lemma_one_path, lemma_open_noted, lemma_timer_by, lemma_view_acts, lemma_views_in_time};
@@ -57,12 +59,19 @@ pub open spec fn shut_by_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) ->
 }
 
 /// The same with our CONNECTION_CLOSE sent at any time or not at all: the client stayed at one address, and a packet it then took, its
-/// datagram's first and the last thing heard, closed the connection or had to, which nothing had before, and no close of ours had gone
-/// before it. For a connection whose close the server had to make (`!choice_spec`, or none): no send restarts its period.
+/// datagram's first and the last thing heard, closed the connection or had to (`shut_at`). For a connection whose close the server had to
+/// make (`!choice_spec`, or none): no send restarts its period.
 pub open spec fn shut_for_good(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    until_tick(l, n) matches Some(a) && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)) && exists|s: int| #[trigger] took_far(a, s)
-        && closed_by_us(h.take(n), a.take(s)) is None && unended_left(h.take(n), cfg, l, a, s) && (closed_by_them(h.take(n), a.take(s + 1))
-        || must_close(h.take(n), cfg, l, a.take(s + 1)))
+    until_tick(l, n) matches Some(a) && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)) && exists|s: int, t: int| #[trigger] shut_at(
+        h.take(n), cfg, l, a, s, t)
+}
+
+/// Act `t` is the first that shows it: the packet `a[s]` itself, or a `Read` of what it brought before the clock was read again
+/// (`uses_took::reads_on`). Nothing had shown it before, and no close of ours had gone before the packet.
+pub open spec fn shut_at(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int, t: int) -> bool {
+    &&& took_far(a, s) && closed_by_us(g, a.take(s)) is None && unended_left(g, cfg, l, a, s)
+    &&& reads_on(a, s, t) && ended_first_at(g, cfg, l, a, s, t)
+    &&& closed_by_them(g, a.take(t + 1)) || must_close(g, cfg, l, a.take(t + 1))
 }
 
 // =====================================================================================================================
@@ -683,6 +692,52 @@ proof fn lemma_drain_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_timer_by(run[i], c, d->0)
 }
 
+/// Either way the packet or the `Read` shows it.
+#[verifier::spinoff_prover]
+proof fn lemma_either_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, s: int, t: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        ms == whole(run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        armed(run[i], c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        reads_heard(h, ms[j]),
+        same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            let ch = run[i].slots[c].q.h3s.conn.lc.lc.choice_spec();
+            &&& g.is_prefix_of(h) && g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& strip(a) == strip(b) && starts(a) && starts(b)
+            &&& all_within(a, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& stayed_till(h, ms[j], a, g.len() as int, x)
+            &&& s == t ==> {
+                &&& ch ==> run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_closes() == 0
+                &&& ch ==> closed_by_us(g, a) is None
+                &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
+                &&& took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1)))
+            }
+            &&& s != t ==> !ch && shut_at(g, cfg, ms[j], a, s, t) && s < t
+        }),
+    ensures
+        forall|tt: int| !#[trigger] owes(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], timer_of(run[i], c), Duty::Wake(tt)),
+{
+    hide(server_ok_run);
+    if s == t {
+        lemma_drain_run(h, cfg, run, units, ls, ms, i, c, j, x, s);
+    } else {
+        lemma_read_run(h, cfg, run, units, ls, ms, i, c, j, x, s, t);
+    }
+}
+
 /// The case, over the run.
 #[verifier::spinoff_prover]
 proof fn lemma_drain_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, s: int)
@@ -763,25 +818,26 @@ proof fn lemma_wake_none(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Se
     }
 }
 
-/// The client's packet that either case names.
-proof fn lemma_drain_place(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> (s: int)
+/// The client's packet that either case names, and the act that shows the end.
+proof fn lemma_drain_place(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> (st: (int, int))
     requires
         shut_by_packet(h, cfg, l, n) || shut_for_good(h, cfg, l, n),
     ensures
         ({
-            let (g, a) = (h.take(n), until_tick(l, n)->0);
+            let (g, a, s, t) = (h.take(n), until_tick(l, n)->0, st.0, st.1);
             &&& 0 <= s <= a.len() && closed_by_us(g, a.take(s)) is None
-            &&& took_far(a, s) && unended_left(g, cfg, l, a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, l, a.take(s + 1)))
+            &&& took_far(a, s) && unended_left(g, cfg, l, a, s)
+            &&& s == t ==> closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, l, a.take(s + 1))
+            &&& s != t ==> shut_for_good(h, cfg, l, n) && shut_at(g, cfg, l, a, s, t) && s < t
         }),
 {
     let (g, a) = (h.take(n), until_tick(l, n)->0);
     if shut_for_good(h, cfg, l, n) {
-        let s = choose|s: int| #[trigger] took_far(a, s) && closed_by_us(g, a.take(s)) is None && unended_left(g, cfg, l, a, s) && (closed_by_them(g, a.take(s + 1))
-            || must_close(g, cfg, l, a.take(s + 1)));
-        assert(0 <= s <= a.len()) by {
-            assert(took_far(a, s));
+        let (s, t) = choose|s: int, t: int| #[trigger] shut_at(g, cfg, l, a, s, t);
+        assert(0 <= s <= t < a.len()) by {
+            assert(reads_on(a, s, t));
         }
-        s
+        (s, t)
     } else {
         let s = choose|s: int| #[trigger] took_far(a, s) && unended_left(g, cfg, l, a, s) && (closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, l, a.take(s + 1)));
         assert(0 <= s <= a.len()) by {
@@ -791,8 +847,63 @@ proof fn lemma_drain_place(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> (s: 
             lemma_closed_stays(g, a, s, a.len() as int);
             assert(a.take(a.len() as int) =~= a);
         }
-        s
+        (s, s)
     }
+}
+
+/// The case where only a later `Read` shows the end, over the run.
+#[verifier::spinoff_prover]
+proof fn lemma_read_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, c: ConnId, j: int, x: Addr, s: int, t: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        ms == whole(run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing || run[i].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        !run[i].slots[c].q.h3s.conn.lc.lc.choice_spec(),
+        armed(run[i], c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        reads_heard(h, ms[j]),
+        same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]),
+        tps_as(led_of(run, units, i).0, ms),
+        stayed(h, led_of(run, units, i).0, j, x),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            let b = led_of(run, units, i).0.ls[j].acts;
+            &&& g.is_prefix_of(h) && g == h.take(g.len() as int) && g.len() <= h.len()
+            &&& strip(a) == strip(b) && starts(a) && starts(b)
+            &&& all_within(a, g.len() as int)
+            &&& a.is_prefix_of(ms[j].acts)
+            &&& stayed_till(h, ms[j], a, g.len() as int, x)
+            &&& shut_at(g, cfg, ms[j], a, s, t) && s < t
+        }),
+    ensures
+        forall|tt: int| !#[trigger] owes(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], timer_of(run[i], c), Duty::Wake(tt)),
+{
+    hide(server_ok_run);
+    let (g, a, b) = (run[i].hist, whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
+    let z = ms[j];
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_run_len(h, cfg, run, units);
+    assert(a[0] is Opened || a[0] is Refused) by {
+        lemma_led_heard(h, cfg, run, units, i);
+        assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
+        assert(took_far(a, s));
+        crate::strip::lemma_strip_len(a);
+        crate::strip::lemma_strip_len(b);
+    }
+    assert(0 <= s <= a.len() && t < a.len()) by {
+        assert(reads_on(a, s, t));
+    }
+    let m = crate::drain_read::lemma_read_left(h, cfg, run, units, ls, ms, i, c, j, x, s, t);
+    let u = lemma_drain_timer(h, cfg, run, units, ms, i, m, c, j, x, t);
+    let d = run[i].slots[c].q.h3s.conn.lc.lc.deadline_spec();
+    lemma_wake_none(h, g, cfg, z, a, t, u, d->0 as int);
 }
 
 /// `Duty::Wake` of such a connection.
@@ -812,11 +923,12 @@ pub(crate) proof fn lemma_wake_drain(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: S
     ensures
         forall|tt: int| !#[trigger] owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Wake(tt)),
 {
+    hide(run_ok);
     let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
     let a = until_tick(ms[j], n)->0;
     let g = h.take(n);
     let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
-    let s = lemma_drain_place(h, cfg, ms[j], n);
+    let (s, e) = lemma_drain_place(h, cfg, ms[j], n);
     lemma_ended_facts(t, h, cfg, ls, ms, j, c, k);
     let v = t.r.views[k];
     assert(armed(v, c)) by {
@@ -829,7 +941,7 @@ pub(crate) proof fn lemma_wake_drain(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: S
         }
     }
     crate::uses_took::lemma_lives(t, h, cfg, ls, ms, j);
-    lemma_drain_run(h, cfg, run, units, ls, ms, i, c, j, x, s);
+    lemma_either_run(h, cfg, run, units, ls, ms, i, c, j, x, s, e);
     assert forall|tt: int| !#[trigger] owing(h, cfg, ms[j], pos(t.r, k), timer_of(v, c), Duty::Wake(tt)) by {
         reveal(owing);
         assert(!owes(g, cfg, ms[j], a, timer_of(v, c), Duty::Wake(tt)));
