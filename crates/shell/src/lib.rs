@@ -521,6 +521,8 @@ pub mod gone_pn;
 #[cfg(verus_keep_ghost)]
 pub mod quits_told;
 #[cfg(verus_keep_ghost)]
+pub mod shut_after;
+#[cfg(verus_keep_ghost)]
 pub mod gone_waited;
 #[cfg(verus_keep_ghost)]
 pub mod gone_moved;

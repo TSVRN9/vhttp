@@ -1626,6 +1626,68 @@ proof fn lemma_ended_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_unit_held(h, cfg, ls[j], b, xs);
 }
 
+/// An act of a connection that is not open: none of recovery's, it takes nothing in, and a datagram begins with a close (RFC 9000 §10.2).
+pub open spec fn still_act(x: Act) -> bool {
+    quit_act(x) && !is_rx(x) && (x matches Act::Sent { ps, .. } ==> ends_it(ps))
+}
+
+/// Such acts are put one after another as they are.
+proof fn lemma_put_still(b: Seq<Act>, xs: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < xs.len() ==> still_act(#[trigger] xs[v]),
+    ensures
+        put_all(b, xs) =~= b + xs,
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        let ys = xs.drop_last();
+        assert forall|v: int| 0 <= v < ys.len() implies still_act(#[trigger] ys[v]) by {
+            assert(ys[v] == xs[v]);
+        }
+        lemma_put_still(b, ys);
+        assert(still_act(xs[xs.len() - 1]));
+    }
+}
+
+/// A unit that finds no open connection leading a life gives it such acts alone, and leaves it so.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_still(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> (xs: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        !up(run, units, i, j),
+    ensures
+        j < led_of(run, units, i + 1).0.ls.len(),
+        !up(run, units, i + 1, j),
+        whole_of(run, units, i + 1)[j] == whole_of(run, units, i)[j] + xs,
+        forall|v: int| 0 <= v < xs.len() ==> still_act(#[trigger] xs[v]),
+{
+    hide(server_ok_run);
+    let ts = led_of(run, units, units.len() as int).0.ls;
+    assert(lives_are(run, units, ts)) by {
+        reveal(lives_are);
+    }
+    lemma_unit_deaf_on(h, cfg, run, units, ts, i, j);
+    if up(run, units, i + 1, j) {
+        let c = lemma_up_back(h, cfg, run, units, i, j);
+    }
+    lemma_unit_shape(h, cfg, run, units, i, j);
+    lemma_not_cut(h, cfg, run, units, i, j);
+    let (b, xs) = (had(run, units, i, j), gained(run, units, i, j));
+    if units[i] is Transmit {
+        lemma_shut_sends(h, cfg, run, units, i, j);
+    }
+    assert forall|v: int| 0 <= v < xs.len() implies still_act(#[trigger] xs[v]) by {
+        reveal(quitting);
+        reveal(deaf);
+        reveal(unsaid);
+        reveal(all_ends);
+    }
+    lemma_put_still(b, xs);
+    xs
+}
+
 // =====================================================================================================================
 // `order_done::done` after a connection is not open
 // =====================================================================================================================
@@ -1901,7 +1963,7 @@ proof fn lemma_told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 
 /// A datagram of closes after which nothing of an open connection comes: the reason its close names holds.
 #[verifier::spinoff_prover]
-proof fn lemma_close_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+pub proof fn lemma_close_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 <= n < l.acts.len(),
         l.acts[n] matches Act::Sent { ps, .. } && ends_it(ps) && dgram_closes(h, cfg, l, l.acts.take(n), ps),
