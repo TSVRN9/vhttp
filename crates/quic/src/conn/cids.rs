@@ -5431,9 +5431,7 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        hide(Connection::rx_quiet);
         hide(Connection::stranded);
-        hide(crate::path::stays_home);
         proof {
             // Fresh, home, closed or not, and the walk after: within `c_owed`.
             assert(2 * crate::cid::c_pc_walk() + c_home() + c_path_walk() + c_path_walk() + c_path_walk() * (1 + c_rw_path()) <= c_owed()) by (compute);

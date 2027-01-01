@@ -4967,6 +4967,7 @@ impl Connection {
             b0 - old(bud).n() - 1 + old(self).open_debt() <= c_frames(cx.packets[i].frames.take(j)) + o.open_debt(),
             crate::api_spec::mem_ask::sized() ==> old(bud).asked() + old(self).open_ask() <= base + o.open_ask() + frames_ask(cx.packets[i].frames, j),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             Connection::mark_ok(o, *final(self), *final(retired), b0 - final(bud).n(), final(bud).asked() as int, base, cx.packets[i].frames, j + 1, k, dcid@),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::frame_load(f@),
             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
