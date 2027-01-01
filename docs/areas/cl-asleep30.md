@@ -17,13 +17,25 @@ at most once for that. Contracts:
 This also answers the first missing thing of the plan (a write that can go stays able to across flushes that move nothing): one flush now
 moves something if any queued write can go.
 
-## What is still open: `lives_asleep_rest` is as narrow as before
+## Part 2: out of the premise, every owed byte of a stream that has no write that can go
 
-`moves::keeps` is unchanged, so the premise is still false of a response of more than 8,192 bytes (row cl-flush-ends).
+`held_duty` took a byte out of `lives_asleep_rest` only where no write of any stream could go (`!h3s_flush_due`). The proofs needed that
+of the stream in question alone (`quic::h3s_new::lemma_room_why`, `h3s_sent::lemma_last_kept`), so the condition is now
+`!h3s_write_due(v, id)` (`h3_server_api`): the premise no longer asks the server to keep in hand a byte of a stream whose writes have no
+room, or that has none queued, while other streams' writes wait. Every lemma on the way asks less than before; none concludes less.
 
-Of the second missing thing of the plan, by reading the code: a queued connection's step does flush (`H3ServerG::pump`, `pump_core`,
-`sweep_flush`, `flush`), and the server transmits the slot it touched. No contract above quic's glue says so: quictls does not export
-`pq_call`, and the shell has no lemma that at a clock read every byte handed to a queued connection has been sent (the proofs that a byte
-is not owed take `!work_due`). Both are needed before `keeps` may take `Stream`.
+## What is still open
 
-Writes of reset streams are not in the way: `sweep_flush` drops them (`sweep`) before `flush` looks at the queue.
+`moves::keeps` is unchanged, so the premise is still false of a response of more than 8,192 bytes (row cl-flush-ends). What is left of
+the case: an owed byte of a stream whose own write can go, of a queued connection that no input waits for, and any owed byte while input
+waits (`v_has_backlog_spec`, where HTTP/3 has not read all that came and `fed` is not to be had).
+
+Before `keeps` may take the first, the step that pumps the connection must be shown to send something:
+
+- quic: one `flush` gives the stream's write its turn. It need not: the turn can be the seventh flush behind 101 queued writes, and the
+  room of a stream that holds no buffer can go to one before it. The premise allows about five pumps with nothing sent.
+- above quic's glue: no contract says a pump moved anything (`pq_call` is not exported by quictls).
+- shell: that what the pump handed on left by the next clock read.
+
+A queued connection's step does flush and transmit (`H3ServerG::pump`, `pump_core`, `sweep_flush`, `flush`); writes of reset streams are
+not in the way (`sweep` drops them first).
