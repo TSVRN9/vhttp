@@ -523,8 +523,8 @@ proof fn lemma_due_marks(old: SpecServer, u: Unit, new: SpecServer) -> (b: ConnI
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (p, q) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> p == q
-            &&& got ==> !entry_new(p.log, q.log) && q.log.take(p.log.len() as int) == p.log && !(q.h3s.conn.v_phase_spec() is Draining
-                && p.h3s.conn.v_phase_spec() is Open)
+            &&& got ==> !entry_new(p.log, q.log) && q.log.take(p.log.len() as int) == p.log && (q.h3s.conn.v_phase_spec() is Draining
+                ==> p.h3s.conn.v_phase_spec() is Draining)
         }),
 {
     let (x, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
@@ -566,8 +566,8 @@ proof fn lemma_clean_said(old: SpecServer, u: Unit, new: SpecServer, p: (int, in
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (a, c) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> a == c
-            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
-                && a.h3s.conn.v_phase_spec() is Open)
+            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && (c.h3s.conn.v_phase_spec() is Draining
+                ==> a.h3s.conn.v_phase_spec() is Draining)
         }),
         shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
         0 <= y < led_next(old, u, new, p, r).0.ls.len(),
@@ -625,8 +625,8 @@ proof fn lemma_clean_heard(old: SpecServer, u: Unit, new: SpecServer, w: World, 
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (a, c) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> a == c
-            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
-                && a.h3s.conn.v_phase_spec() is Open)
+            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && (c.h3s.conn.v_phase_spec() is Draining
+                ==> a.h3s.conn.v_phase_spec() is Draining)
         }),
         shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
         0 <= y < moved_next(old, u, new, w).ls.len(),
@@ -695,8 +695,8 @@ proof fn lemma_clean_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
             let got = delivered(old, b, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new);
             let (a, c) = (old.slots[b].q, new.slots[b].q);
             &&& !got ==> a == c
-            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && !(c.h3s.conn.v_phase_spec() is Draining
-                && a.h3s.conn.v_phase_spec() is Open)
+            &&& got ==> !entry_new(a.log, c.log) && c.log.take(a.log.len() as int) == a.log && (c.h3s.conn.v_phase_spec() is Draining
+                ==> a.h3s.conn.v_phase_spec() is Draining)
         }),
         shell_route(old, u->Datagram_d, u->Datagram_from) == SpecRoute::Existing(b),
         0 <= y < led_next(old, u, new, p, r).0.ls.len(),
