@@ -1122,8 +1122,9 @@ The timer's arm of `road_left` is proved and gone from the premise. It was false
 docs/rca/2027-01-01-a-revert-the-account-left-out.md. `strays` is now any timer that changes the path, and `strayed` writes
 the act if the new path is not the one validated last, as before, or if the acts do not have the server there (`off_stated`).
 The second is said for any longer history and any life with the slot's transport parameters, so that no lemma has to carry
-`current_path` from the slot's history to the run's. Of a run whose account said enough it adds no act: `current_path` reads
-of a life its parameters (and, through `keys_of`'s Initial keys, which no round trip reads, `odcid`).
+`current_path` from the slot's history to the run's. By reading, not proved: of a run whose account said enough it adds no
+act, for `current_path` reads of a life its transport parameters alone (`odcid` is read for the Initial keys and by `act_ok`, by
+nothing that `current_path` calls) and of the history only the events that its acts name.
 
 The datagram arm is proved too, and `road_left`, `paths_held` and `acts_left`'s `held` are gone. A datagram or a pump that reads for a
 connection found its timers served (`wake::routed_run`, `moved_run`), so by the joined invariant its path has not failed
