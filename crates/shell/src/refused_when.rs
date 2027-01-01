@@ -285,7 +285,7 @@ proof fn lemma_taker_moved(old: SpecServer, u: Unit, new: SpecServer, w: World, 
 
 /// The view a unit began at, of a slot whose connection was open: nothing had ended it.
 #[verifier::spinoff_prover]
-proof fn lemma_view_up(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, w: World, c: ConnId)
+pub(crate) proof fn lemma_view_up(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, w: World, c: ConnId)
     requires
         opens_fine(h, cfg, old, w),
         lives_shut(old, w),

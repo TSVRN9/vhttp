@@ -578,7 +578,7 @@ pub(crate) proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
 
 /// The acts of the life in slot `c` were all heard by the history of view `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_acts_heard_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_acts_heard_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),

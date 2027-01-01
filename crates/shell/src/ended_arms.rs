@@ -12,7 +12,7 @@ use h3::api_spec::h3_refused::rfc_h3_close;
 use quic::payload::PacketKind;
 use tls::handshake::rfc_next_message;
 use crate::master::*;
-use crate::still::{all_within, app_must, lemma_folds_then, lemma_heeded_then, packet_must, within};
+use crate::still::{all_within, app_must, hs_must, lemma_folds_then, lemma_heeded_then, packet_must, within};
 use crate::theorem::*;
 use quic::tp::rfc_transport_params;
 use tls::flight::{Level, SpecTlsEvent};
@@ -62,7 +62,7 @@ proof fn lemma_packet_on(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, i: int)
 }
 
 /// A CONNECTION_CLOSE of the client's, or its reset, stays taken in.
-proof fn lemma_them_on(h: Seq<Ev>, a: Seq<Act>, i: int)
+pub(crate) proof fn lemma_them_on(h: Seq<Ev>, a: Seq<Act>, i: int)
     requires
         0 <= i <= a.len(),
         closed_by_them(h, a.take(i)),
@@ -698,6 +698,60 @@ proof fn lemma_no_app_before(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a
         lemma_reads_fine(h, g, cfg, z, b);
         lemma_app_front(g, cfg, z, b, i);
         lemma_app_ends_then(h, g, cfg, z, b);
+    }
+}
+
+/// What had to close the connection by the first acts has to by all of them, where HTTP/3 read the bytes the server was given.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_must_on(h: Seq<Ev>, g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, i: int)
+    requires
+        g == h.take(g.len() as int),
+        g.len() <= h.len(),
+        all_within(a, g.len() as int),
+        a.is_prefix_of(z.acts),
+        reads_heard(h, z),
+        0 <= i <= a.len(),
+        must_close(g, cfg, z, a.take(i)),
+    ensures
+        must_close(g, cfg, z, a),
+{
+    let b = a.take(i);
+    crate::still::lemma_must_split(g, cfg, z, b);
+    if packet_must(g, cfg, b) {
+        lemma_packet_on(g, cfg, a, i);
+        crate::still::lemma_must_join(g, cfg, z, a);
+    } else if app_must(g, cfg, z, b) {
+        lemma_reads_fine(h, g, cfg, z, a);
+        lemma_app_front(g, cfg, z, a, i);
+        assert(must_end(g, cfg, z, a));
+    } else {
+        lemma_hs_on(g, cfg, z, a, i);
+    }
+}
+
+/// The same of the handshake's reasons.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+    requires
+        0 <= i <= a.len(),
+        hs_must(h, cfg, l, a.take(i)),
+    ensures
+        must_close(h, cfg, l, a),
+{
+    let b = a.take(i);
+    if tls(h, cfg, l, b).2 is Some || left_behind(h, cfg, l, b) {
+        lemma_behind_on(h, cfg, l, a, i);
+        assert(must_end(h, cfg, l, a));
+    } else {
+        assert(i > 0) by {
+            assert(a.take(0) =~= Seq::<Act>::empty());
+            reveal_with_fuel(tls, 1);
+        }
+        assert(first_scid(b) == first_scid(a)) by {
+            assert(b[0] == a[0]);
+        }
+        lemma_params_kept(h, cfg, l, a, i);
+        assert(must_end(h, cfg, l, a));
     }
 }
 

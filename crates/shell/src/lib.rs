@@ -426,6 +426,8 @@ mod uses_silent;
 #[cfg(verus_keep_ghost)]
 mod took_case;
 #[cfg(verus_keep_ghost)]
+mod ended_took;
+#[cfg(verus_keep_ghost)]
 pub mod pto_one;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;

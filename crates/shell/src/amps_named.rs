@@ -45,7 +45,7 @@ pub proof fn lemma_tick_le(h: Seq<Ev>, at: int)
 }
 
 /// The history only grows.
-proof fn lemma_hist_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int)
+pub(crate) proof fn lemma_hist_grows(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= i <= k <= units.len(),

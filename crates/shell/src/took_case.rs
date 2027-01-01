@@ -28,8 +28,10 @@ use crate::uses_ended::*;
 use crate::wake::timer_of;
 use crate::woven::*;
 use crate::still::all_within;
+use crate::ended_arms::unended_left;
+use crate::ended_took::lemma_took_unended;
 use crate::wrote::lemma_led_heard;
-use crate::uses_took::reads_on;
+use crate::uses_took::{ended_first_at, reads_on};
 use quic::api_spec::numbered::spent_count;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
@@ -50,6 +52,7 @@ pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
         0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len() && j < ms.len(),
+        reads_heard(h, ms[j]),
         same_life(ls[j], ms[j]) && ticks_ok(h, ls[j]) && life_timed(h, ms[j]),
         tps_as(led_of(run, units, i).0, ms),
         stayed(h, led_of(run, units, i).0, j, x),
@@ -62,7 +65,7 @@ pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             &&& a.is_prefix_of(ms[j].acts)
             &&& closed_by_us(g, a) is None
             &&& stayed_till(h, ms[j], a, g.len() as int, x)
-            &&& reads_on(a, s, e) && took_far(a, s) && unended_upto(g, cfg, ms[j], a, e) && ending(g, cfg, ms[j], a.take(e + 1))
+            &&& reads_on(a, s, e) && took_far(a, s) && unended_left(g, cfg, ms[j], a, s) && ended_first_at(g, cfg, ms[j], a, s, e) && ending(g, cfg, ms[j], a.take(e + 1))
             &&& must_close(g, cfg, ms[j], a)
             &&& !spent(g, cfg, ms[j], a)
         }),
@@ -85,6 +88,13 @@ pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         assert(ticks_ok(run[i].hist, led_of(run, units, i).0.ls[j]));
     }
     lemma_was_there(h, cfg, run, units, i, m, c, v, j);
+    assert(0 < s < a.len()) by {
+        assert(took_far(a, s));
+    }
+    lemma_took_unended(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
+    assert(unended_upto(g, cfg, z, a, e)) by {
+        lemma_both(g, cfg, z, a, s, e);
+    }
     let n0 = led_of(run, units, m).0.ls[j].acts.len();
     if v < n0 {
         assert(last_word(b, v, n0)) by {
@@ -108,6 +118,16 @@ pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         crate::took_read::lemma_ends_at(g, cfg, z, a, e);
         lemma_packet_over(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s, e);
     }
+}
+
+/// Nothing ended the connection by `s`, nor from there until `e`.
+proof fn lemma_both(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, e: int)
+    requires
+        unended_upto(g, cfg, z, a, s),
+        ended_first_at(g, cfg, z, a, s, e),
+    ensures
+        unended_upto(g, cfg, z, a, e),
+{
 }
 
 /// The slot held the connection before the unit that ended it: the packet `v` is its datagram's first, so it was not born of that one.
