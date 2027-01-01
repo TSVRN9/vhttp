@@ -34,6 +34,17 @@ prefix has to close the whole (`ended_arms::lemma_must_on`).
 - The rest of `Wake` (docs/areas/cl-asleep23.md): an end by the client's close or reset or by TLS alone, a connection ending
   before our close, a client that moved. Not started.
 
+## A route for `Wake` after the client's close
+Read, not proved, and no code of it. No exact equation seems needed. `Wake` is owed against the *longest* period
+(`due_at` takes `end_at(.., true)`), so an upper bound on the server's PTO does: `3 pto <= ended_for(.., true)`.
+- The connection is Draining, `ended_arms::unended_left` holds until the packet, and the packet ends it (`closed_by_them`).
+- Bound: with one path the PTO is `rtt_base` of the one estimate (`pto_one::lemma_pto_one`), which `gone_took::lemma_left` and
+  `lemma_left_kept` tie to `kept_cut` of the frames taken; `longest_ptos` is no less (`uses_wake::lemma_longest_first`, `lemma_upto_high`).
+  It has to join `gone_first::first_ended`, which `gone_lead` proves too, and `took_run::took_in`.
+- Period: `gone_wake::lemma_run_held` asks every later view that sent no close to be no later than `t1`, which is for a close that
+  may restart the period. A Draining connection sends none, so it needs its own run lemma.
+- Then as `uses_took` for `Close`: the ending unit from `lemma_ends_unit`, and one more exclusion in `lives_asleep_rest`.
+
 ## A note on cost
 A lemma call with one precondition missing did not report it here: the query ran to the cap (150%). `assume(false)` after each line
 in turn found the call, and reading its `requires` found the line.
