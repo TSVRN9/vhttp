@@ -3937,6 +3937,130 @@ impl Paths {
         }
     }
 
+    /// `q` is `lone` and may part from the ID it sends with, which other paths hold too: they are all `lone`, and one of them, the
+    /// one returned, is `proven` if `q` is and was heard with a CID of ours that every other one of them was heard with.
+    #[verifier::spinoff_prover]
+    pub fn lone_center(&self, q: PathId) -> (r: Option<PathId>)
+        requires
+            self.wf(),
+            self.has(q),
+        ensures
+            r matches Some(p) ==> {
+                &&& self.path(q).lone && self.path(q).dcid is Some && self.path(q).dcid->0.len() > 0
+                &&& p != q && self.has(p) && self.path(p).dcid == self.path(q).dcid
+                &&& proven(self.path(q)) ==> proven(self.path(p))
+                &&& forall|o: PathId| #[trigger] self.has(o) && o != q && self.path(o).dcid == self.path(q).dcid ==> self.path(o).lone
+                    && (o == p || crate::api_spec::cid_hist::cid_rebound(*self, o, p))
+            },
+    {
+        let k = self.find(q);
+        if !self.paths.index(k).lone {
+            return None;
+        }
+        let c = match &self.paths.index(k).dcid {
+            Some(c) => c.as_slice(),
+            None => return None,
+        };
+        if c.len() == 0 {
+            return None;
+        }
+        proof {
+            self.lemma_index(k as int);
+        }
+        let mut found: Option<usize> = None;
+        let mut sure = false;
+        let mut i: usize = 0;
+        while i < self.paths.len()
+            invariant
+                self.wf(),
+                k < self.paths@.len(),
+                i <= self.paths@.len(),
+                self.path(q).dcid == Some(c@),
+                found matches Some(f) ==> f < self.paths@.len() && f != k && self.paths@[f as int]@.dcid == Some(c@)
+                    && (sure ==> proven(self.paths@[f as int]@)),
+                !sure ==> forall|j: int| 0 <= j < i && j != k && (#[trigger] self.paths@[j])@.dcid == Some(c@) ==> !proven(self.paths@[j]@),
+                sure ==> found is Some,
+            decreases self.paths@.len() - i,
+        {
+            if i != k && !sure {
+                let t = self.paths.index(i);
+                let same = match &t.dcid {
+                    Some(d) => crate::cid::eq_bytes(d.as_slice(), c),
+                    None => false,
+                };
+                if same {
+                    found = Some(i);
+                    sure = matches!(t.state, PathState::Validated) && t.mtu_ok;
+                }
+            }
+            i += 1;
+        }
+        let f = match found {
+            Some(f) => f,
+            None => return None,
+        };
+        if !sure && matches!(self.paths.index(k).state, PathState::Validated) && self.paths.index(k).mtu_ok {
+            return None;
+        }
+        let p = self.paths.index(f).id;
+        proof {
+            self.lemma_index(f as int);
+            self.lemma_index(k as int);
+            assert(self.has(p) && self.path(p) == self.paths@[f as int]@);
+        }
+        let mut i: usize = 0;
+        while i < self.paths.len()
+            invariant
+                self.wf(),
+                k < self.paths@.len(),
+                f < self.paths@.len(),
+                i <= self.paths@.len(),
+                self.paths@[k as int].id == q,
+                self.has(p),
+                self.path(q).dcid == Some(c@),
+                forall|j: int| 0 <= j < i && j != k && (#[trigger] self.paths@[j])@.dcid == Some(c@) ==> self.paths@[j]@.lone && (self.paths@[j].id == p
+                    || crate::api_spec::cid_hist::cid_rebound(*self, self.paths@[j].id, p)),
+            decreases self.paths@.len() - i,
+        {
+            if i != k {
+                let t = self.paths.index(i);
+                let same = match &t.dcid {
+                    Some(d) => crate::cid::eq_bytes(d.as_slice(), c),
+                    None => false,
+                };
+                if same {
+                    if !t.lone {
+                        return None;
+                    }
+                    if t.id != p {
+                        proof {
+                            self.lemma_index(i as int);
+                        }
+                        if !self.heard_both(t.id, p) {
+                            return None;
+                        }
+                        proof {
+                            self.lemma_heard_rebound(t.id, p);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert(p != q) by {
+                self.lemma_index(k as int);
+                self.lemma_index(f as int);
+            }
+            assert forall|o: PathId| #[trigger] self.has(o) && o != q && self.path(o).dcid == self.path(q).dcid implies self.path(o).lone && (o == p
+                || crate::api_spec::cid_hist::cid_rebound(*self, o, p)) by {
+                let j = self.lemma_has(o);
+                self.lemma_index(j);
+            }
+        }
+        Some(p)
+    }
+
     /// Path `id` gives up its DCID; `drop`: as if never given it, for no datagram went under it there.
     pub fn forget_dcid(&mut self, id: PathId, Ghost(drop): Ghost<bool>)
         requires

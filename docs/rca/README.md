@@ -245,3 +245,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-31-an-id-that-moved-on.md`: the statement counted an ID as left for an address next to any it had ever gone to, though the server had since parted the two and sent it elsewhere; it asks where the ID went last (C6).
 - `2026-12-31-another-path-not-given-the-linked-id.md`: only the active path was given an ID joined to it, so a connection closed with another validated path that could have taken one (C6).
 - `2026-12-31-a-shared-unsent-id-counted-as-used.md`: two paths shared an ID that nothing went under and both stopped being `lone`, so it was not taken back and the connection closed though it could send (C5).
+- `2026-12-31-a-small-paths-id-counted-for-its-address.md`: the statement kept a connection for the ID of a path that had failed its check in 1200 bytes (C6).

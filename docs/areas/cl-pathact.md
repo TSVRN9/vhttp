@@ -311,17 +311,92 @@ their order (`skel`): the unit writes none after the packet, and recovery's reco
 **Still in the premise, of this arm:** a client that reuses an ID; a path of a `Pump` unit, or one the unit did not hear; `to == was ||
 validated(to) && ..`, which is not of this item; and `too_small` (above, "Item (3)").
 
-### `conn_stranded` and `master::no_path` (for row cl-gonemoved-stranded): not proved
+### `conn_stranded` and `master::no_path` (row cl-gonemoved-stranded)
 
-Read, not proved. `no_path` (with `counts_for`, as on phase-cl-gonemoved6) asks: every validated `x` is given up, or no ID has `cid_for` and
-`counts_for` for it. For a client with the manners of `for_want` no two paths share an ID, so an ID with both for `x` must be shown
-retired, or sent under only to another address (then `cid_for` fails), or `x` given up. What the connection's `conn_stranded` does not give:
+phase-cl-gonemoved6 (9c6e789d2) is merged here: without its server fixes the fact was false of runs (4 of its 8 `tests/stranded.rs` failed).
 
-1. **The IDs are held.** `conn_stranded` has every ID marked used, not that each is some path's. `conn_inv` has `held_but_current` only
-   while the connection is not Closed, and the state that strands is Closed. quic would have to ensure, of the close for stranding,
-   `p10a::all_held` of the state it closes in (the paths and IDs do not change there), through `conn_tail_ended`.
-2. **The active path's ID is retired.** `conn_stranded` is not by itself that; `shell::gone::last_retires` with the close is.
-3. **A holder that cannot be used sent under its ID.** A non-active holder is unusable (MTU failed, or not validated). If it sent under the
-   ID to `y`, `cid_for` fails for every `x != y`. If it never sent (`lone`), the ID has `cid_for` and `counts_for` of every `x`, and
-   `no_path` is false unless `x` is given up. Whether a run gives an unusable path an ID that it never sends under was not checked.
-4. **An unusable path's address is `given_up`** by the acts: nothing ties quic's `mtu_failed` or path state to `validated`/`given_up` here.
+**Proved: held.** `conn_stranded` of a Closed connection has `p10a::all_held`: every ID still on record that was issued once is some
+path's (`Connection::strand_active`; `lemma_held_but_cid`). So it reaches the shell with `conn_stranded`, with no new ensures.
+
+**Retire Prior To: no gap.** An earlier version of this section said `no_path` still counted an ID retired by Retire Prior To before
+its RETIRE_CONNECTION_ID went out. That was a misreading: `master::we_retired` counts a Retire Prior To received, so `cid_for` is false of
+such an ID and the ruling ("`no_path` drops them") asks for no change. Witness of the server's side: `crates/quic/tests/stranded.rs`
+`closes_with_a_retired_id_whose_retire_has_not_gone_out` (RFC 9000 §5.1.2).
+
+**The path that failed its MTU check: real, and fixed in `no_path`** (ruled; `an_id_held_by_a_path_that_failed_its_mtu_check_is_no_path`,
+docs/rca/2026-12-31-a-small-paths-id-counted-for-its-address.md). `no_path` also excuses a `too_small` address (RFC 9000 §14.2, §9.5).
+
+**Left, not proved:**
+1. Each ID of the acts' NEW_CONNECTION_ID frames is on quic's record at the stranded state (`noid_run::lemma_ids` has it for a datagram's
+   unit), and one that left the entries is below Retire Prior To or retired.
+2. A path that cannot be used and holds an ID has sent under it: `lone` is off for some that did not (row cl-gonemoved-stranded).
+3. The address of a path that cannot be used is `given_up`, or never `validated`, by the acts.
+
+Checked (cl-pathact2, 2026-12-31): `quick.sh` on seeds 0-4 for the six `quic` modules of step 1 and for `shell` `noid_run`, `skel`,
+`act_ok`, `roads`, `early_home`, `born_shut`, `excused_run`, `paths_heard`, `assembly`, `paths_join`, `stay_sent`, `sent_known`,
+`settling`, `critic::{premises, fits}`; `cargo test -p quic -p quictls -p shell`; `textgate`. Red: `proof-callers` (`MAX_UNCALLED`, 85).
+
+## The merge of phase-cl-gonemoved6: checks, and one red lemma
+
+Seed 0: every `quic`, `quictls` and `shell` module that the merge or the step above changed passes, except **`shell::later_room`:
+`lemma_unfit_either` is over rlimit** (row cl-pathact2-unfit-either). `quic::conn::parts` has nothing to verify. `cargo test -p quic -p
+quictls -p shell` and `textgate` pass. Seeds 0-4: `quic` `lifecycle`, `conn::{cids, stream_count, rx, rx_frames, hist, tx_commit}`, `path`,
+`api_spec::{conn_counted, conn_fed, conn_vocab::sat}`.
+
+**The red lemma: fixed.** Its one `hide(server_ok_run)` was the cost: without it `lemma_unfit_either` passes (verus-proof-techniques 24
+and 46). Every try below kept that `hide`.
+
+**What was known of it.** It passes at 9c6e789d2 (1.9M), and here with `shell/noid_run` left out of `lib.rs`; with it declared,
+used or not, it failed on seeds 0 and 1. `counts_for` and the `quic` changes are not it (tried one by one). Each of its two calls alone
+passed if the lemma ensured `true`; with `!close_fits` to ensure even one call failed. Tried and failed: `hide` of fourteen specs, the goal
+made an opaque atom, a wrapper for each branch, the branches in `lemma_unfit`, a module of its own, `noid_run` renamed or made a child of
+`no_id`, `later_room` declared first.
+
+**A second red lemma that no check had run.** `critic::fixed::lemma_rebound_unreached_rejects` was red since `counts_for` came to ask where
+an ID went last (8e31b3f41 here): its premise was `same_id`, a chain, which no longer counts. It now takes the direct join (`one_id`), as
+the statement does, and `!too_small`. The `critic` modules were not all run at that step; they are now.
+
+## Checks at the Ready after the gonemoved6 merge (2026-12-31)
+
+`critic::debt::lemma_free_able` also needed a change: with the new `no_path` it ran out on seed 1 as it was and on seed 2 with no
+`hide`; with `hide(tls::server::spec_on_crypto)` it passes seeds 0-4.
+
+`quick.sh` seeds 0-4: `shell` `later_room`, `critic::{fixed, clauses, debt, shut_silent}` users (`shut_silent`, `uses_rest`); seed 0:
+`critic::{held, cut, master_rejects, refusals, rests, silences, premises}`. `cargo test -p quic -p shell`, `textgate`, `check-quotes`,
+`duvet`. Red and left for the merge: `proof-callers` (109 lines, `MAX_UNCALLED` 84; `lemma_proof_on_dcid` and `lemma_moved_tls` have no
+caller, `lemma_rtts_step` and four others have one now). Red from the merged branches: `rfc-quantity` (`paths_unit::Dg::first`).
+
+**Step 3 is not proved** (row cl-gonemoved-stranded). What is there to build it on: `no_id::ids_kept` and `lemma_no_id` tie the record to
+the acts for an Open connection, with `never_rebound` and `one_number`. A stranded connection is Closed, and a moved one need not have
+either premise. Open before it can be true: an ID the client gave under two numbers (`twice_given`) counts for every address in
+`no_path`, though the server may not use it elsewhere; by reading only, no run.
+
+## cl-pathact3 (2026-12-31): step 3
+
+Branch `phase-cl-pathact3`, on `phase-cl-pathact2` (45ab67579).
+
+**An ID given twice** (ruled by the task). `no_path` excuses it where it last went elsewhere (`master::progress::given_again`;
+docs/rca/2026-12-31-an-id-given-again-counted-everywhere.md). `no_id_for` and `set_aside` are as they were.
+
+**A server defect: a parted ID nothing went under** (docs/rca/2026-12-31-a-parted-id-nothing-went-under.md). Fixed
+(`unshare_dcid`), for any number of holders that one of them keeps joined. No other route leaves a live ID.
+
+### cl-pathact3: checks and what is left
+
+Checked: `given_again`: `dev.sh`, seed 0, on the critic modules that could prove its negation, `uses_rest` and `shut_silent` (423 verified), and
+`quick.sh shell/critic::clauses`, seed 0. The server fix (42aced07d): `quick.sh` `quic/{conn::cids, path, cid}` on seeds 0-4; `cargo test` of `quic`,
+`quictls`, `shell`; `textgate`, `check-quotes`. Not run: whole crates, `ct-check`, the other gates; `proof-callers` is red as before.
+
+**Three or more holders.** `quick.sh` `quic/{conn::cids, path}`, seeds 0-4; `cargo test` of `quic`, `quictls`, `shell`.
+
+**Step 3 is not proved** (row cl-gonemoved-stranded). Left, in order: (a) the server still marks an unsent ID as sent where its holders are
+joined only in a chain, so `conn_stranded` cannot yet give "every unsent ID is taken back"; (b) the ties
+of the record to the acts for a Closed connection (`conn_tied` has `tokens_given` for Open alone); (c) the address of a path that cannot be
+used is `given_up` or never `validated`, or `too_small`, by the acts; (d) a client that reuses an ID of ours.
+
+**Open: the server is stranded in the middle of a packet.** `on_cid_frame` closes at the NEW_CONNECTION_ID that strands it, and a later
+one in the same packet, which gives an ID, is not applied. The acts have that ID, never given to a path, so `master::no_path` is false of
+the close and no other arm excuses it: `acts_allowed` cannot be proved of that run. Seen by a run, not kept as a test: path 0 holds D1 (number
+1); path 1, probing under our `y1`, holds D2 (number 2) and was sent a PATH_RESPONSE under it; one packet then has NEW_CONNECTION_ID (2, 2, D2)
+and (3, 2, D3): `Closed`, silently. The client repeats number 2 with a higher Retire Prior To, which §19.15 does not forbid. A fix decides
+"nothing to send with" after the packet's last frame (`cids.rs` `rewrite_active` runs per frame); master needs no change.

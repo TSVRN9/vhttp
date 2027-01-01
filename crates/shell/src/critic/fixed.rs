@@ -336,6 +336,21 @@ pub proof fn lemma_no_settings_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     lemma_debt(h, cfg, l, a, until, Duty::Control);
 }
 
+/// An ID that was sent under was sent under last somewhere.
+proof fn lemma_sent_last(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, n: int, y: Addr)
+    requires
+        0 <= n < a.len(),
+        sent_with(h, a[n], c, y),
+    ensures
+        exists|m: int, z: Addr| 0 <= m < a.len() && #[trigger] sent_with(h, a[m], c, z) && last_with(h, a, m, c),
+    decreases a.len() - n,
+{
+    if !last_with(h, a, n, c) {
+        let (m, z) = choose|m: int, z: Addr| n < m < a.len() && #[trigger] sent_with(h, a[m], c, z);
+        lemma_sent_last(h, a, c, m, z);
+    }
+}
+
 /// MM-16: a client that a NAT gave a new address, with one ID of ours before and after and the first of its own, is reached at
 /// both: the ID serves for `x`.
 pub proof fn lemma_rebound_unreached_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
@@ -343,11 +358,24 @@ pub proof fn lemma_rebound_unreached_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !we_retired(h, a, 0),
         validated(h, a, x),
         !given_up(h, cfg, l, a, x),
-        forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], first_scid(a), y) ==> same_id(h, a, x, y),
+        !too_small(h, cfg, l, a, x),
+        forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], first_scid(a), y) ==> y == x || one_id(h, a, x, y),
     ensures
         !no_path(h, cfg, l, a),
 {
-    assert(cid_for(h, a, first_scid(a), x));
+    let c = first_scid(a);
+    if exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) {
+        let (n, y) = choose|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y);
+        lemma_sent_last(h, a, c, n, y);
+        let (m, z) = choose|m: int, z: Addr| 0 <= m < a.len() && #[trigger] sent_with(h, a[m], c, z) && last_with(h, a, m, c);
+        assert(z == x || one_id(h, a, x, z));
+    }
+    assert(counts_for(h, a, c, x));
+    assert forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && y != x implies same_id(h, a, x, y) by {
+        let s = seq![x].push(y);
+        assert(id_chain(h, a, s));
+    }
+    assert(cid_for(h, a, c, x));
 }
 
 /// MM-17: one draw is the challenge of two addresses.

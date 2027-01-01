@@ -47,9 +47,13 @@ impl Client {
     }
 
     fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
+        self.send_len(path, dcid, frames, now, 1200);
+    }
+
+    fn send_len(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64, len: usize) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
+        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + self.pn as u8), true, Tracked::assume_new());
         self.drain(now);
     }
 }
@@ -275,4 +279,136 @@ fn gives_the_linked_id_to_another_validated_path() {
     assert_eq!(t.c.phase(), Phase::Open);
     assert_eq!(t.c.active_path(), 1);
     assert_eq!(t.c.path_dcid(1), Some(D3.to_vec()));
+}
+
+/// RFC 9000 §5.1.2: "Upon receipt of an increased Retire Prior To field, the peer MUST stop using the corresponding connection IDs". The repeat that
+/// strands also retires sequence number 1, under which nothing ever went: the connection closes without a word, so no RETIRE_CONNECTION_ID for it goes out.
+#[test]
+fn closes_with_a_retired_id_whose_retire_has_not_gone_out() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 4;
+    let mut t = open_with(&tp, &ptp());
+    t.send(0, L0.to_vec(), vec![new_cid(2, 0, D2)], 1_000);
+    let other = t.ids[0].clone();
+    t.send(1, other, vec![Frame::Ping], 3_000);
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()), "path 1 takes sequence number 2");
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 3_500);
+    // Sequence number 1 comes late, and nothing is sent under it.
+    t.send(0, L0.to_vec(), vec![new_cid(1, 0, D1)], 4_000);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_ne!(t.c.path_dcid(0), Some(D1.to_vec()));
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 2, D2)] };
+    t.c.on_datagram_b(0, 1200, vec![p], None, 5_000, &rnd(40), true, Tracked::assume_new());
+    assert_eq!(t.c.phase(), Phase::Closed);
+    assert!(t.c.poll_transmit_b(6_000, Tracked::assume_new()).is_none());
+}
+
+/// RFC 9000 §14.2: path 1 was validated by a small datagram, and the challenge in 1200 bytes that followed had no answer, so it
+/// carries nothing more. The client is there once again and back, and then path 0's ID is retired: the only one left is path 1's,
+/// which may not go to another address (§9.5). Nothing can be sent (§10).
+#[test]
+fn an_id_held_by_a_path_that_failed_its_mtu_check_is_no_path() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 4;
+    let mut t = open_with(&tp, &ptp());
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    // A small datagram: the amplification limit keeps the challenge small.
+    t.send_len(1, other.clone(), vec![Frame::Ping], 3_000, 100);
+    let x = t.challenge[1].take().expect("the new path is challenged");
+    t.send_len(1, other.clone(), vec![Frame::PathResponse(x)], 4_000, 100);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+    assert!(t.challenge[1].is_some(), "and challenged again, in 1200 bytes");
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 5_000);
+    assert_eq!(t.c.active_path(), 0);
+    let late = 4_000_000;
+    t.c.on_timeout_b(late, &rnd(33), true, Tracked::assume_new());
+    t.drain(late);
+    t.send(1, other, vec![Frame::Ping], late + 1_000);
+    t.send(0, L0.to_vec(), vec![Frame::Ping], late + 2_000);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.phase(), Phase::Open);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], late + 3_000);
+    assert_eq!(t.c.phase(), Phase::Closed);
+    assert!(t.c.close_info().is_none());
+}
+
+/// RFC 9000 §19.15 lets an ID given under two numbers be a connection error, and §9.5 forbids sending it to a second address. The
+/// server notices a clash with an ID it still holds; one the client retired and gives again it takes. Here D1 goes to path 1 as
+/// number 1, is retired, and comes again as number 3, and path 1 takes it again but never proves its address. When path 0's ID is
+/// retired, D1 is the only one left and it is path 1's: the server has nowhere to send.
+#[test]
+fn an_id_given_again_under_a_second_number_is_no_path_elsewhere() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 4;
+    let mut t = open_with(&tp, &ptp());
+    t.send(0, L0.to_vec(), vec![new_cid(1, 0, D1)], 1_000);
+    let ours = t.ids[0].clone();
+    t.send(1, ours.clone(), vec![Frame::Ping], 2_000);
+    assert_eq!(t.c.path_dcid(1), Some(D1.to_vec()), "path 1 takes number 1");
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 3_000);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+    assert_eq!(t.c.path_dcid(1), None, "number 1 is retired");
+    t.send(0, L0.to_vec(), vec![new_cid(3, 2, D1)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open, "the server does not notice the second number");
+    t.send(1, ours, vec![Frame::Ping], 5_000);
+    assert_eq!(t.c.path_dcid(1), Some(D1.to_vec()), "path 1 takes number 3");
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 6_000);
+    assert_eq!(t.c.active_path(), 0);
+    t.send(0, L0.to_vec(), vec![new_cid(3, 3, D1)], 7_000);
+    assert_eq!(t.c.phase(), Phase::Closed);
+}
+/// As above, but path 2 then probes under another ID of ours, which parts the two (§9.5): one of them leaves D2, and nothing ever
+/// went under it. The one that keeps it has proved no address, so D2 is still bound to none.
+#[test]
+fn takes_back_an_id_that_a_parted_path_left_unused() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 8;
+    let mut pp = ptp();
+    pp.active_connection_id_limit = 8;
+    let mut t = open_with(&tp, &pp);
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let (y1, y2) = (t.ids[0].clone(), t.ids[1].clone());
+    for (path, id, now) in [(1, y1.clone(), 3_000), (2, y1.clone(), 3_500), (2, y2, 3_600)] {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid: id, scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 1, D2)] };
+        t.pn += 1;
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(70 + t.pn as u8), true, Tracked::assume_new());
+        while let Some(d) = t.c.poll_transmit_b(now, Tracked::assume_new()) {
+            assert_eq!(d.path, 0, "nothing goes to a probing address");
+        }
+    }
+    let held = (t.c.path_dcid(1), t.c.path_dcid(2));
+    assert!(held == (Some(D2.to_vec()), None) || held == (None, Some(D2.to_vec())), "one keeps it: {held:?}");
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
+}
+
+#[test]
+fn takes_back_an_id_that_two_parted_paths_left_unused() {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 8;
+    let mut pp = ptp();
+    pp.active_connection_id_limit = 8;
+    let mut t = open_with(&tp, &pp);
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let (y1, y2) = (t.ids[0].clone(), t.ids[1].clone());
+    for (path, id, now) in [(1, y1.clone(), 3_000), (2, y1.clone(), 3_500), (3, y1.clone(), 3_550), (3, y2, 3_600)] {
+        let p = PlainPacket { kind: PacketKind::OneRtt, dcid: id, scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 1, D2)] };
+        t.pn += 1;
+        t.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(70 + t.pn as u8), true, Tracked::assume_new());
+        while let Some(d) = t.c.poll_transmit_b(now, Tracked::assume_new()) {
+            assert_eq!(d.path, 0, "nothing goes to a probing address");
+        }
+    }
+    eprintln!("held: {:?}", (t.c.path_dcid(1), t.c.path_dcid(2), t.c.path_dcid(3)));
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 4_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
 }
