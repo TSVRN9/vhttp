@@ -573,6 +573,8 @@ pub mod uses_hs;
 #[cfg(verus_keep_ghost)]
 pub mod drain_told;
 #[cfg(verus_keep_ghost)]
+pub mod token_drain;
+#[cfg(verus_keep_ghost)]
 pub mod soon;
 #[cfg(verus_keep_ghost)]
 pub mod replies;

@@ -1755,6 +1755,7 @@ mod crates/shell/src/lib.rs pub uses_close ;
 mod crates/shell/src/lib.rs pub uses_held ;
 mod crates/shell/src/lib.rs pub uses_hs ;
 mod crates/shell/src/lib.rs pub drain_told ;
+mod crates/shell/src/lib.rs pub token_drain ;
 mod crates/shell/src/lib.rs pub soon ;
 mod crates/shell/src/lib.rs pub replies ;
 mod crates/shell/src/lib.rs pub master_proof ;

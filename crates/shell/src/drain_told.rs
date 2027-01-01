@@ -240,7 +240,7 @@ pub open spec fn all_told(s: SpecServer, w: World) -> bool {
 
 /// A slot there before and after leads the life it led.
 #[verifier::spinoff_prover]
-proof fn lemma_keeps_life(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub(crate) proof fn lemma_keeps_life(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
