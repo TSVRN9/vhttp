@@ -947,7 +947,7 @@ proof fn lemma_cut_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let c = leader(w2, j);
     crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
     crate::judged_run::lemma_unit_at(h, cfg, run, units, i);
-    let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, u->Datagram_now, new, c));
+    let (e, z) = (old.slots[c].q.h3s.conn.ld, weave_ld(old, u, new, c));
     let b = fs[j];
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     let addrs = new.slots[c].addrs;

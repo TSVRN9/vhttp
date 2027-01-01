@@ -55,6 +55,7 @@ pub open spec fn fed_cut(o: SpecQuicServer, n: SpecQuicServer, k: int, f: int, m
     let e = o.h3s.conn.ld;
     &&& 0 <= f <= p.frames.len()
     &&& calm(e, m) && quic::api_spec::ld_late::lossless(m, e.steps.len() as int) && pumps_alone(e, m)
+    &&& quic::api_spec::ld_late::mads_by(m, e.steps.len() as int, ack_tp_in(o.log).mad)
     &&& log_ran(m, z, n.log.take(k), o.log.len(), now)
     &&& ld_frames(z, n.h3s.conn.ld, of_kind(p.kind, p.frames.take(f)), now, ack_tp_in(n.log.take(n.log[k]->Got_seen as int)))
     &&& conn_ld_ok(n.h3s.conn)
@@ -311,6 +312,7 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         calm(old.h3s.conn.ld, res.0.h3s.conn.ld),
         quic::api_spec::ld_late::lossless(res.0.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         pumps_alone(old.h3s.conn.ld, res.0.h3s.conn.ld),
+        quic::api_spec::ld_late::mads_by(res.0.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, ack_tp_in(old.log).mad),
 {
     reveal(pump_step);
     let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
@@ -329,6 +331,17 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         reveal(quic::conn::conn_ld_pumped);
         if m.ld != o.ld {
             lemma_one_pump(o.ld, m.ld, o.v_peer_mad_spec());
+        }
+    }
+    assert(quic::api_spec::ld_late::mads_by(m.ld, o.ld.steps.len() as int, ack_tp_in(old.log).mad)) by {
+        assert(o.v_peer_mad_spec() == ack_tp_in(old.log).mad) by {
+            reveal(pump_step);
+            reveal(crate::api_spec::qs_gone::timer_told);
+        }
+        reveal(quic::conn::conn_ld_pumped);
+        quic::api_spec::ld_late::lemma_mads_none(o.ld, o.ld.steps.len() as int, ack_tp_in(old.log).mad);
+        if m.ld != o.ld {
+            quic::api_spec::ld_late::lemma_mads_pumped(o.ld, m.ld, o.v_peer_mad_spec());
         }
     }
     (v1, v2, v3)
@@ -472,6 +485,7 @@ proof fn lemma_is_cut(o: SpecQuicServer, n: SpecQuicServer, k: int, f: int, m: L
         calm(o.h3s.conn.ld, m),
         quic::api_spec::ld_late::lossless(m, o.h3s.conn.ld.steps.len() as int),
         pumps_alone(o.h3s.conn.ld, m),
+        quic::api_spec::ld_late::mads_by(m, o.h3s.conn.ld.steps.len() as int, ack_tp_in(o.log).mad),
         log_ran(m, z, n.log.take(k), o.log.len(), now),
         ld_frames(z, n.h3s.conn.ld, of_kind(n.log[k]->Got_p.kind, n.log[k]->Got_p.frames.take(f)), now, ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
         conn_ld_ok(n.h3s.conn),

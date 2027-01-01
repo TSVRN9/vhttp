@@ -2612,7 +2612,7 @@ proof fn lemma_cut_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let c = leader(w2, j);
     crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
     lemma_cut_apart(h, cfg, ls, run, units, i, j, x);
-    let (e, z) = (old.slots[c].q.h3s.conn.ld, cut_ld(old, u->Datagram_now, new, c));
+    let (e, z) = (old.slots[c].q.h3s.conn.ld, weave_ld(old, u, new, c));
     let b = fs[j];
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     lemma_unit_at(h, cfg, run, units, i);
@@ -2625,7 +2625,330 @@ proof fn lemma_cut_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         reveal(crate::home_cc::stayed_by);
     }
     lemma_cut_homebody(h, old, u, new, w, w2, j, x);
-    lemma_cut_woven_lasting(h, cfg, ls[j], e, z, new.slots[c].addrs, b, xs, x, old.slots[c].q);
+    let (p, mad) = lemma_cut_from_at(h, cfg, ls, run, units, i, j, x);
+    lemma_cut_woven_lasting(h, cfg, ls[j], e, z, new.slots[c].addrs, b, xs, x, old.slots[c].q, p, mad);
+}
+
+/// Where the history before the ending packet takes its first frame at the earliest: at once for a datagram, and after the backlog's step
+/// for a pump, which took that step by the view's estimate.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_from_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (res: (int, u64))
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        ({
+            let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+            j < w.ls.len() ==> lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[leader(led_of(run, units, i + 1).0, j)].q)
+        }),
+    ensures
+        ({
+            let c = leader(led_of(run, units, i + 1).0, j);
+            let e = run[i].slots[c].q.h3s.conn.ld;
+            let z = weave_ld(run[i], units[i], run[i + 1], c);
+            let b = whole_of(run, units, i)[j];
+            let w = led_of(run, units, i).0;
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            let (p, mad) = res;
+            &&& e.steps.len() <= p <= stop(z, false, e.steps.len() as int, xs, 0)
+            &&& unpumped_from(z, p)
+            &&& p > e.steps.len() ==> level(h, cfg, ls[j], b, x, e.now_state().v.rtt[0], mad) && ripe_in(z, e.steps.len() as int,
+                z.steps.len() as int, e.now_state().v.rtt[0], mad)
+        }),
+{
+    if units[i] is Datagram {
+        lemma_cut_from_dgram(h, cfg, ls, run, units, i, j, x)
+    } else {
+        assert(units[i] is Pump);
+        lemma_cut_from_pump(h, cfg, ls, run, units, i, j, x)
+    }
+}
+
+/// ... of a datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_from_dgram(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (res: (int, u64))
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        ({
+            let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+            j < w.ls.len() ==> lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[leader(led_of(run, units, i + 1).0, j)].q)
+        }),
+        units[i] is Datagram,
+    ensures
+        ({
+            let c = leader(led_of(run, units, i + 1).0, j);
+            let e = run[i].slots[c].q.h3s.conn.ld;
+            let z = weave_ld(run[i], units[i], run[i + 1], c);
+            let b = whole_of(run, units, i)[j];
+            let w = led_of(run, units, i).0;
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            let (p, mad) = res;
+            &&& e.steps.len() <= p <= stop(z, false, e.steps.len() as int, xs, 0)
+            &&& unpumped_from(z, p)
+            &&& p > e.steps.len() ==> level(h, cfg, ls[j], b, x, e.now_state().v.rtt[0], mad) && ripe_in(z, e.steps.len() as int,
+                z.steps.len() as int, e.now_state().v.rtt[0], mad)
+        }),
+{
+    lemma_dgram_untaken(h, cfg, ls, run, units, i, j, x);
+    let c = leader(led_of(run, units, i + 1).0, j);
+    (run[i].slots[c].q.h3s.conn.ld.steps.len() as int, 0)
+}
+
+/// The history before a datagram's ending packet takes no step of the backlog's.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_untaken(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        units[i] is Datagram,
+    ensures
+        ({
+            let c = leader(led_of(run, units, i + 1).0, j);
+            let e = run[i].slots[c].q.h3s.conn.ld;
+            let z = weave_ld(run[i], units[i], run[i + 1], c);
+            let w = led_of(run, units, i).0;
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            &&& e.steps.len() <= stop(z, false, e.steps.len() as int, xs, 0)
+            &&& unpumped_from(z, e.steps.len() as int)
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let c = leader(w2, j);
+    crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+    let z = weave_ld(run[i], units[i], run[i + 1], c);
+    let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_rx_unpumped(z, o, xs);
+}
+
+/// ... of a pump.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_from_pump(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr) -> (res: (int, u64))
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+        ({
+            let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+            j < w.ls.len() ==> lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[leader(led_of(run, units, i + 1).0, j)].q)
+        }),
+        units[i] is Pump,
+    ensures
+        ({
+            let c = leader(led_of(run, units, i + 1).0, j);
+            let e = run[i].slots[c].q.h3s.conn.ld;
+            let z = weave_ld(run[i], units[i], run[i + 1], c);
+            let b = whole_of(run, units, i)[j];
+            let w = led_of(run, units, i).0;
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            let (p, mad) = res;
+            &&& e.steps.len() <= p <= stop(z, false, e.steps.len() as int, xs, 0)
+            &&& unpumped_from(z, p)
+            &&& p > e.steps.len() ==> level(h, cfg, ls[j], b, x, e.now_state().v.rtt[0], mad) && ripe_in(z, e.steps.len() as int,
+                z.steps.len() as int, e.now_state().v.rtt[0], mad)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let c = leader(led_of(run, units, i + 1).0, j);
+    let b = whole_of(run, units, i)[j];
+    lemma_unit_is_ok(h, cfg, run, units, i);
+    lemma_cut_who(h, cfg, ls, run, units, i, j, x);
+    crate::home_room::lemma_has_rs(h, cfg, run, units, i, c);
+    crate::home_fired::lemma_viewed(h, cfg, ls, run, units, i, c, x);
+    assert(home_slot(h, cfg, ls[j], old.slots[c], b, old.last_now, x) && lone(old.slots[c].q, 0)) by {
+        reveal(home_slot);
+    }
+    lemma_log_good(h, cfg, ls, run, units, i, c);
+    assert(floors(old.slots[c].q.h3s.conn.ld) && named_got(old.slots[c].q.h3s.conn.ld.now_state(), old.slots[c].q.log)) by {
+        reveal(lasting_slot);
+    }
+    lemma_good_ordered(old.slots[c].q);
+    assert(level(h, cfg, ls[j], b, x, old.slots[c].q.h3s.conn.ld.now_state().v.rtt[0], ack_tp_in(old.slots[c].q.log).mad)) by {
+        reveal(crate::home_fired::viewed);
+        reveal(home_slot);
+        reveal(sync);
+        reveal(level);
+    }
+    let p = lemma_pump_from(h, cfg, ls[j], old, u, new, c, b, x);
+    let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+    assert(marks_in(xs, false, 0) == 0);
+    (p, ack_tp_in(old.slots[c].q.log).mad)
+}
+
+/// A life that a unit ends was there before it, at its leading connection.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_who(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        crate::ending_heard::cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let w = led_of(run, units, i).0;
+            let c = leader(led_of(run, units, i + 1).0, j);
+            &&& j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j
+            &&& tps_as(w, ls) && stayed(h, w, j, x)
+            &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+        }),
+{
+    hide(server_ok_run);
+    crate::home_fired::lemma_cut_view(h, cfg, ls, run, units, i, j, x);
+}
+
+/// A unit of the run is a step of the server's.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_is_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        unit_ok(run[i], units[i], run[i + 1]),
+{
+    lemma_unit_at(h, cfg, run, units, i);
+    reveal(unit_at);
+}
+
+/// Steps of packets received take none of the backlog's.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_unpumped(z: LdRun, o: int, xs: Seq<Act>)
+    requires
+        0 <= o <= z.steps.len(),
+        forall|v: int| o <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act),
+    ensures
+        unpumped_from(z, o),
+        o <= stop(z, false, o, xs, 0),
+{
+    assert(unpumped_from(z, o)) by {
+        reveal(unpumped_from);
+        assert forall|v: int| o <= v < z.steps.len() implies !((#[trigger] z.steps[v]).act is Pump) by {
+            assert(rx_step(z.steps[v].act));
+        }
+    }
+    crate::judged_run::lemma_nth_mono(z.steps, false, o, 0, 0);
+    assert(marks_in(xs, false, 0) == 0);
+}
+
+/// ... of a pump, from the slot alone.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, x: Addr) -> (p: int)
+    requires
+        unit_ok(old, u, new),
+        u is Pump,
+        ending_unit(old, new, c),
+        crate::woven::pump_there(old, u->Pump_now, new, c),
+        lone(old.slots[c].q, 0),
+        old.slots[c].q.h3s.conn.rs is Some,
+        level(h, cfg, l, b, x, old.slots[c].q.h3s.conn.ld.now_state().v.rtt[0], ack_tp_in(old.slots[c].q.log).mad),
+        floors(old.slots[c].q.h3s.conn.ld),
+        ordered(old.slots[c].q.h3s.conn.ld.now_state()),
+    ensures
+        ({
+            let e = old.slots[c].q.h3s.conn.ld;
+            let z = crate::woven::pump_ld(old, u->Pump_now, new, c);
+            let mad = ack_tp_in(old.slots[c].q.log).mad;
+            &&& e.steps.len() <= p <= nth_mark(z.steps, false, e.steps.len() as int, 0)
+            &&& unpumped_from(z, p)
+            &&& ripe_in(z, e.steps.len() as int, z.steps.len() as int, e.now_state().v.rtt[0], mad)
+        }),
+{
+    hide(unit_ok);
+    let (k, m) = crate::ending_heard::lemma_pump_cut_there(old, u, new, c);
+    let s = old.slots[c];
+    let z = crate::woven::pump_ld(old, u->Pump_now, new, c);
+    let log = new.slots[c].q.log.take(k);
+    lemma_pump_run(s.q.h3s.conn.ld, m, z, log, s.q.log.len(), clamped(u->Pump_now, s.q.h3s.conn.now), ack_tp_in(s.q.log).mad)
+}
+
+/// The steps of the history `z` that went on by the backlog's step to `m`, and then by a log's entries.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_run(e: LdRun, m: LdRun, z: LdRun, log: Seq<TlsCall>, i: nat, now: u64, mad: u64) -> (p: int)
+    requires
+        ld_ok(z),
+        homed(z, 0),
+        z.grew(e),
+        calm(e, m),
+        mads_by(m, e.steps.len() as int, mad),
+        log_ran(m, z, log, i, now),
+        floors(e),
+        ordered(e.now_state()),
+    ensures
+        e.steps.len() <= p <= nth_mark(z.steps, false, e.steps.len() as int, 0),
+        unpumped_from(z, p),
+        ripe_in(z, e.steps.len() as int, z.steps.len() as int, e.now_state().v.rtt[0], mad),
+{
+    let (o, p) = (e.steps.len() as int, m.steps.len() as int);
+    assert(m.grew(e)) by {
+        reveal(calm);
+    }
+    lemma_log_unpumped(m, z, log, i, now);
+    lemma_ran_grew(m, z, log, i, now);
+    assert(unpumped_from(z, p) && e.steps.len() <= p <= z.steps.len()) by {
+        reveal(unpumped_from);
+        reveal(LdRun::grew);
+    }
+    assert forall|v: int| o <= v < p implies !((#[trigger] z.steps[v]).act is Named) && !(z.steps[v].act is Acked) && !(z.steps[v].act is Sample) && !(
+    z.steps[v].act is Reset) && (z.steps[v].act matches LdAct::Pump { mad: g, .. } ==> g == mad) by {
+        assert(z.steps[v] == m.steps[v]) by {
+            reveal(LdRun::grew);
+            assert(z.steps.subrange(0, p)[v] == z.steps[v]);
+        }
+        reveal(calm);
+        reveal(mads_by);
+    }
+    lemma_ripe_in(e, z, p, mad);
+    lemma_no_named(z.steps, o, p);
+    p
+}
+
+/// The entries of a log take no step of the backlog's.
+proof fn lemma_log_unpumped(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
+    requires
+        log_ran(o, n, b, i, now),
+    ensures
+        unpumped(o, n),
+    decreases b.len(),
+{
+    reveal_with_fuel(log_ran, 1);
+    if b.len() <= i {
+        lemma_idle_unpumped(o, n);
+    } else {
+        let m = choose|m: LdRun| log_ran(o, m, b.drop_last(), i, now) && #[trigger] entry_ran(m, n, b.drop_last(), b.last(), now);
+        lemma_log_unpumped(o, m, b.drop_last(), i, now);
+        lemma_ran_grew(o, m, b.drop_last(), i, now);
+        match b.last() {
+            TlsCall::Got { p, seen, .. } => {
+                let xs = quic::api_spec::ld_frames::of_kind(p.kind, p.frames);
+                let tp = ack_tp_in(b.drop_last().take(seen as int));
+                lemma_frames_unpumped(m, n, xs, now, tp);
+                lemma_frames_grew(m, n, xs, now, tp);
+            },
+            _ => {
+                lemma_idle_unpumped(m, n);
+                lemma_idle_grew(m, n);
+            },
+        }
+        lemma_unpumped_cat(o, m, n);
+    }
 }
 
 /// What the unit did of the life went to the client's address.
@@ -2670,9 +2993,15 @@ proof fn lemma_cut_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 
 /// ... of the histories alone.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>, x: Addr, q: SpecQuicServer)
+proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>, x: Addr, q: SpecQuicServer, p: int, mad: u64)
     requires
         e == q.h3s.conn.ld,
+        // no step of the backlog's from `p` on, and no frame's mark before it
+        e.steps.len() <= p,
+        unpumped_from(z, p),
+        p <= stop(z, false, e.steps.len() as int, xs, 0),
+        p > e.steps.len() ==> level(h, cfg, l, b, x, e.now_state().v.rtt[0], mad) && ripe_in(z, e.steps.len() as int, z.steps.len() as int,
+            e.now_state().v.rtt[0], mad),
         lasting_slot(h, cfg, l, b, q),
         starts_at(h, z, false, e.steps.len() as int, b, xs, addrs),
         ld_ok(z),
@@ -2680,7 +3009,7 @@ proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun,
         unreset(z),
         z.grew(e),
         0 <= e.steps.len() <= z.steps.len(),
-        forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act),
+        forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act) || z.steps[v].act is Pump,
         one_addr(addrs, 0, x),
         homebody(h, b, x),
         homebody(h, xs, x),
@@ -2694,18 +3023,8 @@ proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun,
         reveal(lasting_slot);
     }
     lemma_linked_on(b, e, z);
-    assert(unpumped_from(z, o)) by {
-        reveal(unpumped_from);
-        assert forall|v: int| o <= v < z.steps.len() implies !((#[trigger] z.steps[v]).act is Pump) by {
-            assert(rx_step(z.steps[v].act));
-        }
-    }
-    crate::judged_run::lemma_nth_mono(z.steps, false, o, 0, 0);
-    assert(o <= stop(z, false, o, xs, 0)) by {
-        assert(marks_in(xs, false, 0) == 0);
-    }
     let rtt = e.now_state().v.rtt[0];
-    assert(lasting_from(h, cfg, l, z, false, o, b, xs, x, o, rtt, 0)) by {
+    assert(lasting_from(h, cfg, l, z, false, o, b, xs, x, p, rtt, mad)) by {
         reveal(lasting_from);
     }
     crate::home_rtt::lemma_woven_home(h, z, addrs, false, o, b, xs, x);
@@ -2719,7 +3038,7 @@ proof fn lemma_cut_woven_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun,
     assert(stayed_by(h, g, z, addrs, x)) by {
         reveal(crate::home_cc::stayed_by);
     }
-    lemma_lasting_woven(h, cfg, l, z, false, o, b, xs, addrs, x, o, rtt, 0);
+    lemma_lasting_woven(h, cfg, l, z, false, o, b, xs, addrs, x, p, rtt, mad);
 }
 
 /// Acts that went on from acts at home by acts at home.

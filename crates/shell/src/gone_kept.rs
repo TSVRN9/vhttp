@@ -1273,7 +1273,7 @@ proof fn lemma_ender_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         if cuts_here(old, u, new, w1, j) {
             // no packet was taken: recovery did nothing that shows
             let e = old.slots[c].q.h3s.conn.ld;
-            let z = cut_ld(old, u->Datagram_now, new, c);
+            let z = weave_ld(old, u, new, c);
             assert forall|t: int| w.ls[j].acts.len() <= t < w1.ls[j].acts.len() implies !((#[trigger] w1.ls[j].acts[t]) is Opened) by {
                 assert(w1.ls[j].acts[t] == xs[t - w.ls[j].acts.len()]);
                 assert(slight(xs[t - w.ls[j].acts.len()]));

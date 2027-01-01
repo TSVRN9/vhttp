@@ -74,6 +74,10 @@ use quictls::qsg::went::lemma_went_pump;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::lossless;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_late::mads_by;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::ack_tp_in;
+#[cfg(verus_keep_ghost)]
 use quictls::qsg::recs::lemma_recs_pump;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::lemma_grew_trans;
@@ -375,7 +379,7 @@ pub proof fn lemma_pump_cut_there(old: SpecServer, u: Unit, new: SpecServer, c: 
             &&& addrs_grew(old.slots[c].addrs, new.slots[c].addrs)
             &&& log_ext(p.log, q.log)
             &&& last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k
-            &&& calm(e, m) && lossless(m, e.steps.len() as int) && pumps_alone(e, m) && log_ran(m, z, q.log.take(k), p.log.len(), t)
+            &&& calm(e, m) && lossless(m, e.steps.len() as int) && pumps_alone(e, m) && mads_by(m, e.steps.len() as int, ack_tp_in(p.log).mad) && log_ran(m, z, q.log.take(k), p.log.len(), t)
         }),
 {
     let now = u->Pump_now;
@@ -399,7 +403,7 @@ pub proof fn lemma_pump_cut_there(old: SpecServer, u: Unit, new: SpecServer, c: 
     assert(pump_history(old, now, new, c, z));
     let (k, f, m, v) = choose|k: int, f: int, m: LdRun, v: SpecQuicServer|
         last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] fed_cut(p, q, k, f, m, z, v, t);
-    assert(calm(e, m) && lossless(m, e.steps.len() as int) && pumps_alone(e, m) && log_ran(m, z, q.log.take(k), p.log.len(), t));
+    assert(calm(e, m) && lossless(m, e.steps.len() as int) && pumps_alone(e, m) && mads_by(m, e.steps.len() as int, ack_tp_in(p.log).mad) && log_ran(m, z, q.log.take(k), p.log.len(), t));
     lemma_pump_grew(old, now, new, c, z);
     lemma_before_ok(r, z);
     lemma_before_kept(r, z, 0);
