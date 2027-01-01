@@ -430,6 +430,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         n.lc.idle == o.lc.idle,
         n.hs.ids == o.hs.ids,
         packets.len() == 0,
+        crate::path::stays_home(o.paths.paths, n.paths.paths),
     ensures
         crate::conn::rx_rec_steps(o.rs, n.rs, o.ld, n.ld, path, packets, now, tp, n.v_rx_rec_req(o, path), crate::conn::paths_in(n.v_rx_paths(o, len, rand), first)),
         n.v_crypto_came(o, packets),

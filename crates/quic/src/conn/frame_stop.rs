@@ -931,6 +931,7 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
     &&& conn_firsts(old, new, len, ps, err, took)
     // a datagram without packets leaves the path (RFC 9000 §9.3)
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> new.paths.paths.active_spec() == old.paths.paths.active_spec()
+        && crate::path::stays_home(old.paths.paths, new.paths.paths)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
@@ -1207,6 +1208,7 @@ pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecC
     &&& no_room(v0, path) == no_room(old, path)
     &&& gate_reads(old, v0, path)
     &&& v0.paths.paths.active_spec() == old.paths.paths.active_spec()
+    &&& crate::path::stays_home(old.paths.paths, v0.paths.paths)
 }
 
 /// What the gate reads beside the records of packet numbers and our connection IDs is as in `v`.
@@ -1238,6 +1240,8 @@ pub open spec fn err_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
 pub open spec fn rx_same(a: SpecConn, b: SpecConn) -> bool {
     &&& a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec() && paths_stand(a.paths.paths, b.paths.paths)
     &&& ids_stand(a.cids.peer_cids, b.cids.peer_cids) && a.hs.hs_path == b.hs.hs_path
+    // RFC 9000 §9.3.2: from `b` to `a` the connection left no usable path for one that is not
+    &&& crate::path::stays_home(b.paths.paths, a.paths.paths)
 }
 
 pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
@@ -1950,6 +1954,7 @@ impl Connection {
             c.paths.ids() == m.paths.ids(),
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
+            crate::path::stays_home(m.paths, c.paths),
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
@@ -1987,6 +1992,7 @@ impl Connection {
             c.issued_g@ == m.issued_g@,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),
+            crate::path::stays_home(m.paths, c.paths),
         ensures
             conn_marked(o.view_spec(), c.view_spec(), path, len, ps, err, took),
     {
@@ -2033,6 +2039,7 @@ impl Connection {
             conn_marked(s.view_spec(), c.view_spec(), path, len, ps, err, took),
             s.ids == o.ids,
             s.out_log() == o.out_log(),
+            crate::path::stays_home(o.paths, s.paths),
         ensures
             conn_marked(o.view_spec(), c.view_spec(), path, len, ps, err, took),
     {
@@ -2069,6 +2076,7 @@ impl Connection {
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
             conn_frames_judged(s.view_spec(), c.view_spec(), path, len, ps, err),
+            crate::path::stays_home(o.paths, s.paths),
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
