@@ -306,7 +306,6 @@ pub proof fn lemma_no_end_no_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     ensures
         !datagram_period_over(h, cfg, l, a),
 {
-    reveal(datagram_period_over);
     assert forall|s: int, m: int| !#[trigger] ended_in_datagram(h, cfg, l, a, s, m) by {
         if ended_in_datagram(h, cfg, l, a, s, m) {
             let n = choose|n: int| s < n < m && #[trigger] ending(h, cfg, l, a.take(n));
@@ -341,7 +340,6 @@ pub proof fn lemma_end_before_the_datagrams_ack_rejects(h: Seq<Ev>, cfg: SpecCon
     ensures
         gone_ok(h, cfg, l, a),
 {
-    reveal(datagram_period_over);
 }
 
 /// The near case: the end did not begin within a datagram before that datagram's last packet, as when the packets behind it came in later
@@ -359,7 +357,6 @@ pub proof fn lemma_end_in_no_datagram_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     ensures
         !gone_ok(h, cfg, l, a),
 {
-    reveal(datagram_period_over);
     assert(!datagram_period_over(h, cfg, l, a)) by {
         assert forall|s: int, m: int| !#[trigger] ended_in_datagram(h, cfg, l, a, s, m) by {
             if ended_in_datagram(h, cfg, l, a, s, m) {

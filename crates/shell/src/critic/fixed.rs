@@ -261,7 +261,6 @@ proof fn lemma_early_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         gone_ok(h, cfg, l, a) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
-    crate::critic::ended::lemma_no_end_no_period(h, cfg, l, a);
 }
 
 /// MM-11, which was too strict: the server may drop a handshake not complete by its deadline.

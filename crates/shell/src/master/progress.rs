@@ -1120,7 +1120,6 @@ pub open spec fn ended_in_datagram(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 //# datagrams.
 /// The datagram whose packet ended the connection had more behind that packet, and the period by the PTO that the last of them left is over. A
 /// server that closes once the datagram is through has that PTO as the current one: an ACK frame in a later packet may have shortened it.
-#[verifier::opaque]
 pub open spec fn datagram_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     exists|s: int, m: int| #[trigger] ended_in_datagram(h, cfg, l, a, s, m) && time_of(h, a.take(m)) + kept_for(h, cfg, l, a.take(m), false)
         <= time_of(h, a)
