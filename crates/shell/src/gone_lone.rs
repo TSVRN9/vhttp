@@ -38,8 +38,8 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// The one packet, `a[j]`, TLS failed on or before, of the last datagram opened or not, that may have had a frame the round trip or our
-/// connection IDs could be read off (`gone_tls::mild`): all else of its datagram, and all opened after it, had none. An earlier datagram
+/// The one packet, `a[j]`, TLS failed on or before, of the last datagram opened or not, that may have had a frame the round trip could be
+/// read off (`gone_tls::mild`): all else of its datagram, and all opened after it, had none. An earlier datagram
 /// was opened before it. A 1-RTT one was taken when the handshake had been complete before the turn: so it was not one kept from before
 /// (`held_back`), which the pump takes under other steps.
 #[verifier::opaque]
@@ -47,7 +47,6 @@ pub open spec fn lone_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e:
     exists|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| 0 <= i < a.len() && i != j && (#[trigger] a[i]) is Opened
             && (j < i || a[i]->Opened_at == a[j]->Opened_at) ==> crate::gone_tls::mild(a[i]))
         && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && (a[j]->Opened_p.kind is OneRtt ==> hs_complete(h, cfg, l, before_tick(a.take(j))))
-        && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]))
 }
 
 /// TLS and loss recovery of the slot `s`, open, as the acts `f` of its life give them.
