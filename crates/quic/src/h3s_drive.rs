@@ -859,6 +859,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(v1.conn.cids == vm.conn.cids) by {
                 reveal(crate::api_spec::h3s_compose::h3s_step_pump);
             }
+            if ids && v1.conn.v_phase_spec() is Open {
+                reveal(crate::api_spec::h3s_compose::h3s_step_pump);
+                assert(vm.conn.v_phase_spec() is Open);
+                assert(v1.conn.now == vm.conn.now);
+                assert(crate::api_spec::conn_paths::v_short_refused(v0.conn, vm.conn, rand@));
+            }
             assert(conn_step_on_timeout(v0.conn, vm.conn, now, rand@) && h3s_conn_only(v0, vm) && h3s_start_ok(vm, v1));
         }
         r
