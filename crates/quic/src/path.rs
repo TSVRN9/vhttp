@@ -104,7 +104,7 @@ proof fn lemma_bits_apart(a: u32, b: u32, k: u32)
     ;
 }
 
-/// The answer to a sent challenge is taken until this many later ones went out (RFC 9000 §8.2.3; row mm-past-full,
+/// The answer to a sent challenge is taken until this many later ones went out (RFC 9000 §8.2.3;
 /// `master::answer_counts`): the one out and `MAX_PAST` kept, or, with none out sent, one more kept (`PAST_CAP`).
 pub const MAX_PAST: usize = 8;
 
@@ -2482,6 +2482,28 @@ impl Paths {
         } else {
             assert(self.retired@.contains_key(id));
         }
+    }
+
+    /// Paths with one history have one budget on each path held.
+    pub proof fn lemma_budget_same(&self, o: Paths, id: PathId)
+        requires
+            self.wf(),
+            o.wf(),
+            self.has(id),
+            o.has(id),
+            crate::api_spec::path_heard::tr_same(*self, o),
+        ensures
+            self.budget_spec(id) == o.budget_spec(id),
+    {
+        let i = self.index_spec(id)->0 as int;
+        let j = o.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id && o.ids()[j] == id);
+        assert(path_wf(self.paths@[i]) && path_wf(o.paths@[j]));
+        assert(self.ever(id) && o.ever(id));
+        assert(crate::api_spec::path_heard::tr(o, id) == crate::api_spec::path_heard::tr(*self, id)) by {
+            reveal(crate::api_spec::path_heard::tr_same);
+        }
+        self.paths@[i].amp.lemma_budget_of_trace(&o.paths@[j].amp);
     }
 
     /// Path `id`'s budget, before its address is validated, is what its history leaves (§8.1).

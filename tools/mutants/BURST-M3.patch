@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 86670f026..eda377e6b 100644
+index 1961bce0a..25612d28e 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -2643,7 +2643,6 @@ fn rs_timeout_new(
+@@ -2659,7 +2659,6 @@ fn rs_timeout_new(
      let d = rs_timeout_r(r, t, li, lh, lo, blocked, a, mad, Tracked(bud));
      let ghost r1 = *r;
      if d {

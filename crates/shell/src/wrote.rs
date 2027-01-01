@@ -571,6 +571,23 @@ pub proof fn lemma_led_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let w2 = lemma_told_unit(run[k], units[k], run[k + 1], r.0);
 }
 
+/// One unit leaves a life there, its acts no shorter.
+#[verifier::spinoff_prover]
+pub proof fn lemma_led_longer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+    ensures
+        j < led_of(run, units, i + 1).0.ls.len(),
+        led_of(run, units, i + 1).0.ls[j].acts.len() >= led_of(run, units, i).0.ls[j].acts.len(),
+{
+    hide(server_ok_run);
+    lemma_led_step(h, cfg, run, units, i);
+    let (a, b) = (led_of(run, units, i).0.ls, led_of(run, units, i + 1).0.ls);
+    assert(a.len() <= b.len() && life_grows(a[j], b[j]));
+}
+
 /// A slot leads the life it led, or a new one.
 pub open spec fn who_kept(w: World, w2: World) -> bool {
     forall|c: ConnId| #[trigger] w2.who.contains_key(c) ==> if w.who.contains_key(c) { w2.who[c] == w.who[c] } else { w2.who[c] >= w.ls.len() }

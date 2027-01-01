@@ -591,6 +591,16 @@ impl Lifecycle {
         }
     }
 
+    pub fn closed_for_update(&self) -> (r: bool)
+        ensures
+            r == crate::taken_mark::closed_for_update(self.close_spec()),
+    {
+        match &self.close {
+            Some((app, code, _)) => !*app && *code == crate::codes::KEY_UPDATE_ERROR,
+            None => false,
+        }
+    }
+
     pub fn deadline(&self) -> (r: Option<u64>)
         ensures
             r == self.deadline_spec(),

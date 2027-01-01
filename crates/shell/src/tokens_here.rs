@@ -17,6 +17,7 @@ use crate::over::over_since;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::token_table::held_token;
+use quic::datagram::PathId;
 use quictls::api_spec::qs_link::pkts_told;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
@@ -93,16 +94,72 @@ pub proof fn lemma_held_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(v, t);
         assert(quic::cid::reset_match(v.cids.peer_cids.entries(), k@));
         assert(v.v_reset_matches(t));
-        assert(pkts_told(q)) by {
-            reveal(crate::why_run::led_ok);
-        }
-        crate::credit::lemma_in_log(h, cfg.chains, l, q.log);
-        reveal(pkts_told);
-        reveal(told_by);
-        crate::credit::lemma_pkts_norm(raw(h, l.acts));
-        crate::credit::lemma_pkts_norm(q.log);
-        crate::client_reset::lemma_held_acts(h, l.acts, q, d);
+        lemma_closed_here(h, cfg, l, s, d);
     }
+}
+
+/// The same where the connection takes the datagram as its Stateless Reset.
+#[verifier::spinoff_prover]
+pub proof fn lemma_taken_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, from: Addr)
+    requires
+        view_known(h, cfg, l, s),
+        slot_sound(s.q),
+        d.len() >= 21,
+        takes_token(s, d, from),
+        s.q.v_conn_spec().v_tokens_in_sync(),
+    ensures
+        !(s.q.h3s.conn.v_phase_spec() is Open) ==> held_to(h, l.acts, d),
+        s.q.h3s.conn.v_phase_spec() is Open ==> exists|to: Addr| #[trigger] is_reset_to(h, l.acts, d, to),
+{
+    let (q, t) = (s.q, d.skip(d.len() - 16));
+    let v = q.v_conn_spec();
+    reveal(takes_token);
+    assert(d.subrange(d.len() - 16, d.len() as int) =~= t);
+    let p = choose|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from && s.q.h3s.conn.v_reset_matches_on(
+        d.subrange(d.len() - 16, d.len() as int),
+        p,
+    );
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches_on(v, t, p);
+    quic::cid::lemma_match_on_any(v.cids.peer_cids.entries(), t, p);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(v, t);
+    if q.h3s.conn.v_phase_spec() is Open {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(v);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(v);
+        let e = v.cids.peer_cids.entries();
+        let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 != 0 && quic::cid::tok_is(e[i].2, t);
+        let x = e[i].2->0;
+        assert(quic::cid::reset_match(e, x@));
+        assert(v.cids.tokens_registered.contains(x));
+        assert(held_token(q, t));
+        lemma_held_here(h, cfg, l, s, d);
+    } else {
+        lemma_closed_here(h, cfg, l, s, d);
+    }
+}
+
+/// Of a connection that is not open: the token of any ID it holds.
+proof fn lemma_closed_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>)
+    requires
+        view_known(h, cfg, l, s),
+        slot_sound(s.q),
+        d.len() >= 21,
+        s.q.v_conn_spec().v_reset_matches(d.skip(d.len() - 16)),
+        !(s.q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        held_to(h, l.acts, d),
+{
+    let q = s.q;
+    reveal(view_known);
+    reveal(slot_sound);
+    assert(pkts_told(q)) by {
+        reveal(crate::why_run::led_ok);
+    }
+    crate::credit::lemma_in_log(h, cfg.chains, l, q.log);
+    reveal(pkts_told);
+    reveal(told_by);
+    crate::credit::lemma_pkts_norm(raw(h, l.acts));
+    crate::credit::lemma_pkts_norm(q.log);
+    crate::client_reset::lemma_held_acts(h, l.acts, q, d);
 }
 
 /// The token of an ID in use.
@@ -202,7 +259,7 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
         had_by(m, at, n),
         reset_ok(h, l.acts.take(e), at) ==> reset_ok(h, m.acts.take(n), at),
         held_to(h, l.acts.take(e), ev_data(h[at])) ==> held_to(h, m.acts.take(n), ev_data(h[at])),
-        life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) ==> was_over(h, cfg, m, n, at),
+        life_timed(h, l) && life_timed(h, m) && crate::moved_over::over_moved(h, cfg, l, m, e, at) ==> was_over(h, cfg, m, n, at),
 {
     let n = lemma_blind_had(l, m, at, e);
     if reset_ok(h, l.acts.take(e), at) {
@@ -213,8 +270,18 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
         crate::blind_early::lemma_held(h, cfg, l, m, l.acts.take(e), m.acts.take(n), ev_data(h[at]));
     }
     reveal(was_over);
-    if life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) {
-        crate::blind_gone::lemma_rest_end(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
+    if life_timed(h, l) && life_timed(h, m) && crate::moved_over::over_moved(h, cfg, l, m, e, at) {
+        if l.acts.len() > 0 {
+            assert(m.acts.take(n).is_prefix_of(m.acts));
+            crate::blind_gone::lemma_rest_end(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
+        } else {
+            // a life with no act is its own whole one
+            assert(m.acts =~= l.acts && m == l && n == e) by {
+                reveal(same_life);
+                crate::strip::lemma_strip_len(l.acts);
+                crate::strip::lemma_strip_len(m.acts);
+            }
+        }
     }
     n
 }

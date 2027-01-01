@@ -3012,12 +3012,6 @@ proof fn lemma_walk_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pass
         enters_first(v.h3s.conn, w.path, w.d.len() as usize, rx.packets, rx.error, v.log, b),
 {
     hide(conn_step_pass);
-    hide(passes);
-    hide(marks_of);
-    hide(flat_marks);
-    hide(pipe_marks);
-    hide(marked_off);
-    hide(offs_from);
     reveal(walk_said);
     let y = lemma_walk_tally(v, ks, w, rx, m, c, kp1, f, kp2, f1, foffs, stop);
     let t = quic::api_spec::ld_run::clamped(w.now, v.h3s.conn.v_now_spec());
@@ -4864,12 +4858,6 @@ proof fn lemma_walk_listed(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: P
         enters_first(v.h3s.conn, w.path, w.d.len() as usize, rx.packets, rx.error, v.log, b),
         got_places(b) == marked_off(listed_offs(w, None, 0), pipe_marks(w, v.h3s.conn, m, c, rx, None, failed, None, f1)),
 {
-    hide(passes);
-    hide(conn_step_on_datagram);
-    hide(pipe_marks);
-    hide(offs_from);
-    hide(marked_off);
-    hide(listed_offs);
     let b = lemma_walk_log(v, ks, w, rx, m, c, None, failed, None, f1, foffs, stop);
     assert(got_places(b) =~= marked_off(listed_offs(w, None, 0), pipe_marks(w, v.h3s.conn, m, c, rx, None, failed, None, f1)));
     b

@@ -2113,6 +2113,101 @@ fn two_clients_with_one_token_are_each_reset_at_their_own_address() {
     }
 }
 
+/// RFC 9000 §10.3.1: a connection's token counts at the addresses its ID was sent to whoever else gave the same one, and also once that other has retired
+/// it (docs/rca/2026-12-30-token-of-the-other-lost.md).
+#[test]
+fn a_token_retired_by_one_client_still_resets_the_other() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let mut clients = Vec::new();
+    for (from, c) in [(addr(50001), Client::new()), (addr(50002), Client::with_odcid([0x31; 8]))] {
+        let (mut c, mut got) = (c, Vec::new());
+        handshake(&mut r, &mut c, &from, &mut got);
+        let ds = c.datagrams(None);
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+        let ds = c.datagrams(Some(vec![new_id.clone()]));
+        let out = r.answers(from.clone(), ds);
+        assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+        absorb_all(&mut c, &out, &mut got);
+        clients.push((from, c, got));
+    }
+    let (b, mut c, mut got) = clients.pop().unwrap();
+    let (a, mut first, mut got1) = clients.pop().unwrap();
+    // the first client, whose token the table has, retires it
+    let again = Frame::NewConnectionId { seq: 2, retire_prior_to: 2, cid: vec![0xee; 8], reset_token: [0x77; 16] };
+    let ds = first.datagrams(Some(vec![again]));
+    step(&mut r, &mut first, a, ds, &mut got1);
+    assert!(r.answers(b.clone(), vec![ends_in(token)]).is_empty(), "the reset was answered");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(r.answers(b, ds).is_empty(), "the reset did not end its connection");
+    let _ = &mut got;
+}
+
+/// The same behind the first one's ID: the token's connection is told (docs/rca/2026-12-30-told-lookup-read-the-table.md).
+#[test]
+fn a_token_retired_by_one_client_still_resets_the_other_behind_its_id() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let mut clients = Vec::new();
+    for (from, c) in [(addr(50001), Client::new()), (addr(50002), Client::with_odcid([0x31; 8]))] {
+        let (mut c, mut got) = (c, Vec::new());
+        handshake(&mut r, &mut c, &from, &mut got);
+        let ds = c.datagrams(None);
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+        let ds = c.datagrams(Some(vec![new_id.clone()]));
+        let out = r.answers(from.clone(), ds);
+        assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+        absorb_all(&mut c, &out, &mut got);
+        clients.push((from, c, got));
+    }
+    let (b, mut c, _) = clients.pop().unwrap();
+    let (a, mut first, mut got1) = clients.pop().unwrap();
+    let again = Frame::NewConnectionId { seq: 2, retire_prior_to: 2, cid: vec![0xee; 8], reset_token: [0x77; 16] };
+    let ds = first.datagrams(Some(vec![again]));
+    step(&mut r, &mut first, a, ds, &mut got1);
+    let mut reset = ends_in(token);
+    reset[1..9].copy_from_slice(&first.dcid);
+    assert!(r.answers(b.clone(), vec![reset]).is_empty(), "the reset was answered");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(r.answers(b, ds).is_empty(), "the reset did not end its connection");
+}
+
+/// RFC 9000 §10.3.1 asks for the check where the datagram cannot be decrypted: one that the connection it names could keep until its keys come (RFC 9001
+/// §5.7) is not kept, and the token's connection is told (docs/rca/2026-12-31-kept-datagram-not-checked.md). Both connections at one address.
+#[test]
+fn a_reset_behind_the_id_of_a_connection_still_in_its_handshake() {
+    let mut r = Rig::new();
+    let token = [0x66; 16];
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: token };
+    let from = addr(50001);
+    let (mut c, mut got) = (Client::new(), Vec::new());
+    handshake(&mut r, &mut c, &from, &mut got);
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    let ds = c.datagrams(Some(vec![new_id]));
+    let out = r.answers(from.clone(), ds);
+    absorb_all(&mut c, &out, &mut got);
+    // the second one's ClientHello is too long to be read at once, and its first byte comes last: the server keeps the datagram
+    // that follows that byte while it reads
+    let (mut b, mut got1) = (Client::with_pad_odcid(350, [0x31; 8]), Vec::new());
+    let ch = b.take_ch();
+    let (mut ds, mut a) = (Vec::new(), 1);
+    while a < ch.len() {
+        let end = (a + 1100).min(ch.len());
+        ds.push(b.ch_dgram(&ch, a, end));
+        a = end;
+    }
+    step(&mut r, &mut b, from.clone(), ds, &mut got1);
+    let mut reset = ends_in(token);
+    reset[1..9].copy_from_slice(&b.dcid);
+    let gap = b.ch_dgram(&ch, 0, 1);
+    step(&mut r, &mut b, from.clone(), vec![gap, reset], &mut got1);
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(r.answers(from, ds).is_empty(), "the reset did not end its connection");
+}
+
 /// RFC 9000 §10.3.1: the comparison is with "all stateless reset tokens associated with the remote address", and is skipped only where a packet of the
 /// datagram was processed. A datagram whose first bytes name one connection, which cannot open it, and whose end is another's token at that one's address
 /// is a Stateless Reset for the other.

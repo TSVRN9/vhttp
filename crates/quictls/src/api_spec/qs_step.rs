@@ -174,6 +174,23 @@ pub open spec fn receive_step(
     &&& peer_told(new.h3s.conn, new.tls)
 }
 
+/// The datagram kept after `receive` is `stash_after`'s. `receive_step` also lets the server keep none (RFC 9001 §5.7 leaves
+/// keeping it to us): `receive` does that only where its caller asks it to.
+#[verifier::opaque]
+pub open spec fn stash_kept(
+    old: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    new: SpecQuicServer,
+    ev: Seq<AppEvent>,
+) -> bool {
+    exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
+        #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)
+            && new.stash == stash_after(old, s3c, d, path)
+}
+
 /// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.
 #[verifier::opaque]
 pub open spec fn both_kept(a: SpecConn, b: SpecConn) -> bool {
@@ -190,7 +207,7 @@ pub open spec fn transmit_step(
     r: Option<PathId>,
     out: Seq<u8>,
 ) -> bool {
-    &&& exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
+    &&& exists|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held, every byte h3 emitted sent or queued.
     // A send leaves recovery's queue empty, if it was: it gives up a packet only then, and takes it in at once.
     &&& !quic::conn::v_has_records(old.h3s.conn) ==> !quic::conn::v_has_records(new.h3s.conn)
@@ -253,7 +270,7 @@ pub proof fn lemma_step_spun(old: SpecQuicServer, now: u64, new: SpecQuicServer,
         quic::conn::log_spun(new.h3s.conn.v_out_log(), new.h3s.conn.paths.spin),
 {
     reveal(transmit_step);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && super::qs_kp::qs_tx_kp(m, now, new, r, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, r is Some), m, now) && super::qs_kp::qs_tx_kp(m, now, new, r, out);
     reveal(super::qs_kp::qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some)
         && (dg matches Some(x) ==> r == Some(x.path));
@@ -269,7 +286,7 @@ pub proof fn lemma_step_unsaid(old: SpecQuicServer, now: u64, new: SpecQuicServe
         new.h3s.emitted == old.h3s.emitted,
 {
     reveal(transmit_step);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, true), m, now) && super::qs_kp::qs_tx_kp(m, now, new, Some(path), out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, true), m, now) && super::qs_kp::qs_tx_kp(m, now, new, Some(path), out);
     reveal(super::qs_kp::qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && dg is Some
         && (dg matches Some(x) ==> Some(path) == Some(x.path));
@@ -579,6 +596,8 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& v2.stash == v1.stash
     // A CRYPTO feed that leaves the connection open has refused nothing.
     &&& v2.v_conn_spec().v_phase_spec() is Open && crate::api_spec::qs_tls::fold_ok(v1.log, v1.tls) ==> crate::api_spec::qs_ensures::open_told(v1, v2)
+    // What the refeed finds of the client's transport parameters, as between `receive`'s two passes (`mid_sound`).
+    &&& super::qs_second::mid_told(v2)
     &&& pump_refeed(v2, v3, now, r)
     &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
     &&& qs_kp_glue(v3, new)

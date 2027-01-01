@@ -177,7 +177,7 @@ proof fn lemma_datagram_ended(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
         new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
-        !(route_spec(old.route, d) is Reset) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
+        !(shell_route(old, d, from) is Reset) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
     ensures
         unit_ended(old.slots[c].q, new.slots[c].q, now, false),
         deaf(old.slots[c].q.log, new.slots[c].q.log),
@@ -1766,6 +1766,18 @@ pub proof fn lemma_woven_first(e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: 
     crate::fits_run::lemma_weave_first(z, addrs, false, o, b, xs, 1);
     assert(g.take(one.len() as int) == one);
     assert(g.take(b.len() as int + 1) =~= one.take(b.len() as int + 1));
+    lemma_woven_unsent(z, addrs, o, b, xs);
+}
+
+/// Recovery's acts send nothing.
+pub proof fn lemma_woven_unsent(z: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        0 <= o <= z.steps.len(),
+        forall|t: int| 0 <= t < xs.len() ==> !((#[trigger] xs[t]) is Sent),
+    ensures
+        forall|t: int| b.len() <= t < woven(z, addrs, false, o, b, xs).len() ==> !((#[trigger] woven(z, addrs, false, o, b, xs)[t]) is Sent),
+{
+    let g = woven(z, addrs, false, o, b, xs);
     let q = |a: Act| !(a is Sent);
     assert(steps_all(z, addrs, o, q)) by {
         reveal(steps_all);
@@ -1784,7 +1796,7 @@ pub proof fn lemma_woven_first(e: LdRun, z: LdRun, addrs: Map<PathId, Addr>, b: 
     }
     crate::home_full::lemma_on_woven(z, addrs, false, o, b, xs, q);
     reveal(goes_on);
-    assert forall|t: int| b.len() < t < g.len() implies !((#[trigger] g[t]) is Sent) by {
+    assert forall|t: int| b.len() <= t < g.len() implies !((#[trigger] g[t]) is Sent) by {
         assert(q(g[t]));
     }
 }

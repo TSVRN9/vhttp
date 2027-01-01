@@ -98,7 +98,7 @@ pub(super) proof fn lemma_recs_settle(o: SpecQuicServer, n: SpecQuicServer, a0: 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
 pub(super) proof fn lemma_recs_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(o, n, now),
+        qs_aead_close(o, n, now) || qs_poll_close(o, n, now),
     ensures
         timed_to(o.h3s.conn, n.h3s.conn, 0),
         recs_on(o, n),
@@ -245,7 +245,7 @@ pub proof fn lemma_recs_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
     lemma_recs_aead(i, m, now);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)

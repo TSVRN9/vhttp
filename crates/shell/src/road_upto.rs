@@ -187,6 +187,8 @@ pub(crate) proof fn lemma_failed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 
 pub(crate) use failed_to::lemma_failed_to;
 
+} // verus!
+
 /// Alone in its module: in `road_upto`'s the unfolding of `path_failed` runs out of the limit.
 pub mod failed_to {
     use vstd::prelude::*;
@@ -197,7 +199,7 @@ pub mod failed_to {
     use crate::theorem::*;
     use quic::codes::MIN_INITIAL_DATAGRAM;
 
-    verus! {
+verus! {
 
     #[verifier::spinoff_prover]
     pub(crate) proof fn lemma_failed_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
@@ -219,8 +221,10 @@ pub mod failed_to {
         assert(ask_met(h, a, n, x, false));
     }
 
-    } // verus!
+} // verus!
 }
+
+verus! {
 
 /// ... and goes by it a tick later.
 proof fn lemma_failed_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int, x: Addr, n: int)
@@ -680,41 +684,6 @@ pub(crate) proof fn lemma_active_address(h: Seq<Ev>, cfg: SpecConfig, run: Seq<S
     }
     quic::api_spec::conn_paths::lemma_conn_paths(s.q.h3s.conn);
     assert(s.addrs.dom().contains(q));
-}
-
-/// A datagram of its life's came from each address that a slot holds.
-#[verifier::spinoff_prover]
-proof fn lemma_address_came(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, q: PathId) -> (at: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].addrs.contains_key(q),
-    ensures
-        road_came(run[k].hist, led_of(run, units, k).0, led_of(run, units, k).0.who[c], at, run[k].slots[c].addrs[q]),
-{
-    hide(led_of);
-    let w = led_of(run, units, k).0;
-    let s = run[k].slots[c];
-    crate::pathed::lemma_roads_upto(h, cfg, run, units, k);
-    assert(exists|at: int| #[trigger] road_came(run[k].hist, w, w.who[c], at, s.addrs[q])) by {
-        reveal(roads_known);
-    }
-    choose|at: int| #[trigger] road_came(run[k].hist, w, w.who[c], at, s.addrs[q])
-}
-
-/// Where the life's datagrams all came from `x`, such a one did.
-proof fn lemma_came_stayed(h: Seq<Ev>, s: Seq<Ev>, w: World, j: int, at: int, y: Addr, x: Addr)
-    requires
-        road_came(s, w, j, at, y),
-        stayed(h, w, j, x),
-        s.is_prefix_of(h),
-    ensures
-        y == x,
-{
-    assert(h.take(s.len() as int)[at] == h[at]);
-    assert(w.owner.contains_key(at) && w.owner[at] == j && h[at] is Recv);
-    reveal(stayed);
 }
 
 /// A timer after which the unit writes where it went (`woven::strays`) keeps the road: the last act says the server's path, or

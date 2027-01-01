@@ -224,6 +224,7 @@ proof fn lemma_dropped_route(s: SpecServer, u: Unit, t: SpecServer)
         unit_ok(s, u, t),
         u is Dropped,
     ensures
+        shell_route(s, u->Dropped_d, u->Dropped_from) is NewInitial,
         !(route_spec(s.route, u->Dropped_d) is Existing),
 {
     hide(crate::theorem::admitted_ok);
@@ -231,7 +232,7 @@ proof fn lemma_dropped_route(s: SpecServer, u: Unit, t: SpecServer)
 
 /// A unit of the run is a step.
 #[verifier::spinoff_prover]
-proof fn lemma_run_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_run_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -473,27 +474,54 @@ pub proof fn lemma_slot_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     ensures
         home_is(run[k], c, ev_peer(h[born(ls[j])])),
 {
+    reveal(home_is);
+    lemma_home_view(h, cfg, run, units, k, c);
+    lemma_born_view(h, cfg, run, units, ls, k, j, c);
+}
+
+/// A view's slot is at home.
+#[verifier::spinoff_prover]
+proof fn lemma_home_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        home_at(h, run[k], led_of(run, units, k).0, c),
+{
     hide(server_ok_run);
     hide(run_ok);
-    reveal(home_is);
+    lemma_homes(h, cfg, run, units, k);
+    reveal(homes);
+}
+
+/// The life of a view's slot began where it did at the end of the run.
+#[verifier::spinoff_prover]
+proof fn lemma_born_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k <= units.len(),
+        0 <= j < ls.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k).0.who[c] == j,
+    ensures
+        born(led_of(run, units, k).0.ls[j]) == born(ls[j]),
+{
+    hide(server_ok_run);
     let (s, w) = (run[k], led_of(run, units, k).0);
     lemma_led_heard(h, cfg, run, units, k);
-    lemma_homes(h, cfg, run, units, k);
     crate::named::lemma_later(h, cfg, run, units, k, units.len() as int);
     reveal(lives_are);
-    assert(home_at(h, s, w, c)) by {
-        reveal(homes);
+    assert(life_told(s.hist, s.cfg, w.ls[j]) && 0 <= j < w.ls.len()) by {
+        reveal(heard_ok);
     }
-    assert(born(w.ls[j]) == born(ls[j])) by {
-        assert(life_told(s.hist, s.cfg, w.ls[j])) by {
-            reveal(heard_ok);
-        }
-        crate::once::lemma_born_of(s.hist, s.cfg, w.ls[j]);
-        assert(life_grows(w.ls[j], ls[j])) by {
-            reveal(crate::named::later);
-        }
-        assert(ls[j].acts.take(w.ls[j].acts.len() as int)[0] == w.ls[j].acts[0]);
+    crate::once::lemma_born_of(s.hist, s.cfg, w.ls[j]);
+    assert(life_grows(w.ls[j], ls[j])) by {
+        reveal(crate::named::later);
     }
+    assert(ls[j].acts.take(w.ls[j].acts.len() as int)[0] == w.ls[j].acts[0]);
 }
 
 /// The owners after a unit are those of its acts.
@@ -516,6 +544,32 @@ proof fn lemma_world(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 {
     hide(server_ok_run);
     lemma_led_step(h, cfg, run, units, k);
+}
+
+/// ... once it is known to have reached that life's connection (split off for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_given_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= j < ls.len(),
+        0 <= k < units.len(),
+        at == run[k].hist.len(),
+        units[k] is Datagram && units[k]->Datagram_d == ev_data(h[at]) && units[k]->Datagram_from == ev_peer(h[at]),
+        ev_peer(h[at]) == ev_peer(h[born(ls[j])]),
+        reached(run[k], led_of(run, units, k).0, units[k]->Datagram_d, c, j),
+        unit_ok(run[k], units[k], run[k + 1]),
+    ensures
+        led_of(run, units, k + 1).0.owner.contains_key(at),
+        led_of(run, units, k + 1).0.owner[at] == j,
+{
+    let (s, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    lemma_world(h, cfg, run, units, k);
+    lemma_slot_home(h, cfg, run, units, ls, k, j, c);
+    lemma_taken_in(s, u, new, w, c);
+    lemma_next_owner(run, units, k);
 }
 
 /// The unit that added a datagram which names a life, from the address the life began at, gave it that life.
@@ -541,12 +595,7 @@ proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, k + 1).0.owner[at] == j,
 {
     let c = lemma_taken_there(h, cfg, run, units, ls, k, j, at);
-    let (s, u, new) = (run[k], units[k], run[k + 1]);
-    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
-    lemma_world(h, cfg, run, units, k);
-    lemma_slot_home(h, cfg, run, units, ls, k, j, c);
-    lemma_taken_in(s, u, new, w, c);
-    lemma_next_owner(run, units, k);
+    lemma_given_there(h, cfg, run, units, ls, k, j, at, c);
 }
 
 /// Each such datagram is the life's: the one it began with, and each that names it.

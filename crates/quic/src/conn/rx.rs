@@ -18,6 +18,8 @@ proof fn lemma_frames_redraw(old: SpecConn, path: PathId, len: usize, ps: Seq<Sp
     use crate::api_spec::conn_vocab::unfold::*;
     reveal(conn_frames_judged);
     lemma_view_redraw(path, len, new, c);
+    lemma_unfold_v_pns_same(new, old);
+    lemma_unfold_v_pns_same(c, old);
     if old.v_phase_spec() is Open && ps.len() > 0 {
         let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
             && #[trigger] packets_from(v0, path, len, ps, n, v, new, err);
@@ -106,6 +108,8 @@ proof fn lemma_from_redraw(v0: SpecConn, path: PathId, len: usize, ps: Seq<SpecP
 {
     lemma_view_redraw(path, len, new, c);
     reveal(packet_stops);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(new, v);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(c, v);
     assert(crate::conn::frame_stop::rx_same(new, v) == crate::conn::frame_stop::rx_same(c, v));
 }
 
@@ -575,7 +579,8 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(*old(self), *final(self), e, cx),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
-            // A packet refused was not processed (RFC 9001 §4.9.1).
+            // A packet refused was not processed (RFC 9001 §4.9.1), and its number is not taken.
+            final(self).view_spec().v_pns_same(old(self).view_spec()),
             final(self).live_i == old(self).live_i,
             final(self).peer_cids == old(self).peer_cids,
     {
@@ -583,6 +588,7 @@ impl Connection {
             reveal(Connection::dgram_frame);
             Connection::lemma_add_nil(*self, cx);
             self.lemma_grew_same(*self);
+            super::frame_stop::lemma_pns_chain(self.view_spec(), self.view_spec(), self.view_spec());
         }
         if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h, count_challenges(h.frames.as_slice()), Tracked(bud))) {
             return;
@@ -598,6 +604,8 @@ impl Connection {
             self.lemma_grew_same(b2);
             Connection::lemma_still_struct(b2, *self, path);
             Connection::lemma_add_still(*old(self), b2, *self, Seq::empty(), cx);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(self.view_spec(), old(self).view_spec());
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view_spec());
         }
     }
 

@@ -1894,6 +1894,57 @@ impl RecvStream {
         &&& self.buffered_len_spec() <= counted(s) - retired(s)
     }
 
+    /// A frame after which nothing waits to be taken, and no byte is handed over, moves neither the contiguous bytes
+    /// nor the largest offset.
+    #[verifier::spinoff_prover]
+    proof fn lemma_spent_still(r0: RecvStream, off: nat, data: Seq<u8>, fin: bool)
+        requires
+            r0.wf(),
+            ({
+                let (id, w) = (r0.id_spec(), r0.window_spec());
+                let s0 = r0.rfc();
+                let s1 = rfc_recv(id, w, r0.trace().push(SpecRecvIn::Data { off, data, fin }));
+                &&& !terminal(s0.state) && !terminal(s1.state) && s1.err is None
+                &&& s1 == recv_data(id, s0, off, data, fin)
+                &&& s1.delivered == s0.delivered && unpolled(s1) == 0
+                // the delivery of the frame's length hands nothing over
+                &&& recv_deliver(id, s1, data.len()).delivered == s1.delivered
+                &&& rfc_contiguous(rfc_received(s1.ins)) >= s1.high
+            }),
+        ensures
+            ({
+                let s0 = r0.rfc();
+                let s1 = rfc_recv(r0.id_spec(), r0.window_spec(), r0.trace().push(SpecRecvIn::Data { off, data, fin }));
+                &&& rfc_contiguous(rfc_received(s0.ins)) == rfc_contiguous(rfc_received(s1.ins))
+                &&& s1.high == s0.high
+            }),
+    {
+        let (id, w) = (r0.id_spec(), r0.window_spec());
+        let t1 = r0.trace().push(SpecRecvIn::Data { off, data, fin });
+        let (s0, s1) = (r0.rfc(), rfc_recv(id, w, t1));
+        r0.lemma_wf();
+        lemma_recv_push(id, w, r0.trace(), SpecRecvIn::Data { off, data, fin });
+        reveal(rfc_recv_step);
+        lemma_recv_inv(id, w, t1);
+        lemma_recv_inv(id, w, r0.trace());
+        let (m0, m1) = (rfc_received(s0.ins), rfc_received(s1.ins));
+        assert(!m0.contains_key(s0.high));
+        lemma_contiguous_le(m0, s0.high);
+        assert(!m1.contains_key(s1.high));
+        lemma_contiguous_le(m1, s1.high);
+        lemma_received_push(s0.ins, off, data);
+        assert(s1.ins =~= s0.ins.push((off, data)));
+        lemma_contiguous_mono(m0, m1);
+        if data.len() == 0 {
+            lemma_contiguous_mono(m1, m0);
+        } else {
+            lemma_queued_bytes(id, w, t1);
+            assert(s1.taken >= s1.events.len());
+            lemma_deliver_fields(id, s1, data.len());
+            assert(rfc_contiguous(m1) == s1.delivered);
+        }
+    }
+
     /// A STREAM frame and its delivery keep `spent_ok`: the frame raises the largest offset only with a gap, or with
     /// bytes that the delivery hands over.
     #[verifier::spinoff_prover]
@@ -1933,11 +1984,6 @@ impl RecvStream {
             assert(s1 == recv_data(id, s0, off, data, fin));
             lemma_deliver_fields(id, s1, data.len());
             assert(!terminal(s0.state));
-            let (m0, m1) = (rfc_received(s0.ins), rfc_received(s1.ins));
-            assert(!m0.contains_key(s0.high));
-            lemma_contiguous_le(m0, s0.high);
-            assert(!m1.contains_key(s1.high));
-            lemma_contiguous_le(m1, s1.high);
             // nothing is handed over, or it would wait to be taken
             assert(s2.delivered == s1.delivered) by {
                 if s2.delivered > s1.delivered {
@@ -1949,20 +1995,7 @@ impl RecvStream {
             assert(s2.high == s1.high && s2.ins == s1.ins);
             assert(s2.events =~= s1.events && s2.taken == s1.taken && s1.delivered == s0.delivered && s1.events == s0.events && s1.taken == s0.taken);
             assert(unpolled(s0) == 0);
-            assert(rfc_contiguous(m1) >= s1.high);
-            assert(rfc_contiguous(m0) == rfc_contiguous(m1) && s1.high == s0.high) by {
-                lemma_received_push(s0.ins, off, data);
-                assert(s1.ins =~= s0.ins.push((off, data)));
-                lemma_contiguous_mono(m0, m1);
-                lemma_recv_inv(id, w, r0.trace());
-                if data.len() == 0 {
-                    lemma_contiguous_mono(m1, m0);
-                } else {
-                    lemma_queued_bytes(id, w, t1);
-                    assert(s1.taken >= s1.events.len());
-                    assert(rfc_contiguous(m1) == s1.delivered);
-                }
-            }
+            RecvStream::lemma_spent_still(r0, off, data, fin);
             assert(!lagging(s0));
         }
     }

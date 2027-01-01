@@ -727,6 +727,57 @@ proof fn lemma_read_passes(o: SpecConn, p: PathId, w: PassCx, m: SpecConn, off: 
     }
 }
 
+/// The states between are open where the last is.
+#[verifier::spinoff_prover]
+proof fn lemma_mids_open(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecConn, c1: SpecConn)
+    requires
+        ({
+            let x = rx_of_kp(a.h3s.conn, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+            quic::api_spec::pipe_step::pipe_mid(quic::api_spec::pipe_step::pass_cx(a.h3s.conn, a.keys, qs_nn(a), d, path, now, rand), a.h3s.conn,
+                x.0, x.1, x.2, m, c1, b.h3s.conn, b.kp, b.failed_lh)
+        }),
+        b.h3s.conn.v_phase_spec() is Open,
+    ensures
+        c1.v_phase_spec() is Open,
+        m.v_phase_spec() is Open,
+        a.h3s.conn.v_phase_spec() is Open,
+{
+    let x = rx_of_kp(a.h3s.conn, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    let w = quic::api_spec::pipe_step::pass_cx(a.h3s.conn, a.keys, qs_nn(a), d, path, now, rand);
+    if !(m.v_phase_spec() is Open) {
+        quic::api_spec::passes::lemma_passes_ended(w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
+    }
+}
+
+/// `lemma_read_first`, from the states between.
+#[verifier::spinoff_prover]
+proof fn lemma_read_mids(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecConn, c1: SpecConn)
+    requires
+        ({
+            let x = rx_of_kp(a.h3s.conn, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+            quic::api_spec::pipe_step::pipe_mid(quic::api_spec::pipe_step::pass_cx(a.h3s.conn, a.keys, qs_nn(a), d, path, now, rand), a.h3s.conn,
+                x.0, x.1, x.2, m, c1, b.h3s.conn, b.kp, b.failed_lh)
+        }),
+        a.h3s.conn.rs is Some,
+        b.h3s.conn.v_phase_spec() is Open,
+    ensures
+        read_on(a, b, path_slot(a.h3s.conn.paths.paths.active_spec())),
+        a.h3s.conn.v_phase_spec() is Open,
+{
+    let (c0, c2) = (a.h3s.conn, b.h3s.conn);
+    let p = c0.paths.paths.active_spec();
+    let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
+    let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
+    lemma_mids_open(a, b, d, path, now, rand, m, c1);
+    quic::api_spec::passes::lemma_first_short(w, a.kp, a.failed_lh);
+    quic::api_spec::ld_path::lemma_on_pass_path(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand, true);
+    assert(read_mid(c0, m, p, x.0.end < w.d.len()));
+    lemma_read_passes(c0, p, w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
+    if x.0.reset_tail is Some {
+        quic::api_spec::conn_on::lemma_on_kept(c1, c2);
+    }
+}
+
 /// The datagram's first pass.
 #[verifier::spinoff_prover]
 proof fn lemma_read_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
@@ -737,28 +788,13 @@ proof fn lemma_read_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
         read_on(a, b, path_slot(a.h3s.conn.paths.paths.active_spec())),
         b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open,
 {
-    hide(passes);
-    hide(rfc_open_datagram_kp);
     let (c0, c2) = (a.h3s.conn, b.h3s.conn);
     if c2.v_phase_spec() is Open {
         reveal(h3s_step_receive_kp);
-        let p = c0.paths.paths.active_spec();
         let x = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now);
         let w = quic::api_spec::pipe_step::pass_cx(c0, a.keys, qs_nn(a), d, path, now, rand);
         let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c2, b.kp, b.failed_lh);
-        quic::api_spec::passes::lemma_first_short(w, a.kp, a.failed_lh);
-        quic::api_spec::ld_path::lemma_on_pass_path(c0, m, path, d.len() as usize, x.0.packets, x.0.error, now, rand, true);
-        assert(read_mid(c0, m, p, x.0.end < w.d.len()));
-        lemma_read_passes(c0, p, w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
-        if !(m.v_phase_spec() is Open) {
-            quic::api_spec::passes::lemma_passes_ended(w, m, x.0.end, x.1, x.2, c1, b.kp, b.failed_lh);
-        }
-        assert(c1.v_phase_spec() is Open);
-        assert(m.v_phase_spec() is Open);
-        assert(c0.v_phase_spec() is Open);
-        if x.0.reset_tail is Some {
-            quic::api_spec::conn_on::lemma_on_kept(c1, c2);
-        }
+        lemma_read_mids(a, b, d, path, now, rand, m, c1);
     }
 }
 

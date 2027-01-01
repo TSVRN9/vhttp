@@ -62,7 +62,12 @@ impl Connection {
             Connection::freed_frame(o, m),
             Connection::streams_quiet(o, m),
     {
-        reveal(crate::api_spec::ld_held::told_held);
+        if crate::api_spec::ld_held::told_held(o.rs.ld(), o.hs_done) && !(e.hs_done == o.hs_done) {
+            crate::api_spec::ld_held::lemma_told_early(o.rs.ld());
+        }
+        if crate::api_spec::ld_held::told_held(f.rs.ld(), f.hs_done) && !(m.hs_done == f.hs_done) {
+            crate::api_spec::ld_held::lemma_told_early(f.rs.ld());
+        }
     }
 
     /// `is_live`, for `tx_live`.

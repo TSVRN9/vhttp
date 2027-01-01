@@ -978,7 +978,7 @@ pub proof fn lemma_taken_newest(p: SpecPath, x: [u8; 8]) -> (k: int)
 }
 
 /// The converse: a path that was never validated takes the data of the newest challenge sent on it and of each of the `MAX_PAST`
-/// before it (row mm-past-full).
+/// before it.
 pub proof fn lemma_newest_taken(p: SpecPath, k: int) -> (x: [u8; 8])
     requires
         super::path_run::val_of(p) == val_run(p.amp_trace),

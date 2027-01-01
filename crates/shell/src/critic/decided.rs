@@ -333,6 +333,34 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     }
 }
 
+/// One act that no ruling allows is enough.
+#[verifier::spinoff_prover]
+proof fn lemma_ruled_wrong(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
+    requires
+        0 <= j < ls.len(),
+        0 <= m < ls[j].acts.len(),
+        one_address(h, ls[j], x),
+        !ruled_right(h, cfg, ls[j], ls[j].acts, m),
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    assert(!rulings_kept(h, cfg, ls[j])) by {
+        reveal(rulings_kept);
+    }
+}
+
+/// No probe timeout of 1-RTT packets is due before the handshake is complete.
+#[verifier::spinoff_prover]
+proof fn lemma_no_data_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+    ensures
+        !pto_due(h, cfg, l, a, PacketKind::OneRtt),
+{
+    reveal(pto_due);
+    assert(pto_at(h, cfg, l, a, PacketKind::OneRtt) is None);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# An endpoint MUST NOT set its PTO timer for the Application Data
 //# packet number space until the handshake is confirmed.
@@ -347,12 +375,8 @@ pub proof fn lemma_pto_unfinished_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     ensures
         !recovery_proved(h, cfg, ls),
 {
-    reveal(answered_in);  // the solver's search is shorter with its body in reach (rlimit)
-    reveal(pto_due);
-    assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
-    assert(!rulings_kept(h, cfg, ls[j])) by {
-        reveal(rulings_kept);
-    }
+    lemma_no_data_pto(h, cfg, ls[j], ls[j].acts.take(m));
+    lemma_ruled_wrong(h, cfg, ls, j, m, x);
 }
 
 /// A probe timeout that expires while the amplification limit lets nothing go is refused.

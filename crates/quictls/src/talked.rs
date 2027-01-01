@@ -265,12 +265,33 @@ proof fn lemma_quiet_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    lemma_quiet_sent(m.h3s, new.h3s, now, dg);
+    lemma_quiet_closed(i, m, now);
+    assert(i.h3s == old.h3s);
+    lemma_quiet_trans(old.h3s, m.h3s, new.h3s);
+}
+
+proof fn lemma_quiet_sent(o: SpecH3Server, n: SpecH3Server, now: u64, dg: Option<quic::datagram::SpecOutDatagram>)
+    requires
+        h3s_step_transmit(o, n, now, dg),
+    ensures
+        h3s_quiet(o, n),
+{
     reveal(h3s_step_transmit);
-    lemma_quiet_conn(old.h3s, new.h3s);
+    lemma_quiet_conn(o, n);
+}
+
+proof fn lemma_quiet_closed(i: SpecQuicServer, m: SpecQuicServer, now: u64)
+    requires
+        qs_poll_close(i, m, now),
+    ensures
+        h3s_quiet(i.h3s, m.h3s),
+{
+    lemma_quiet_conn(i.h3s, m.h3s);
 }
 
 /// `on_timeout` and `on_reset_candidate`: the connection's step, then h3's pump.

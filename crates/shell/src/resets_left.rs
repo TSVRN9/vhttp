@@ -3,6 +3,7 @@
 //! master's own words. `assembly::unproved` asks for `reset_seen` of the corners alone (carryover cl-reset-corners).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use crate::moved_over::over_moved;
 
 use crate::blind::*;
 use crate::blind_recv::*;
@@ -24,10 +25,11 @@ use quic::rfc_cids::contradicts;
 verus! {
 
 /// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone
-/// (`names_no_other`), or another life was given the token too (the client's fault, §10.3.1). A connection that was over is no corner
-/// (`over_by`), and neither is a token that was retired or contradicted: then `reset_seen` asks nothing (`lemma_token_then`).
+/// (`names_no_other`). A connection that was over is no corner (`over_by`), and neither is a token that was retired or contradicted: then
+/// `reset_seen` asks nothing (`lemma_token_then`); nor is a token the client gave another connection for that address too (`given_to_another`,
+/// the statement's own excuse).
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !(names_nobody(h, ls, at) || names_no_other(h, ls, at, j)) || given_elsewhere(h, ls, at, j)
+    !(names_nobody(h, ls, at) || names_no_other(h, ls, at, j))
 }
 
 /// `reset_seen` asks something of the datagram: by all that the connection had done when it came, it ends in a token it must take.
@@ -310,7 +312,7 @@ proof fn lemma_was_over_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: in
         life_timed(h, l),
         life_timed(h, m),
         had_by(l, at, n),
-        was_over(h, cfg, l, n, at),
+        over_moved(h, cfg, l, m, n, at),
     ensures
         over_by(h, cfg, m, in_turn(h, m, at), at),
 {
@@ -328,7 +330,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
         life_timed(h, m),
         acts_reset(h, m),
         0 <= at,
-        reset_heard(h, cfg, ls[j], at),
+        reset_heard(h, cfg, ls[j], m, at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
     ensures
         over_by(h, cfg, m, in_turn(h, m, at), at) || ending(h, cfg, m, in_turn(h, m, at)) || !reset_asked(h, m, at),
@@ -338,9 +340,9 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     lemma_blind_ends(h, l, m);
     reveal(reset_heard);
     let n = choose|n: int| #[trigger]
-        there_by(h, l, at, n) && had_by(l, at, n) && (was_over(h, cfg, l, n, at) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at]))
+        there_by(h, l, at, n) && had_by(l, at, n) && (over_moved(h, cfg, l, m, n, at) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at]))
             || reset_then(l, n, at));
-    if was_over(h, cfg, l, n, at) {
+    if over_moved(h, cfg, l, m, n, at) {
         lemma_was_over_by(h, cfg, l, m, at, n);
     } else if token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) {
         lemma_not_asked(h, cfg, l, m, at, n);
@@ -362,7 +364,7 @@ proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: 
         life_timed(h, m),
         acts_reset(h, m),
         0 <= at,
-        own_heard(h, cfg, ls[j], at),
+        own_heard(h, cfg, ls[j], m, at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
         takes_from(h, until_tick(m, tick_of(h, at))->0, ev_peer(h[at])),
     ensures
@@ -373,14 +375,14 @@ proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: 
     lemma_blind_ends(h, l, m);
     reveal(own_heard);
     let n = choose|n: int| #[trigger]
-        there_by(h, l, at, n) && had_by(l, at, n) && (was_over(h, cfg, l, n, at) || (!takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger]
+        there_by(h, l, at, n) && had_by(l, at, n) && (over_moved(h, cfg, l, m, n, at) || (!takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger]
         brought(h, l, at, n, e)) || token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
     if !takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger] brought(h, l, at, n, e) {
         let e = choose|e: int| #[trigger] brought(h, l, at, n, e);
         lemma_room(h, l, m, at, n, e);
         assert(false);
     }
-    if was_over(h, cfg, l, n, at) {
+    if over_moved(h, cfg, l, m, n, at) {
         lemma_was_over_by(h, cfg, l, m, at, n);
     } else if token_not(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) {
         lemma_not_asked(h, cfg, l, m, at, n);
@@ -439,12 +441,38 @@ proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
     });
 }
 
+/// What one connection was given stays so with loss recovery's acts among its own.
+#[verifier::spinoff_prover]
+proof fn lemma_same_given(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
+    requires
+        same_lives(ls, ms),
+        given_to_another(h, ls, at, j),
+    ensures
+        given_to_another(h, ms, at, j),
+{
+    let (i, n, f) = choose|i: int, n: int, f: int| 0 <= i < ls.len() && i != j && #[trigger] token_given_at(h, ls[i], at, n, f);
+    assert(ls.len() == ms.len() && same_life(ls[i], ms[i])) by {
+        reveal(same_lives);
+    }
+    let (a, b) = (ls[i].acts, ms[i].acts);
+    assert(strip(a) == strip(b)) by {
+        reveal(same_life);
+    }
+    let cid = a[n]->Opened_p.frames[f]->NewConnectionId_cid;
+    let m = choose|m: int| 0 <= m < a.len() && before(a[m], at) && #[trigger] sent_with(h, a[m], cid, ev_peer(h[at]));
+    let n2 = lemma_act_in(a, b, n);
+    let m2 = lemma_act_in(a, b, m);
+    assert(before(blank(b[m2]), at) == before(b[m2], at) && before(blank(a[m]), at) == before(a[m], at));
+    assert(sent_with(h, b[m2], cid, ev_peer(h[at])));
+    assert(token_given_at(h, ms[i], at, n2, f));
+}
+
 /// **`reset_seen` of every life but in the corners**: `ms` are the lives `ls` with loss recovery's acts among them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
     requires
-        all_resets_heard(h, cfg, ls),
-        all_own_resets_heard(h, cfg, ls),
+        all_resets_heard(h, cfg, ls, ms),
+        all_own_resets_heard(h, cfg, ls, ms),
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, ms[j]),
@@ -456,7 +484,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         ticks_ok(h, ls[j]),
         !reset_corner(h, cfg, ls, at, j),
     ensures
-        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at),
+        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j),
 {
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);
@@ -466,21 +494,64 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         lemma_same_unlucky(h, ls, ms, r);
     }
     if names_nobody(h, ls, at) {
-        assert(reset_heard(h, cfg, ls[j], at)) by {
+        assert(reset_heard(h, cfg, ls[j], ms[j], at) || given_to_another(h, ls, at, j)) by {
             reveal(all_resets_heard);
             assert(h[at] is Recv && ls[j] == ls[j]);
         }
-        lemma_one_heard(h, cfg, ls, ms[j], at, j);
+        if given_to_another(h, ls, at, j) {
+            lemma_same_given(h, ls, ms, at, j);
+        } else {
+            lemma_one_heard(h, cfg, ls, ms[j], at, j);
+        }
     } else {
-        assert(own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)) by {
+        assert(own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)) by {
             reveal(all_own_resets_heard);
             assert(h[at] is Recv && ls[j] == ls[j]);
         }
-        if own_heard(h, cfg, ls[j], at) {
+        if given_to_another(h, ls, at, j) {
+            lemma_same_given(h, ls, ms, at, j);
+        } else if own_heard(h, cfg, ls[j], ms[j], at) {
             lemma_own_met(h, cfg, ls, ms[j], at, j);
         } else {
             lemma_same_opened(ls, ms, at);
         }
+    }
+}
+
+/// And of a datagram whose first bytes name another connection, which was not left to that one: the connection was told (`Unit::Told`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_behind_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
+    requires
+        all_behind_heard(h, cfg, run, units, ls, ms),
+        same_lives(ls, ms),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, ms[j]),
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < ms.len(),
+        !unlucky_turn(h, ms, at),
+        until_tick(ms[j], tick_of(h, at)) is Some && !gone_by(ms[j], at),
+        takes_from(h, until_tick(ms[j], tick_of(h, at))->0, ev_peer(h[at])),
+        ticks_ok(h, ls[j]),
+    ensures
+        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at) || given_to_another(h, ms, at, j),
+{
+    assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    if unlucky_turn(h, ls, at) {
+        let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);
+        lemma_same_unlucky(h, ls, ms, r);
+    }
+    assert(own_heard(h, cfg, ls[j], ms[j], at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)) by {
+        reveal(all_behind_heard);
+        assert(h[at] is Recv && ls[j] == ls[j]);
+    }
+    if own_heard(h, cfg, ls[j], ms[j], at) {
+        lemma_own_met(h, cfg, ls, ms[j], at, j);
+    } else if opened_by_one(ls, at) {
+        lemma_same_opened(ls, ms, at);
+    } else {
+        lemma_same_given(h, ls, ms, at, j);
     }
 }
 

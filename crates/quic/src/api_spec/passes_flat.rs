@@ -986,6 +986,8 @@ proof fn lemma_placed_cons(w: PassCx, off: nat, next: nat, kp: Option<SpecKeyPha
     ensures
         placed_all(w, off, kp, seq![x] + rest, seq![off] + o2),
 {
+    hide(refused_at);
+    hide(opened_at);
     let (all, offs) = (seq![x] + rest, seq![off] + o2);
     assert forall|i: int| 0 <= i < all.len() implies off <= #[trigger] offs[i] < w.d.len() by {
         if i > 0 {
@@ -1021,6 +1023,242 @@ proof fn lemma_placed_from(w: PassCx, off: nat, next: nat, kp: Option<SpecKeyPha
     assert forall|i: int| 0 <= i < rest.len() implies off <= #[trigger] o2[i] < w.d.len() by {}
 }
 
+/// What `lemma_flat` says of the packets and the marks `r`.
+#[verifier::opaque]
+spec fn flat_so(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>, r: (Seq<SpecPlain>, Seq<bool>)) -> bool {
+    let t = rx_time(c0, w.now);
+    let all = all_from(w, off, kp, f);
+    let k = r.0.len() - ps.len();
+    &&& 0 <= k <= all.len()
+    &&& r.0 == ps + heads(all.take(k))
+    &&& r.1.take(ps.len() as int) == took
+    &&& flat_told(c0, n, w.path, w.d.len() as usize, t, r.0, r.1, ps.len() as int, all.take(k))
+    &&& n.v_phase_spec() is Open && !all_over(w, off, kp, f) ==> k == all.len()
+    &&& r.1 == took + flat_marks(w, m, off, kp, f, n, kp1, f1)
+}
+
+/// What it asks.
+#[verifier::opaque]
+spec fn flat_from(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+    &&& passes(w, m, off, kp, f, n, kp1, f1)
+    &&& m.v_phase_spec() is Open
+    &&& conn_inv(m)
+    &&& so_far(c0, w.path, rx_time(c0, w.now), ps, took, m)
+    &&& rx_time(m, w.now) == rx_time(c0, w.now)
+    &&& ps.len() > 0
+    &&& first_id(w.d, ps[0].dcid)
+    &&& off > 0
+    &&& (off < w.d.len() ==> packet_at(w.d, off) && w.d.len() <= MAX_UDP_PAYLOAD)
+    &&& w.keys.len() == 3
+    &&& w.largest.len() == 3
+}
+
+/// The pass at `off` lists `x`, which `qs` and `tk` have behind `ps` and `took`, and leaves the connection `b`.
+#[verifier::opaque]
+spec fn flat_step(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>, b: SpecConn, qs: Seq<SpecPlain>, tk: Seq<bool>, x: (SpecPlain, bool)) -> bool {
+    let o = open_next_kp(w, off, kp, f);
+    let (t, len) = (rx_time(c0, w.now), w.d.len() as usize);
+    &&& m.v_phase_spec() is Open && off < w.d.len() && !rx_over(kp, f) && off < o.4 <= w.d.len()
+    &&& ps.len() > 0 && ps.len() == took.len()
+    &&& o.0.len() > 0 || o.1 is Some
+    &&& b == next_state(w, m, off, kp, f, n, kp1, f1)
+    &&& all_from(w, off, kp, f) == seq![x] + all_from(w, o.4, o.2, o.3)
+    &&& qs == ps.push(x.0) && tk.len() == qs.len() && tk.take(ps.len() as int) == took
+    &&& tk == took.push(o.0.len() > 0 && marks_of(m, b, w.path, len, w.now, o.0, o.1)[0])
+    &&& x.1 ==> !tk.last()
+    &&& b.rx_log == c0.rx_log + marked_pkts(w.path, t, c0.out_log.len(), qs, tk)
+    &&& b.out_log == c0.out_log
+    &&& !tk.last() && (b.v_phase_spec() is Open || !x.1) ==> dropped_open(c0, w.path, len, t, qs, tk, ps.len() as int)
+}
+
+/// No pass follows.
+#[verifier::spinoff_prover]
+proof fn lemma_so_stop(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        flat_from(c0, w, m, off, kp, f, n, kp1, f1, ps, took),
+        !(off < w.d.len() && !rx_over(kp, f)),
+    ensures
+        flat_so(c0, w, m, off, kp, f, n, kp1, f1, ps, took, (ps, took)),
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(open_next_kp);
+    hide(passes);
+    hide(all_from);
+    reveal(flat_from);
+    reveal(flat_so);
+    lemma_so_far_logs(c0, w.path, rx_time(c0, w.now), ps, took, m);
+    assert(took.take(ps.len() as int) =~= took);
+    assert(off < w.d.len() ==> all_over(w, off, kp, f));
+    lemma_flat_stop(c0, w, m, off, kp, f, n, kp1, f1, ps, took);
+    assert(took =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
+}
+
+/// The pass at `off` listed nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_so_skip(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>, r: (Seq<SpecPlain>, Seq<bool>))
+    requires
+        m.v_phase_spec() is Open && off < w.d.len() && !rx_over(kp, f),
+        ({
+            let o = open_next_kp(w, off, kp, f);
+            &&& off < o.4 <= w.d.len() && o.0.len() == 0 && o.1 is None
+            &&& all_from(w, off, kp, f) == all_from(w, o.4, o.2, o.3)
+            &&& flat_so(c0, w, m, o.4, o.2, o.3, n, kp1, f1, ps, took, r)
+        }),
+    ensures
+        flat_so(c0, w, m, off, kp, f, n, kp1, f1, ps, took, r),
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(open_next_kp);
+    hide(passes);
+    hide(all_from);
+    reveal(flat_so);
+}
+
+/// The connection ended with the pass.
+#[verifier::spinoff_prover]
+proof fn lemma_so_last(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>, b: SpecConn, qs: Seq<SpecPlain>, tk: Seq<bool>, x: (SpecPlain, bool))
+    requires
+        flat_step(c0, w, m, off, kp, f, n, kp1, f1, ps, took, b, qs, tk, x),
+        !(b.v_phase_spec() is Open),
+        n == b,
+    ensures
+        flat_so(c0, w, m, off, kp, f, n, kp1, f1, ps, took, (qs, tk)),
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(open_next_kp);
+    hide(passes);
+    hide(all_from);
+    reveal(flat_step);
+    reveal(flat_so);
+    let o = open_next_kp(w, off, kp, f);
+    lemma_flat_last(c0, n, w.path, w.d.len() as usize, rx_time(c0, w.now), ps, took, qs, tk, x, all_from(w, off, kp, f));
+    assert(flat_marks(w, b, o.4, o.2, o.3, n, kp1, f1).len() == 0);
+    assert(tk =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
+}
+
+/// The pass, and those behind it.
+#[verifier::spinoff_prover]
+proof fn lemma_so_join(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>, b: SpecConn, qs: Seq<SpecPlain>, tk: Seq<bool>, x: (SpecPlain, bool), r: (Seq<SpecPlain>, Seq<bool>))
+    requires
+        flat_step(c0, w, m, off, kp, f, n, kp1, f1, ps, took, b, qs, tk, x),
+        b.v_phase_spec() is Open,
+        ({
+            let o = open_next_kp(w, off, kp, f);
+            flat_so(c0, w, b, o.4, o.2, o.3, n, kp1, f1, qs, tk, r)
+        }),
+    ensures
+        flat_so(c0, w, m, off, kp, f, n, kp1, f1, ps, took, r),
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(open_next_kp);
+    hide(passes);
+    hide(all_from);
+    reveal(flat_step);
+    reveal(flat_so);
+    let o = open_next_kp(w, off, kp, f);
+    lemma_flat_join(c0, n, w.path, w.d.len() as usize, rx_time(c0, w.now), ps, took, qs, tk, x, r.0, r.1, all_from(w, o.4, o.2, o.3), all_from(w, off, kp, f));
+    assert(r.1 =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
+}
+
+/// The pass at `off`, one of a list: what it leaves, and that the rest can go on from there.
+#[verifier::spinoff_prover]
+proof fn lemma_so_step(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>, b: SpecConn) -> (r: (Seq<SpecPlain>, Seq<bool>, (SpecPlain, bool)))
+    requires
+        flat_from(c0, w, m, off, kp, f, n, kp1, f1, ps, took),
+        off < w.d.len() && !rx_over(kp, f),
+        ({
+            let o = open_next_kp(w, off, kp, f);
+            &&& off < o.4 <= w.d.len()
+            &&& o.4 < w.d.len() ==> packet_at(w.d, o.4)
+            &&& o.0.len() <= 1 && (o.0.len() > 0 || o.1 is Some) && (o.1 is Some ==> o.0.len() == 0)
+            &&& b == next_state(w, m, off, kp, f, n, kp1, f1)
+            &&& conn_step_pass(m, b, w.path, w.d.len() as usize, o.0, o.1, w.now, w.rand, false)
+            &&& conn_inv(b)
+            &&& passes(w, b, o.4, o.2, o.3, n, kp1, f1)
+            &&& all_from(w, off, kp, f) == seq![if o.0.len() > 0 { (o.0[0], false) } else { ((o.1->0).1, true) }] + all_from(w, o.4, o.2, o.3)
+        }),
+    ensures
+        flat_step(c0, w, m, off, kp, f, n, kp1, f1, ps, took, b, r.0, r.1, r.2),
+        ({
+            let o = open_next_kp(w, off, kp, f);
+            &&& b.v_phase_spec() is Open ==> flat_from(c0, w, b, o.4, o.2, o.3, n, kp1, f1, r.0, r.1)
+            &&& !(b.v_phase_spec() is Open) ==> n == b
+        }),
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(open_next_kp);
+    hide(passes);
+    hide(all_from);
+    reveal(flat_from);
+    reveal(flat_step);
+    let o = open_next_kp(w, off, kp, f);
+    lemma_so_far_logs(c0, w.path, rx_time(c0, w.now), ps, took, m);
+    let r = lemma_flat_one(c0, w, m, b, off, kp, f, ps, took);
+    if b.v_phase_spec() is Open {
+        lemma_pass_clock(m, b, w.path, w.d.len() as usize, o.0, o.1, w.now, w.rand, false);
+        assert(r.0[0] == ps[0]);
+    } else {
+        lemma_flat_ended(w, b, o.4, o.2, o.3, n, kp1, f1);
+    }
+    r
+}
+
+/// `lemma_flat`, pass by pass, on what it asks and says as one each: matched part by part at each call they are costly (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_flat_on(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
+    ps: Seq<SpecPlain>, took: Seq<bool>) -> (r: (Seq<SpecPlain>, Seq<bool>))
+    requires
+        flat_from(c0, w, m, off, kp, f, n, kp1, f1, ps, took),
+    ensures
+        flat_so(c0, w, m, off, kp, f, n, kp1, f1, ps, took, r),
+    decreases w.d.len() - off,
+{
+    hide(conn_step_pass);
+    hide(conn_inv);
+    hide(open_next_kp);
+    hide(passes);
+    hide(all_from);
+    if !(off < w.d.len() && !rx_over(kp, f)) {
+        lemma_so_stop(c0, w, m, off, kp, f, n, kp1, f1, ps, took);
+        return (ps, took);
+    }
+    let o = open_next_kp(w, off, kp, f);
+    assert(m.v_phase_spec() is Open && conn_inv(m) && passes(w, m, off, kp, f, n, kp1, f1) && packet_at(w.d, off) && w.d.len() <= MAX_UDP_PAYLOAD
+        && w.keys.len() == 3 && w.largest.len() == 3) by {
+        reveal(flat_from);
+    }
+    let b = lemma_flat_unroll(w, m, off, kp, f, n, kp1, f1);
+    if o.0.len() == 0 && o.1 is None {
+        assert(flat_from(c0, w, m, o.4, o.2, o.3, n, kp1, f1, ps, took)) by {
+            reveal(flat_from);
+        }
+        let r = lemma_flat_on(c0, w, m, o.4, o.2, o.3, n, kp1, f1, ps, took);
+        lemma_so_skip(c0, w, m, off, kp, f, n, kp1, f1, ps, took, r);
+        return r;
+    }
+    let (qs, tk, x) = lemma_so_step(c0, w, m, off, kp, f, n, kp1, f1, ps, took, b);
+    if !(b.v_phase_spec() is Open) {
+        lemma_so_last(c0, w, m, off, kp, f, n, kp1, f1, ps, took, b, qs, tk, x);
+        return (qs, tk);
+    }
+    let r = lemma_flat_on(c0, w, b, o.4, o.2, o.3, n, kp1, f1, qs, tk);
+    lemma_so_join(c0, w, m, off, kp, f, n, kp1, f1, ps, took, b, qs, tk, x, r);
+    r
+}
+
 /// The passes from `off` on, the connection open and `ps` judged so far: all that follows, up to where they stop.
 #[verifier::spinoff_prover]
 pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat,
@@ -1049,47 +1287,17 @@ pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Opti
             &&& n.v_phase_spec() is Open && !all_over(w, off, kp, f) ==> k == all.len()
             &&& r.1 == took + flat_marks(w, m, off, kp, f, n, kp1, f1)
         }),
-    decreases w.d.len() - off,
 {
     hide(conn_step_pass);
     hide(conn_inv);
     hide(open_next_kp);
     hide(passes);
     hide(all_from);
-    hide(flat_told);
-    let t = rx_time(c0, w.now);
-    let len = w.d.len() as usize;
-    lemma_so_far_logs(c0, w.path, t, ps, took, m);
-    assert(took.take(ps.len() as int) =~= took);
-    if !(off < w.d.len() && !rx_over(kp, f)) {
-        assert(off < w.d.len() ==> all_over(w, off, kp, f));
-        lemma_flat_stop(c0, w, m, off, kp, f, n, kp1, f1, ps, took);
-        assert(took =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
-        return (ps, took);
+    assert(flat_from(c0, w, m, off, kp, f, n, kp1, f1, ps, took)) by {
+        reveal(flat_from);
     }
-    let o = open_next_kp(w, off, kp, f);
-    let b = lemma_flat_unroll(w, m, off, kp, f, n, kp1, f1);
-    let rest = all_from(w, o.4, o.2, o.3);
-    if o.0.len() == 0 && o.1 is None {
-        return lemma_flat(c0, w, m, o.4, o.2, o.3, n, kp1, f1, ps, took);
-    }
-    let all = all_from(w, off, kp, f);
-    let (qs, tk, x) = lemma_flat_one(c0, w, m, b, off, kp, f, ps, took);
-    assert(all =~= seq![x] + rest);
-    if !(b.v_phase_spec() is Open) {
-        lemma_flat_ended(w, b, o.4, o.2, o.3, n, kp1, f1);
-        lemma_flat_last(c0, n, w.path, len, t, ps, took, qs, tk, x, all);
-        assert(flat_marks(w, b, o.4, o.2, o.3, n, kp1, f1).len() == 0);
-        assert(tk =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
-        return (qs, tk);
-    }
-    assert(rx_time(b, w.now) == t) by {
-        lemma_pass_clock(m, b, w.path, len, o.0, o.1, w.now, w.rand, false);
-    }
-    assert(qs[0] == ps[0]);
-    let r = lemma_flat(c0, w, b, o.4, o.2, o.3, n, kp1, f1, qs, tk);
-    lemma_flat_join(c0, n, w.path, len, t, ps, took, qs, tk, x, r.0, r.1, rest, all);
-    assert(r.1 =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
+    let r = lemma_flat_on(c0, w, m, off, kp, f, n, kp1, f1, ps, took);
+    reveal(flat_so);
     r
 }
 

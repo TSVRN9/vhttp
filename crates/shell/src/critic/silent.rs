@@ -391,7 +391,7 @@ pub open spec fn later_clock(t: u64, g: Seq<Ev>) -> u64
 /// It says it waited only where it had nothing to do (`at_rest`, clause E2).
 pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
     match g[i] {
-        Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
+        Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && shell_route(v, bytes, from) is NewInitial && now == later_clock(
             v.last_now,
             g.take(i),
         ) && drew(g, i - 1) && turn_drew(v.hist + g.take(i)) && super::frames::refusable(v.cfg, bytes, from, now) && initial_adm(
@@ -407,6 +407,28 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
         }) && clocked_ok(deaf(v, g.take(i)), slept) && (slept is Some ==> crate::requests::at_rest(deaf(v, g.take(i)))),
         Ev::Rand { .. } => true,
         _ => false,
+    }
+}
+
+/// Where a datagram goes reads the slots and the route table only.
+proof fn lemma_deaf_route(v: SpecServer, g: Seq<Ev>, d: Seq<u8>, from: Addr)
+    ensures
+        shell_route(deaf(v, g), d, from) == shell_route(v, d, from),
+{
+    let a = deaf(v, g);
+    assert forall|i: ConnId| #![trigger taker(a, d, from, i)] #![trigger taker(v, d, from, i)] taker(a, d, from, i) == taker(v, d, from, i) by {}
+    assert forall|j: ConnId| #![trigger first_taker(a, d, from, j)] #![trigger first_taker(v, d, from, j)] first_taker(a, d, from, j) == first_taker(v, d, from, j) by {}
+    reveal(token_owner);
+    if exists|j: ConnId| first_taker(v, d, from, j) {
+        let x = choose|j: ConnId| first_taker(v, d, from, j);
+        assert(first_taker(a, d, from, x));
+        let y = choose|j: ConnId| first_taker(a, d, from, j);
+        assert(first_taker(v, d, from, y));
+        assert(!(x < y) && !(y < x));
+    } else {
+        assert forall|j: ConnId| !#[trigger] first_taker(a, d, from, j) by {
+            assert(!first_taker(v, d, from, j));
+        }
     }
 }
 
@@ -438,6 +460,7 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
     lemma_as_drawn(a.hist, run, units, bytes, from, now, b);
     let rnd = work_rand(a.hist);
     assert(handshakes(a) =~= handshakes(v));
+    lemma_deaf_route(v, g0, bytes, from);
     super::frames::lemma_refused_unasked(a, bytes, from, now, rnd);
     assert(slots_sound(a)) by {
         reveal(slots_sound);

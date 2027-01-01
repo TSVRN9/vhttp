@@ -363,6 +363,7 @@ proof fn lemma_done_begun(q: SpecQuicServer)
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(v);
     reveal(told_held);
+    reveal(quic::api_spec::ld_held::told_kept);
 }
 
 proof fn lemma_done_carried(h: Seq<Ev>, a: Seq<Act>)

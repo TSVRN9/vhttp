@@ -37,4 +37,4 @@ A token drains only from a path its ID was sent on, also a closing connection (`
 `v_reset_matches_on`. Left of `reset_corner`, both with close-resets (the token-first route and the table, row reset-token-addr):
 
 - the datagram's first ID names another connection;
-- `given_elsewhere` without `given_to_another`.
+- `given_elsewhere` without `given_to_another`: done (docs/areas/cl-toldcorner.md).

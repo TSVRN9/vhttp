@@ -120,7 +120,7 @@ pub proof fn lemma_unexplained_packet_rejects(h: Seq<Ev>, cfg: SpecConfig, y: St
         let (l, m) = (y.ls[w.who[c]], w.ls[w.who[c]].acts.len());
         let e = led_of(y.run, y.units, k + 1).0.ls[w.who[c]].acts.len();
         reveal(crate::excused_run::datagram_answered);
-        assert(crate::excused_run::packet_answered(h, cfg, l, l.acts.take(m as int), e, y.run[k].hist.len() as int, y.units[k]->Datagram_d, y.units[k]->Datagram_from, off, p, false));
+        assert(crate::excused_run::packet_answered(h, cfg, l, y.whole()[w.who[c]], l.acts.take(m as int), e, y.run[k].hist.len() as int, y.units[k]->Datagram_d, y.units[k]->Datagram_from, off, p, false));
     }
 }
 
@@ -164,14 +164,14 @@ pub proof fn lemma_silent_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at
         !accounted_by(h, cfg, y),
 {
     if accounted_by(h, cfg, y) {
-        assert(crate::heard_out::all_heard_out(h, cfg, y.ls)) by {
+        assert(crate::heard_out::all_heard_out(h, cfg, y.ls, y.whole())) by {
             reveal(accounted_by);
         }
-        lemma_loss_unheard(h, cfg, y.ls, at, j, off, g, p);
+        lemma_loss_unheard(h, cfg, y.ls, y.whole(), at, j, off, g, p);
     }
 }
 
-proof fn lemma_loss_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, off: nat, g: nat, p: SpecPlain)
+proof fn lemma_loss_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int, off: nat, g: nat, p: SpecPlain)
     requires
         1 <= at < h.len() && h[at] is Recv,
         0 <= j < ls.len(),
@@ -179,20 +179,20 @@ proof fn lemma_loss_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int,
         crate::master::until_tick(ls[j], crate::master::tick_of(h, at)) is Some,
         crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, ls[j], at, x),
         forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, ls[j], at, m, e) ==> lost_silently(h, cfg, ls[j], at, m, e, off, g, p),
-        crate::heard_out::all_heard_out(h, cfg, ls),
+        crate::heard_out::all_heard_out(h, cfg, ls, ms),
     ensures
         false,
 {
     let l = ls[j];
-    assert(crate::heard_out::heard_out(h, cfg, l, at)) by {
+    assert(crate::heard_out::heard_out(h, cfg, l, ms[j], at)) by {
         reveal(crate::heard_out::all_heard_out);
     }
     reveal(crate::heard_out::heard_out);
     let (m, e) = choose|m: int, e: int| #[trigger]
-        crate::heard_out::brought(h, l, at, m, e) && (crate::master::was_over(h, cfg, l, m, at) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
-            || crate::heard_out::each_answered(h, cfg, l, at, m, e));
+        crate::heard_out::brought(h, l, at, m, e) && (crate::moved_over::over_moved(h, cfg, l, ms[j], m, at) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
+            || crate::heard_out::each_answered(h, cfg, l, ms[j], at, m, e));
     assert(lost_silently(h, cfg, l, at, m, e, off, g, p));
-    assert(crate::excused_run::packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false));
+    assert(crate::excused_run::packet_answered(h, cfg, l, ms[j], l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false));
 }
 
 /// A server that moves with a client whose handshake is not complete: the datagram `h[at]` finds connection `j` open, with the keys of the handshake, and some act
@@ -277,15 +277,15 @@ pub proof fn lemma_first_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at:
 {
     let l = y.ls[j];
     if accounted_by(h, cfg, y) {
-        assert(crate::first_out::first_heard(h, cfg, l, at)) by {
-            assert(crate::first_out::all_first_heard(h, cfg, y.ls)) by {
+        assert(crate::first_out::first_heard(h, cfg, l, y.whole()[j], at)) by {
+            assert(crate::first_out::all_first_heard(h, cfg, y.ls, y.whole())) by {
                 reveal(accounted_by);
             }
             reveal(crate::first_out::all_first_heard);
         }
         reveal(crate::first_out::first_heard);
         let d = ev_data(h[at]);
-        let e = choose|e: int| #[trigger] crate::first_out::birth_acts(l, at, e) && (crate::master::was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+        let e = choose|e: int| #[trigger] crate::first_out::birth_acts(l, at, e) && (crate::moved_over::over_moved(h, cfg, l, y.whole()[j], e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
             quictls::api_spec::qs_first::first_shows(d, off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || crate::first_out::first_reason(h, l, d, e, off, p, bad));
         assert(first_lost(h, cfg, l, at, e, off, p));
         lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
@@ -356,66 +356,66 @@ pub proof fn lemma_second_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at
 {
     let l = y.ls[j];
     if accounted_by(h, cfg, y) {
-        assert(crate::second_out::second_heard(h, cfg, l, at)) by {
-            assert(crate::second_out::all_second_heard(h, cfg, y.ls)) by {
+        assert(crate::second_out::second_heard(h, cfg, l, y.whole()[j], at)) by {
+            assert(crate::second_out::all_second_heard(h, cfg, y.ls, y.whole())) by {
                 reveal(accounted_by);
             }
             reveal(crate::second_out::all_second_heard);
         }
-        lemma_second_unheard(h, cfg, l, at, off, g, p);
+        lemma_second_unheard(h, cfg, l, y.whole()[j], at, off, g, p);
     }
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_second_unheard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain)
+proof fn lemma_second_unheard(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain)
     requires
         crate::master::until_tick(l, crate::master::tick_of(h, at)) is Some,
         crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, l, at, x),
         forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, l, at, m, e) ==> second_lost(h, cfg, l, at, m, e, off, g, p),
-        crate::second_out::second_heard(h, cfg, l, at),
+        crate::second_out::second_heard(h, cfg, l, z, at),
     ensures
         false,
 {
     reveal(crate::second_out::second_heard);
     let (m, e) = choose|m: int, e: int| #[trigger]
         crate::heard_out::brought(h, l, at, m, e) && {
-            ||| crate::master::was_over(h, cfg, l, m, at) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
+            ||| crate::moved_over::over_moved(h, cfg, l, z, m, at) || !crate::master::progress::takes_from(h, l.acts.take(m), ev_peer(h[at]))
             ||| crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(m)) || !crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(e))
-            ||| crate::master::was_over(h, cfg, l, e, at + 1)
-            ||| exists|x: int| #[trigger] crate::second_out::pass_from(h, cfg, l, at, m, x, e)
+            ||| crate::moved_over::over_moved(h, cfg, l, z, e, at + 1)
+            ||| exists|x: int| #[trigger] crate::second_out::pass_from(h, cfg, l, z, at, m, x, e)
         };
     assert(second_lost(h, cfg, l, at, m, e, off, g, p));
     lemma_deaf_is_not_over(h, cfg, l, m, at);
     lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
-    let x = choose|x: int| #[trigger] crate::second_out::pass_from(h, cfg, l, at, m, x, e);
-    lemma_no_pass(h, cfg, l, at, m, x, e, off, g, p);
+    let x = choose|x: int| #[trigger] crate::second_out::pass_from(h, cfg, l, z, at, m, x, e);
+    lemma_no_pass(h, cfg, l, z, at, m, x, e, off, g, p);
 }
 
 /// No act of it is one from which it was taken up.
-proof fn lemma_no_pass(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
+proof fn lemma_no_pass(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
     requires
         second_lost(h, cfg, l, at, m, e, off, g, p),
-        crate::second_out::pass_from(h, cfg, l, at, m, x, e),
+        crate::second_out::pass_from(h, cfg, l, z, at, m, x, e),
         0 <= m && e <= l.acts.len(),
     ensures
         false,
 {
     let a = l.acts.take(x);
-    lemma_pass_answers(h, cfg, l, at, m, x, e, off, g, p);
+    lemma_pass_answers(h, cfg, l, z, at, m, x, e, off, g, p);
     lemma_lost_there(h, cfg, l, at, m, x, e, off, g, p);
     lemma_deaf_is_not_over(h, cfg, l, e, at + 1);
-    lemma_not_answered(h, cfg, l, a, at, e, off, g, p);
+    lemma_not_answered(h, cfg, l, z, a, at, e, off, g, p);
 }
 
 /// What such an act says of the packet.
-proof fn lemma_pass_answers(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
+proof fn lemma_pass_answers(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
     requires
-        crate::second_out::pass_from(h, cfg, l, at, m, x, e),
+        crate::second_out::pass_from(h, cfg, l, z, at, m, x, e),
     ensures
         m <= x <= e,
         crate::master::handshake::hs_complete(h, cfg, l, l.acts.take(x)),
         p.kind is OneRtt && !crate::second_out::to_another(ev_data(h[at]), p.dcid) && lost_from(h, cfg, l, l.acts.take(x), at, e, off, g, p)
-            ==> crate::excused_run::packet_answered(h, cfg, l, l.acts.take(x), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false),
+            ==> crate::excused_run::packet_answered(h, cfg, l, z, l.acts.take(x), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false),
 {
 }
 
@@ -432,13 +432,13 @@ proof fn lemma_lost_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int,
 {
 }
 
-proof fn lemma_not_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, e: int, off: nat, g: nat, p: SpecPlain)
+proof fn lemma_not_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, at: int, e: int, off: nat, g: nat, p: SpecPlain)
     requires
         lost_from(h, cfg, l, a, at, e, off, g, p),
         !crate::master::was_over(h, cfg, l, e, at + 1),
         e >= 0,
     ensures
-        !crate::excused_run::packet_answered(h, cfg, l, a, e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false),
+        !crate::excused_run::packet_answered(h, cfg, l, z, a, e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false),
 {
 }
 
@@ -455,40 +455,40 @@ pub proof fn lemma_passed_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, a
         0 <= j < y.ls.len(),
         !unlucky_turn(h, y.ls, at),
         crate::reset_out::names_nobody(h, y.ls, at),
-        !crate::reset_out::given_elsewhere(h, y.ls, at, j),
+        !crate::master::given_to_another(h, y.ls, at, j),
         until_tick(y.ls[j], tick_of(h, at)) is Some && !gone_by(y.ls[j], at),
         forall|m: int| #[trigger] crate::reset_out::there_by(h, y.ls[j], at, m) ==> reset_passed(h, cfg, y.ls[j], at, m),
     ensures
         !accounted_by(h, cfg, y),
 {
     if accounted_by(h, cfg, y) {
-        assert(crate::reset_out::all_resets_heard(h, cfg, y.ls)) by {
+        assert(crate::reset_out::all_resets_heard(h, cfg, y.ls, y.whole())) by {
             reveal(accounted_by);
         }
-        lemma_reset_unheard(h, cfg, y.ls, at, j);
+        lemma_reset_unheard(h, cfg, y.ls, y.whole(), at, j);
     }
 }
 
-proof fn lemma_reset_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
+proof fn lemma_reset_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
     requires
         1 <= at < h.len() && h[at] is Recv,
         0 <= j < ls.len(),
         !unlucky_turn(h, ls, at),
         crate::reset_out::names_nobody(h, ls, at),
-        !crate::reset_out::given_elsewhere(h, ls, at, j),
+        !crate::master::given_to_another(h, ls, at, j),
         until_tick(ls[j], tick_of(h, at)) is Some && !gone_by(ls[j], at),
         forall|m: int| #[trigger] crate::reset_out::there_by(h, ls[j], at, m) ==> reset_passed(h, cfg, ls[j], at, m),
-        crate::reset_out::all_resets_heard(h, cfg, ls),
+        crate::reset_out::all_resets_heard(h, cfg, ls, ms),
     ensures
         false,
 {
     let l = ls[j];
-    assert(crate::reset_out::reset_heard(h, cfg, l, at)) by {
+    assert(crate::reset_out::reset_heard(h, cfg, l, ms[j], at)) by {
         reveal(crate::reset_out::all_resets_heard);
     }
     reveal(crate::reset_out::reset_heard);
     let m = choose|m: int| #[trigger]
-        crate::reset_out::there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !crate::reset_out::token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+        crate::reset_out::there_by(h, l, at, m) && (crate::moved_over::over_moved(h, cfg, l, ms[j], m, at) || !crate::reset_out::token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
             || crate::reset_out::reset_then(l, m, at));
     assert(reset_passed(h, cfg, l, at, m));
 }

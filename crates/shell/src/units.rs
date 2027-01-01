@@ -351,6 +351,36 @@ pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
     &&& r.2@.last() == new
 }
 
+/// The server answers `d` from `from` with Version Negotiation: the table gives it so, and no owner takes it as a Stateless
+/// Reset (`theorem::shell_route`). Opaque: the units pass it on.
+#[verifier::opaque]
+pub open spec fn answers_only(old: SpecServer, d: Seq<u8>, from: Addr) -> bool {
+    crate::theorem::shell_route(old, d, from) is VersionNegotiation
+}
+
+/// What the unit of a datagram that the table gives to Version Negotiation may ask: the answer's packet, or, where one of its
+/// owners takes it as a Stateless Reset (RFC 9000 §10.3.1), a call on that connection.
+#[verifier::opaque]
+pub open spec fn m_answered(old: SpecServer, d: Seq<u8>, from: Addr) -> nat {
+    if answers_only(old, d, from) {
+        quic::api_spec::mem_ask::m_vn()
+    } else {
+        quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
+    }
+}
+
+/// The two sizes of `m_answered`.
+pub proof fn lemma_m_answered(old: SpecServer, d: Seq<u8>, from: Addr)
+    ensures
+        m_answered(old, d, from) == if answers_only(old, d, from) {
+            quic::api_spec::mem_ask::m_vn()
+        } else {
+            quic::api_spec::mem_ask::m_vn() + quictls::api_spec::mem_ask::m_receive(d.len()) + crate::mem_ask::m_tail()
+        },
+{
+    reveal(m_answered);
+}
+
 pub trait Units<'a>: Sized + private::Sealed {
     spec fn view(&self) -> SpecServer;
 
@@ -560,9 +590,9 @@ pub trait Units<'a>: Sized + private::Sealed {
             // no connection but the one the route names is touched; Version Negotiation touches none
             forall|c: ConnId| #[trigger] old(self).view().slots.contains_key(c) && route_spec(old(self).view().route, d@)
                 == quic::route::SpecRoute::Existing(c) ==> (r.0.0 matches Some(x) ==> x == c),
-            route_spec(old(self).view().route, d@) is VersionNegotiation ==> r.0.0 is None,
+            route_spec(old(self).view().route, d@) is VersionNegotiation && answers_only(old(self).view(), d@, from) ==> r.0.0 is None,
             Self::capped() && route_spec(old(self).view().route, d@) is VersionNegotiation ==> final(b).asked() <= old(b).asked()
-                + quic::api_spec::mem_ask::m_vn(),
+                + m_answered(old(self).view(), d@, from),
             // what it leaves of its share pays for the connection told (`on_told`), if one is
             old(b).n() - final(b).n() + crate::units_g::costs::x_told_all() <= x_datagram(d@.len() as nat, old(self).size()),
             Self::capped() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
@@ -968,6 +998,10 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
         unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
     } by {
         sat_Units_pump(t, q1, 5, rnd, ev, prog);
+    }
+    // ... and that boot's view is one that the statement of a turn can be met from (`lemma_turn_satisfiable`)
+    assert(crate::theorem::server_ok(s0.hist, cfg)) by {
+        crate::theorem::lemma_turn_satisfiable(cfg, s0);
     }
 }
 
