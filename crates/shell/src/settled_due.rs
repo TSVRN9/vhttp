@@ -514,7 +514,7 @@ proof fn lemma_lives_live(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// `due_at`, from the acts' word for the path or the time's.
-proof fn lemma_due_intro(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
+pub(crate) proof fn lemma_due_intro(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
     requires
         !path_failed(h, cfg, ls[led_of(run, units, m).0.who[c]], whole_of(run, units, m)[led_of(run, units, m).0.who[c]], road(run[m], c))
             || expired(on_path(run, m, c), run[m].last_now),

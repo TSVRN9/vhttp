@@ -24,10 +24,9 @@ use crate::woven::{whole, whole_of};
 verus! {
 
 /// What the lemmas over the run still take of it: the road at a view after a timer that moved the server's path, or a datagram of a
-/// path the acts hold failed (`road_joined::road_left`), and of a delivered datagram what `rtts_step::dg_left` names.
+/// path the acts hold failed (`road_joined::road_left`). What is named of a delivered datagram follows of it (`settled_joined`).
 pub open spec fn paths_held(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
-    &&& road_left(h, cfg, y.whole(), y.run, y.units)
-    &&& dg_left(h, cfg, y.whole(), y.run, y.units)
+    road_left(h, cfg, y.whole(), y.run, y.units)
 }
 
 /// The delivered datagrams and the other units of a run whose paths are held keep the views: the two premises of `paths_run`.
@@ -37,7 +36,6 @@ proof fn lemma_join_views(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<S
         server_ok_run(h, cfg, run, units),
         tps_as(led_of(run, units, units.len() as int).0, ms),
         road_left(h, cfg, ms, run, units),
-        dg_left(h, cfg, ms, run, units),
     ensures
         open_carried(h, cfg, ms, run, units),
         dg_held(h, cfg, ms, run, units),
@@ -47,6 +45,7 @@ proof fn lemma_join_views(h: Seq<Ev>, cfg: SpecConfig, ms: Seq<Life>, run: Seq<S
     assert(run_ok(h, cfg, run, units)) by {
         reveal(server_ok_run);
     }
+    crate::settled_joined::lemma_joined_run(h, cfg, ms, run, units);
     crate::road_joined::lemma_road_step(h, cfg, ms, run, units);
     crate::paths_cases::lemma_open_carried(h, cfg, ms, run, units);
     assert(open_carried_upto(h, cfg, ms, run, units, n)) by {

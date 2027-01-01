@@ -372,7 +372,7 @@ proof fn lemma_slot_road(s: SpecServer, c: ConnId)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
+pub(crate) proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
     requires
         unit_at(h, old, u, new, w, w2),
         amps_told(h, new, w2),
@@ -468,7 +468,7 @@ proof fn lemma_log_unsent(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m:
 
 /// Every packet the unit put into the life is of its datagram, and a unit that heard put no datagram sent there.
 #[verifier::spinoff_prover]
-proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
+pub(crate) proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -480,7 +480,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
             let a = whole_next(old, u, new, w, w2, fs)[j];
             &&& fs[j].len() <= a.len() && a.take(fs[j].len() as int) == fs[j]
             &&& forall|i: int| fs[j].len() <= i < a.len() && (#[trigger] a[i]) is Opened ==> hears(old, u, new, c) && a[i]->Opened_at == unit_ix(old, u, w, c)
-            &&& hears(old, u, new, c) ==> forall|i: int| fs[j].len() <= i < a.len() ==> !((#[trigger] a[i]) is Sent)
+            &&& hears(old, u, new, c) ==> forall|i: int| fs[j].len() <= i < a.len() ==> !((#[trigger] a[i]) is Sent || a[i] is Tick)
         }),
 {
     let j = w.who[c];
@@ -495,7 +495,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     let on = hears(old, u, new, c);
     let ix = unit_ix(old, u, w, c);
-    let q = |y: Act| (y is Opened ==> on && y->Opened_at == ix) && (on ==> !(y is Sent));
+    let q = |y: Act| (y is Opened ==> on && y->Opened_at == ix) && (on ==> !(y is Sent || y is Tick));
     assert(0 <= o <= r.steps.len()) by {
         reveal(LdRun::grew);
     }
@@ -504,6 +504,11 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
         assert forall|i: int, a: Seq<Act>| 0 <= i < xs.len() && !is_rec(xs[i]) implies q(#[trigger] moved(a, xs[i])) by {
             if on {
                 let ss = crate::home_unit::lemma_more_heard(old, u, new, w, w2, c);
+                assert(!(u is Transmit) && !(u is Observe)) by {
+                    reveal(hears);
+                }
+                crate::idled::lemma_unit_unmoved(h, old, u, new, w, w2, c);
+                assert(!(xs[i] is Tick));
                 let ys = heard_more(w.ls[j], old.slots[c].q.log, new.slots[c].q.log, ix, draw_ix(old.hist));
                 lemma_log_at(new.slots[c].q.log, old.slots[c].q.log.len() as int, new.slots[c].q.log.len() as int, ix, draw_ix(old.hist), w.ls[j].acts.len());
                 assert(xs == ys + ss);
