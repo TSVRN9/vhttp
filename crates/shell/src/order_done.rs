@@ -85,6 +85,29 @@ pub proof fn lemma_done_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
+/// ... and any number of them.
+pub proof fn lemma_done_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        done(h, cfg, l, a),
+        forall|v: int| 0 <= v < ys.len() ==> !((#[trigger] ys[v]) is Opened) && !(ys[v] is Sent),
+    ensures
+        done(h, cfg, l, a + ys),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert forall|v: int| 0 <= v < zs.len() implies !((#[trigger] zs[v]) is Opened) && !(zs[v] is Sent) by {
+            assert(zs[v] == ys[v]);
+        }
+        lemma_done_flats(h, cfg, l, a, zs);
+        let y = ys[ys.len() - 1];
+        assert((a + zs).push(y) =~= a + ys);
+        lemma_done_flat(h, cfg, l, a + zs, y);
+    }
+}
+
 /// A datagram sent.
 pub proof fn lemma_done_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
     requires

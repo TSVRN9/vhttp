@@ -5,6 +5,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::order_done::done;
 use crate::paths_q_ack::queued;
 use crate::decided::{agrees, all_judged};
 use crate::exact::*;
@@ -760,6 +761,8 @@ pub proof fn lemma_dg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& w2.who.contains_key(c) && w2.who[c] == j && 0 <= j < w2.ls.len()
             &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
                 && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
+            &&& g.b == whole_of(run, units, i)[j] && g.l == ls[j] && g.h == h && g.cfg == cfg
+            &&& done(h, cfg, ls[j], g.b) ==> done(h, cfg, ls[j], g.opening())
         }),
 {
     hide(server_ok_run);
@@ -1678,6 +1681,7 @@ pub proof fn lemma_dg_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
             &&& view_all(h, cfg, ls[j], a, r.now_state(), m)
             &&& ledger(h, a, r, r.steps.len() as int, m)
             &&& queued(h, whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state(), run[i].slots[c].addrs) ==> queued(h, a, r.now_state(), m)
+            &&& done(h, cfg, ls[j], whole_of(run, units, i)[j]) ==> done(h, cfg, ls[j], a)
         }),
 {
     hide(server_ok_run);
@@ -1736,6 +1740,7 @@ proof fn lemma_dg_said(g: Dg, ss: Seq<Act>)
             &&& view_all(g.h, g.cfg, g.l, a, g.r.now_state(), g.m)
             &&& ledger(g.h, a, g.r, g.r.steps.len() as int, g.m)
             &&& queued(g.h, g.opening(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
+            &&& done(g.h, g.cfg, g.l, g.opening()) ==> done(g.h, g.cfg, g.l, a)
         }),
 {
     hide(tls::server::spec_on_crypto);

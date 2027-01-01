@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::order_done::{done, lemma_done_flats};
 use crate::home_rtt::lemma_drew_in;
 use crate::home_unit::{hears, lemma_pumped_is};
 use crate::master::*;
@@ -366,6 +367,7 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
     ensures
         g.begun(),
         queued(g.h, g.opening(), g.c.now_state(), g.m),
+        done(g.h, g.cfg, g.l, g.b) ==> done(g.h, g.cfg, g.l, g.opening()),
 {
     hide(view_all);
     hide(queue_ok);
@@ -376,6 +378,12 @@ pub proof fn lemma_pg_begun(cfg: SpecConfig, g: Dg, e: LdRun)
     lemma_pg_decided(e, x, r, m);
     assert(g.opening() == a);
     lemma_pg_bare(h, cfg, l, b, t);
+    if done(h, cfg, l, b) {
+        assert forall|v: int| 0 <= v < t.len() implies !((#[trigger] t[v]) is Opened) && !(t[v] is Sent) by {
+            assert(t[v] is Counted || t[v] is Persist);
+        }
+        lemma_done_flats(h, cfg, l, b, t);
+    }
     lemma_pg_quiet(h, cfg, l, e, x, m, b);
     assert(x.now_state().clock == e.now_state().clock) by {
         if x.steps != e.steps {
@@ -847,6 +855,7 @@ proof fn lemma_pg_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u:
             &&& g.begun()
             &&& g.state(old.slots[c].q.log.len() as int).1 == old.slots[c].q.h3s.conn.paths.paths
             &&& queued(h, g.opening(), g.c.now_state(), g.m)
+            &&& done(h, cfg, l, b) ==> done(h, cfg, l, g.opening())
         }),
 {
     let e = old.slots[c].q.h3s.conn.ld;
@@ -912,6 +921,8 @@ pub proof fn lemma_pg_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
             &&& exists|ss: Seq<Act>| (forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]))
                 && whole_of(run, units, i + 1)[j] == crate::fits_run::roaded(run[i], run[i + 1], c, woven(g.r, g.m, false, g.o, g.b, #[trigger] (g.all() + ss)), g.b.len() as int)
             &&& queued(h, g.opening(), g.c.now_state(), g.m)
+            &&& g.b == whole_of(run, units, i)[j] && g.l == ls[j] && g.h == h && g.cfg == cfg
+            &&& done(h, cfg, ls[j], g.b) ==> done(h, cfg, ls[j], g.opening())
         }),
 {
     hide(server_ok_run);

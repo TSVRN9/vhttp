@@ -14,6 +14,7 @@ use crate::home::{lemma_mute_add, lemma_mute_push};
 use crate::home_ack::{apart_all, lemma_run_idle, lemma_run_split};
 use crate::amps::no_drop;
 #[cfg(verus_keep_ghost)]
+use crate::order_done::{done, lemma_done_flat};
 use crate::paths_q_ack::{lemma_ack_queue, lemma_idle_steps, lemma_queue_upto, lemma_queued_push, queued};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::detects;
@@ -666,7 +667,11 @@ proof fn lemma_push_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: A
         flights(h, a.push(y)) == flights(h, a),
         time_of(h, a.push(y)) == time_of(h, a),
         queued(h, a, s, m) ==> queued(h, a.push(y), s, m),
+        done(h, cfg, l, a) ==> done(h, cfg, l, a.push(y)),
 {
+    if done(h, cfg, l, a) {
+        lemma_done_flat(h, cfg, l, a, y);
+    }
     let c = a.push(y);
     assert(c.drop_last() =~= a);
     assert(a + seq![y] =~= c);
@@ -698,6 +703,7 @@ pub proof fn lemma_push_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         view_all(h, cfg, l, a + ys, s, m),
         ledger(h, a + ys, r, i, m),
         queued(h, a, s, m) ==> queued(h, a + ys, s, m),
+        done(h, cfg, l, a) ==> done(h, cfg, l, a + ys),
     decreases ys.len(),
 {
     if ys.len() == 0 {
@@ -759,6 +765,7 @@ spec fn level(g: Dg, k: int, a: Seq<Act>, i: int) -> bool {
     &&& time_of(g.h, a) == g.time()
     &&& tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k))
     &&& queued(g.h, g.opening(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m)
+    &&& done(g.h, g.cfg, g.l, g.opening()) ==> done(g.h, g.cfg, g.l, a)
 }
 
 /// `level` from its parts.
@@ -773,6 +780,7 @@ proof fn lemma_level_make(g: Dg, k: int, a: Seq<Act>, i: int)
         time_of(g.h, a) == g.time(),
         tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)),
         queued(g.h, g.opening(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
+        done(g.h, g.cfg, g.l, g.opening()) ==> done(g.h, g.cfg, g.l, a),
     ensures
         level(g, k, a, i),
 {
@@ -793,6 +801,7 @@ proof fn lemma_level_parts(g: Dg, k: int, a: Seq<Act>, i: int)
         time_of(g.h, a) == g.time(),
         tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(k)),
         queued(g.h, g.opening(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.at(i), g.m),
+        done(g.h, g.cfg, g.l, g.opening()) ==> done(g.h, g.cfg, g.l, a),
 {
     reveal(level);
 }
@@ -1324,6 +1333,7 @@ proof fn lemma_packet_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o:
             &&& pkts(h, b) == pkts(h, a)
             &&& time_of(h, b) == time_of(h, a)
             &&& tls(h, cfg, l, b) == tls(h, cfg, l, a)
+            &&& done(h, cfg, l, a) ==> done(h, cfg, l, b)
         }),
 {
     hide(tls::server::spec_on_crypto);
@@ -1427,6 +1437,7 @@ proof fn lemma_got_close(g: Dg, k: int, d: LdRun, e: LdRun, a: Seq<Act>, o: Act)
         }),
         queued(g.h, g.opening(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int),
             g.r.at(e.steps.len() as int), g.m),
+        done(g.h, g.cfg, g.l, a) ==> done(g.h, g.cfg, g.l, a.push(o) + run_acts(g.r, g.m, d.steps.len() as int, e.steps.len() as int)),
     ensures
         level(g, k + 1, g.laid(k + 1), e.steps.len() as int),
 {
@@ -1470,6 +1481,7 @@ proof fn lemma_got_step(g: Dg, d: LdRun, e: LdRun, a: Seq<Act>, o: Act, tp: AckT
             &&& pkts(g.h, b) == pkts(g.h, a)
             &&& time_of(g.h, b) == time_of(g.h, a)
             &&& tls(g.h, g.cfg, g.l, b) == tls(g.h, g.cfg, g.l, a)
+            &&& done(g.h, g.cfg, g.l, a) ==> done(g.h, g.cfg, g.l, b)
         }),
 {
     hide(tls::server::spec_on_crypto);
@@ -1739,6 +1751,7 @@ pub proof fn lemma_dg_views(g: Dg)
             &&& a.len() > 0 && time_of(g.h, a) == g.time()
             &&& tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log)
             &&& queued(g.h, g.opening(), g.r.at(g.c.steps.len() as int), g.m) ==> queued(g.h, a, g.r.now_state(), g.m)
+            &&& done(g.h, g.cfg, g.l, g.opening()) ==> done(g.h, g.cfg, g.l, a)
         }),
         stop(g.r, false, g.o, g.all(), g.all().len() as int) == g.r.steps.len(),
 {
@@ -1779,6 +1792,9 @@ pub proof fn lemma_dg_views(g: Dg)
         && time_of(g.h, a) == g.time() && tls(g.h, g.cfg, g.l, a) == tls_fold(g.cfg.chains, g.l.tp, g.log.take(n)) && nameds(g.r.steps.take(len)) == nameds(
         g.r.steps.take(g.o),
     ) + marks_in(g.all(), false, c)) by {
+        reveal(level);
+    }
+    assert(done(g.h, g.cfg, g.l, g.opening()) ==> done(g.h, g.cfg, g.l, a)) by {
         reveal(level);
     }
     lemma_nth_from(g.r.steps, g.o, len, marks_in(g.all(), false, c));

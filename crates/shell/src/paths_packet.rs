@@ -18,6 +18,7 @@ use crate::paths_view::*;
 use crate::paths_walk::*;
 use crate::paths_win::*;
 #[cfg(verus_keep_ghost)]
+use crate::order_done::{done, lemma_done_packet};
 use crate::ruling::{lemma_fate_none, lemma_fated_rec, over};
 use crate::strip::is_rec;
 use crate::paths_walk::no_path;
@@ -886,7 +887,7 @@ pub proof fn lemma_all_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             &&& ledger(h, c, r, e1.steps.len() as int, m)
             &&& pkts(h, c) == pkts(h, a)
             &&& flights(h, c) == flights(h, a)
-            &&& over(h, cfg, l, c)
+            &&& done(h, cfg, l, a) ==> done(h, cfg, l, c)
         }),
 {
     hide(rtt);
@@ -915,6 +916,9 @@ pub proof fn lemma_all_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
     assert(over(h, cfg, l, c)) by {
         lemma_packet_over(h, cfg, l, a, o, ys, t, m);
+    }
+    if done(h, cfg, l, a) {
+        lemma_done_packet(h, cfg, l, a, o, ys);
     }
 }
 
