@@ -131,6 +131,7 @@ pub proof fn lemma_conn_inv(c: Connection)
         assert(c.wf_went());
     }
     assert(crate::rfc_dcids::dcids_theirs(v)) by {
+        c.lemma_settled_unmarked();
         c.lemma_dcids_theirs();
     }
     assert(v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))) by {

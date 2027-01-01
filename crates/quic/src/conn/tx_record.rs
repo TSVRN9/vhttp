@@ -305,6 +305,7 @@ impl Connection {
             k,
         ) == Multiset::<PieceKey>::empty()
         &&& packets_len(s) <= MAX_DATAGRAM
+        &&& !self.pend@.stranding
     }
 
     /// RFC 9000 §19.6: a built Handshake packet's CRYPTO frames hold bytes `ctx_h` counts as sent.
@@ -644,6 +645,7 @@ impl Connection {
     spec fn rec_mid(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int, now: u64) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
         let q = path_slot(o.paths.active_spec());
+        &&& c.pend@.stranding == o.pend@.stranding
         &&& forall|j: int| i <= j < s.len() ==> {
             &&& c.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
             &&& numbered(o.rs.ld().steps, s[j].kind) ==> numbered(c.rs.ld().steps, s[j].kind)

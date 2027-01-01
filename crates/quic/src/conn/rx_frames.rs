@@ -304,10 +304,11 @@ impl Connection {
             final(self).wf(),
             final(self).frames_marked(*old(self)),
             // Only a frame that has us retire leaves the mark, with what it did not use of its budgets (`take_frames_b`).
-            final(self).pend@.stranding && !old(self).pend@.stranding ==> f@ matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to > 0,
+            final(self).pend@.stranding && !old(self).pend@.stranding ==> (f@ matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to > 0) && r is Ok,
             f@ is NewConnectionId && final(self).pend@.stranding ==> final(bud).asked() <= old(bud).asked() + 9 * crate::ask::m_cid() + 640
-                && old(bud).n() - final(bud).n() + c_owed() <= c_frame(f@)
-                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()) && final(self).two_paths(),
+                && old(bud).n() - final(bud).n() + c_owed() + crate::cid::c_pc_walk() <= c_frame(f@),
+            f@ is NewConnectionId ==> old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_frame(f@),
+            old(self).strand_ready() ==> final(self).strand_ready(),
             !(f@ is NewConnectionId) ==> final(self).pend@.stranding == old(self).pend@.stranding,
             r matches Err(c) ==> c <= VARINT_MAX,
             // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
@@ -378,10 +379,11 @@ impl Connection {
             final(self).wf(),
             final(self).frames_marked(*old(self)),
             // Only a frame that has us retire leaves the mark, with what it did not use of its budgets (`take_frames_b`).
-            final(self).pend@.stranding && !old(self).pend@.stranding ==> retire_prior_to > 0,
+            final(self).pend@.stranding && !old(self).pend@.stranding ==> retire_prior_to > 0 && r is Ok,
             final(self).pend@.stranding ==> final(bud).asked() <= old(bud).asked() + 9 * crate::ask::m_cid() + 640
-                && old(bud).n() - final(bud).n() + c_owed() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ })
-                && crate::api_spec::p10a::all_used(final(self).peer_cids.entries()) && final(self).two_paths(),
+                && old(bud).n() - final(bud).n() + c_owed() + crate::cid::c_pc_walk() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
+            old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
+            old(self).strand_ready() ==> final(self).strand_ready(),
             r matches Err(c) ==> c <= VARINT_MAX,
             // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
             r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, c),
@@ -417,9 +419,27 @@ impl Connection {
         }
         let ghost n0 = *self;
         // A retired ID that the active path holds may come again under a new number: it has been used.
+        proof {
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
         let a = self.paths.active();
         if let Some(d) = self.paths.dcid(a) {
             self.peer_cids.use_this(d, Tracked(bud));
+        }
+        proof {
+            // The used mark moves no entry's number or send mark (`cid_went`).
+            let (e0, e1) = (n0.peer_cids.entries(), self.peer_cids.entries());
+            assert forall|s: u64| crate::cid_went::went(e0, s) implies #[trigger] crate::cid_went::went(e1, s) by {
+                let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == s && e0[i].4 != 0;
+                assert(e1[i].0 == s && e1[i].4 == e0[i].4);
+            }
+            assert forall|s: u64, p: u64| crate::cid_went::went_on(e0, s, p) implies crate::cid_went::went_on(e1, s, p) by {
+                reveal(crate::cid_went::went_on);
+                let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == s && crate::cid::sent_on(e0[i].4, p);
+                assert(e1[i].0 == s && e1[i].4 == e0[i].4);
+            }
+            assert(crate::conn::stream_count::peer_ids_same(n0.peer_cids, self.peer_cids));
         }
         proof {
             self.lemma_after_new_cid(s0, n0.peer_cids);
@@ -465,7 +485,8 @@ impl Connection {
             // T4: the verdict, and what moved (frame_stop.rs).
             old(self).phase_spec() is Open ==> forall|k: PacketKind| #[trigger] Connection::frame_judged(*old(self), *final(self), k, dcid@, SpecFrame::RetireConnectionId(s), r),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
+            final(self).lc == old(self).lc,
+            final(self).peer_cids == old(self).peer_cids,
             final(self).chal_used == old(self).chal_used,
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             final(self).amp_grew(*old(self)),
@@ -556,6 +577,7 @@ impl Connection {
             self.wf_rest(),
             self.dcids_weak(),
     {
+        reveal(parts::wf_parts);
         reveal(parts::wf_dcids);
         self.peer_cids.lemma_wf();
         p.lemma_wf();
@@ -591,7 +613,8 @@ impl Connection {
         super::hist::lemma_used_step(o.paths, o.peer_cids.entries(), o.peer_cids.current_spec(), self.peer_cids.entries(),
             self.peer_cids.current_spec(), o.closed_spec(), spare);
         assert(!o.closed_spec() ==> (spare matches Some(c) ==> crate::api_spec::p10a::given_once(o.paths, c))) by {
-            if spare is Some {
+            reveal(parts::wf_hist);
+            if !o.closed_spec() && spare is Some {
                 assert(o.paths.has(o.paths.active_spec()));
                 assert(crate::api_spec::cid_hist::cid_held(o.paths, o.paths.active_spec(), spare->0));
             }
@@ -634,6 +657,7 @@ impl Connection {
             // FLOOR-R3: the room `on_datagram_b` requires.
             old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
@@ -799,6 +823,8 @@ impl Connection {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
+            !(final(self).phase_spec() is Closed),
             final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * crate::avl::node_bytes::<()>() + crate::streams::feed_ask(f@),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),

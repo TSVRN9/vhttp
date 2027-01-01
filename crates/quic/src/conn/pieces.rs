@@ -35,6 +35,7 @@ pub open spec fn pend_kept_but(p0: PendPieces, p1: PendPieces, k: PacketKind) ->
     &&& !(k is Initial) ==> p1.i == p0.i
     &&& !(k is Handshake) ==> p1.h == p0.h
     &&& !(k is OneRtt) ==> p1.o == p0.o
+    &&& p1.stranding == p0.stranding
 }
 
 /// `a` and `b` together (`Multiset::add`, named apart from the byteq cost fns the cost gate matches by `.add(`).
@@ -63,6 +64,8 @@ pub proof fn lemma_padd(p: PendPieces, x: PendPieces, k: PacketKind, m: Multiset
         pend_of(padd(p, x), k) == msum(pend_of(p, k), pend_of(x, k)),
         padd(pend_with(p, k, m), x) == pend_with(padd(p, x), k, msum(m, pend_of(x, k))),
         padd(p, pend_empty()) == p,
+        padd(p, x).stranding == p.stranding,
+        padd(pend_with(p, k, m), x).stranding == p.stranding,
 {
     broadcast use vstd::multiset::group_multiset_axioms;
     reveal(padd);

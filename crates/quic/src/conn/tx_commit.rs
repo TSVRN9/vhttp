@@ -425,6 +425,7 @@ impl Connection {
             self.paths.path(q).responses == o.paths.path(q).responses,
             crate::api_spec::p6::has_response(d) ==> o.paths.path(q).responses.len() == 0 && o.slack(q),
             !self.paths.path(q).lone,
+            self.pend@.stranding == o.pend@.stranding,
         ensures
             self.wf_amp(),
             self.wf_log_paths(),
@@ -660,6 +661,7 @@ impl Connection {
             self.wf(),
             p.dcid == self.space_dcid(p.kind),
             q.entries() == self.peer_cids.entries(),
+            !self.pend@.stranding,
         ensures
             retires_other(p, q),
     {
@@ -674,6 +676,7 @@ impl Connection {
     pub(super) proof fn lemma_built_push(&self, c: Connection, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket)
         requires
             c.wf(),
+            !c.pend@.stranding,
             c.built_ok(o, s),
             // §12.2: it can only be the last.
             forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),

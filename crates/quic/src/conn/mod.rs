@@ -1832,11 +1832,48 @@ impl Connection {
         assert(c1.pieces_with(c1.pend@));
     }
 
+    /// What is read of a connection does not read `pend` (said here, where the accessors are open).
+    proof fn lemma_pend_blind(c: Connection, s: Connection)
+        requires
+            c == (Connection { pend: c.pend, ..s }),
+        ensures
+            forall|k: PacketKind| #[trigger] c.recv(k) == s.recv(k),
+            forall|k: PacketKind| #[trigger] c.sent(k) == s.sent(k),
+            forall|k: PacketKind| #[trigger] c.live(k) == s.live(k),
+            forall|k: PacketKind| #[trigger] c.crypto_frames(k) == s.crypto_frames(k),
+            c.out_log() == s.out_log(),
+            c.phase_spec() == s.phase_spec(),
+            c.close_spec() == s.close_spec(),
+            c.closes() == s.closes(),
+    {
+    }
+
+    /// Nor the table of paths.
+    proof fn lemma_paths_blind(c: Connection, s: Connection)
+        requires
+            c == (Connection { paths: c.paths, ..s }),
+        ensures
+            forall|k: PacketKind| #[trigger] c.recv(k) == s.recv(k),
+            forall|k: PacketKind| #[trigger] c.live(k) == s.live(k),
+            forall|k: PacketKind| #[trigger] c.crypto_frames(k) == s.crypto_frames(k),
+            c.phase_spec() == s.phase_spec(),
+    {
+    }
+
+    proof fn lemma_settled_unmarked(&self)
+        requires
+            self.settled(),
+        ensures
+            !self.pend@.stranding,
+    {
+    }
+
     /// Sets `pend`, a step of a window: nothing else changes (split for the rlimit).
     fn set_pend(&mut self, Ghost(p): Ghost<PendPieces>)
         requires
             old(self).wf_core(),
             old(self).pieces_with(p),
+            p.stranding == old(self).pend@.stranding,
         ensures
             *final(self) == (Connection { pend: Ghost(p), ..*old(self) }),
             final(self).wf(),

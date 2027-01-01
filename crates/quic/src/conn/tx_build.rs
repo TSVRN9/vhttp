@@ -2166,6 +2166,7 @@ impl Connection {
     {
         reveal(Connection::packet_added);
         let s = d0.packets;
+        assert(!c.pend@.stranding) by { reveal(Connection::unrec); }
         self.lemma_built_push(c, o, s, v);
         assert(d.packets.drop_last() =~= s);
         assert(eliciting == elic(v));

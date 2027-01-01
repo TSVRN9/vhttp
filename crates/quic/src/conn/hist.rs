@@ -1013,6 +1013,7 @@ impl Connection {
     pub(super) proof fn lemma_dcids_theirs(&self)
         requires
             self.wf(),
+            !self.pend@.stranding,
         ensures
             crate::rfc_dcids::dcids_theirs(self.view_spec()),
     {

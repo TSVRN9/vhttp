@@ -65,7 +65,7 @@ pub open spec fn c_assign() -> nat {
 
 /// `rewrite_stale`: a path to go back to, the active path, then every path.
 pub open spec fn c_rw_stale() -> nat {
-    c_home_first() + crate::cid::c_pc_walk() + c_rw_active() + c_path_walk() * (1 + c_rw_path())
+    c_home_first() + 2 * crate::cid::c_pc_walk() + c_rw_active() + c_path_walk() * (1 + c_rw_path())
 }
 
 /// `assign_owed`: every path, a DCID each at most, and one for the path to revert to before them.
@@ -90,7 +90,7 @@ pub open spec fn c_complete() -> nat {
 
 /// `on_cid_frame` on NEW_CONNECTION_ID: the CID recorded, then every path that held a retired CID or was owed one.
 pub open spec fn c_new_cid() -> nat {
-    crate::cid::c_pc_new() + crate::cid::c_pc_walk() + c_rw_stale() + c_owed()
+    crate::cid::c_pc_new() + 2 * crate::cid::c_pc_walk() + c_rw_stale() + c_owed()
 }
 
 /// `on_cid_frame` on RETIRE_CONNECTION_ID: the CID retired and the CIDs issued in its place.
@@ -1623,6 +1623,7 @@ impl Connection {
         requires
             old(bud).n() >= c_assign(),
             old(self).wf(),
+            !old(self).pend@.stranding,
             old(self).paths.has(q),
         ensures
             final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
@@ -1672,6 +1673,7 @@ impl Connection {
         requires
             old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
+            !old(self).pend@.stranding,
         ensures
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
@@ -2334,6 +2336,7 @@ impl Connection {
         requires
             old(bud).n() >= c_assign_bare(),
             old(self).wf(),
+            !old(self).pend@.stranding,
             old(self).paths.has(q),
         ensures
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
@@ -2424,6 +2427,7 @@ impl Connection {
         requires
             old(bud).n() >= c_owed(),
             old(self).wf(),
+            !old(self).pend@.stranding,
         ensures
             final(bud).asked() <= old(bud).asked() + 640 + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= c_owed(),
@@ -2454,6 +2458,7 @@ impl Connection {
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
                 self.wf(),
+                !self.pend@.stranding,
                 self.frames_kept(*old(self)),
                 n == self.paths.ids().len(),
                 i <= n,
@@ -3818,6 +3823,7 @@ impl Connection {
     proof fn lemma_peer_set(&self, s0: Connection, path: PathId, d: Seq<u8>)
         requires
             s0.wf(),
+            !s0.pend@.stranding,
             s0.paths.has(path),
             *self == (Connection { paths: self.paths, ..s0 }),
             self.paths.wf(),
@@ -3871,6 +3877,7 @@ impl Connection {
         requires
             old(bud).n() >= c_part(),
             old(self).wf(),
+            !old(self).pend@.stranding,
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
@@ -4540,7 +4547,6 @@ impl Connection {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
         hide(kept_lone);
-        hide(Connection::stranded);  // opened where it is proved (rlimit)
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -5030,6 +5036,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             kept_lone(old(self).paths, final(self).paths, q),
             final(self).not_stale(q),
+            crate::api_spec::p10a::all_used(old(self).peer_cids.entries()) ==> final(self).peer_cids == old(self).peer_cids,
             old(self).phase_spec() is Closed && old(self).stranded() ==> final(self).stranded(),
             forall|x: Seq<u8>| #[trigger]
                 peer_has_cid(final(self).peer_cids.entries(), x) == peer_has_cid(
@@ -5259,6 +5266,10 @@ impl Connection {
             self.paths.lemma_wf();
         }
         let a = self.rewrite_first(Tracked(bud));
+        proof {
+            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
         let ghost s1 = *self;
         // Stale still: there was no ID for `a` and nowhere to go (`rewrite_first`).
         let marked = self.is_stale(a, Tracked(bud));
@@ -5268,6 +5279,7 @@ impl Connection {
             self.drop_walk(a, Tracked(bud));
             proof {
                 self.lemma_wf_of_marked();
+                assert(self.paths.wf() && s1.paths.wf()) by { reveal(parts::wf_parts); }
                 assert(s1.stranded_open());
                 let (p, q) = choose|p: PathId, q: PathId| #[trigger] s1.paths.has(p) && #[trigger] s1.paths.has(q) && p != q;
                 self.paths.lemma_wf();
@@ -5297,10 +5309,13 @@ impl Connection {
             old(self).wf(),
             old(self).two_paths(),
             !old(self).not_stale(old(self).paths.active_spec()),
+            !(old(self).phase_spec() is Closed),
         ensures
+            final(self).chal_used == old(self).chal_used,
+            final(self).local_tp == old(self).local_tp,
             final(bud).asked() <= old(bud).asked() + 2 * m_cid() + 640,
             old(bud).n() - final(bud).n() <= c_owed(),
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).close_spec() is None,
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).close_spec() is None && final(self).stranded(),
             crate::api_spec::p10a::all_used(old(self).peer_cids.entries()) ==> final(self).peer_cids == old(self).peer_cids,
             final(self).spin == old(self).spin,
             Connection::n9_kept(*old(self), *final(self)),
@@ -5309,13 +5324,15 @@ impl Connection {
             final(self).wf(),
             final(self).frames_marked(*old(self)),
             !final(self).pend@.stranding,
-            Connection::streams_cut(*old(self), *final(self)),
+            Connection::streams_settled(*old(self), *final(self)),
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         hide(Connection::rx_quiet);
         hide(Connection::stranded);
         proof {
+            // Fresh, home, closed or not, and the walk after: within `c_owed`.
+            assert(2 * crate::cid::c_pc_walk() + c_home() + c_path_walk() + c_path_walk() * (1 + c_rw_path()) <= c_owed()) by (compute);
             self.lemma_weak_of_wf();
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
@@ -5324,11 +5341,22 @@ impl Connection {
         self.set_stranding(false);
         let ghost s1 = *self;
         let a = self.paths.active();
-        if !self.fresh_dcid(a, Tracked(bud)) {
+        let got = self.fresh_dcid(a, Tracked(bud));
+        let ghost f = *self;
+        proof {
+            Connection::lemma_rx_quiet_then(s1, s1, f);
+        }
+        if !got {
             if let Some(v) = self.other_home(a, Tracked(bud)) {
                 self.go_home(v);
             } else {
                 self.strand_here(a, Tracked(bud));
+                proof {
+                    Connection::lemma_rx_quiet_then(f, f, *self);
+                }
+            }
+            proof {
+                Connection::lemma_rx_quiet_any_trans(s1, f, *self);
             }
         }
         let ghost s2 = *self;
@@ -5354,9 +5382,13 @@ impl Connection {
             a == old(self).paths.active_spec(),
             !old(self).not_stale(a),
             old(self).two_paths(),
+            !(old(self).phase_spec() is Closed),
             crate::api_spec::p10a::all_used(old(self).peer_cids.entries()),
             forall|q: PathId| #[trigger] old(self).paths.has(q) && q != a ==> !old(self).is_home(q),
         ensures
+            final(self).stranded(),
+            final(self).chal_used == old(self).chal_used,
+            final(self).local_tp == old(self).local_tp,
             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk() + c_path_walk(),
             final(self).phase_spec() is Closed,
@@ -5372,7 +5404,7 @@ impl Connection {
             final(self).paths.active_spec() == a,
             final(self).not_stale(a),
             final(self).paths.ids() == old(self).paths.ids(),
-            Connection::streams_cut(*old(self), *final(self)),
+            Connection::streams_settled(*old(self), *final(self)),
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
@@ -5397,13 +5429,58 @@ impl Connection {
         }
         let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
         proof {
-            assert(self.stranded_open()) by { reveal(Connection::stranded_open); }
-        }
-        // A close that a later frame asked for is not sent.
-        if matches!(self.lc.phase(), Phase::Closing) {
-            self.lc.close_unsaid();
+            assert(self.stranded_open());
         }
         self.strand_active(a, cur.as_slice(), Tracked(bud));
+        // A close that a later frame asked for is not sent.
+        let ghost s4 = *self;
+        proof {
+            assert(self.lc.wf()) by { reveal(parts::wf_parts); }
+        }
+        self.lc.close_unsaid();
+        proof {
+            self.lemma_unsaid(s4);
+        }
+    }
+
+    /// `streams_cut`, but that a close not sent may be dropped (`close_unsaid`).
+    pub(super) open(super) spec fn streams_settled(o: Connection, c: Connection) -> bool {
+        &&& c.events == o.events
+        &&& c.streams == o.streams || c.streams is None
+        &&& o.streams is Some && c.streams is None ==> !(c.phase_spec() is Open)
+        &&& c.phase_spec() is Open ==> o.phase_spec() is Open
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+    }
+
+    /// Of a closed connection, dropping the close it did not send changes nothing else it keeps.
+    proof fn lemma_unsaid(&self, o: Connection)
+        requires
+            o.wf_rest(),
+            o.dcids_weak(),
+            o.phase_spec() is Closed,
+            o.stranded(),
+            self.lc.wf(),
+            self.lc.may_spec() == o.lc.may_spec(),
+            self.lc.owed_spec() == o.lc.owed_spec(),
+            self.lc.closes_spec() == o.lc.closes_spec(),
+            self.phase_spec() is Closed,
+            self.close_spec() is None,
+            *self == (Connection { lc: self.lc, ..o }),
+        ensures
+            self.wf_rest(),
+            self.dcids_weak(),
+            self.stranded(),
+            self.frames_kept(o),
+            Connection::rx_quiet(o, *self),
+            Connection::crx_kept(o, *self),
+            Connection::n9_kept(o, *self),
+            Connection::rs_kept(o, *self),
+            Connection::streams_settled(o, *self),
+            self.amp_grew(o),
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_streams);
+        reveal(Connection::rx_quiet);
     }
 
     /// A mark left on a path that has an ID again is taken off.
@@ -5461,6 +5538,7 @@ impl Connection {
     /// The marked step between two steps: `frames_marked` and the rest hold from `o` to `c` (split for the rlimit).
     proof fn lemma_marked_kept(o: Connection, s1: Connection, s2: Connection, c: Connection)
         requires
+            o == s1 || Connection::rx_quiet_any(o, s1),
             s1.frames_kept(o),
             s2 == (Connection { pend: s2.pend, ..s1 }),
             s2.pend@ == (PendPieces { stranding: s2.pend@.stranding, ..s1.pend@ }),
@@ -5468,7 +5546,11 @@ impl Connection {
         ensures
             c.frames_marked(o),
             c.pend@ == s2.pend@,
+            o == s2 || Connection::rx_quiet_any(o, s2),
     {
+        if o != s1 {
+            reveal(Connection::rx_quiet_any);
+        }
     }
 
     /// `drop_walk`'s end: the active path alone holds a retired ID, and the mark says so.
@@ -5588,6 +5670,7 @@ impl Connection {
         }
         proof {
             lemma_walk_end(i as nat, c_path_walk(), 1 + c_rw_path());
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
             assert forall|q: PathId| #[trigger] self.paths.has(q) && q != a implies self.not_stale(q) by {
                 self.paths.lemma_wf();
                 let k = choose|k: int| 0 <= k < ids.len() && ids[k] == q;
@@ -5622,6 +5705,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
             forall|k: int| 0 <= k < final(self).paths.ids().len() ==> final(self).not_stale(#[trigger] final(self).paths.ids()[k]),
+            crate::api_spec::p10a::all_used(old(self).peer_cids.entries()) ==> final(self).peer_cids == old(self).peer_cids,
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
@@ -5650,6 +5734,7 @@ impl Connection {
                 self.not_stale(a),
                 forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),
                 Connection::rx_quiet(*old(self), *self),
+                crate::api_spec::p10a::all_used(old(self).peer_cids.entries()) ==> self.peer_cids == old(self).peer_cids,
                 Connection::crx_kept(*old(self), *self),
                 n <= c_path_walk(),
                 b1 >= c_path_walk() * (1 + c_rw_path()),
@@ -5720,6 +5805,7 @@ impl Connection {
             old(self).paths.has(path),
             old(self).slack(path),
         ensures
+            final(self).peer_cids == old(self).peer_cids,
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -6319,6 +6405,7 @@ impl Connection {
         requires
             old(bud).n() >= c_assign(),
             old(self).wf(),
+            !old(self).pend@.stranding,
             old(self).paths.has(path),
         ensures
             final(bud).asked() <= old(bud).asked() + 4 * m_cid(),
@@ -6499,6 +6586,7 @@ impl Connection {
     pub(super) fn migrate(&mut self, path: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
+            !old(self).pend@.stranding,
             old(self).paths.has(path),
         ensures
             final(self).lc == old(self).lc,
@@ -6558,6 +6646,7 @@ impl Connection {
     fn go_active(&mut self, path: PathId)
         requires
             old(self).wf(),
+            !old(self).pend@.stranding,
             old(self).paths.has(path),
             old(self).paths.path(path).dcid is Some,
         ensures
@@ -6804,6 +6893,8 @@ impl Connection {
     pub(super) proof fn lemma_active_set(&self, o: Connection, path: PathId)
         requires
             o.wf(),
+            !o.pend@.stranding,
+            self.pend == o.pend,
             o.paths.path(path).dcid is Some,
             self.paths.wf(),
             self.paths.active_spec() == path,

@@ -1565,6 +1565,7 @@ impl Connection {
     pub(super) fn fall_back(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
         ensures
             final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
@@ -1669,6 +1670,7 @@ impl Connection {
     pub(super) fn fall_back_to(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
@@ -1737,6 +1739,7 @@ impl Connection {
     fn home_of(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
@@ -1900,6 +1903,7 @@ impl Connection {
     pub(super) fn fail_paths(&mut self, t: u64, pto0: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
         ensures
             final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
@@ -3350,6 +3354,7 @@ impl Connection {
         let ghost s2 = *self;
         // Steps 4 and 5, as `on_timeout_body`.
         if !matches!(self.lc.phase(), Phase::Closed) {
+            proof { self.lemma_settled_unmarked(); }
             self.fail_paths(t, pto0, Tracked(bud));
         }
         proof {

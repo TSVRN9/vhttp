@@ -394,9 +394,9 @@ joined only in a chain, so `conn_stranded` cannot yet give "every unsent ID is t
 of the record to the acts for a Closed connection (`conn_tied` has `tokens_given` for Open alone); (c) the address of a path that cannot be
 used is `given_up` or never `validated`, or `too_small`, by the acts; (d) a client that reuses an ID of ours.
 
-**Open: the server is stranded in the middle of a packet.** `on_cid_frame` closes at the NEW_CONNECTION_ID that strands it, and a later
-one in the same packet, which gives an ID, is not applied. The acts have that ID, never given to a path, so `master::no_path` is false of
-the close and no other arm excuses it: `acts_allowed` cannot be proved of that run. Seen by a run, not kept as a test: path 0 holds D1 (number
-1); path 1, probing under our `y1`, holds D2 (number 2) and was sent a PATH_RESPONSE under it; one packet then has NEW_CONNECTION_ID (2, 2, D2)
-and (3, 2, D3): `Closed`, silently. The client repeats number 2 with a higher Retire Prior To, which §19.15 does not forbid. A fix decides
-"nothing to send with" after the packet's last frame (`cids.rs` `rewrite_active` runs per frame); master needs no change.
+## cl-pathact4: stranding is decided at the packet's end
+
+A frame that retires the active path's last ID marks the connection (`PendPieces::stranding`); `on_frames_b` settles it after the
+last frame (`settle_stranding`): another path with a live ID, else `strand_here`, silently. RCA:
+docs/rca/2027-01-01-stranded-before-the-packets-last-frame.md. Witness: `tests/stranded.rs`. So a Closed, stranded connection has
+every frame of its last packet applied, and `conn_stranded` speaks of all its NEW_CONNECTION_ID frames. master is unchanged.

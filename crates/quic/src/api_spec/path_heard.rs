@@ -595,7 +595,7 @@ pub proof fn lemma_ev_chals_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, packets: Seq
 }
 
 /// A move in the middle of the events is neither a challenge nor a datagram's record: the paths' history reads it not.
-pub proof fn lemma_heard_moved(a: Paths, b: Paths, e: Seq<RxRecEv>, n: int, i: nat, j: nat, hs: PathId, cx: RxCx)
+pub proof fn lemma_heard_inserted(a: Paths, b: Paths, e: Seq<RxRecEv>, n: int, i: nat, j: nat, hs: PathId, cx: RxCx)
     requires
         0 <= n <= e.len(),
         paths_heard(a, b, e, hs, cx, false),
