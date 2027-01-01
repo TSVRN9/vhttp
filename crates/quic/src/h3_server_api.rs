@@ -273,6 +273,24 @@ pub open spec fn h3s_flush_due(v: SpecH3Server) -> bool {
     &&& exists|i: int| 0 <= i < v.pending.len() && entry_goes(v.conn, #[trigger] v.pending[i])
 }
 
+/// A write of stream `id` can go on, whatever the writes of other streams can do.
+#[verifier::opaque]
+pub open spec fn h3s_write_due(v: SpecH3Server, id: u64) -> bool {
+    exists|i: int| 0 <= i < v.pending.len() && (#[trigger] v.pending[i]).id == id && entry_goes(v.conn, v.pending[i])
+}
+
+/// Where nothing is due of an open connection, no stream's write is.
+pub proof fn lemma_none_due(v: SpecH3Server, id: u64)
+    requires
+        v.conn.v_phase_spec() is Open,
+        !h3s_flush_due(v),
+    ensures
+        !h3s_write_due(v, id),
+{
+    reveal(h3s_flush_due);
+    reveal(h3s_write_due);
+}
+
 /// The connection takes something of `e`.
 pub open spec fn entry_goes(c: SpecConn, e: SpecPending) -> bool {
     c.v_send_room_spec(e.id) > 0 || e.off >= e.data.len()

@@ -83,10 +83,11 @@ pub open spec fn again_owed(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfi
     &&& until_tick(l, n) matches Some(a) && crate::resting::again_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
-/// A byte of a stream, or its end, of a connection that no input waits for and that no stream's send queue has room for the output of:
-/// one queued for requests the application holds owes it no more than one that is not queued (`rest_credit::lemma_stream_done`).
+/// A byte of a stream, or its end, of a connection that no input waits for, where the stream's send queue has no room for output of it
+/// that waits: one queued for requests the application holds, or for the output of other streams, owes it no more than one that is not
+/// queued (`rest_credit::lemma_stream_done`).
 pub open spec fn held_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, l: Life, n: int, d: Duty) -> bool {
-    &&& d is Stream && !v.slots[c].q.v_has_backlog_spec() && !quic::h3_server_api::h3s_flush_due(v.slots[c].q.h3s)
+    &&& d matches Duty::Stream(id, _) && !v.slots[c].q.v_has_backlog_spec() && !quic::h3_server_api::h3s_write_due(v.slots[c].q.h3s, id)
     &&& until_tick(l, n) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 

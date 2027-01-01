@@ -179,7 +179,9 @@ use crate::home_retires::lemma_stays_kept;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_sent::*;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_flush_due;
+use quic::h3_server_api::{h3s_flush_due, h3s_write_due};
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::lemma_none_due;
 #[cfg(verus_keep_ghost)]
 use quic::conn::sent_frames;
 #[cfg(verus_keep_ghost)]
@@ -455,11 +457,11 @@ proof fn lemma_end_covers(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, id: u64, g
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_end_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+pub proof fn lemma_end_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
         outs_as(led_of(run, units, k).0, ls),
-        !h3s_flush_due(run[k].slots[c].q.h3s),
+        !h3s_write_due(run[k].slots[c].q.h3s, id),
     ensures
         end_kept(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
@@ -515,6 +517,7 @@ pub proof fn lemma_ends_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     let j = led_of(run, units, k).0.who[c];
     reveal(ends_quiet);
     assert forall|id: u64| #[trigger] end_kept(h, ls[j], whole_of(run, units, k)[j], id) by {
+        lemma_none_due(run[k].slots[c].q.h3s, id);
         lemma_end_quiet(h, cfg, ls, run, units, k, c, x, id);
     }
 }
@@ -557,6 +560,21 @@ pub proof fn lemma_old_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ensures
         !owes_stream(h, cfg, a, l, id, o),
 {
+    reveal(ends_quiet);
+    assert(end_kept(h, l, a, id));
+    lemma_old_paid_of(h, cfg, l, a, id, o);
+}
+
+/// The same, of what is said of that stream's end alone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_old_paid_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat)
+    requires
+        bytes_quiet(h, a),
+        end_kept(h, l, a, id),
+        !is_new(h, l, a, id, o),
+    ensures
+        !owes_stream(h, cfg, a, l, id, o),
+{
     hide(ctrl_preamble);
     hide(goaway_frames);
     hide(owed_reply);
@@ -569,11 +587,8 @@ pub proof fn lemma_old_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     reveal(owes_stream);
     if owes_stream(h, cfg, a, l, id, o) {
         reveal(bytes_quiet);
-        reveal(ends_quiet);
         if o < high(frames_out(h, a), id) {
             assert(byte_kept(h, a, id, o));
-        } else {
-            assert(end_kept(h, l, a, id));
         }
     }
 }

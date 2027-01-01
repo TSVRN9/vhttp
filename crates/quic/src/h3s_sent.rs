@@ -15,7 +15,7 @@ use crate::api_spec::ld_set::set_held;
 use crate::api_spec::grants::{end_on, stream_of};
 use crate::frame::SpecFrame;
 use crate::api_spec::h3s_view::SpecH3Server;
-use crate::h3_server_api::{entry_goes, h3s_bytes_ok, h3s_bytes_on, h3s_flush_due};
+use crate::h3_server_api::{entry_goes, h3s_bytes_ok, h3s_bytes_on, h3s_write_due};
 use crate::h3s_credit::*;
 use crate::h3s_tx::{fin_waits, tx_done, tx_entry, tx_match};
 use crate::recovery::riding::{piece_in, rides};
@@ -310,7 +310,7 @@ pub proof fn lemma_end_kept(c: SpecConn, id: u64, t: Streams) -> (g: RecFrame)
     }
 }
 
-/// The end of a response that h3 gave whole and of which all was sent (the `i`-th frame ends where it does), where nothing that waits in the
+/// The end of a response that h3 gave whole and of which all was sent (the `i`-th frame ends where it does), where nothing of the stream that waits in the
 /// glue's queue could go on: it is in a packet not lost, or the stream was reset.
 pub proof fn lemma_last_kept(v: SpecH3Server, id: u64, i: int) -> (g: RecFrame)
     requires
@@ -318,7 +318,7 @@ pub proof fn lemma_last_kept(v: SpecH3Server, id: u64, i: int) -> (g: RecFrame)
         v.conn.ld.now_state().v.space_gen[2] == 0,
         v.conn.v_phase_spec() is Open,
         h3s_bytes_ok(v),
-        !h3s_flush_due(v),
+        !h3s_write_due(v, id),
         id % 4 == 0,
         !v.parts.contains(id),
         0 < v.v_emitted(id).len() <= VARINT_MAX,
@@ -343,7 +343,7 @@ pub proof fn lemma_last_kept(v: SpecH3Server, id: u64, i: int) -> (g: RecFrame)
             assert(tx_entry(t, m, e));
             assert(e.data.skip(e.off as int).len() == 0);
             assert(entry_goes(c, e));
-            reveal(h3s_flush_due);
+            reveal(h3s_write_due);
         }
     }
     lemma_end_kept(c, id, t)

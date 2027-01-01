@@ -484,7 +484,7 @@ proof fn lemma_stream_sent(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         crate::dropped::slot_sound(run[i].slots[c].q),
         crate::slot_paths::slot_on_paths(run[i].slots[c]),
         fed(cfg, run[i].slots[c].q),
-        !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
+        !quic::h3_server_api::h3s_write_due(run[i].slots[c].q.h3s, id),
     ensures
         !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::Stream(id, o)),
 {
@@ -497,18 +497,18 @@ proof fn lemma_stream_sent(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         lemma_home_owed(g, cfg, ls, run, units, i, c, x);
         assert(sent_all(g, cfg, ls, run, units, i, c, x));
         if is_new(g, l, a, id, o) {
-            crate::home_new::lemma_news_quiet(g, cfg, ls, run, units, i, c, x);
-            crate::home_new::lemma_new_paid(g, cfg, l, a, id, o);
+            crate::home_new::lemma_news_quiet_of(g, cfg, ls, run, units, i, c, x, id);
+            crate::home_new::lemma_new_paid_of(g, cfg, l, a, id, o);
         } else {
             crate::home_sent::lemma_bytes_quiet(g, cfg, ls, run, units, i, c, x);
-            crate::home_sent::lemma_ends_quiet(g, cfg, ls, run, units, i, c, x);
-            crate::home_sent::lemma_old_paid(g, cfg, l, a, id, o);
+            crate::home_sent::lemma_end_quiet(g, cfg, ls, run, units, i, c, x, id);
+            crate::home_sent::lemma_old_paid_of(g, cfg, l, a, id, o);
         }
     }
 }
 
 /// **An open connection, its client not moved, owes no byte of a stream at a clock read, queued or not, while no input waits for it and
-/// none of its output waits for room in a stream's send queue.** So of one queued for requests that the application holds.
+/// no write of that stream could go on.** So of one queued for requests that the application holds, or for the writes of other streams.
 #[verifier::spinoff_prover]
 pub proof fn lemma_stream_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, id: u64, o: nat)
     requires
@@ -519,7 +519,7 @@ pub proof fn lemma_stream_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         leads(t.run, t.units, t.at[k], c, j),
         t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         !t.r.views[k].slots[c].q.v_has_backlog_spec(),
-        !quic::h3_server_api::h3s_flush_due(t.r.views[k].slots[c].q.h3s),
+        !quic::h3_server_api::h3s_write_due(t.r.views[k].slots[c].q.h3s, id),
         until_tick(ms[j], pos(t.r, k)) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, ms[j], a, pos(t.r, k), x),
     ensures
         !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Stream(id, o)),

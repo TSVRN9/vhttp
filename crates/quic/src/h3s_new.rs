@@ -18,7 +18,7 @@ use crate::api_spec::ld_set::set_held;
 use crate::api_spec::grants::{end_on, stream_of};
 use crate::frame::SpecFrame;
 use crate::api_spec::h3s_view::SpecH3Server;
-use crate::h3_server_api::{entry_goes, h3s_bytes_ok, h3s_bytes_on, h3s_flush_due};
+use crate::h3_server_api::{entry_goes, h3s_bytes_ok, h3s_bytes_on, h3s_write_due};
 use crate::h3s_credit::*;
 use crate::h3s_tx::{fin_waits, tx_done, tx_entry, tx_match};
 use crate::recovery::riding::{piece_in, rides};
@@ -531,7 +531,7 @@ proof fn lemma_room_why(v: SpecH3Server, t: Streams, id: u64)
         t.wf() && t.tx_clear() && !t.stream_backlog_spec(),
         logged(v.conn),
         h3s_bytes_ok(v),
-        !h3s_flush_due(v),
+        !h3s_write_due(v, id),
         forall|j: u64| #[trigger] v.v_emitted(j).len() <= VARINT_MAX,
         !t.send_reset(id),
         t.wrote(id).len() < v.v_emitted(id).len(),
@@ -545,7 +545,7 @@ proof fn lemma_room_why(v: SpecH3Server, t: Streams, id: u64)
     assert(tx_match(t, v.pending, v.v_emitted(id), id));
     let i = choose|i: int| 0 <= i < v.pending.len() && (#[trigger] v.pending[i]).id == id;
     assert(!entry_goes(c, v.pending[i])) by {
-        reveal(h3s_flush_due);
+        reveal(h3s_write_due);
     }
     assert(t.send_room_spec(id) <= 0) by {
         lemma_unfold_v_send_room_spec(c, id);
@@ -569,7 +569,7 @@ proof fn lemma_sent_why(v: SpecH3Server, t: Streams, id: u64)
         t.wf() && t.tx_clear() && !t.stream_backlog_spec(),
         logged(v.conn),
         h3s_bytes_ok(v),
-        !h3s_flush_due(v),
+        !h3s_write_due(v, id),
         forall|j: u64| #[trigger] v.v_emitted(j).len() <= VARINT_MAX,
         !t.send_reset(id),
         t.tx_part(id) is Some,
@@ -609,7 +609,7 @@ proof fn lemma_sent_why(v: SpecH3Server, t: Streams, id: u64)
     }
 }
 
-/// RFC 9000 §4.1, §13.3: of a connection at rest whose glue can write no more, bytes of a stream never sent, with the client's credit for
+/// RFC 9000 §4.1, §13.3: of a connection at rest whose glue can write no more of the stream, bytes of a stream never sent, with the client's credit for
 /// them, wait for the client.
 pub proof fn lemma_new_why(v: SpecH3Server, id: u64)
     requires
@@ -619,7 +619,7 @@ pub proof fn lemma_new_why(v: SpecH3Server, id: u64)
         !crate::api::recovery::rec_has_backlog(v.conn.ld.now_state().v),
         !v.conn.v_stream_backlog(),
         h3s_bytes_ok(v),
-        !h3s_flush_due(v),
+        !h3s_write_due(v, id),
         forall|j: u64| #[trigger] v.v_emitted(j).len() <= VARINT_MAX,
         id % 4 == 0 || id % 4 == 3,
         high_in(v.conn, id) < v.v_emitted(id).len(),

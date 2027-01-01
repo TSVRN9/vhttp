@@ -179,7 +179,9 @@ use crate::home_retires::lemma_stays_kept;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_sent::*;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_flush_due;
+use quic::h3_server_api::{h3s_flush_due, h3s_write_due};
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::lemma_none_due;
 #[cfg(verus_keep_ghost)]
 use quic::conn::sent_frames;
 #[cfg(verus_keep_ghost)]
@@ -735,7 +737,7 @@ proof fn lemma_new_conn(cfg: SpecConfig, q: SpecQuicServer, l: Life, id: u64)
         !given_up(q.h3s.conn.ld.now_state(), PacketKind::OneRtt),
         logged(q.h3s.conn),
         wrote_as(q, l),
-        !h3s_flush_due(q.h3s),
+        !h3s_write_due(q.h3s, id),
         id % 4 == 0 || id % 4 == 3,
         q.h3s.v_emitted(id).len() > 0,
     ensures
@@ -780,7 +782,7 @@ proof fn lemma_new_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         sent_all(h, cfg, ls, run, units, k, c, x),
         all_wrote(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
         logged(run[k].slots[c].q.h3s.conn),
-        !h3s_flush_due(run[k].slots[c].q.h3s),
+        !h3s_write_due(run[k].slots[c].q.h3s, id),
     ensures
         new_held(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
@@ -856,8 +858,25 @@ pub proof fn lemma_news_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     lemma_logged(h, cfg, ls, run, units, k, c, x);
     reveal(news_quiet);
     assert forall|id: u64| #[trigger] new_held(h, cfg, ls[j], whole_of(run, units, k)[j], id) by {
+        lemma_none_due(run[k].slots[c].q.h3s, id);
         lemma_new_quiet(h, cfg, ls, run, units, k, c, x, id);
     }
+}
+
+/// The same of one stream, whatever waits of the others.
+#[verifier::spinoff_prover]
+pub proof fn lemma_news_quiet_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        outs_as(led_of(run, units, k).0, ls),
+        !h3s_write_due(run[k].slots[c].q.h3s, id),
+    ensures
+        new_held(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+{
+    hide(server_ok_run);
+    lemma_slot_wrote(h, cfg, ls, run, units, k, c, x);
+    lemma_logged(h, cfg, ls, run, units, k, c, x);
+    lemma_new_quiet(h, cfg, ls, run, units, k, c, x, id);
 }
 
 /// So a byte never sent, or an end behind one, is owed only where it is `held_up`.
@@ -869,10 +888,22 @@ pub proof fn lemma_new_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ensures
         !(owes_stream(h, cfg, a, l, id, o) && has_credit(h, cfg, l, a, id, o)),
 {
-    reveal(owes_stream);
     reveal(news_quiet);
-    reveal(new_fits);
     assert(new_held(h, cfg, l, a, id));
+    lemma_new_paid_of(h, cfg, l, a, id, o);
+}
+
+/// The same, of what is said of that stream alone.
+pub proof fn lemma_new_paid_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat)
+    requires
+        new_held(h, cfg, l, a, id),
+        is_new(h, l, a, id, o),
+        !held_up(h, cfg, l, a, id),
+    ensures
+        !(owes_stream(h, cfg, a, l, id, o) && has_credit(h, cfg, l, a, id, o)),
+{
+    reveal(owes_stream);
+    reveal(new_fits);
 }
 
 } // verus!
