@@ -410,6 +410,15 @@ pub proof fn lemma_failed_is_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         path_failed(h, cfg, l, a, x) ==> given_up(h, cfg, l, a, x) && (!validated(h, a, x) || !carried_full(h, a, x)),
 {
+    if path_failed(h, cfg, l, a, x) {
+        let n = choose|n: int| 0 <= n < a.len() && #[trigger] ask_met(h, a, n, x, false) && {
+            let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+            &&& t <= time_of(h, a)
+            &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
+            &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= quic::codes::MIN_INITIAL_DATAGRAM
+        };
+        assert(ask_met(h, a, n, x, false));
+    }
 }
 
 proof fn lemma_stays_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
