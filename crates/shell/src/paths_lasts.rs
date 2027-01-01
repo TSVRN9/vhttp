@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 use crate::home_ack::{apart_all, lemma_flown_pkt};
-use crate::home_lasting::{all_lasting, all_said, lemma_counted_cat, counts, even_act, known, placed, shown_by, tallied, lemma_counted_anew, lemma_known_more, lemma_lasting_more, lemma_linked_more,
+use crate::home_lasting::{all_lasting, all_said, lemma_counted_cat, counts, even_act, known, placed, shown_by, tallied, lemma_known_more, lemma_lasting_more, lemma_linked_more,
     lemma_linked_none, lemma_linked_step, lemma_rec_even, level, linked};
 use crate::judged_run::{lemma_far, lemma_flights_cat, lemma_flights_marks, lemma_flights_put, lemma_judged_weave, lemma_pkts_cat, starts_at};
 use crate::master::*;
@@ -99,6 +99,7 @@ use quic::api_spec::ld_fold::detects;
 use quic::payload::PacketKind;
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
+use quic::api::recovery::controller_takes;
 
 verus! {
 
@@ -196,6 +197,253 @@ proof fn lemma_begins(h: Seq<Ev>, a: Seq<Act>, big: Seq<Act>)
     }
 }
 
+/// While a lot of the application space is being taken, no earlier `Persist` to `x`, the first path's address, had one of its packets counted:
+/// persistent congestion of the first path is judged at a lot's last packet only, and one judged before that is of another path.
+#[verifier::opaque]
+pub open spec fn mid_clean(a: Seq<Act>, v: quic::api_spec::conn_api::SpecRecovery, x: Addr) -> bool {
+    let b = v.backlog[0];
+    v.backlog.len() > 0 && b.next > 0 && b.space >= 2 ==> forall|y: int, n: int| 0 <= y < b.records.len() - 1 && 0 <= n < a.len() && (#[trigger] a[n]) == (Act::Persist { to: x })
+        ==> !is_counted(a.take(n), space_kind(b.space), (#[trigger] b.records[y]).pn)
+}
+
+/// Acts with no `Persist` keep it.
+proof fn lemma_mid_more(a: Seq<Act>, ys: Seq<Act>, v: quic::api_spec::conn_api::SpecRecovery, x: Addr)
+    requires
+        mid_clean(a, v, x),
+        forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Persist),
+    ensures
+        mid_clean(a + ys, v, x),
+{
+    reveal(mid_clean);
+    let b = v.backlog[0];
+    if v.backlog.len() > 0 && b.next > 0 && b.space >= 2 {
+        assert forall|y: int, n: int| 0 <= y < b.records.len() - 1 && 0 <= n < (a + ys).len() && (#[trigger] (a + ys)[n]) == (Act::Persist { to: x }) implies !is_counted(
+            (a + ys).take(n), space_kind(b.space), (#[trigger] b.records[y]).pn) by {
+            if n >= a.len() {
+                assert((a + ys)[n] == ys[n - a.len()]);
+            }
+            assert(a[n] == (a + ys)[n]);
+            assert((a + ys).take(n) =~= a.take(n));
+        }
+    }
+}
+
+/// What a lot gets mid-way is judged of paths other than the first.
+proof fn lemma_mid_aim(w: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, m: Map<PathId, Addr>, n: int)
+    requires
+        b.space >= 2,
+        b.next + 1 < b.records.len(),
+        0 <= n <= b.records.len(),
+        addrs_apart(m),
+        forall|j: int| 0 <= j < b.records.len() ==> m.contains_key((#[trigger] b.records[j]).path),
+    ensures
+        forall|z: int| 0 <= z < persist_acts(w, b, m, n).len() ==> (#[trigger] persist_acts(w, b, m, n)[z]) != (Act::Persist { to: m[0] }),
+    decreases n,
+{
+    if n > 0 {
+        lemma_mid_aim(w, b, m, n - 1);
+        let q = b.records[n - 1].path;
+        assert(m.contains_key(q));
+        if persists_on(w, b, q) {
+            if q == 0 {
+                assert(quic::api::recovery::pc_before(b, 0) == quic::api::recovery::pc_upto(b));
+                assert(false);
+            }
+            crate::paths_calm::lemma_own_slot(m, q);
+            assert(m.contains_key(0));
+            assert(m[q] != m[0]);
+        }
+    }
+}
+
+/// A lot that is begun after a step was first before it.
+proof fn lemma_mid_front(s: LdState, act: LdAct, t: LdState, r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        s == r.at(i) && act == r.steps[i].act && t == r.at(i + 1),
+        t.v.backlog.len() > 0 && t.v.backlog[0].next > 0,
+    ensures
+        ({
+            let (p, q) = (s.v.backlog, t.v.backlog);
+            &&& p.len() > 0 && q[0].records == p[0].records && q[0].space == p[0].space && q[0].next <= p[0].next + 1
+            &&& act is Pump || q == p || q.drop_last() == p
+        }),
+{
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert(r.steps[i].to == t);
+    quic::api_spec::ld_anew::lemma_queue_moves(s, act, t);
+    quic::api_spec::ld_anew::lemma_begun(r, i);
+    let (p, q) = (s.v.backlog, t.v.backlog);
+    if q == p {
+    } else if q.len() == p.len() + 1 && q.drop_last() == p && q.last().next == 0 {
+        assert(p.len() > 0);
+        assert(q.drop_last()[0] == q[0]);
+    } else {
+        assert(p.len() > 0 && act is Pump);
+        if p[0].next + 1 >= p[0].records.len() {
+            assert(q == p.skip(1));
+            assert(q[0] == p[1]);
+            assert(p[1].next == 0);
+        } else {
+            assert(q == p.update(0, quic::api_spec::conn_api::SpecRecBatch { next: p[0].next + 1, ..p[0] }));
+        }
+    }
+}
+
+/// Every step keeps it.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        crate::home_lasting::tallied(a, r, i),
+        mid_clean(a, r.at(i).v, m[0]),
+        r.steps[i].act is Pump ==> addrs_apart(m) && batch_known(r.at(i).v, m),
+    ensures
+        mid_clean(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r.at(i + 1).v, m[0]),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    let ys = step_acts(s, act, r.steps[i].to, m);
+    let x = m[0];
+    quic::api_spec::ld_after::lemma_step_at(r, i);
+    assert(r.steps[i].to == t);
+    quic::api_spec::ld_anew::lemma_queue_moves(s, act, t);
+    lemma_fit(r, i);
+    let (p, q) = (s.v.backlog, t.v.backlog);
+    let y0 = q[0];
+    if q.len() > 0 && y0.next > 0 && y0.space >= 2 {
+        // the lot is the one that was first
+        lemma_mid_front(s, act, t, r, i);
+        let b = p[0];
+        let k = space_kind(b.space);
+        assert(b.space < 3) by {
+            reveal(rec_inv);
+        }
+        assert forall|y: int, n: int| 0 <= y < b.records.len() - 1 && 0 <= n < (a + ys).len() && (#[trigger] (a + ys)[n]) == (Act::Persist { to: x }) implies !is_counted(
+            (a + ys).take(n), k, (#[trigger] b.records[y]).pn) by {
+            if n < a.len() {
+                assert((a + ys)[n] == a[n]);
+                assert((a + ys).take(n) =~= a.take(n));
+                if b.next > 0 {
+                    reveal(mid_clean);
+                } else if is_counted(a.take(n), k, b.records[y].pn) {
+                    lemma_counted_cat(a.take(n), a.skip(n));
+                    assert(a.take(n) + a.skip(n) =~= a);
+                    assert(is_counted(a, k, b.records[y].pn));
+                    assert(quic::api_spec::ld_anew::drawn(r, i, k, b.records[y].pn)) by {
+                        reveal(crate::home_lasting::tallied);
+                    }
+                    quic::api_spec::ld_anew::theorem_next_undrawn(r, i, k, y);
+                }
+            } else {
+                assert((a + ys)[n] == ys[n - a.len()]);
+                assert(act is Pump);
+                assert(controller_takes(s.v) is Some);
+                quic::api_spec::ld_fold::lemma_pump_queue(s.v, t.v, act->Pump_mad, act->Pump_now);
+                if b.next + 1 >= b.records.len() {
+                    quic::api_spec::ld_anew::lemma_begun(r, i);
+                    assert(q == p.skip(1));
+                    assert(q[0] == p[1]);
+                    assert(false);
+                }
+                lemma_mid_aim(t.v, b, m, b.next + 1int);
+                assert(false);
+            }
+        }
+    }
+    reveal(mid_clean);
+}
+
+/// The act that says where the connection is keeps it.
+proof fn lemma_turned_mid(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, v: quic::api_spec::conn_api::SpecRecovery, x: Addr)
+    requires
+        0 < i <= a.len(),
+        mid_clean(a, v, x),
+    ensures
+        mid_clean(turned(a, i, to), v, x),
+{
+    reveal(mid_clean);
+    let c = turned(a, i, to);
+    let b = v.backlog[0];
+    if v.backlog.len() > 0 && b.next > 0 && b.space >= 2 {
+        assert forall|y: int, n: int| 0 <= y < b.records.len() - 1 && 0 <= n < c.len() && (#[trigger] c[n]) == (Act::Persist { to: x }) implies !is_counted(
+            c.take(n), space_kind(b.space), (#[trigger] b.records[y]).pn) by {
+            lemma_turned_take(a, i, to, n);
+            let o = if n < i { n } else { n - 1 };
+            assert(n != i);
+            assert(a[o] == c[n]);
+            if n >= i {
+                lemma_turned_decided(h, a.take(o), i, to);
+            }
+            assert(!is_counted(a.take(o), space_kind(b.space), b.records[y].pn));
+        }
+    }
+}
+
+proof fn lemma_strayed_mid(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>, v: quic::api_spec::conn_api::SpecRecovery, x: Addr)
+    requires
+        mid_clean(a, v, x),
+    ensures
+        mid_clean(strayed(old, u, new, c, a), v, x),
+{
+    if strays(old, u, new, c) && a.len() > 0 {
+        lemma_turned_last(a, a.len() as int, road(new, c));
+        lemma_turned_mid(h, a, a.len() as int, road(new, c), v, x);
+    }
+}
+
+proof fn lemma_roaded_mid(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: ConnId, a: Seq<Act>, n: int, v: quic::api_spec::conn_api::SpecRecovery, x: Addr)
+    requires
+        0 <= n,
+        mid_clean(a, v, x),
+    ensures
+        mid_clean(roaded(old, new, c, a, n), v, x),
+{
+    if on_road(old, new, c) {
+        reveal(pathed);
+        lemma_last_opened(a, n);
+        let i = last_opened(a, n);
+        if i > 0 {
+            lemma_turned_mid(h, a, i, road(new, c), v, x);
+        }
+    }
+}
+
+/// So do the acts of a unit, with what says where the connection is.
+proof fn lemma_ended_mid(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, a: Seq<Act>, n: int, v: quic::api_spec::conn_api::SpecRecovery, x: Addr)
+    requires
+        0 <= n,
+        mid_clean(a, v, x),
+    ensures
+        mid_clean(strayed(old, u, new, c, roaded(old, new, c, a, n)), v, x),
+{
+    lemma_roaded_mid(h, old, new, c, a, n, v, x);
+    lemma_strayed_mid(h, old, u, new, c, roaded(old, new, c, a, n), v, x);
+}
+
+/// Acts decided as the steps were, of steps that pump nothing, have no `Persist`.
+proof fn lemma_bare_mid(a: Seq<Act>, r: LdRun, x: Addr)
+    requires
+        unpumped(r, 0),
+        linked(a, r, r.steps.len() as int),
+    ensures
+        mid_clean(a, r.now_state().v, x),
+{
+    reveal(mid_clean);
+    let v = r.now_state().v;
+    let b = v.backlog[0];
+    assert forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) == (Act::Persist { to: x }) implies false by {
+        assert(crate::home_lasting::tallied(a, r, r.steps.len() as int)) by {
+            reveal(linked);
+        }
+        reveal(crate::home_lasting::tallied);
+        assert(a[n] is Persist);
+        let w = choose|w: int| w < r.steps.len() && #[trigger] crate::home_lasting::shown_by(a, r, n, w);
+        assert(r.steps[w].act is Pump);
+    }
+}
+
 /// A pump of the unit's calm beginning.
 #[verifier::spinoff_prover]
 proof fn lemma_walk_pump(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, m0: Map<PathId, Addr>, b: Seq<Act>,
@@ -206,6 +454,7 @@ proof fn lemma_walk_pump(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
         r.steps[i].act is Pump,
         linked(a, r, i),
         all_lasting(h, cfg, l, a),
+        mid_clean(a, r.at(i).v, m[0]),
         calm_from(h, cfg, l, b, a, r, m, e.steps.len() as int, i),
         (a + pump_acts(r.at(i).v, r.at(i + 1).v, mad, m)).is_prefix_of(big),
         n_sent(r, i) <= flights(h, a).len(),
@@ -250,7 +499,10 @@ proof fn lemma_walk_pump(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
         assert(crate::home_lasting::tallied(a, r, i)) by {
             reveal(linked);
         }
-        lemma_walk_counted(a, c, r, i);
+        assert(m.contains_key(0)) by {
+            reveal(grounds);
+        }
+        lemma_walk_counted(a, c, r, i, m[0]);
         if x.lost && pc_due(s.v, x) {
             lemma_walk_ripe(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, c);
         }
@@ -291,6 +543,7 @@ proof fn lemma_walk_ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
         }),
         ld_ok(r),
         crate::home_lasting::tallied(a, r, i),
+        mid_clean(a, r.at(i).v, m[0]),
         c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
     ensures
         crate::paths_lasting::ripe(h, cfg, l, a.push(c), r, i, m),
@@ -316,7 +569,10 @@ proof fn lemma_walk_ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
     assert(tagged(h, a1, r, t.cc, x)) by {
         lemma_walk_tagged(h, cfg, l, e, r, m, m0, b, big, p, mad, tail, i);
     }
-    lemma_walk_counted(a, c, r, i);
+    assert(0 <= i < r.steps.len()) by {
+        reveal(grounds);
+    }
+    lemma_walk_counted(a, c, r, i, m[0]);
     assert forall|q: PathId| #[trigger] persists_on(t, x, q) && m.contains_key(q) implies level(h, cfg, l, a1, m[q], t.rtt[q], mad) && crate::paths_lasting::counted_at(a1, x, q, m[q]) by {
         lemma_walk_level(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, c, q);
     }
@@ -325,10 +581,10 @@ proof fn lemma_walk_ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
 /// A take counts what is taken of the batch, and where persistent congestion is judged at it, one of each two that show it was not at
 /// an earlier `Persist`.
 #[verifier::spinoff_prover]
-proof fn lemma_walk_counted(a: Seq<Act>, c: Act, r: LdRun, i: int)
+proof fn lemma_walk_counted(a: Seq<Act>, c: Act, r: LdRun, i: int, x0: Addr)
     requires
         ld_ok(r),
-        quic::api_spec::ld_path::homed(r, 0),
+        mid_clean(a, r.at(i).v, x0),
         0 <= i < r.steps.len(),
         crate::home_lasting::tallied(a, r, i),
         r.steps[i].act is Pump && r.at(i).v.teardown == 0 && r.at(i).v.backlog.len() > 0,
@@ -337,7 +593,7 @@ proof fn lemma_walk_counted(a: Seq<Act>, c: Act, r: LdRun, i: int)
         c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
     ensures
         forall|y: int| 0 <= y <= r.at(i).v.backlog[0].next ==> is_counted(a.push(c), space_kind(r.at(i).v.backlog[0].space), (#[trigger] r.at(i).v.backlog[0].records[y]).pn),
-        forall|q: PathId, x: Addr| (r.at(i).v.backlog[0].space < 2 || q != 0 || r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len())
+        forall|q: PathId, x: Addr| (r.at(i).v.backlog[0].space < 2 || q != 0 || (r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len() && x == x0))
             ==> #[trigger] crate::paths_lasting::counted_at(a.push(c), r.at(i).v.backlog[0], q, x),
 {
     let v = r.at(i).v;
@@ -359,7 +615,7 @@ proof fn lemma_walk_counted(a: Seq<Act>, c: Act, r: LdRun, i: int)
             assert(is_counted(a, k, b.records[y].pn));
         }
     }
-    assert forall|q: PathId, x: Addr| (b.space < 2 || q != 0 || b.next + 1 >= b.records.len()) implies #[trigger] crate::paths_lasting::counted_at(a1, b, q, x) by {
+    assert forall|q: PathId, x: Addr| (b.space < 2 || q != 0 || (b.next + 1 >= b.records.len() && x == x0)) implies #[trigger] crate::paths_lasting::counted_at(a1, b, q, x) by {
         if b.space < 2 || q != 0 {
             quic::api_spec::ld_anew::theorem_next_undrawn(r, i, k, b.next as int);
             assert forall|y: int, n: int| y == b.next && 0 <= n < a1.len() && (#[trigger] a1[n]) == (Act::Persist { to: x }) implies !is_counted(a1.take(n), k, (#[trigger] b.records[y]).pn) by {
@@ -370,7 +626,13 @@ proof fn lemma_walk_counted(a: Seq<Act>, c: Act, r: LdRun, i: int)
                 }
             }
         } else {
-            lemma_counted_anew(a, c, r, i);
+            assert forall|y: int, n: int| 0 <= y < b.records.len() - 1 && 0 <= n < a1.len() && (#[trigger] a1[n]) == (Act::Persist { to: x }) implies !is_counted(
+                a1.take(n), k, (#[trigger] b.records[y]).pn) by {
+                assert(a1[n] == a[n]);
+                assert(a1.take(n) =~= a.take(n));
+                assert(b.next > 0);
+                reveal(mid_clean);
+            }
         }
     }
 }
@@ -1034,12 +1296,14 @@ proof fn lemma_walk_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
         e.steps.len() <= i < r.steps.len(),
         linked(a, r, i),
         all_lasting(h, cfg, l, a),
+        mid_clean(a, r.at(i).v, m[0]),
         i < p ==> calm_from(h, cfg, l, b, a, r, m, e.steps.len() as int, i),
         (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).is_prefix_of(big),
         n_sent(r, i) <= flights(h, a).len(),
     ensures
         linked(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
         all_lasting(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)),
+        mid_clean(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r.at(i + 1).v, m[0]),
         i < p ==> calm_from(h, cfg, l, b, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, m, e.steps.len() as int, i + 1),
 {
     let o = e.steps.len() as int;
@@ -1060,6 +1324,16 @@ proof fn lemma_walk_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
         assert forall|n: int| 0 <= n < ys.len() implies !((#[trigger] ys[n]) is Persist) by {}
         lemma_lasting_more(h, cfg, l, a, ys);
     }
+    assert(crate::home_lasting::tallied(a, r, i)) by {
+        reveal(linked);
+    }
+    if r.steps[i].act is Pump {
+        assert(addrs_apart(m) && batch_known(r.at(i).v, m)) by {
+            reveal(grounds);
+            assert(batch_known(r.at(i).v, m0));
+        }
+    }
+    lemma_mid_step(a, r, i, m);
     if i < p {
         lemma_calm_step(h, cfg, l, b, a, r, m, o, i);
     }
@@ -1117,12 +1391,14 @@ proof fn lemma_walk_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdR
         e.steps.len() <= i <= j <= r.steps.len(),
         linked(a, r, i),
         all_lasting(h, cfg, l, a),
+        mid_clean(a, r.at(i).v, m[0]),
         i < p ==> calm_from(h, cfg, l, b, a, r, m, e.steps.len() as int, i),
         (a + run_acts(r, m, i, j)).is_prefix_of(big),
         n_sent(r, j) <= flights(h, a).len(),
     ensures
         linked(a + run_acts(r, m, i, j), r, j),
         all_lasting(h, cfg, l, a + run_acts(r, m, i, j)),
+        mid_clean(a + run_acts(r, m, i, j), r.at(j).v, m[0]),
         j < p ==> calm_from(h, cfg, l, b, a + run_acts(r, m, i, j), r, m, e.steps.len() as int, j),
     decreases j - i,
 {
@@ -1162,6 +1438,7 @@ proof fn lemma_walk_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
         e.steps.len() <= i <= j <= r.steps.len(),
         linked(a, r, i),
         all_lasting(h, cfg, l, a),
+        mid_clean(a, r.at(i).v, m[0]),
         a.len() == 0 ==> p <= e.steps.len(),
         i < p ==> calm_from(h, cfg, l, b, a, r, m, e.steps.len() as int, i),
         join(a, run_acts(r, m, i, j)).is_prefix_of(big),
@@ -1169,6 +1446,7 @@ proof fn lemma_walk_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
     ensures
         linked(join(a, run_acts(r, m, i, j)), r, j),
         all_lasting(h, cfg, l, join(a, run_acts(r, m, i, j))),
+        mid_clean(join(a, run_acts(r, m, i, j)), r.at(j).v, m[0]),
         j < p ==> calm_from(h, cfg, l, b, join(a, run_acts(r, m, i, j)), r, m, e.steps.len() as int, j),
 {
     if a.len() == 0 {
@@ -1178,6 +1456,9 @@ proof fn lemma_walk_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
         }
         assert(flights(h, a).len() == 0);
         lemma_linked_none(r, j);
+        assert(mid_clean(Seq::<Act>::empty(), r.at(j).v, m[0])) by {
+            reveal(mid_clean);
+        }
     } else {
         lemma_walk_range(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, j);
     }
@@ -1194,6 +1475,7 @@ proof fn lemma_walk_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Se
         all_lasting(h, cfg, l, put(a, y)),
         even_act(y) && calm_from(h, cfg, l, b, a, r, m, o, i) ==> calm_from(h, cfg, l, b, put(a, y), r, m, o, i),
         a.is_prefix_of(put(a, y)),
+        mid_clean(a, r.at(i).v, m[0]) ==> mid_clean(put(a, y), r.at(i).v, m[0]),
 {
     hide(rtt);
     hide(run_acts);
@@ -1204,6 +1486,9 @@ proof fn lemma_walk_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Se
         assert(d =~= a + ys);
         lemma_linked_more(a, ys, r, i);
         lemma_lasting_more(h, cfg, l, a, ys);
+        if mid_clean(a, r.at(i).v, m[0]) {
+            lemma_mid_more(a, ys, r.at(i).v, m[0]);
+        }
         assert(d.take(a.len() as int) =~= a);
         if even_act(y) && calm_from(h, cfg, l, b, a, r, m, o, i) {
             assert(even_act(z));
@@ -1254,6 +1539,7 @@ proof fn lemma_walk_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdR
         unpumped(r, p),
         linked(b, r, e.steps.len() as int),
         all_lasting(h, cfg, l, b),
+        mid_clean(b, r.at(e.steps.len() as int).v, m[0]),
         b.len() == 0 ==> p <= e.steps.len(),
         all_said(xs) || p <= stop(r, tx, e.steps.len() as int, xs, 0),
         0 <= n <= xs.len(),
@@ -1261,6 +1547,7 @@ proof fn lemma_walk_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdR
     ensures
         linked(weave(r, m, tx, e.steps.len() as int, b, xs, n), r, stop(r, tx, e.steps.len() as int, xs, n)),
         all_lasting(h, cfg, l, weave(r, m, tx, e.steps.len() as int, b, xs, n)),
+        mid_clean(weave(r, m, tx, e.steps.len() as int, b, xs, n), r.at(stop(r, tx, e.steps.len() as int, xs, n)).v, m[0]),
         stop(r, tx, e.steps.len() as int, xs, n) < p ==> calm_from(h, cfg, l, b, weave(r, m, tx, e.steps.len() as int, b, xs, n), r, m,
             e.steps.len() as int, stop(r, tx, e.steps.len() as int, xs, n)),
         weave(r, m, tx, e.steps.len() as int, b, xs, n).len() == 0 ==> p <= e.steps.len(),
@@ -1341,11 +1628,13 @@ pub proof fn lemma_walk_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r:
         unpumped(r, p),
         linked(b, r, e.steps.len() as int),
         all_lasting(h, cfg, l, b),
+        mid_clean(b, r.at(e.steps.len() as int).v, m[0]),
         b.len() == 0 ==> p <= e.steps.len(),
         all_said(xs) || p <= stop(r, tx, e.steps.len() as int, xs, 0),
     ensures
         linked(woven(r, m, tx, e.steps.len() as int, b, xs), r, r.steps.len() as int),
         all_lasting(h, cfg, l, woven(r, m, tx, e.steps.len() as int, b, xs)),
+        mid_clean(woven(r, m, tx, e.steps.len() as int, b, xs), r.now_state().v, m[0]),
 {
     hide(run_acts);
     hide(nth_mark);
@@ -2341,12 +2630,27 @@ proof fn lemma_lasting_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     assert(ld_ok(r) && o <= p <= r.steps.len()) by {
         reveal(grounds);
     }
+    assert(addrs_apart(m0)) by {
+        lemma_was_open(h, cfg, run, units, i, c);
+        assert(run_ok(h, cfg, run, units)) by {
+            reveal(server_ok_run);
+        }
+        crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
+        reveal(crate::slot_paths::slots_on_paths);
+        assert(run[i].slots.dom().contains(c));
+    }
+    assert(r.at(o) == e.now_state() && m.contains_key(0) && m0.contains_key(0) && m[0] == m0[0]) by {
+        reveal(grounds);
+    }
     lemma_walk_woven(h, cfg, l, e, r, m, m0, b, p, mad, tx, xs);
     assert(b.len() <= big.len()) by {
         lemma_woven_begins(r, m, tx, o, b, xs);
     }
     lemma_roaded_lasting(h, cfg, l, old, new, c, big, b.len() as int, r);
     lemma_strayed_lasting(h, cfg, l, old, u, new, c, roaded(old, new, c, big, b.len() as int), r);
+    let v = r.now_state().v;
+    lemma_ended_mid(h, old, u, new, c, big, b.len() as int, v, m[0]);
+    assert(whole_of(run, units, i + 1)[j] == a && w2.who[c] == j);
     assert(lasting_slot(h, cfg, ls[j], a, new.slots[c].q)) by {
         reveal(lasting_slot);
     }
@@ -2356,6 +2660,7 @@ proof fn lemma_lasting_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 pub open spec fn view_lasts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> bool {
     let j = led_of(run, units, i).0.who[c];
     &&& lasting_slot(h, cfg, ls[j], whole_of(run, units, i)[j], run[i].slots[c].q)
+    &&& mid_clean(whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state().v, run[i].slots[c].addrs[0])
 }
 
 /// ... a unit that hears.
@@ -3103,6 +3408,7 @@ proof fn lemma_lasting_born(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         reveal(led_next);
     }
     lemma_bare_woven(h, cfg, ls[j], r, m, tx, xs);
+    lemma_bare_mid(a, r, m[0]);
     assert(lasting_slot(h, cfg, ls[j], a, q)) by {
         reveal(lasting_slot);
     }
