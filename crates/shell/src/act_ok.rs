@@ -2005,6 +2005,7 @@ proof fn lemma_gone_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
+    hide(crate::gone_idle::gone_excused);
     let at = l.acts[n]->Gone_at;
     reveal(act_fine);
     assert(crate::gone_idle::gone_excused(h, cfg, l, l.acts.take(n), at) || gone_ok(h, cfg, l, l.acts.take(n))) by {

@@ -149,6 +149,7 @@ proof fn lemma_verdict_pkt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
 }
 
 /// A packet found after the first `i` acts is the one found after the first `m` (split from `lemma_taken_ok` for the rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_same_pkt(h: Seq<Ev>, a: Seq<Act>, i: int, m: int, k: PacketKind, pn: u64)
     requires
         0 <= i < m <= a.len(),

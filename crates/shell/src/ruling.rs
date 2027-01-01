@@ -495,6 +495,7 @@ proof fn lemma_rtt_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act
 }
 
 /// A lost packet's estimate is the one of its path, after the acts of recovery too.
+#[verifier::spinoff_prover]
 proof fn lemma_lost_est(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, us: Seq<Act>, est: Map<PathId, SpecPathRtt>, f: Fate)
     requires
         y is Opened,
