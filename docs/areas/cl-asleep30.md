@@ -26,6 +26,4 @@ Of the second missing thing of the plan, by reading the code: a queued connectio
 `pq_call`, and the shell has no lemma that at a clock read every byte handed to a queued connection has been sent (the proofs that a byte
 is not owed take `!work_due`). Both are needed before `keeps` may take `Stream`.
 
-Found on the way: a stream we reset still has send room, so `flush` spends one of its sixteen writes, and bytes of its budget, to drop each
-write queued for it. With many such entries ahead of a live response, one flush hands on nothing. It ends (7 flushes at most), but that
-does not fit the 5 pumps `master::moves` leaves.
+Writes of reset streams are not in the way: `sweep_flush` drops them (`sweep`) before `flush` looks at the queue.
