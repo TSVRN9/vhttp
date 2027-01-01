@@ -26,3 +26,9 @@ Witness: `critic::gone::lemma_stale_token_rejects`. The near case that stays exc
 ## Still open
 
 Cases 2, 3 and 4 of `cl-shutrest4.md`, untouched. `gone_excused` is still not false at one address.
+
+## Checked
+
+The changed modules and their users, seeds 0 to 4 (`quick.sh`'s Verus flags, all the modules in one run per seed): 825 verified, 0 errors each; the
+dearest fn is `shut_why::lemma_acts_grow`, 7.5M of 8M (not changed here). `cargo test -p shell` passes, and the gates run by hand but for
+`check-quotes`, red only on quotes in `tls` and `wire`, which this branch does not touch. Not run: a whole crate, ct-check, prepush.
