@@ -253,8 +253,6 @@ proof fn lemma_stop_spec(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         run[k].slots[c].q.h3s.conn.v_close_spec() is Some,
 {
-    hide(server_ok_run);
-    hide(run_ok);
     hide(led_of);
     crate::drain_told::lemma_told_upto(h, cfg, run, units, k);
     reveal(crate::drain_told::all_told);
@@ -276,10 +274,6 @@ proof fn lemma_stop_shown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         slot_shown(h, cfg, run, units, ts, k, c, j),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(run_told);
-    hide(crate::over_why::close_moves);
     hide(led_of);
     lemma_stop_spec(h, cfg, run, units, k, c);
     crate::over_why::lemma_closing_end(h, cfg, run, units, ts, k, c);
@@ -306,10 +300,8 @@ proof fn lemma_stop_code(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }),
         run[m + 1].slots[c].q.h3s.conn.v_close_spec() is Some,
 {
-    hide(server_ok_run);
     hide(ender_said);
     hide(close_known);
-    hide(crate::over_why::close_moves);
     assert(run_ok(h, cfg, run, units) && run_told(h, cfg, run, units, ts) && server_ok_run(h, cfg, run, units)) by {
         reveal(crate::gone_lift::lift_from);
         reveal(run_told);
@@ -343,7 +335,6 @@ proof fn lemma_stop_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(close_known);
     hide(ender_said);
     hide(alike);
-    hide(crate::over_why::close_moves);
     let l = ls[j];
     let f = whole_of(run, units, m + 1)[j];
     let a1 = led_of(run, units, m + 1).0.ls[j].acts;
@@ -370,7 +361,6 @@ proof fn lemma_stop_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         ts[j].acts.len() > 0,
         ls[j].acts.len() > 0,
 {
-    hide(run_told);
     hide(whole_of);
     hide(led_of);
     hide(strip);
@@ -426,7 +416,6 @@ proof fn lemma_stop_part(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         units[m] is Part,
         run[m].slots.contains_key(c),
 {
-    hide(server_ok_run);
     reveal(ender_said);
     assert(server_ok_run(h, cfg, run, units)) by {
         reveal(crate::gone_lift::lift_from);
@@ -449,7 +438,6 @@ proof fn lemma_acts_grew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         j < led_of(run, units, m + 1).0.ls.len(),
         led_of(run, units, m).0.ls[j].acts.len() <= led_of(run, units, m + 1).0.ls[j].acts.len(),
 {
-    hide(server_ok_run);
     let (w, w2) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
     crate::judged_run::lemma_unit_at(h, cfg, run, units, m);
     assert(grows(w.ls, w2.ls)) by {
@@ -472,7 +460,6 @@ proof fn lemma_stop_place(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         last_word(led_of(run, units, i).0.ls[j].acts, v, led_of(run, units, m).0.ls[j].acts.len()),
         s + 1 <= whole_of(run, units, m + 1)[j].len(),
 {
-    hide(server_ok_run);
     reveal(ender_said);
     reveal(crate::gone_lift::lift_from);
     assert(server_ok_run(h, cfg, run, units)) by {
