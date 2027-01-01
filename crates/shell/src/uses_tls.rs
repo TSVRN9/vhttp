@@ -556,6 +556,46 @@ pub(crate) proof fn lemma_has_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     reveal(wholes);
 }
 
+/// The unit that ended the connection of life `j`, and that the acts until then are the first of those until view `i`.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int) -> (m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c) && !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len(),
+    ensures
+        ({
+            let (a, f) = (whole_of(run, units, i)[j], whole_of(run, units, m + 1)[j]);
+            &&& ends_unit(run, m, i, c)
+            &&& led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j
+            &&& 0 <= j < led_of(run, units, m + 1).0.ls.len() && j < whole_of(run, units, i).len() && j < whole_of(run, units, m + 1).len()
+            &&& f.len() <= a.len() && a.take(f.len() as int) == f
+            &&& a.len() > 0 && led_of(run, units, i).0.ls[j].acts.len() > 0
+        }),
+{
+    hide(server_ok_run);
+    let (a, b) = (whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
+    lemma_run_len(h, cfg, run, units);
+    let m = lemma_ends_unit(h, cfg, run, units, i, c);
+    assert(run[m + 1].slots.contains_key(c)) by {
+        assert(stays(run, c, m + 1, i));
+    }
+    crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
+    lemma_has_life(h, cfg, run, units, m + 1, j);
+    lemma_has_life(h, cfg, run, units, i, j);
+    lemma_ender_acts(h, cfg, run, units, ls, i, m, c, j);
+    let f = whole_of(run, units, m + 1)[j];
+    assert(b.len() > 0 && a.len() > 0) by {
+        let b1 = led_of(run, units, m + 1).0.ls[j].acts;
+        assert(b.take(b1.len() as int).len() == b1.len());
+        assert(a.take(f.len() as int).len() == f.len());
+    }
+    m
+}
+
 /// The life's first act at view `i` is a packet's, and what its acts say of the clock and the client's address.
 #[verifier::spinoff_prover]
 proof fn lemma_tls_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, j: int, x: Addr)
@@ -647,21 +687,7 @@ pub(crate) proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert(run_told(h, cfg, run, units, ls)) by {
         reveal(run_told);
     }
-    lemma_run_len(h, cfg, run, units);
-    let m = lemma_ends_unit(h, cfg, run, units, i, c);
-    assert(run[m + 1].slots.contains_key(c)) by {
-        assert(stays(run, c, m + 1, i));
-    }
-    crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
-    lemma_has_life(h, cfg, run, units, m + 1, j);
-    lemma_has_life(h, cfg, run, units, i, j);
-    lemma_ender_acts(h, cfg, run, units, ls, i, m, c, j);
-    let f = whole_of(run, units, m + 1)[j];
-    assert(b.len() > 0 && a.len() > 0) by {
-        let b1 = led_of(run, units, m + 1).0.ls[j].acts;
-        assert(b.take(b1.len() as int).len() == b1.len());
-        assert(a.take(f.len() as int).len() == f.len());
-    }
+    let m = lemma_tls_unit(h, cfg, run, units, ls, i, c, j);
     lemma_tls_first(h, cfg, run, units, ls, ms, i, j, x);
     lemma_mk_pre(h, cfg, run, units, ms, i, m, c, j, x, e);
     m
