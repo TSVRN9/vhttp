@@ -296,6 +296,49 @@ pub(crate) proof fn lemma_ends_at(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(ends_at);
 }
 
+/// A `Read` after the packet: the connection is one HTTP/3 closed, and the acts until the `Read` count its period from those until the packet.
+#[verifier::spinoff_prover]
+proof fn lemma_packet_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, i: int, m: int, c: ConnId, v: int, j: int, x: Addr,
+    s: int, e: int, z: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        ends_unit(run, m, i, c),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        j < led_of(run, units, m).0.ls.len() && led_of(run, units, m).0.ls[j].acts.len() == v,
+        strip(whole_of(run, units, i)[j]) == strip(led_of(run, units, i).0.ls[j].acts),
+        0 <= v < led_of(run, units, i).0.ls[j].acts.len(),
+        strip(led_of(run, units, i).0.ls[j].acts.take(v)) == strip(whole_of(run, units, i)[j].take(s)),
+        z == whole_of(run, units, i)[j].take(s + 1),
+        0 <= s < e,
+        read_far(run[i].hist, whole_of(run, units, i)[j], s, e, x),
+    ensures
+        app_closing(run[m + 1].slots[c].q.h3s.conn),
+        ({
+            let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
+            &&& ended_for(g, cfg, l, a.take(e + 1), false) == kept_for(g, cfg, l, z, false)
+            &&& time_of(g, a.take(e + 1)) == time_of(g, z)
+        }),
+{
+    hide(server_ok_run);
+    reveal(read_far);
+    let (g, a, b) = (run[i].hist, whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
+    let d = a.take(e + 1);
+    assert(!is_rec(a[s]) && !is_rec(a[e]));
+    let n = lemma_place(b, a, e);
+    assert(b[n] is Read);
+    lemma_place_order(b, a, s, e, v, n);
+    lemma_read_app(h, cfg, run, units, m, i, c, j, n);
+    assert forall|k: int| s + 1 <= k < d.len() implies !((#[trigger] d[k]) is Opened) && !(d[k] is Tls) && !(d[k] is Tick) by {
+        assert(d[k] == a[k]);
+    }
+    assert(d[0] == a[0]);
+    lemma_calm_kept(g, cfg, l, d, s + 1, x);
+    assert(d.take(s + 1) =~= z);
+    assert(d.last() == a[e]);
+}
+
 /// The end the acts count, from the packet or from a `Read` after it, is over once the unit's period is: between the two they take nothing
 /// and read no clock, and a `Read` there is of a connection HTTP/3 closed, which had taken all the packet's frames.
 #[verifier::spinoff_prover]
@@ -332,19 +375,7 @@ pub(crate) proof fn lemma_packet_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     let (g, a, b) = (run[i].hist, whole_of(run, units, i)[j], led_of(run, units, i).0.ls[j].acts);
     let d = a.take(e + 1);
     if e > s {
-        assert(!is_rec(a[s]) && !is_rec(a[e]));
-        let n = lemma_place(b, a, e);
-        assert(b[n] is Read);
-        lemma_place_order(b, a, s, e, v, n);
-        lemma_read_app(h, cfg, run, units, m, i, c, j, n);
-        assert forall|k: int| s + 1 <= k < d.len() implies !((#[trigger] d[k]) is Opened) && !(d[k] is Tls) && !(d[k] is Tick) by {
-            assert(d[k] == a[k]);
-        }
-        assert(d[0] == a[0]);
-        lemma_calm_kept(g, cfg, l, d, s + 1, x);
-        assert(d.take(s + 1) =~= z);
-        assert(d.last() == a[e]);
-        assert(ended_for(g, cfg, l, d, false) == kept_for(g, cfg, l, z, false));
+        lemma_packet_read(h, cfg, run, units, l, i, m, c, v, j, x, s, e, z);
         reveal(app_kept);
     } else {
         assert(d == z);
