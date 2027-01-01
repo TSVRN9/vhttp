@@ -1,5 +1,5 @@
 //! The client's IDs by the acts (`master::progress::cid_for`) in the table of the connection that holds them (row mm-path-act, (C)).
-//! From quic's `rfc_tokens::tokens_given`. docs/areas/cl-pathact.md.
+//! From quic's `rfc_given::ids_given`. docs/areas/cl-pathact.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -14,7 +14,7 @@ use quic::api_spec::conn_view::{RxPkt, SpecConn};
 use quic::frame::SpecFrame;
 use quic::rfc_conn::{frames_of, rx_of};
 use quic::rfc_given::{all_kept, asks_floor, floor_asked, frame_kept};
-use quic::rfc_tokens::tokens_given;
+use quic::rfc_given::ids_given;
 
 verus! {
 
@@ -45,8 +45,7 @@ proof fn lemma_rx_from(l: Seq<RxPkt>, k: int) -> (r: (int, int))
 /// An ID the client gave that is not retired is recorded under its number, or given up by the connection.
 pub proof fn lemma_given_known(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, k: int)
     requires
-        tokens_given(v),
-        v.v_phase_spec() is Open,
+        ids_given(v.cids.peer_cids, v.rx_log),
         bare(frames_in(h, a)) == frames_of(rx_of(v.rx_log)),
         0 <= k < frames_in(h, a).len(),
         frames_in(h, a)[k].f matches SpecFrame::NewConnectionId { seq, .. } && !we_retired(h, a, seq),

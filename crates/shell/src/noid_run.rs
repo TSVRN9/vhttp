@@ -440,6 +440,10 @@ proof fn lemma_at(h: Seq<Ev>, cfg: SpecConfig, new: SpecServer, w: World, c: Con
     lemma_ids(h, a, b, v);
     assert(ids_kept(h, b, v, s.addrs)) by {
         assert forall|q: PathId| #[trigger] ps.has(q) && ps.path(q).dcid is Some implies addrs(h, b).contains(s.addrs[q]) by {}
+        assert(quic::api_spec::p10a::ids_logged(ps, rc, false, v.out_log)) by {
+            reveal(quic::api::conn::conn_inv);
+        }
+        reveal(quic::api_spec::p10a::ids_logged);
     }
     assert forall|q: PathId| #[trigger] ps.has(q) && s.addrs[q] == x implies ps.path(q).dcid is None by {
         assert(addrs_apart(s.addrs)) by {
@@ -447,6 +451,8 @@ proof fn lemma_at(h: Seq<Ev>, cfg: SpecConfig, new: SpecServer, w: World, c: Con
         }
         assert(s.addrs.contains_key(q));
     }
+    assert(v.v_phase_spec() is Open);
+    quic::rfc_conn::lemma_open_record(v);
     lemma_no_id(h, w.owner, w.who[c], new.hist.len() as int, b, s.q, s.addrs, x);
     lemma_no_id_skel(h, b, a, x);
 }

@@ -1885,6 +1885,25 @@ pub open spec fn record_whole(v: SpecConn) -> bool {
     &&& q.largest_rpt_spec() == 0 ==> q.received_cids().dom().contains(0)
 }
 
+/// An open connection has it whole.
+pub proof fn lemma_open_record(v: SpecConn)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+    ensures
+        record_whole(v),
+{
+    let (q, g) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)));
+    assert(q.wf() && ids_given(q, v.rx_log)) by {
+        reveal(q_tied);
+    }
+    assert(none_evicted(q) && (q.largest_rpt_spec() == 0 ==> q.received_cids().dom().contains(0))) by {
+        reveal(q_tied);
+        reveal(peer_tied);
+        lemma_zero_given(g);
+    }
+}
+
 /// A frame of `p` was in error, or was the client's CONNECTION_CLOSE: what stood behind it was not read.
 pub open spec fn stopped_short(p: SpecPlain) -> bool {
     ||| exists|q: RxQ, x: u64| #[trigger] frames_end(q, p.kind, p.dcid, p.frames, Some(x), false)
