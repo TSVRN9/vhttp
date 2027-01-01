@@ -1,4 +1,4 @@
-//! What a send needs of the paths' timers (rows mm-late-answer, mm-rec-paths): no validation on a path of the connection
+//! What a send needs of the paths' timers (row mm-rec-paths): no validation on a path of the connection
 //! is over at the server's clock (`paths_served`). The connection's due timers served give it (`lemma_later_served`), a new
 //! connection has it (`lemma_born_served`), and every call keeps it: a send begins each wait it adds (`lemma_transmit_served`),
 //! and a call that sends nothing begins none (`lemma_served_on`).

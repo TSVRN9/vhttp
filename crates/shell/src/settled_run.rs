@@ -1,4 +1,4 @@
-//! The one induction over the run that gives `chal_run::sends_settled` and `rtts_step::dg_left` (row mm-late-answer, mm-rec-paths):
+//! The one induction over the run that gives `chal_run::sends_settled` and `rtts_step::dg_left` (row mm-rec-paths):
 //! at every view, the path an open connection is on is one the acts hold failed only if its validation's time is over
 //! (`due_at`), beside the road (`road_upto`), the round trips, the challenges and their live sends (`chals_upto`, `lives_upto`)
 //! and the waits of the challenges (`waits_at`). A unit that works for a connection has served its timers first

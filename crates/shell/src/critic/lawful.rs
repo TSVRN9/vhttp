@@ -619,7 +619,7 @@ pub proof fn lemma_reverts_to_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
-/// Lawful (row mm-revert-too-small): validating the path failed, and the last validated address, where the client is by the acts, was
+/// Lawful: validating the path failed, and the last validated address, where the client is by the acts, was
 /// found to carry no 1200 bytes. The connection goes on to the newest validated address that it can use.
 pub proof fn lemma_reverts_past_a_small_path_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires

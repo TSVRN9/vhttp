@@ -443,7 +443,7 @@ pub mod paths_join;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod calm_road;
-// No validation on a path is over when the connection sends (rows mm-late-answer, mm-rec-paths).
+// No validation on a path is over when the connection sends (row mm-rec-paths).
 pub mod served_paths;
 #[cfg(verus_keep_ghost)]
 pub mod served_run;
