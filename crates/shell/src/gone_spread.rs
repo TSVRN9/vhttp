@@ -12,12 +12,11 @@ use quictls::glue::TlsCall;
 
 verus! {
 
-/// `f1` is `f0` and then the acts `xs`, the first of them next to `f0`.
+/// `f1` is `f0` and then, among recovery's, the acts `xs`.
 #[verifier::opaque]
 pub open spec fn spread(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>) -> bool {
     &&& f0.is_prefix_of(f1)
     &&& strip(f1.skip(f0.len() as int)) == strip(xs)
-    &&& xs.len() > 0 && !is_rec(xs[0]) ==> f0.len() < f1.len() && f1[f0.len() as int] == moved(f0, xs[0])
 }
 
 /// The first of acts put at their places is next to where they were put.
@@ -210,7 +209,6 @@ pub proof fn lemma_spread_intro(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>)
     requires
         f0.is_prefix_of(f1),
         strip(f1) == strip(f0) + strip(xs),
-        xs.len() > 0 && !is_rec(xs[0]) ==> f0.len() < f1.len() && f1[f0.len() as int] == moved(f0, xs[0]),
     ensures
         spread(f0, f1, xs),
 {
@@ -250,13 +248,12 @@ pub proof fn lemma_new_one(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>, v: int) -> 
     t
 }
 
-/// The first act of the unit is next to `f0`.
+/// The acts before the unit stand.
 pub proof fn lemma_spread_head(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>)
     requires
         spread(f0, f1, xs),
     ensures
         f0.is_prefix_of(f1),
-        xs.len() > 0 && !is_rec(xs[0]) ==> f0.len() < f1.len() && f1[f0.len() as int] == moved(f0, xs[0]),
 {
     reveal(spread);
 }

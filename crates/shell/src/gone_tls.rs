@@ -748,7 +748,7 @@ pub(crate) proof fn lemma_unit_strip(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     }
 }
 
-/// The unit's acts stand after the life's in their order, the first next to them: recovery's may be among them.
+/// The unit's acts stand after the life's in their order: recovery's may be among them.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_spread(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId, j: int, r0: Seq<Act>, r1: Seq<Act>)
     requires
@@ -768,28 +768,8 @@ proof fn lemma_unit_spread(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         crate::gone_spread::spread(whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], r0 + r1),
 {
     hide(server_ok_run);
-    let (w, w1) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
-    let f0 = whole_of(run, units, m)[j];
-    let f1 = whole_of(run, units, m + 1)[j];
-    let xs = r0 + r1;
-    lemma_ender_whole(h, cfg, run, units, m, c, j);
     lemma_unit_strip(h, cfg, run, units, m, j);
-    if xs.len() > 0 {
-        assert(!is_rec(xs[0]));
-        if crate::ending_heard::cuts_here(run[m], units[m], run[m + 1], w1, j) {
-            let now = units[m]->Datagram_now;
-            let e = run[m].slots[c].q.h3s.conn.ld;
-            let z = crate::woven::cut_ld(run[m], now, run[m + 1], c);
-            crate::gone_kept::lemma_cut_lead(run[m], now, run[m + 1], c);
-            crate::gone_kept::lemma_woven_first(e, z, run[m + 1].slots[c].addrs, f0, xs);
-            reveal(crate::gone_kept::after_first);
-            assert(f1.take(f0.len() as int + 1) == f0.push(moved(f0, xs[0])));
-            assert(f1[f0.len() as int] == f1.take(f0.len() as int + 1)[f0.len() as int]);
-        } else {
-            crate::gone_spread::lemma_put_head(f0, xs);
-        }
-    }
-    crate::gone_spread::lemma_spread_intro(f0, f1, xs);
+    crate::gone_spread::lemma_spread_intro(whole_of(run, units, m)[j], whole_of(run, units, m + 1)[j], r0 + r1);
 }
 
 pub(crate) proof fn lemma_call_log(p: SpecQuicServer, q: SpecQuicServer, now: u64)

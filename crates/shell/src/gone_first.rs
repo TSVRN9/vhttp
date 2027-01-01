@@ -856,6 +856,7 @@ proof fn lemma_unit_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer,
     ensures
         v == w.ls[j].acts.len(),
         !(u is Observe),
+        !(u is Pump),
         forall|t: int| v <= t < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[t]) is Sent),
         first_ended(h, cfg, l, fs[j], moved(fs[j], w2.ls[j].acts[v]), old.slots[c], new.slots[c], old.last_now),
 {
@@ -1052,6 +1053,7 @@ proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             &&& run[m + 1].slots.contains_key(c)
             &&& m < units.len() && j < w.ls.len() && !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open)
             &&& !(units[m] is Observe)
+            &&& !(units[m] is Pump)
             &&& forall|t: int| v <= t < w1.ls[j].acts.len() ==> !((#[trigger] w1.ls[j].acts[t]) is Sent)
             &&& first_ended(h, cfg, ls[j], fs[j], moved(fs[j], w1.ls[j].acts[v]), run[m].slots[c], run[m + 1].slots[c], run[m].last_now)
             &&& time_of(h, fs[j]) == run[m].last_now
@@ -1125,6 +1127,7 @@ pub(crate) proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         run[m + 1].slots.contains_key(c),
         !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         !(units[m] is Observe),
+        !(units[m] is Pump),
         first_ended(h, cfg, l, whole_of(run, units, m)[j], moved(whole_of(run, units, m)[j], led_of(run, units, m + 1).0.ls[j].acts[v]), run[m].slots[c],
             run[m + 1].slots[c], run[m].last_now),
         time_of(h, whole_of(run, units, m)[j]) == run[m].last_now,
@@ -1198,6 +1201,7 @@ proof fn lemma_ender_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         led_of(run, units, m + 1).0.ls[j].acts[v] is Opened,
         forall|t: int| v <= t < led_of(run, units, m + 1).0.ls[j].acts.len() ==> !((#[trigger] led_of(run, units, m + 1).0.ls[j].acts[t]) is Sent),
         !ends_here(run[m], units[m], run[m + 1], led_of(run, units, m + 1).0, j),
+        !(units[m] is Pump),
     ensures
         whole_of(run, units, m)[j].len() > 0,
         led_of(run, units, m).0.ls[j].acts.is_prefix_of(led_of(run, units, m + 1).0.ls[j].acts),
