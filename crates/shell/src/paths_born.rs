@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use crate::order_done::{done, lemma_done_unsent};
 use crate::exact::*;
 use crate::home::lemma_mute_push;
 use crate::home_ack::{lemma_flown_pkt, lemma_pkt_flown};
@@ -696,6 +697,30 @@ pub proof fn lemma_born_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     hide(server_ok_run);
     lemma_first_unit(h, cfg, run, units, i, c);
     reveal(born_view);
+}
+
+/// A connection's first unit leaves nothing decided undone: it sends nothing.
+#[verifier::spinoff_prover]
+pub proof fn lemma_born_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        !led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+    ensures
+        done(h, cfg, l, whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]]),
+{
+    hide(server_ok_run);
+    lemma_first_unit(h, cfg, run, units, i, c);
+    let a = whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]];
+    assert(all_bare(a)) by {
+        reveal(born_view);
+    }
+    assert forall|v: int| 0 <= v < a.len() implies !((#[trigger] a[v]) is Sent) by {
+        reveal(all_bare);
+        assert(bare(a[v]));
+    }
+    lemma_done_unsent(h, cfg, l, a);
 }
 
 /// A connection's first unit leaves it `carried`.

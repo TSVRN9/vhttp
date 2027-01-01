@@ -168,20 +168,39 @@ pub proof fn lemma_open_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
     assert forall|i: int, c: ConnId|
         0 <= i < units.len() && led_of(run, units, i).0.who.contains_key(c) && open_led(run, units, i + 1, c) && !quiet_unit(run, units, i, c)
             implies #[trigger] dg_case(run, units, i, c) by {
-        lemma_was_open(h, cfg, run, units, i, c);
-        assert(hears(run[i], units[i], run[i + 1], c));
-        if units[i] is Datagram {
-            lemma_dg_is(h, cfg, run, units, i, c);
-        } else {
-            assert(units[i] is Pump) by {
-                reveal(hears);
-            }
-            assert(run[i].slots.contains_key(c)) by {
-                lemma_at_unit(h, cfg, run, units, i);
-            }
-            assert(run[i].slots[c].q.stash is Some);
-            lemma_pg_is(h, cfg, run, units, i, c);
+        lemma_heard_is_dg(h, cfg, run, units, i, c);
+    }
+}
+
+/// A unit that reads a datagram for a slot that was there and stays open is a `dg_case`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_heard_is_dg(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        !quiet_unit(run, units, i, c),
+    ensures
+        dg_case(run, units, i, c),
+{
+    hide(server_ok_run);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    lemma_was_open(h, cfg, run, units, i, c);
+    assert(hears(run[i], units[i], run[i + 1], c));
+    if units[i] is Datagram {
+        lemma_dg_is(h, cfg, run, units, i, c);
+    } else {
+        assert(units[i] is Pump) by {
+            reveal(hears);
         }
+        assert(run[i].slots.contains_key(c)) by {
+            lemma_at_unit(h, cfg, run, units, i);
+        }
+        assert(run[i].slots[c].q.stash is Some);
+        lemma_pg_is(h, cfg, run, units, i, c);
     }
 }
 

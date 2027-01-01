@@ -5,7 +5,9 @@ use vstd::prelude::*;
 
 use crate::decided::*;
 use crate::master::*;
+use crate::paths_carry::{lemma_turned_pkts, shut};
 use crate::paths_view::decides;
+use crate::pathed::{lemma_turned_decided, turned};
 use crate::ruling::*;
 use crate::settling::*;
 use crate::theorem::*;
@@ -13,9 +15,15 @@ use crate::woven::*;
 
 verus! {
 
+/// Before each clock's reading, packet and datagram of `a`, the last packet's verdicts are all out.
+#[verifier::opaque]
+pub open spec fn all_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) is Tick || a[m] is Opened || a[m] is Sent) ==> over(h, cfg, l, a.take(m))
+}
+
 #[verifier::opaque]
 pub open spec fn done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    over(h, cfg, l, a) && all_settled(h, cfg, l, a)
+    over(h, cfg, l, a) && all_over(h, cfg, l, a)
 }
 
 /// What `done` gives of the acts before a turning act.
@@ -28,7 +36,8 @@ pub proof fn lemma_done_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         settled(h, cfg, l, a.take(n)),
 {
     reveal(done);
-    reveal(all_settled);
+    reveal(all_over);
+    lemma_over_settled(h, cfg, l, a.take(n));
 }
 
 pub proof fn lemma_done_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
@@ -37,26 +46,25 @@ pub proof fn lemma_done_none(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 {
     reveal(done);
     reveal(over);
-    reveal(all_settled);
+    reveal(all_over);
 }
 
-/// `all_settled` one act on, the acts before it all out.
-proof fn lemma_settled_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
+/// `all_over` one act on.
+proof fn lemma_over_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
     requires
-        all_settled(h, cfg, l, a),
+        all_over(h, cfg, l, a),
         y is Tick || y is Opened || y is Sent ==> over(h, cfg, l, a),
     ensures
-        all_settled(h, cfg, l, a.push(y)),
+        all_over(h, cfg, l, a.push(y)),
 {
-    reveal(all_settled);
+    reveal(all_over);
     let b = a.push(y);
-    assert forall|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) is Tick || b[m] is Opened || b[m] is Sent) implies settled(h, cfg, l, b.take(m)) by {
+    assert forall|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) is Tick || b[m] is Opened || b[m] is Sent) implies over(h, cfg, l, b.take(m)) by {
         if m < a.len() {
             assert(b.take(m) =~= a.take(m));
             assert(b[m] == a[m]);
         } else {
             assert(b.take(m) =~= a);
-            lemma_over_settled(h, cfg, l, a);
         }
     }
 }
@@ -70,7 +78,7 @@ pub proof fn lemma_done_flat(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         done(h, cfg, l, a.push(y)),
 {
     reveal(done);
-    lemma_settled_push(h, cfg, l, a, y);
+    lemma_over_push(h, cfg, l, a, y);
     assert(over(h, cfg, l, a.push(y))) by {
         let b = a.push(y);
         reveal(over);
@@ -118,7 +126,7 @@ pub proof fn lemma_done_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         done(h, cfg, l, a.push(y)),
 {
     reveal(done);
-    lemma_settled_push(h, cfg, l, a, y);
+    lemma_over_push(h, cfg, l, a, y);
     lemma_over_sent(h, cfg, l, a, y);
 }
 
@@ -180,16 +188,16 @@ pub proof fn lemma_done_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         done(h, cfg, l, a.push(o) + ys),
 {
     reveal(done);
-    lemma_settled_push(h, cfg, l, a, o);
-    lemma_settled_flats(h, cfg, l, a.push(o), ys);
+    lemma_over_push(h, cfg, l, a, o);
+    lemma_over_flats(h, cfg, l, a.push(o), ys);
 }
 
-proof fn lemma_settled_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+proof fn lemma_over_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
     requires
-        all_settled(h, cfg, l, a),
+        all_over(h, cfg, l, a),
         forall|v: int| 0 <= v < ys.len() ==> decides(#[trigger] ys[v]),
     ensures
-        all_settled(h, cfg, l, a + ys),
+        all_over(h, cfg, l, a + ys),
     decreases ys.len(),
 {
     if ys.len() == 0 {
@@ -199,10 +207,137 @@ proof fn lemma_settled_flats(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         assert forall|v: int| 0 <= v < zs.len() implies decides(#[trigger] zs[v]) by {
             assert(zs[v] == ys[v]);
         }
-        lemma_settled_flats(h, cfg, l, a, zs);
+        lemma_over_flats(h, cfg, l, a, zs);
         assert(decides(ys[ys.len() - 1]));
         assert((a + zs).push(ys.last()) =~= a + ys);
-        lemma_settled_push(h, cfg, l, a + zs, ys.last());
+        lemma_over_push(h, cfg, l, a + zs, ys.last());
+    }
+}
+
+/// Acts that send no datagram have sent no packet.
+proof fn lemma_unsent(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < a.len() ==> !((#[trigger] a[v]) is Sent),
+    ensures
+        pkts(h, a) == Seq::<Pkt>::empty(),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        assert forall|v: int| 0 <= v < b.len() implies !((#[trigger] b[v]) is Sent) by {
+            assert(b[v] == a[v]);
+        }
+        lemma_unsent(h, b);
+        assert(!(a[a.len() - 1] is Sent));
+        assert(pkts(h, a) =~= pkts(h, b));
+    }
+}
+
+pub proof fn lemma_done_unsent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < a.len() ==> !((#[trigger] a[v]) is Sent),
+    ensures
+        done(h, cfg, l, a),
+{
+    reveal(done);
+    reveal(over);
+    reveal(all_over);
+    lemma_unsent(h, a);
+    assert forall|m: int| 0 <= m < a.len() implies over(h, cfg, l, #[trigger] a.take(m)) by {
+        let b = a.take(m);
+        assert forall|v: int| 0 <= v < b.len() implies !((#[trigger] b[v]) is Sent) by {
+            assert(b[v] == a[v]);
+        }
+        lemma_unsent(h, b);
+    }
+}
+
+/// Acts that open nothing leave `fated` as it was.
+proof fn lemma_fated_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, x: Pkt)
+    requires
+        0 <= i <= a.len(),
+        shut(a, i),
+    ensures
+        fated(h, cfg, l, a, x) == fated(h, cfg, l, a.take(i), x),
+    decreases a.len() - i,
+{
+    if i == a.len() {
+        assert(a.take(i) =~= a);
+    } else {
+        let b = a.drop_last();
+        assert(b.push(a.last()) =~= a);
+        assert(!(a[a.len() - 1] is Opened));
+        lemma_unopened_push(h, cfg, l, b, a.last());
+        assert(shut(b, i)) by {
+            assert forall|v: int| i <= v < b.len() implies !((#[trigger] b[v]) is Opened) by {
+                assert(b[v] == a[v]);
+            }
+        }
+        lemma_fated_shut(h, cfg, l, b, i, x);
+        assert(b.take(i) =~= a.take(i));
+    }
+}
+
+/// A path said after the last packet opened changes nothing that it decided.
+proof fn lemma_over_turned(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 <= i <= a.len(),
+        shut(a, i),
+        over(h, cfg, l, a),
+    ensures
+        over(h, cfg, l, turned(a, i, to)),
+{
+    let b = turned(a, i, to);
+    lemma_turned_pkts(h, a, i, to);
+    lemma_turned_decided(h, a, i, to);
+    assert(shut(b, i)) by {
+        assert forall|v: int| i <= v < b.len() implies !((#[trigger] b[v]) is Opened) by {
+            if v > i {
+                assert(b[v] == a[v - 1]);
+            }
+        }
+    }
+    assert(b.take(i) =~= a.take(i));
+    reveal(over);
+    assert forall|j: int| 0 <= j < pkts(h, b).len() && (#[trigger] pkts(h, b)[j]).counts && !decided(b, pkts(h, b)[j].k, pkts(h, b)[j].pn)
+        implies fated(h, cfg, l, b, pkts(h, b)[j]) is None by {
+        let x = pkts(h, a)[j];
+        assert(!decided(a, x.k, x.pn));
+        lemma_fated_shut(h, cfg, l, a, i, x);
+        lemma_fated_shut(h, cfg, l, b, i, x);
+    }
+}
+
+pub proof fn lemma_done_turned(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 <= i <= a.len(),
+        shut(a, i),
+        done(h, cfg, l, a),
+    ensures
+        done(h, cfg, l, turned(a, i, to)),
+{
+    reveal(done);
+    lemma_over_turned(h, cfg, l, a, i, to);
+    let b = turned(a, i, to);
+    assert(all_over(h, cfg, l, b)) by {
+        reveal(all_over);
+        assert forall|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) is Tick || b[m] is Opened || b[m] is Sent) implies over(h, cfg, l, b.take(m)) by {
+            if m < i {
+                assert(b.take(m) =~= a.take(m));
+                assert(b[m] == a[m]);
+            } else {
+                assert(m > i);
+                let c = a.take(m - 1);
+                assert(b[m] == a[m - 1]);
+                assert(b.take(m) =~= turned(c, i, to));
+                assert(shut(c, i)) by {
+                    assert forall|v: int| i <= v < c.len() implies !((#[trigger] c[v]) is Opened) by {
+                        assert(c[v] == a[v]);
+                    }
+                }
+                lemma_over_turned(h, cfg, l, c, i, to);
+            }
+        }
     }
 }
 

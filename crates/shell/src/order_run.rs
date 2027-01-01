@@ -7,6 +7,20 @@ use crate::home_ack::lemma_pkt_flown;
 use crate::judged_run::lemma_flights_cat;
 use crate::master::*;
 use crate::order_done::*;
+use crate::exact::*;
+use crate::home_rtt::tps_as;
+use crate::paths_all::*;
+use crate::paths_born::lemma_born_done;
+use crate::paths_carry::carried;
+use crate::paths_cases::lemma_heard_is_dg;
+use crate::paths_heard::{dg_case, dg_of, lasting_new, lemma_dg_held, lemma_dg_next, pg_queue};
+#[cfg(verus_keep_ghost)]
+use crate::paths_q_quiet::queue_at;
+use crate::paths_run::{lasting_views, lemma_tps_upto, lemma_was_open, open_led};
+use crate::paths_unit::roads_kept;
+use crate::fits_run::roaded;
+use crate::paths_carry::shut;
+use crate::pathed::{last_opened, lemma_last_opened, on_road, pathed, road};
 use crate::paths_packet::{ledger, space_tab, view_all};
 use crate::paths_quiet::*;
 use crate::recs::{flights, recorded, tied};
@@ -27,6 +41,7 @@ use quic::api_spec::ld_rtt::lemma_rest_range;
 use quic::api_spec::ld_run::{ld_ok, ld_step, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
+use quic::route::ConnId;
 use quic::payload::PacketKind;
 
 verus! {
@@ -95,6 +110,26 @@ proof fn lemma_risen_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t:
     }
 }
 
+/// The connection said to be on another path (RFC 9000 §9).
+pub proof fn lemma_done_roaded(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, new: SpecServer, c: ConnId, a: Seq<Act>, n: int)
+    requires
+        0 <= n,
+        done(h, cfg, l, a),
+    ensures
+        done(h, cfg, l, roaded(old, new, c, a, n)),
+{
+    if on_road(old, new, c) {
+        let (from, to) = (road(old, c), road(new, c));
+        reveal(pathed);
+        lemma_last_opened(a, n);
+        let i = last_opened(a, n);
+        if pathed(new.hist, a, n, from, to) != a {
+            assert(shut(a, i));
+            lemma_done_turned(h, cfg, l, a, i, to);
+        }
+    }
+}
+
 /// A unit that reads no datagram keeps it.
 pub proof fn lemma_quiet_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t: Seq<Act>, r: LdRun, o: int, m0: Map<PathId, Addr>, m: Map<PathId, Addr>)
     requires
@@ -107,6 +142,89 @@ pub proof fn lemma_quiet_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
     lemma_risen_quiet(h, cfg, l, b, t, r, o, m0, m);
     assert forall|v: int| 0 <= v < t.len() implies !((#[trigger] t[v]) is Opened) by {}
     lemma_done_unopened(h, cfg, l, b, t);
+}
+
+/// A unit of a slot that was there.
+#[verifier::spinoff_prover]
+proof fn lemma_done_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        dg_held_upto(h, cfg, ls, run, units, i + 1),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        open_led(run, units, i + 1, c),
+        carried(h, cfg, ls, run, units, i, c),
+        queue_at(h, run, units, i, c),
+        done(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
+    ensures
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        done(h, cfg, ls[led_of(run, units, i + 1).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]]),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, i).0.who[c];
+    let (b, e, m) = (whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld, run[i].slots[c].addrs);
+    assert(view_all(h, cfg, ls[j], b, e.now_state(), m)) by {
+        reveal(carried);
+    }
+    lemma_was_open(h, cfg, run, units, i, c);
+    if quiet_unit(run, units, i, c) {
+        let t = lemma_quiet_start(h, cfg, run, units, i, c);
+        let (r, m2) = (run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+        lemma_quiet_done(h, cfg, ls[j], b, t, r, e.steps.len() as int, m, m2);
+        let g = b + t;
+        if whole_of(run, units, i + 1)[j] != g {
+            lemma_done_flat(h, cfg, ls[j], g, Act::Path { to: road(run[i + 1], c) });
+        }
+    } else {
+        lemma_heard_is_dg(h, cfg, run, units, i, c);
+        let g = dg_of(cfg, ls, run, units, h, i, c);
+        assert(roads_kept(g) && lasting_new(h, cfg, ls, run, units, i, c)) by {
+            reveal(dg_held_upto);
+        }
+        assert(pg_queue(h, run, units, i, c)) by {
+            reveal(queue_at);
+        }
+        lemma_dg_held(h, cfg, ls, run, units, i, c);
+        let a = lemma_dg_next(h, cfg, ls, run, units, i, c);
+        lemma_done_roaded(h, cfg, ls[j], run[i], run[i + 1], c, a, b.len() as int);
+    }
+}
+
+/// Every open slot at every view has nothing decided left undone, now and before each earlier turning act.
+#[verifier::spinoff_prover]
+pub proof fn lemma_done_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        dg_held(h, cfg, ls, run, units),
+        open_carried(h, cfg, ls, run, units),
+        lasting_views(h, cfg, ls, run, units),
+        0 <= k <= units.len(),
+        open_led(run, units, k, c),
+    ensures
+        done(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k == 0 {
+        assert(led_of(run, units, k).0.who =~= Map::<ConnId, int>::empty());
+    } else {
+        let i = k - 1;
+        if led_of(run, units, i).0.who.contains_key(c) {
+            lemma_was_open(h, cfg, run, units, i, c);
+            lemma_done_upto(h, cfg, ls, run, units, i, c);
+            lemma_paths_carried(h, cfg, ls, run, units);
+            lemma_tps_upto(h, cfg, ls, run, units, i);
+            lemma_tps_upto(h, cfg, ls, run, units, k);
+            lemma_news(h, cfg, ls, run, units, k);
+            lemma_held_upto(h, cfg, ls, run, units, k);
+            lemma_done_next(h, cfg, ls, run, units, i, c);
+        } else {
+            lemma_born_done(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, i, c);
+        }
+    }
 }
 
 } // verus!
