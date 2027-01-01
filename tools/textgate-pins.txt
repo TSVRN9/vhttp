@@ -1676,6 +1676,7 @@ mod crates/shell/src/lib.rs took_over ;
 mod crates/shell/src/lib.rs took_read ;
 mod crates/shell/src/lib.rs uses_silent ;
 mod crates/shell/src/lib.rs took_case ;
+mod crates/shell/src/lib.rs uses_drain ;
 mod crates/shell/src/lib.rs ended_took ;
 mod crates/shell/src/lib.rs pub pto_one ;
 mod crates/shell/src/lib.rs pub uses_hs ;

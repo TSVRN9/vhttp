@@ -32,7 +32,7 @@ pub open spec fn params_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
     }
 }
 
-/// The reasons to end a connection of which it is not proved here that they last as acts are added.
+/// The reasons to end a connection of which it is not proved here that they last as acts are added (carryover asleep-tls-end).
 pub open spec fn arms_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     spent(h, cfg, l, a)
 }
