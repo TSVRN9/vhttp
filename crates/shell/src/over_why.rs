@@ -179,6 +179,7 @@ proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
         table_why(h, cfg, ls[j], l.acts, m, wa, q),
     ensures
         exists|k: PacketKind, app: bool, c: u64| #[trigger] close_moves(h, cfg, ls[j], l.acts, m, wa, k, app, c),
+        close_moves(h, cfg, ls[j], l.acts, m, wa, PacketKind::OneRtt, (q.h3s.conn.v_close_spec()->0).0, (q.h3s.conn.v_close_spec()->0).1),
 {
     let (a, z, k) = (l.acts, ls[j], PacketKind::OneRtt);
     lemma_view_worn(h, cfg, ls, o, j, h1, l, q);
@@ -494,8 +495,11 @@ pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         ({
             let w = led_of(run, units, k).0;
             let j = w.who[c];
-            exists|s: PacketKind, app: bool, x: u64| #[trigger] close_moves(h, cfg, ls[j], w.ls[j].acts, whole(run, units, ls)[j], whole_of(run, units, k)[j],
+            &&& exists|s: PacketKind, app: bool, x: u64| #[trigger] close_moves(h, cfg, ls[j], w.ls[j].acts, whole(run, units, ls)[j], whole_of(run, units, k)[j],
                 s, app, x)
+            // ... of the close the slot holds
+            &&& close_moves(h, cfg, ls[j], w.ls[j].acts, whole(run, units, ls)[j], whole_of(run, units, k)[j], PacketKind::OneRtt,
+                (run[k].slots[c].q.h3s.conn.v_close_spec()->0).0, (run[k].slots[c].q.h3s.conn.v_close_spec()->0).1)
         }),
 {
     let w = led_of(run, units, k).0;

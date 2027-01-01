@@ -199,7 +199,7 @@ proof fn lemma_step_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 
 /// The life of the connection that unit ended has act `v` of view `i`'s right after it.
 #[verifier::spinoff_prover]
-proof fn lemma_ender_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub(crate) proof fn lemma_ender_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i < units.len(),
@@ -226,7 +226,7 @@ proof fn lemma_ender_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// A stopping server's step takes no packet: one that a life had after it, it had before.
 #[verifier::spinoff_prover]
-proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+pub(crate) proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
     requires
         server_ok_run(h, cfg, run, units),
         i < units.len(),

@@ -242,6 +242,7 @@ pub open spec fn ender_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     let (a, f) = (l.acts.drop_last(), whole_of(run, units, m + 1)[j]);
     let a1 = led_of(run, units, m + 1).0.ls[j].acts;
     &&& ends_unit(run, m, i, c) && m + 1 < units.len()
+    &&& run[m + 1].slots.contains_key(c) && run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Closing && run[m + 1].slots[c].q.h3s.conn.v_closes() == 0
     &&& led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j
     &&& 0 <= j < led_of(run, units, m + 1).0.ls.len()
     &&& strip(a1) == strip(f) && starts(a1) && starts(f)
@@ -416,7 +417,7 @@ pub(crate) proof fn lemma_halted_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
 
 /// ... out of time.
 #[verifier::spinoff_prover]
-proof fn lemma_halted_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
+pub(crate) proof fn lemma_halted_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
     s: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
@@ -644,7 +645,7 @@ proof fn lemma_halted_lasted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 
 /// Why the unit ended it, or ran out its timer.
 #[verifier::spinoff_prover]
-proof fn lemma_halted_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
+pub(crate) proof fn lemma_halted_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int, c: ConnId,
     m: int, v: int, s: int, n: int)
     requires
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
