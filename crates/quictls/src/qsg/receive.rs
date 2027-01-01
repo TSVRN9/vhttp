@@ -1666,6 +1666,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)) + x_aead() + x_stash(d@.len() as nat),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + 2 * m_h3s_receive(d@.len() as nat) + 3 * m_feed() + 2 * m_h3s_close(0) + d@.len(),
     {
+        hide(h3s_held_ok);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();

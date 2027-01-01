@@ -4621,19 +4621,7 @@ impl Connection {
             self.peer_cids.lemma_wf();
         }
         let cur = self.peer_cids.current(Tracked(bud));
-        // The current one is the only entry of its sequence number.
-        proof {
-            let (e, now) = (self.peer_cids.entries(), self.peer_cids.current_spec());
-            assert(crate::cid::peer_sorted(e));
-            let w = choose|w: int| 0 <= w < e.len() && (#[trigger] e[w]).0 == now && e[w].3 && cur@ == e[w].1@;
-            assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == now implies e[i].1@ == cur@ by {
-                if i < w {
-                    assert(e[i].0 < e[w].0);
-                } else if w < i {
-                    assert(e[w].0 < e[i].0);
-                }
-            }
-        }
+        proof { self.peer_cids.lemma_current_only(cur@); }
         let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
         let taken = self.cur_taken(a, cur.as_slice(), Tracked(bud));
         if taken && self.fresh_dcid(a, Tracked(bud)) {
