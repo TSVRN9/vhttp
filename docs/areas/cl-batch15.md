@@ -74,3 +74,12 @@ in `born_shut`'s merged ensures.
 - `lemma_tls_over` here asks where the connection was (`current_path`), so `uses_tls` shows it (`lemma_case_path`).
 - Split for the rlimit: `lemma_newborn_floor`, `lemma_time_le`, `lemma_case_path`, `lemma_head_of`.
 - pathact3's `stranded.rs` test calls `on_timeout_b` with our `ids` argument.
+
+## phase-cl-asleep24
+Merged as it stands (`lifted.rs` keeps its `pub(crate) lemma_lift_each`). `work_rest` of the server was over the cap after the earlier
+merges; its transmit and closing proof are in `work_send`.
+
+## phase-cl-joinlives 86f3125ad: not merged
+It was built on main 73abe3cd5. This branch has main's later path proofs in its own form, so the two conflict in some 90 files outside
+the mutants: over 300 places against git's own base, about 700 against 73abe3cd5, most in `paths_*`, `gone_paths*`, `road_units` and
+`server.rs`. Nothing of it is here. The way in is its owner's port onto this branch's tip, as it was ported onto 73abe3cd5.
