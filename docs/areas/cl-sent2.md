@@ -34,3 +34,5 @@ paths_fits_run, paths_heard, paths_join, paths_packet, paths_pumped, paths_unit,
 limit, each as on the base: paths_heard::lemma_from_unit 99.3%, paths_pumped::lemma_pg_of 98.6%, paths_heard::lemma_dg_no_drop 95.6%,
 paths_heard::lemma_dg_new 90.5%. act_ok::lemma_later_ok went from 0.9M to up to 6.5M with the `walked` premise, `settled` hidden;
 without that it is over the limit.
+
+Steps: every act that a view shows (39175a6d6), then the transmits after it (aa96cea44).
