@@ -110,7 +110,7 @@ pub open spec fn idle_act(x: Act) -> bool {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_settled_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+pub proof fn lemma_settled_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         settled(h, cfg, l, a),
         idle_act(x),

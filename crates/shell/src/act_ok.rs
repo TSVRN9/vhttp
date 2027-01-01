@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::order_run::viewed;
-use crate::shut_after::{lemma_shut_sent, lemma_told_why, shut_sent, told_why, walked_at};
+use crate::shut_after::{idle_since, lemma_idle_why, lemma_shut_sent, lemma_told_why, shut_sent, told_why, walked_at};
 use crate::aborted::*;
 #[allow(unused_imports)]
 use crate::came::*;
@@ -2487,7 +2487,7 @@ proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSe
     hide(told_why);
     hide(settled);
     assert forall|n: int| 0 <= n < l.acts.len() && #[trigger] walked_at(run, units, j, n) && is_turning(l.acts[n]) implies turn_done(h, cfg, l, n) by {
-        assert(viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n)) by {
+        assert(viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n) || idle_since(run, units, j, n)) by {
             reveal(walked_at);
         }
         if viewed(run, units, j, n) {
@@ -2497,8 +2497,13 @@ proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSe
             }
         } else if shut_sent(run, units, j, n) {
             lemma_shut_sent(h, cfg, l, run, units, j, n);
-        } else {
+        } else if told_why(run, units, j, n) {
             lemma_told_why(h, cfg, run, units, ls, l, j, n);
+        } else {
+            lemma_idle_why(h, cfg, l, run, units, j, n);
+            assert(may_go_on(h, cfg, l, l.acts.take(n))) by {
+                reveal(may_go_on);
+            }
         }
         reveal(turn_done);
     }

@@ -16,6 +16,7 @@ use crate::lives::*;
 use crate::master::*;
 use crate::quits_told::{lemma_close_shuts, lemma_unit_still, still_act, up};
 use crate::strip::*;
+use crate::shut_ticks::idle_act;
 use crate::theorem::*;
 use crate::woven::*;
 use quic::datagram::SpecOutPacket;
@@ -56,10 +57,18 @@ pub open spec fn told_why(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int
     exists|k: int, c: ConnId| #[trigger] told_at(run, units, j, n, k, c)
 }
 
+/// Since an act `m` that a view shows, the life took nothing in, sent nothing and recovery did nothing, up to act `n`: the first
+/// packet of the datagram that closes the connection is such an `n`, after that datagram's clock read.
+#[verifier::opaque]
+pub open spec fn idle_since(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int) -> bool {
+    let a = whole_of(run, units, units.len() as int)[j];
+    exists|m: int| 0 <= m <= n < a.len() && #[trigger] crate::order_run::viewed(run, units, j, m) && is_turning(a[m]) && forall|v: int| m <= v < n ==> idle_act(#[trigger] a[v])
+}
+
 /// Where the order of the acts is proved on every path (`act_ok::order_left`).
 #[verifier::opaque]
 pub open spec fn walked_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int) -> bool {
-    crate::order_run::viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n)
+    crate::order_run::viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n) || idle_since(run, units, j, n)
 }
 
 /// From a view at which no open connection leads a life on, it takes nothing in and only closes.
@@ -156,6 +165,44 @@ pub proof fn lemma_shut_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spec
     lemma_still_on(h, cfg, run, units, j, i, units.len() as int);
     assert forall|v: int| q <= v < l.acts.len() implies still_act(#[trigger] l.acts[v]) by {}
     lemma_tail_shuts(h, cfg, l, q, n);
+}
+
+/// What was settled stays so over idle acts.
+#[verifier::spinoff_prover]
+pub proof fn lemma_idle_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, n: int)
+    requires
+        0 <= m <= n <= l.acts.len(),
+        settled(h, cfg, l, l.acts.take(m)),
+        forall|v: int| m <= v < n ==> idle_act(#[trigger] l.acts[v]),
+    ensures
+        settled(h, cfg, l, l.acts.take(n)),
+    decreases n - m,
+{
+    hide(settled);
+    if m < n {
+        lemma_idle_on(h, cfg, l, m, n - 1);
+        assert(idle_act(l.acts[n - 1]));
+        crate::shut_ticks::lemma_settled_push(h, cfg, l, l.acts.take(n - 1), l.acts[n - 1]);
+        assert(l.acts.take(n - 1).push(l.acts[n - 1]) =~= l.acts.take(n));
+    }
+}
+
+/// So of every act that `idle_since` says, given that before each turning act that a view shows all is done (`paths_join`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_idle_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int)
+    requires
+        l.acts == whole_of(run, units, units.len() as int)[j],
+        idle_since(run, units, j, n),
+        forall|m: int| 0 <= m < l.acts.len() && #[trigger] crate::order_run::viewed(run, units, j, m) && is_turning(l.acts[m]) ==> settled(h, cfg, l, l.acts.take(m)),
+    ensures
+        settled(h, cfg, l, l.acts.take(n)),
+{
+    hide(settled);
+    hide(crate::order_run::viewed);
+    reveal(idle_since);
+    let m = choose|m: int| 0 <= m <= n < l.acts.len() && #[trigger] crate::order_run::viewed(run, units, j, m) && is_turning(l.acts[m]) && forall|v: int|
+        m <= v < n ==> idle_act(#[trigger] l.acts[v]);
+    lemma_idle_on(h, cfg, l, m, n);
 }
 
 // =====================================================================================================================
