@@ -23,3 +23,8 @@ alone: a weaker premise, no clause of the statement changed.
    `master::stays_to_close`, `reverts_to_close`).
 2. `persists_counted` or a probe (mm-persist-all).
 3. The order: `may_go_on` or `shuts` before a datagram (`order_left`; mm-rec-paths, mm-quits-settled).
+
+## Checked
+Seeds 0-4, one run per crate per seed: the changed modules, `paths_sent`'s revealers, `act_ok` and its users. All under 8M. The dearest
+(`poll_transmit_b` 91%, `paths_valid::lemma_valid_upto` and `lemma_unit_lawful` 93%) are as at phase-cl-recpaths17. cargo test and the
+textgate, escape, proof-callers, quote and comment gates pass. `scripts/carryovers.sh` was not run to the end: the clone is shallow.

@@ -375,3 +375,8 @@ and the critic lemmas that build an address from nothing then need it to share `
   and the old one's time not over" (`settled_due::lemma_due_active`). Five kinds of unit then take a few lines each.
 - **A fact of the active path that a state does not show can often come from a packet**: a wait that is over is answered by a later packet from the address (`came_from`).
 
+
+## From cl-sent1
+- **A clause on each act of a life, over the run**: `paths_fits_run::lemma_each_other` and `lemma_each_quiet` take any `p` that holds of what is no datagram (`of_sends`); what is left to write is
+  the transmit (open after, ending, closed). For where a transmit's datagrams are, `chal_went::lemma_went_settled` with `chal_unit::lemma_went_weave` has the client stay put at each of them
+  (`sent_aimed`). Look in `chal_*` before you write a lemma about the weave.
