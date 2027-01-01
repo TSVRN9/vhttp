@@ -2303,7 +2303,6 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
     lemma_bridge_drained_kept();
     lemma_bridge_burst_timed();
     lemma_bridge_pto_timed();
-    lemma_bridge_phase_spec();
 }
 
 /// `on_tls_alert_ensures`'s ensures over the views is `conn_step_on_tls_alert`.

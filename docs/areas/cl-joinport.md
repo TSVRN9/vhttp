@@ -21,14 +21,12 @@ Not ready. The shell type-checks but does not verify.
    - Redraw due: the tip serves the work's connection's timer before the work and not again after, so a packet the work logs can leave a
      due redraw at the turn's end. joinlives served it after the work.
    - A timer on a stale part (a starved draw, or an ID in both pools) arms the redraw and records nothing.
-2. `server.rs`: 11 errors at fa41a1d13 (marks at boot and stop, `redue::no_issue` into `fair`, `served_calm` through the
-   drain, three rlimits).
-3. `paths_lasts.rs` proves `paths_lasting::ripe` with persistent congestion judged at a batch's end; joinlives judges it
-   while a batch is taken, asks more of `ripe`, and no module of it proves it. A new argument is needed.
-4. Other modules that failed in the run at e285962f6: critic/get/whole, gone_pn, home_rtt, home_tidy, uses_rest (rlimit);
+2. Other modules that failed in the run at e285962f6: critic/get/whole, gone_pn, home_rtt, home_tidy, uses_rest (rlimit);
    gone_woken, home_owed, paths_counted, paths_fresh.
 
 ## Left out of joinlives (so far)
+- `paths_lasting::fresh`, and `ripe`'s clause that the path has a round-trip estimate at every earlier step: the merged `lemma_tab_shown` reads neither
+  (the tip's `vouched` gives the age of a packet).
 - The turn's note as a ground (`redue::noted`, `left_by`, `turn_left`, `half_noted`, module `left_id`): the server records no note, and the ground that
   is left is a refused draw unheard since (`redue::unheard_since`).
 - `chals_by::lemma_taken_recent` (the tip's `lemma_taken_newest` is used).
