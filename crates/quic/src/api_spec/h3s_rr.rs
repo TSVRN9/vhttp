@@ -33,6 +33,51 @@ pub open spec fn pq_rr_flush(v0: Seq<SpecPending>, v1: Seq<SpecPending>, att: Se
     &&& forall|k: int| F_CALLS <= k < v0.len() ==> k - F_CALLS < v1.len() && #[trigger] v1[k - F_CALLS] == v0[k]
 }
 
+/// What is left to hand over: each entry's bytes, and one for the entry.
+pub open spec fn pq_left(p: Seq<SpecPending>) -> int
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        0
+    } else {
+        p[0].data.len() - p[0].off + 1 + pq_left(p.skip(1))
+    }
+}
+
+pub proof fn lemma_left_push(p: Seq<SpecPending>, x: SpecPending)
+    ensures
+        pq_left(p.push(x)) == pq_left(p) + x.data.len() - x.off + 1,
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        assert(p.push(x).skip(1) =~= Seq::<SpecPending>::empty());
+        assert(pq_left(Seq::<SpecPending>::empty()) == 0);
+    } else {
+        assert(p.push(x).skip(1) =~= p.skip(1).push(x));
+        lemma_left_push(p.skip(1), x);
+    }
+}
+
+/// Every entry has something left to count.
+pub proof fn lemma_left_some(p: Seq<SpecPending>)
+    requires
+        p.len() > 0,
+        forall|i: int| 0 <= i < p.len() ==> (#[trigger] p[i]).off <= p[i].data.len(),
+    ensures
+        pq_left(p) > 0,
+    decreases p.len(),
+{
+    if p.len() > 1 {
+        assert forall|i: int| 0 <= i < p.skip(1).len() implies (#[trigger] p.skip(1)[i]).off <= p.skip(1)[i].data.len() by {
+            assert(p.skip(1)[i] == p[i + 1]);
+        }
+        lemma_left_some(p.skip(1));
+    } else {
+        assert(p.skip(1).len() == 0);
+        assert(pq_left(p.skip(1)) == 0);
+    }
+}
+
 /// Any other change of the queue: an entry still queued is no further from the front.
 pub open spec fn pq_kept_order(v0: Seq<SpecPending>, v1: Seq<SpecPending>) -> bool {
     forall|k: int, j: int, id: u64| #[trigger] pq_at(v0, k, id) && #[trigger] pq_at(v1, j, id) ==> j <= k

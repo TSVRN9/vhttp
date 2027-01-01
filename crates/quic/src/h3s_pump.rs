@@ -520,8 +520,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !r.0 ==> final(self).pend.view() == pq_rotated(old(self).pend.view(), r.1@) && r.1@ < old(self).pend.view()[0].data.len(),
             resets_new(old(self).conn.view(), final(self).conn.view(), None),
             old(b).n() - final(b).n() <= x_fstep() + x_conn(given as nat),
+            // What is left to hand over does not grow, and falls where the entry can go (`flush_moved`).
+            front_moved(old(self).conn.view(), old(self).pend.view(), final(self).conn.view(), final(self).pend.view(), given as int, r.0),
     {
         let ghost v0 = self.pend.view();
+        let ghost cb = self.conn.view();
         let (id, off, dlen, fin) = {
             let e = self.pend.at(0);
             (e.id, e.off, e.data.len(), e.fin)
@@ -559,6 +562,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(h3s_entry_ok(c1, self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
         }
         if done {
+            proof {
+                lemma_front_gone(cb, v0, c1, given as int);
+            }
             self.pend.pop_front();
             proof {
                 lemma_lag_pop(v0);
@@ -584,6 +590,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_lag_rotated(v0, (off + w) as nat);
                 crate::h3s_shed::lemma_front_turned(c1, self.h3.view(), self.es@, v0, (off + w) as nat, self.goaways as nat);
                 lemma_tx_flush(c0, c1, self.h3.view(), es0, v0, self.pend.view(), self.emitted@, given as nat, fin_now, r);
+            }
+            proof {
+                lemma_front_stayed(cb, v0, c1, given as int, w as int);
             }
             (false, Ghost((off + w) as nat))
         }
@@ -621,6 +630,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).goaways == old(self).goaways,
             final(self).held == old(self).held,
             old(b).n() - final(b).n() <= x_flush(),
+            // What is left to hand over does not grow, and falls if one of the first `F_CALLS` entries can go; those behind
+            // them move `F_CALLS` places forward (`pq_rr_flush`).
+            pq_left(final(self).pend.view()) <= pq_left(old(self).pend.view()),
+            forall|j: int| 0 <= j < old(self).pend.view().len() && j < F_CALLS && entry_goes(old(self).conn.view(), #[trigger] old(self).pend.view()[j])
+                ==> pq_left(final(self).pend.view()) < pq_left(old(self).pend.view()),
     {
         let ghost c_init = self.conn.view();
         let ghost n0 = b.n();
@@ -636,6 +650,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(v_init.skip(0) + nd =~= v_init);
             lemma_tried_none(v_init);
             lemma_resets_none(c_init, c_init);
+            lemma_moved_none(c_init, v_init);
+            assert(self.pend.wf());
         }
         while tries < F_CALLS && left > 0 && self.pend.len > 0
             invariant
@@ -665,6 +681,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 // Ruling H34F5-R3: a reserve of `h3s_small` per try left, so all `F_CALLS` tries happen (an entry over
                 // it, the one application write, takes only the surplus).
                 left >= 256 * (F_CALLS - tries),
+                flush_moved(c_init, v_init, self.conn.view(), self.pend.view(), tries as int),
+                forall|i: int| 0 <= i < v_init.len() ==> (#[trigger] v_init[i]).off <= v_init[i].data.len(),
             decreases F_CALLS - tries,
         {
             let ghost v0 = self.pend.view();
@@ -688,6 +706,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof { lemma_flush_cost(left as nat, given as nat, (F_CALLS - tries) as nat); }
             let (done, Ghost(noff)) = self.flush_front(given, Tracked(b));
             proof {
+                lemma_moved_next(c_init, v_init, c1, v0, self.conn.view(), self.pend.view(), tries as int, given as int, done);
                 lemma_pump_kept_trans(self.conn.view(), c1, c_init);
                 lemma_resets_trans(c_init, c1, self.conn.view());
                 lemma_tried_next(v_init, v0, self.pend.view(), tries as int, done, noff);
@@ -713,6 +732,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             if tries < F_CALLS {
                 assert(self.pend.view().len() == 0);
             }
+            lemma_moved_end(c_init, v_init, self.conn.view(), self.pend.view(), tries as int);
             lemma_tried_all(v_init, self.pend.view(), tries as int);
             assert forall|k: int| F_CALLS <= k < v_init.len() implies k - F_CALLS < self.pend.view().len()
                 && #[trigger] self.pend.view()[k - F_CALLS] == v_init[k] by {
@@ -721,6 +741,119 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
         }
         Ghost(att)
+    }
+}
+
+/// One try of `flush`, from `cb` and the queue `vb` to `ca` and `va`: what is left does not grow; it falls if the entry left,
+/// or if bytes were given and its stream had room; and a try that moved nothing left every stream's room.
+#[verifier::opaque]
+spec fn front_moved(cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, va: Seq<SpecPending>, given: int, done: bool) -> bool {
+    &&& pq_left(va) <= pq_left(vb)
+    &&& done ==> pq_left(va) < pq_left(vb)
+    &&& given == 0 && vb[0].off == vb[0].data.len() ==> done
+    &&& given > 0 && cb.v_send_room_spec(vb[0].id) > 0 ==> pq_left(va) < pq_left(vb)
+    &&& given > 0 && pq_left(va) == pq_left(vb) ==> forall|x: u64| #[trigger] ca.v_send_room_spec(x) == cb.v_send_room_spec(x)
+}
+
+/// The front entry popped, or put at the back from `noff` on.
+proof fn lemma_front_left(v: Seq<SpecPending>, noff: int)
+    requires
+        v.len() > 0,
+        v[0].off <= noff <= v[0].data.len(),
+    ensures
+        pq_left(v.skip(1)) == pq_left(v) - (v[0].data.len() - v[0].off + 1),
+        pq_left(pq_rotated(v, noff as nat)) == pq_left(v) - (noff - v[0].off),
+{
+    lemma_left_push(v.skip(1), SpecPending { off: noff as nat, ..v[0] });
+}
+
+/// The entry that left.
+proof fn lemma_front_gone(cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, given: int)
+    requires
+        vb.len() > 0,
+        0 <= given,
+        vb[0].off + given <= vb[0].data.len(),
+    ensures
+        forall|c: SpecConn| #[trigger] front_moved(cb, vb, c, vb.skip(1), given, true),
+{
+    reveal(front_moved);
+    lemma_front_left(vb, vb[0].off as int);
+}
+
+/// The entry put at the back, `w` of the `given` bytes taken.
+proof fn lemma_front_stayed(cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, given: int, w: int)
+    requires
+        vb.len() > 0,
+        vb[0].off + given <= vb[0].data.len(),
+        0 <= w <= given,
+        w < given ==> w == cb.v_send_room_spec(vb[0].id),
+        !(given == vb[0].data.len() - vb[0].off && w == given),
+        w == 0 && given > 0 ==> forall|x: u64| #[trigger] ca.v_send_room_spec(x) == cb.v_send_room_spec(x),
+    ensures
+        front_moved(cb, vb, ca, pq_rotated(vb, (vb[0].off + w) as nat), given, false),
+{
+    reveal(front_moved);
+    lemma_front_left(vb, vb[0].off + w);
+}
+
+/// After `t` tries of the queue `v0` from `c0`: what is left fell, or no entry tried could go and every stream has its room.
+#[verifier::opaque]
+spec fn flush_moved(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, t: int) -> bool {
+    &&& pq_left(v) <= pq_left(v0)
+    &&& pq_left(v) == pq_left(v0) ==> {
+        &&& forall|x: u64| #[trigger] c.v_send_room_spec(x) == c0.v_send_room_spec(x)
+        &&& forall|j: int| 0 <= j < t && j < v0.len() ==> !entry_goes(c0, #[trigger] v0[j])
+    }
+}
+
+proof fn lemma_moved_none(c0: SpecConn, v0: Seq<SpecPending>)
+    ensures
+        flush_moved(c0, v0, c0, v0, 0),
+{
+    reveal(flush_moved);
+}
+
+proof fn lemma_moved_next(c0: SpecConn, v0: Seq<SpecPending>, cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, va: Seq<SpecPending>, t: int, given: int, done: bool)
+    requires
+        flush_moved(c0, v0, cb, vb, t),
+        front_moved(cb, vb, ca, va, given, done),
+        0 <= t,
+        t < v0.len() ==> vb[0] == v0[t],
+        0 <= given <= vb[0].data.len() - vb[0].off,
+        vb[0].off < vb[0].data.len() ==> given > 0,
+        vb[0].off <= vb[0].data.len(),
+    ensures
+        flush_moved(c0, v0, ca, va, t + 1),
+{
+    reveal(flush_moved);
+    reveal(front_moved);
+    if pq_left(va) == pq_left(v0) {
+        assert(pq_left(vb) == pq_left(v0) && pq_left(va) == pq_left(vb) && !done);
+        assert(given > 0);
+        assert forall|x: u64| #[trigger] ca.v_send_room_spec(x) == c0.v_send_room_spec(x) by {
+            assert(cb.v_send_room_spec(x) == c0.v_send_room_spec(x));
+        }
+        assert forall|j: int| 0 <= j < t + 1 && j < v0.len() implies !entry_goes(c0, #[trigger] v0[j]) by {
+            if j == t {
+                assert(vb[0] == v0[j]);
+                assert(cb.v_send_room_spec(v0[j].id) == c0.v_send_room_spec(v0[j].id));
+            }
+        }
+    }
+}
+
+proof fn lemma_moved_end(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, t: int)
+    requires
+        flush_moved(c0, v0, c, v, t),
+        forall|i: int| 0 <= i < v0.len() ==> (#[trigger] v0[i]).off <= v0[i].data.len(),
+        t >= F_CALLS || v.len() == 0,
+    ensures
+        pq_left(v) <= pq_left(v0),
+        forall|j: int| 0 <= j < v0.len() && j < F_CALLS && entry_goes(c0, #[trigger] v0[j]) ==> pq_left(v) < pq_left(v0),
+{
+    reveal(flush_moved);
+    if v0.len() > 0 && v.len() == 0 {
+        lemma_left_some(v0);
     }
 }
 

@@ -2517,6 +2517,7 @@ pub(super) proof fn lemma_step_stream_write(old: Connection, new: Connection, id
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_rec_same(old.view_spec(), new.view_spec()),
         conn_rx_ended(old.view_spec(), new.view_spec()),
+        (r matches Ok(n) && n == 0 && data@.len() > 0) ==> new == old,
     ensures
         conn_step_stream_write(old.view_spec(), new.view_spec(), id, data@, fin, r),
 {

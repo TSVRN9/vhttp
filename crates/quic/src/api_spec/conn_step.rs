@@ -1378,6 +1378,8 @@ pub open spec fn conn_step_stream_write(
     &&& conn_hist_step(old, new, ISet::empty(), write_of(id, data, r))
     &&& conn_turn(old, new)
     &&& write_open(old.streams.streams, id, data.len(), fin, r)
+    // A write that finds no room leaves every stream's room.
+    &&& (r matches Ok(n) && n == 0 && data.len() > 0) ==> forall|x: u64| #[trigger] new.v_send_room_spec(x) == old.v_send_room_spec(x)
     &&& conn_judges_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)

@@ -404,6 +404,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             conn_rec_same(old(self).view_spec(), final(self).view_spec()),
             conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            (r matches Ok(n) && n == 0 && data@.len() > 0) ==> *final(self) == *old(self),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -442,6 +443,7 @@ impl Connection {
             write_open(old(self).streams, id, data@.len(), fin, r),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            (r matches Ok(n) && n == 0 && data@.len() > 0) ==> *final(self) == *old(self),
     {
         let ghost o = *self;
         let r = self.stream_write_part_b(id, data, fin, Tracked(bud));
@@ -530,6 +532,7 @@ impl Connection {
             write_open(old(self).streams, id, data@.len(), fin, r),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs == old(self).rs,
+            (r matches Ok(n) && n == 0 && data@.len() > 0) ==> *final(self) == *old(self),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -567,6 +570,8 @@ impl Connection {
             // QS-4b: nothing written, or a write that may end `id`'s sending part by our FIN.
             (*final(s) == *old(s) && (r matches Ok(n) ==> n == 0)) || peer_app(*old(s), *final(s), write_fin(id, data@.len(), fin, r), None, write_of(id, data@, r)),
             write_open(Some(*old(s)), id, data@.len(), fin, r),
+            // A write that finds no room changes nothing.
+            (r matches Ok(n) && n == 0 && data@.len() > 0) ==> *final(s) == *old(s),
             inits_kept(*old(s), *final(s)),
             crate::streams::grants_kept(*old(s), *final(s)),
     {

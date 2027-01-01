@@ -29,8 +29,20 @@ with `h3s_flush_due`, and the shell reads its clock before the next step. There 
 window and the client's credit have room, and no clause of `held_up` holds), and `moves::keeps` lets the backlog keep only `uses`.
 So `lives_asleep` does not hold of such a run, and the theorem says nothing of it. The server is lawful: it sends the rest in the
 next steps with no datagram from the client. Shown by `queued_bytes_owed_between_steps` (crates/quic/tests/h3_server_g.rs).
-What would close it (a change of the statement, so not made here): `keeps` takes `Stream` of a queued connection with
-`h3s_flush_due`, and `done_soon` says that so many steps move the bytes on, which needs carryover `cl-flush-ends`.
+The master statement needs no change for this: `master::moves` already lets `Duty::Stream` wait while bytes of it keep going out.
+What has to change is the proof's premise, `moves::keeps`, and only with this proved (docs/rca/2027-01-01-premise-of-a-read-between-two-steps.md):
+
+- done: one `flush` hands something on if one of its first `F_CALLS` = 16 writes can go (`pq_left` falls), and `pq_rr_flush` moves
+  the others 16 places forward;
+- not done: that a write that can go stays able to across flushes that moved nothing, so a queue of at most `H3S_PENDING_CAP` = 104
+  moves within 7 steps; that every pump turn of a queued connection flushes; that the turn sends what it handed on (`sent_owed`);
+- a bound to meet: `moves` allows 1,024 turns with nothing sent, some 3 pumps of one connection. Seven flushes do not fit. Either
+  an invariant that fewer than 48 queued writes cannot go, or `flush` passing over them without spending a write.
+
+## Repaired: two witnesses of `conn_inv` that `b2dbcf129` broke
+`ctx_sound` of the Initial context too made `api_spec::conn_vocab::sat` fail (157 verified on the base, 2 errors after). It was
+not among the modules checked then, so `Ready: b2dbcf129` and `Ready: 4a9a37512` were wrong about it. The witnesses now say that
+TLS's Handshake bytes are the context's.
 
 ## Checked
 One Verus run per crate and seed, seeds 0-4: `quic` `api_spec::{crypto_log, crypt_kept, road_early, conn_crypt}`,
