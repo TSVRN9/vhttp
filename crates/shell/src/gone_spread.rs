@@ -1,8 +1,7 @@
 //! What a unit put after a life's acts: its own acts in their order, with recovery's among them where it ended the connection by a
-//! datagram (`woven::cut_there`). So a lemma about such a unit speaks of places among the acts that are none of recovery's.
+//! packet (`woven::weave_ld`). So a lemma about such a unit speaks of places among the acts that are none of recovery's.
 use vstd::prelude::*;
 use crate::strip::{is_rec, strip, blank};
-use crate::woven::{put_all, moved};
 use crate::gone_tls::lemma_strip_cat;
 use crate::master::*;
 use crate::exact::{log_acts, seen_acts};
@@ -17,31 +16,6 @@ verus! {
 pub open spec fn spread(f0: Seq<Act>, f1: Seq<Act>, xs: Seq<Act>) -> bool {
     &&& f0.is_prefix_of(f1)
     &&& strip(f1.skip(f0.len() as int)) == strip(xs)
-}
-
-/// The first of acts put at their places is next to where they were put.
-pub proof fn lemma_put_head(b: Seq<Act>, xs: Seq<Act>)
-    requires
-        xs.len() > 0,
-        forall|t: int| 0 <= t < xs.len() ==> !is_rec(#[trigger] xs[t]),
-    ensures
-        b.len() < put_all(b, xs).len(),
-        put_all(b, xs)[b.len() as int] == moved(b, xs[0]),
-    decreases xs.len(),
-{
-    let d = xs.drop_last();
-    let f = put_all(b, d);
-    assert(!is_rec(xs.last()));
-    assert(put_all(b, xs) == f.push(moved(f, xs.last())));
-    if d.len() == 0 {
-        assert(f == b);
-    } else {
-        assert forall|t: int| 0 <= t < d.len() implies !is_rec(#[trigger] d[t]) by {
-            assert(d[t] == xs[t]);
-        }
-        lemma_put_head(b, d);
-        assert(d[0] == xs[0]);
-    }
 }
 
 /// No act of a log sends.
