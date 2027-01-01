@@ -414,7 +414,17 @@ frame of it ran and the record of the client's IDs is as they left it, unless on
 (`ran_or_ended`). `rfc_conn::lemma_closed_record`: of a datagram that closed an open connection for good, `record_whole` of it
 (`ids_given`, `none_evicted`, number 0) unless `stopped_short` of its last packet in the log.
 
-Still open, in shell: nothing calls `lemma_closed_record` yet. `no_id::lemma_in_table` and `cid_table::lemma_given_known` still take
-an Open connection; they need `record_whole` in its place, kept over the units after the close (a connection that is not open logs no
-packet; that `peer_cids` stands is not said yet), and a reason from the acts for not `stopped_short` (no frame of the last packet was
-in error). `lemma_road_timed` still assumes `unretired`.
+Shell's no-ID lemmas (`no_id::lemma_no_id` and what it calls, `cid_table::lemma_given_known`) now take `record_whole` of the
+connection, not an Open one; `noid_run` gets it from `rfc_conn::lemma_open_record`. They no longer rest on the phase.
+
+Still open for a stranded close, in shell: nothing calls `lemma_closed_record` yet. It needs: the record kept over the units after the
+close (a connection that is not open logs no packet; that `peer_cids` stands is not said yet); a reason from the acts for not
+`stopped_short`; and of `ids_kept`, that each path's record has the ID it has now, which quic's `ids_logged` says only of a connection
+that may still send. `lemma_road_timed` still assumes `unretired`.
+
+Unusable paths, by reading (nothing run). `paths_agree` has "the path is Validated iff the acts validate its address", so a validated
+address whose path cannot be used is one whose path is `mtu_failed`: `mtu_acts::lemma_too_small`. It takes four facts that no lemma
+has of a run: the statement waits no longer for the challenge than the server did; the connection's clock is not after the acts'; no
+packet opened answers the challenge given up; and no answer of 1200 bytes and no Handshake packet came from there (`!carried_full`).
+The last is false of a run (`quic/tests/path_given_up.rs`, `an_answer_to_a_challenge_no_longer_kept_is_not_taken`), so `too_small`
+there needs the server or the statement changed, before a proof.
