@@ -536,7 +536,14 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
         heard_on(old, new, now),
         reset_right(old, new),
         forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+        // ... whether or not the call left it open
+        old.h3s.conn.v_phase_spec() is Open ==> forall|p: PathId| #[trigger] lone(old, p) ==> homed(new.h3s.conn.ld, path_slot(p)),
 {
+    if old.h3s.conn.v_phase_spec() is Open {
+        assert forall|p: PathId| #[trigger] lone(old, p) implies homed(new.h3s.conn.ld, path_slot(p)) by {
+            lemma_one_pump(old, now, r, new, ev, prog, p);
+        }
+    }
     assert(new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open) by {
         reveal(pump_step);
     }

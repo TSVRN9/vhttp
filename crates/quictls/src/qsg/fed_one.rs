@@ -42,6 +42,11 @@ pub open spec fn last_got(a: Seq<TlsCall>, b: Seq<TlsCall>, k: int) -> bool {
     &&& forall|i: int| a.len() <= i < b.len() && i != k ==> !((#[trigger] b[i]) is Got)
 }
 
+/// Each step of `n` after `o`'s is one of the backlog (`LdAct::Pump`).
+pub open spec fn pumps_alone(o: LdRun, n: LdRun) -> bool {
+    forall|i: int| o.steps.len() <= i < n.steps.len() ==> (#[trigger] n.steps[i]).act is Pump
+}
+
 /// The call from `o` to `n` cut at its one packet, entry `k` of the log: `v` is the server as the refeed found it, `z` loss recovery
 /// after the entries before the packet's, which went on from `m`, where the connection's own calm steps had brought it; and then the
 /// packet's first `f` frames.
@@ -49,7 +54,7 @@ pub open spec fn fed_cut(o: SpecQuicServer, n: SpecQuicServer, k: int, f: int, m
     let p = n.log[k]->Got_p;
     let e = o.h3s.conn.ld;
     &&& 0 <= f <= p.frames.len()
-    &&& calm(e, m) && quic::api_spec::ld_late::lossless(m, e.steps.len() as int)
+    &&& calm(e, m) && quic::api_spec::ld_late::lossless(m, e.steps.len() as int) && pumps_alone(e, m)
     &&& log_ran(m, z, n.log.take(k), o.log.len(), now)
     &&& ld_frames(z, n.h3s.conn.ld, of_kind(p.kind, p.frames.take(f)), now, ack_tp_in(n.log.take(n.log[k]->Got_seen as int)))
     &&& conn_ld_ok(n.h3s.conn)
@@ -277,6 +282,19 @@ proof fn lemma_pump_app(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQui
     lemma_ran_trans(v1, v2, s3, now);
 }
 
+/// ... and nothing but the backlog's steps.
+proof fn lemma_one_pump(o: LdRun, n: LdRun, mad: u64)
+    requires
+        quic::api_spec::ld_heard::pumped(o, n, mad, false),
+    ensures
+        pumps_alone(o, n),
+{
+    let act = quic::api_spec::ld_run::LdAct::Pump { mad, now: o.now_state().clock };
+    assert(quic::api_spec::ld_heard::did_one(o, n, act));
+    assert(n.steps =~= o.steps.push(n.steps.last()));
+    assert(n.steps.last().act == act);
+}
+
 /// The pump's steps as far as the feed, and loss recovery's calm ones before it.
 #[verifier::spinoff_prover]
 proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
@@ -292,6 +310,7 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         res.0.h3s.conn.now == clamped(now, old.h3s.conn.now),
         calm(old.h3s.conn.ld, res.0.h3s.conn.ld),
         quic::api_spec::ld_late::lossless(res.0.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
+        pumps_alone(old.h3s.conn.ld, res.0.h3s.conn.ld),
 {
     reveal(pump_step);
     let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
@@ -304,6 +323,12 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
         if m.ld != o.ld {
             quic::api_spec::ld_path::lemma_calm_pumped(o.ld, m.ld, o.v_peer_mad_spec());
             quic::api_spec::ld_late::lemma_lossless_pumped(o.ld, m.ld, o.v_peer_mad_spec());
+        }
+    }
+    assert(pumps_alone(o.ld, m.ld)) by {
+        reveal(quic::conn::conn_ld_pumped);
+        if m.ld != o.ld {
+            lemma_one_pump(o.ld, m.ld, o.v_peer_mad_spec());
         }
     }
     (v1, v2, v3)
@@ -446,6 +471,7 @@ proof fn lemma_is_cut(o: SpecQuicServer, n: SpecQuicServer, k: int, f: int, m: L
         0 <= f <= n.log[k]->Got_p.frames.len(),
         calm(o.h3s.conn.ld, m),
         quic::api_spec::ld_late::lossless(m, o.h3s.conn.ld.steps.len() as int),
+        pumps_alone(o.h3s.conn.ld, m),
         log_ran(m, z, n.log.take(k), o.log.len(), now),
         ld_frames(z, n.h3s.conn.ld, of_kind(n.log[k]->Got_p.kind, n.log[k]->Got_p.frames.take(f)), now, ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
         conn_ld_ok(n.h3s.conn),

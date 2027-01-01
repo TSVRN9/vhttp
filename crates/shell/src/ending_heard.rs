@@ -68,7 +68,9 @@ use tls::config::SpecCertChain;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_ran::*;
 #[cfg(verus_keep_ghost)]
-use quictls::qsg::fed_one::{fed_cut, last_got};
+use quictls::qsg::fed_one::{fed_cut, last_got, pumps_alone};
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::went::lemma_went_pump;
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::recs::lemma_recs_pump;
 #[cfg(verus_keep_ghost)]
@@ -343,6 +345,64 @@ proof fn lemma_pump_slot(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     }
     lemma_recs_pump(p, now, u->Pump_rnd, q, ev, prog);
     lemma_on_grew(p.h3s.conn, q.h3s.conn);
+}
+
+/// `lemma_cut_there` for a pump: its history before the packet is allowed, on the one path, and only its first steps are the backlog's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_cut_there(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (res: (int, LdRun))
+    requires
+        unit_ok(old, u, new),
+        u is Pump,
+        ending_unit(old, new, c),
+        pump_there(old, u->Pump_now, new, c),
+        lone(old.slots[c].q, 0),
+        old.slots[c].q.h3s.conn.rs is Some,
+    ensures
+        ({
+            let z = pump_ld(old, u->Pump_now, new, c);
+            let (p, q) = (old.slots[c].q, new.slots[c].q);
+            let (e, r, t) = (p.h3s.conn.ld, q.h3s.conn.ld, clamped(u->Pump_now, p.h3s.conn.now));
+            let (k, m) = res;
+            &&& new.slots.contains_key(c)
+            &&& ld_ok(r) && homed(r, 0)
+            &&& ld_ok(z) && homed(z, 0)
+            &&& r.grew(z) && z.grew(e)
+            &&& sents(r.steps) == sents(e.steps)
+            &&& sents(z.steps) == sents(e.steps)
+            &&& new.slots[c].addrs == old.slots[c].addrs
+            &&& addrs_grew(old.slots[c].addrs, new.slots[c].addrs)
+            &&& log_ext(p.log, q.log)
+            &&& last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k
+            &&& calm(e, m) && pumps_alone(e, m) && log_ran(m, z, q.log.take(k), p.log.len(), t)
+        }),
+{
+    let now = u->Pump_now;
+    lemma_dgram_ended(old, u, new, c);
+    lemma_pumped_is(old, u, new);
+    let (d, ev, prog) = pumped(old, u, new);
+    assert(d == c) by {
+        reveal(units_frame);
+    }
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    crate::heard_step::lemma_pump_rx(p, now, u->Pump_rnd, q, ev, prog);
+    assert(log_ext(p.log, q.log)) by {
+        reveal(crate::heard_step::rx_stepped);
+        reveal(quictls::api_spec::qs_heard::log_by);
+    }
+    assert(p.h3s.conn.v_phase_spec() is Open);
+    lemma_went_pump(p, now, u->Pump_rnd, q, ev, prog);
+    lemma_slot_zero();
+    let (e, r, t) = (p.h3s.conn.ld, q.h3s.conn.ld, clamped(now, p.h3s.conn.now));
+    let z = pump_ld(old, now, new, c);
+    assert(pump_history(old, now, new, c, z));
+    let (k, f, m, v) = choose|k: int, f: int, m: LdRun, v: SpecQuicServer|
+        last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] fed_cut(p, q, k, f, m, z, v, t);
+    assert(calm(e, m) && pumps_alone(e, m) && log_ran(m, z, q.log.take(k), p.log.len(), t));
+    lemma_pump_grew(old, now, new, c, z);
+    lemma_before_ok(r, z);
+    lemma_before_kept(r, z, 0);
+    lemma_sents_between(e, z, r);
+    (k, m)
 }
 
 /// Of such a life: it was there, and it is woven by a history that goes on from the connection's and sends nothing.

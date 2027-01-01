@@ -1567,7 +1567,7 @@ proof fn lemma_ticks_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
         let y = lemma_unit_ticks(h, cfg, run, units, i, j);
         let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
-        lemma_ticks_woven(h, cfg, ms[j], cut_ld(old, u->Datagram_now, new, c), new.slots[c].addrs, false, o, b, xs);
+        lemma_ticks_woven(h, cfg, ms[j], weave_ld(old, u, new, c), new.slots[c].addrs, false, o, b, xs);
         return ;
     }
     lemma_next_put(h, cfg, run, units, i, j);

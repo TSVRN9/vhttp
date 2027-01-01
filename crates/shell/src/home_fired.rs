@@ -31,6 +31,8 @@ use crate::judged_run::{ends_here, lemma_ends_shape, lemma_put_shape};
 use crate::woven::end_ld;
 use crate::theorem::*;
 use crate::woven::*;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::fed_one::{fed_cut, last_got, pumps_alone};
 use quic::api::recovery::AckTp;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{rtt_init, sp};
@@ -1513,7 +1515,7 @@ pub proof fn lemma_due_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             let c = leader(w2, j);
             crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, fs, j);
             let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
-            let r = cut_ld(old, u->Datagram_now, new, c);
+            let r = weave_ld(old, u, new, c);
             let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
             assert(all_due(h, cfg, ls[j], fs[j]));
             lemma_cut_rx(h, old, u, new, w, w2, j, x);
@@ -1681,12 +1683,17 @@ pub proof fn lemma_cut_rx(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         ({
             let c = leader(w2, j);
             let e = old.slots[c].q.h3s.conn.ld;
-            let z = cut_ld(old, u->Datagram_now, new, c);
+            let z = weave_ld(old, u, new, c);
             &&& z.grew(e)
             &&& unfired(z, e.steps.len() as int)
-            &&& forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act)
+            &&& u is Datagram ==> forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act)
+            &&& forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act) || z.steps[v].act is Pump
         }),
 {
+    if u is Pump {
+        lemma_pump_cut_rx(old, u->Pump_now, new, leader(w2, j));
+        return;
+    }
     let c = leader(w2, j);
     let now = u->Datagram_now;
     let (p, q) = (old.slots[c].q, new.slots[c].q);
@@ -1706,6 +1713,50 @@ pub proof fn lemma_cut_rx(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
 }
 
+/// So of a pump: a step of the backlog, then what the calls of TLS left before the packet, in which no packet was heard.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_cut_rx(old: SpecServer, now: u64, new: SpecServer, c: ConnId)
+    requires
+        pump_there(old, now, new, c),
+    ensures
+        ({
+            let e = old.slots[c].q.h3s.conn.ld;
+            let z = pump_ld(old, now, new, c);
+            &&& z.grew(e)
+            &&& unfired(z, e.steps.len() as int)
+            &&& forall|v: int| e.steps.len() <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act) || z.steps[v].act is Pump
+        }),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let t = clamped(now, p.h3s.conn.now);
+    let z = pump_ld(old, now, new, c);
+    assert(pump_history(old, now, new, c, z));
+    let (k, f, m, v) = choose|k: int, f: int, m: LdRun, v: SpecQuicServer|
+        last_got(p.log, q.log, k) && q.log[k]->Got_seen <= k && #[trigger] fed_cut(p, q, k, f, m, z, v, t);
+    let e = p.h3s.conn.ld;
+    let b = q.log.take(k);
+    assert(calm(e, m) && pumps_alone(e, m) && log_ran(m, z, b, p.log.len(), t));
+    assert forall|x: int| p.log.len() <= x < b.len() implies !((#[trigger] b[x]) is Got) by {
+        reveal(last_got);
+        assert(b[x] == q.log[x]);
+    }
+    lemma_ran_rx(m, z, b, p.log.len(), t);
+    assert(m.grew(e)) by {
+        reveal(calm);
+    }
+    lemma_grew_trans(e, m, z);
+    assert forall|x: int| e.steps.len() <= x < z.steps.len() implies (rx_step((#[trigger] z.steps[x]).act) || z.steps[x].act is Pump) && !(
+    z.steps[x].act is Pto) by {
+        if x < m.steps.len() {
+            reveal(LdRun::grew);
+            assert(z.steps.take(m.steps.len() as int)[x] == m.steps[x]);
+        }
+    }
+    assert(unfired(z, e.steps.len() as int)) by {
+        reveal(unfired);
+    }
+}
+
 /// The datagram was the slot's own, or it reset it, and then recovery's history and the log stayed.
 #[verifier::spinoff_prover]
 pub proof fn lemma_cut_route(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
@@ -1713,6 +1764,7 @@ pub proof fn lemma_cut_route(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
         cuts_here(old, u, new, w2, j),
+        u is Datagram,
     ensures
         ({
             let c = leader(w2, j);
@@ -1776,6 +1828,7 @@ pub proof fn lemma_cut_entry_quiet(h: Seq<Ev>, old: SpecServer, u: Unit, new: Sp
         acts_as(w2, acts_next(old, u, new, w)),
         0 <= j < w2.ls.len(),
         cuts_here(old, u, new, w2, j),
+        u is Datagram,
         stayed(h, w2, j, x),
         old.slots[leader(w2, j)].q.log.len() <= k < new.slots[leader(w2, j)].q.log.len(),
         new.slots[leader(w2, j)].q.log[k] is Got,
@@ -1829,9 +1882,9 @@ pub proof fn lemma_cut_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let c = leader(w2, j);
             let e = run[i].slots[c].q.h3s.conn.ld;
-            let z = cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c);
+            let z = weave_ld(run[i], units[i], run[i + 1], c);
             let o = e.steps.len() as int;
-            &&& units[i] is Datagram
+            &&& units[i] is Datagram || units[i] is Pump
             &&& j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j
             &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
             &&& tps_as(w, ls) && stayed(h, w, j, x)
@@ -1841,7 +1894,8 @@ pub proof fn lemma_cut_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
             &&& z.at(o) == e.now_state()
             &&& marks_last(z, o)
             &&& unfired(z, o)
-            &&& forall|v: int| o <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act)
+            &&& units[i] is Datagram ==> forall|v: int| o <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act)
+            &&& forall|v: int| o <= v < z.steps.len() ==> rx_step((#[trigger] z.steps[v]).act) || z.steps[v].act is Pump
         }),
 {
     hide(server_ok_run);
@@ -1857,7 +1911,7 @@ pub proof fn lemma_cut_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_cut_rx(h, old, u, new, w, w2, j, x);
     lemma_cut_homed(h, cfg, ls, run, units, i, j, x);
     let e = old.slots[c].q.h3s.conn.ld;
-    let z = cut_ld(old, u->Datagram_now, new, c);
+    let z = weave_ld(old, u, new, c);
     let o = e.steps.len() as int;
     assert(z.at(o) == e.now_state()) by {
         reveal(LdRun::grew);
@@ -1865,14 +1919,14 @@ pub proof fn lemma_cut_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
     assert(unreset(z)) by {
         assert forall|v: int| o <= v < z.steps.len() implies !((#[trigger] z.steps[v]).act is Reset) by {
-            assert(rx_step(z.steps[v].act));
+            assert(rx_step(z.steps[v].act) || z.steps[v].act is Pump);
         }
         lemma_unreset_on(e, z);
     }
     assert(marks_last(z, o)) by {
         reveal(marks_last);
         assert forall|v: int| o <= v < z.steps.len() - 1 implies !((#[trigger] z.steps[v]).act is Limited) by {
-            assert(rx_step(z.steps[v].act));
+            assert(rx_step(z.steps[v].act) || z.steps[v].act is Pump);
         }
     }
 }
@@ -1890,7 +1944,7 @@ proof fn lemma_cut_homed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         ({
             let c = leader(led_of(run, units, i + 1).0, j);
-            &&& homed(cut_ld(run[i], units[i]->Datagram_now, run[i + 1], c), 0)
+            &&& homed(weave_ld(run[i], units[i], run[i + 1], c), 0)
             &&& unreset(run[i].slots[c].q.h3s.conn.ld)
             &&& one_addr(run[i + 1].slots[c].addrs, 0, x)
         }),
@@ -1899,7 +1953,6 @@ proof fn lemma_cut_homed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let c = leader(w2, j);
-    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     lemma_unit_at(h, cfg, run, units, i);
     assert(acts_as(w2, acts_next(old, u, new, w))) by {
         reveal(led_next);
@@ -1916,6 +1969,11 @@ proof fn lemma_cut_homed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(home_at);
         reveal(home_slot);
     }
+    if u is Pump {
+        crate::ending_heard::lemma_pump_cut_there(old, u, new, c);
+        return;
+    }
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     lemma_cut_route(h, old, u, new, w, w2, j);
     if shell_route(old, d, from) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new) {
         lemma_cut_from(h, old, u, new, w, w2, j, x);
@@ -1959,6 +2017,7 @@ proof fn lemma_cut_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         acts_as(w2, acts_next(old, u, new, w)),
         0 <= j < w2.ls.len(),
         cuts_here(old, u, new, w2, j),
+        u is Datagram,
         stayed(h, w2, j, x),
         ({
             let c = leader(w2, j);
