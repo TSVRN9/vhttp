@@ -383,3 +383,7 @@ and the critic lemmas that build an address from nothing then need it to share `
   `pump_step`), so an Initial is read where it came (`shell::dgram_order`). Look for such a fact in a step relation before an order is put into a statement as a condition.
 - **A contract that says "of every entry but the last"** was short of one lemma of the connection, not of server code: add the pair of states that the step which adds the last one leaves (`held::shut_proved`), and the invariant takes it in.
 - **A lemma that only closes a claim made by reading** has no caller, and `proof-uncalled.txt` is full: export it as an `ensures` of the entry lemma whose area it is (`gone_lift::lemma_lift_kept`, `gone_later`).
+- **A conjunct of an excuse is not proved needed because its proof once had it.** Three `closed_*` arms asked `!(token_came && !was_reset)`; all verified without
+  it (cl-shutrest2). Before a row about what an excuse lets go, take the conjunct out and run the modules.
+- **An arm asks more of the acts than the lemma below needs.** `closed_at_birth` asked no ACK because `born_rtt::lemma_born_first` did, which used only
+  that there was no PATH_RESPONSE, while a sibling lemma already allowed ACKs. Read what each premise is used for.

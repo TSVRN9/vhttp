@@ -10,7 +10,6 @@ use crate::gone::*;
 use crate::gone_kept::*;
 use crate::gone_told::*;
 use crate::gone_tls::*;
-use crate::gone_tls_born::{calm_acts, lemma_calm_after};
 #[cfg(verus_keep_ghost)]
 use crate::heard::*;
 use crate::home::*;
@@ -63,7 +62,6 @@ pub open spec fn closed_in_first(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bo
 #[verifier::opaque]
 pub open spec fn closed_at_birth(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& closed_in_first(h, cfg, a)
-    &&& calm_acts(a)
     &&& !was_reset(a) && !asked_ever(h, a)
 }
 
@@ -544,7 +542,6 @@ proof fn lemma_born_grounds(h: Seq<Ev>, cfg: SpecConfig, t: Life, l: Life)
     ensures
         t.tp == l.tp,
         closed_in_first(h, cfg, l.acts),
-        calm_acts(l.acts.drop_last()),
         l.acts.len() > 1,
 {
     let a = l.acts.drop_last();
@@ -613,7 +610,7 @@ proof fn lemma_lift_parts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             let (a, a0) = (ls[j].acts.drop_last(), led_of(run, units, i).0.ls[j].acts);
             &&& run_told(h, cfg, run, units, ts) && server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)
             &&& lives_told(h, cfg, ts)
-                    &&& strip(a) == strip(a0) && starts(a) && starts(a0)
+            &&& strip(a) == strip(a0) && starts(a) && starts(a0)
             &&& 0 <= i < units.len() && run[i].slots.contains_key(c)
             &&& led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j
             &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed
@@ -652,8 +649,7 @@ proof fn lemma_born_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j
             &&& 0 <= j < led_of(run, units, i).0.ls.len()
             &&& 0 <= j < led_of(run, units, m + 1).0.ls.len()
-                    &&& strip(a) == strip(a0) && starts(a) && starts(a0)
-            &&& calm_acts(a)
+            &&& strip(a) == strip(a0) && starts(a) && starts(a0)
             &&& l.acts.len() > 1
             &&& tp_known(h, cfg, l.tp) && closed_in_first(h, cfg, l.acts)
         }),
@@ -733,7 +729,6 @@ proof fn lemma_born_kept_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         0 <= j < led_of(run, units, m + 1).0.ls.len(),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        calm_acts(ls[j].acts.drop_last()),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         closed_in_first(h, cfg, led_of(run, units, m + 1).0.ls[j].acts),
         tp_known(h, cfg, led_of(run, units, m + 1).0.ls[j].tp),
@@ -752,7 +747,7 @@ proof fn lemma_born_kept_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     assert(new.cfg.chains == cfg.chains) by {
         lemma_cfg_upto(h, cfg, run, units, m + 1);
     }
-    lemma_calm_after(h, cfg, run, units, ls, m + 1, c, j);
+    quictls::qsg::born_frames::lemma_born_frames(d, 0, now, r, tp, q, ev);
     let open = quictls::qsg::born_rtt::lemma_born_first(d, 0, now, r, tp, q, ev);
     if open {
         lemma_born_not_judged(h, cfg, run, units, m + 1, c, j);
@@ -1037,7 +1032,6 @@ proof fn lemma_born_side(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         a0 == led_of(run, units, i).0.ls[j].acts,
         strip(a) == strip(a0),
         starts(a) && starts(a0),
-        calm_acts(a),
         tp_known(h, cfg, ls[j].tp),
         closed_in_first(h, cfg, ls[j].acts),
     ensures
@@ -1091,7 +1085,6 @@ proof fn lemma_born_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        calm_acts(ls[j].acts.drop_last()),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
@@ -1107,7 +1100,7 @@ proof fn lemma_born_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(new.cfg.chains == cfg.chains) by {
         lemma_cfg_upto(h, cfg, run, units, m + 1);
     }
-    lemma_calm_after(h, cfg, run, units, ls, m + 1, c, j);
+    quictls::qsg::born_frames::lemma_born_frames(d, 0, now, r, tp, new.slots[c].q, ev);
     lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
 }
 

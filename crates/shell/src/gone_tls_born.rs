@@ -47,19 +47,6 @@ verus! {
 // The statement
 // =====================================================================================================================
 
-/// Frames that start no estimate again and have us retire no connection ID. An ACK may be among them.
-pub open spec fn calm_frames(fs: Seq<SpecFrame>) -> bool {
-    forall|j: int| 0 <= j < fs.len() ==> !((#[trigger] fs[j]) is PathResponse) && !quic::conn::retires(fs[j])
-}
-
-pub open spec fn calm(x: Act) -> bool {
-    x matches Act::Opened { p, .. } ==> calm_frames(p.frames)
-}
-
-pub open spec fn calm_acts(a: Seq<Act>) -> bool {
-    forall|v: int| 0 <= v < a.len() ==> calm(#[trigger] a[v])
-}
-
 /// TLS read the first `e` acts' bytes with random bytes of a turn before the life's first datagram.
 pub open spec fn drawn_before(a: Seq<Act>, e: int, b: int) -> bool {
     forall|v: int| 0 <= v < e && v < a.len() ==> ((#[trigger] a[v]) matches Act::Tls { rand, .. } ==> rand < b)
@@ -68,7 +55,6 @@ pub open spec fn drawn_before(a: Seq<Act>, e: int, b: int) -> bool {
 /// A handshake that failed in the first datagram ended the connection, and no other ground of a drop is there.
 pub open spec fn closed_tls_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& exists|e: int| #[trigger] tls_failed_at(h, cfg, l, a, e) && drawn_before(a, e, born(l))
-    &&& calm_acts(a)
     &&& !was_reset(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
@@ -76,118 +62,6 @@ pub open spec fn closed_tls_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 // =====================================================================================================================
 // Acts and logs
 // =====================================================================================================================
-
-spec fn calm_log(x: Seq<TlsCall>) -> bool {
-    forall|i: int| 0 <= i < x.len() ==> (#[trigger] x[i] matches TlsCall::Got { p, .. } ==> calm_frames(p.frames))
-}
-
-proof fn lemma_calm_push(x: Seq<TlsCall>, e: TlsCall)
-    ensures
-        calm_log(x.push(e)) <==> calm_log(x) && (e matches TlsCall::Got { p, .. } ==> calm_frames(p.frames)),
-{
-    let y = x.push(e);
-    assert(y[x.len() as int] == e);
-    if calm_log(y) {
-        assert forall|i: int| 0 <= i < x.len() implies (#[trigger] x[i] matches TlsCall::Got { p, .. } ==> calm_frames(p.frames)) by {
-            assert(y[i] == x[i]);
-        }
-    }
-}
-
-proof fn lemma_calm_norm(x: Seq<TlsCall>)
-    ensures
-        calm_log(norm(x)) <==> calm_log(x),
-    decreases x.len(),
-{
-    if x.len() > 0 {
-        let y = x.drop_last();
-        lemma_calm_norm(y);
-        assert(x =~= y.push(x.last()));
-        lemma_calm_push(y, x.last());
-        if kept(x.last()) {
-            lemma_calm_push(norm(y), plain(x.last(), seen_in(y, x.last())));
-        }
-    }
-}
-
-proof fn lemma_calm_pkts(x: Seq<TlsCall>)
-    requires
-        calm_log(x),
-    ensures
-        forall|i: int| 0 <= i < got_pkts(x).len() ==> calm_frames((#[trigger] got_pkts(x)[i]).frames),
-    decreases x.len(),
-{
-    if x.len() > 0 {
-        let y = x.drop_last();
-        assert(x =~= y.push(x.last()));
-        lemma_calm_push(y, x.last());
-        lemma_calm_pkts(y);
-    }
-}
-
-/// A connection whose acts are such has such a log, and no packet had it retire anything.
-proof fn lemma_calm_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
-    requires
-        told_by(h, cfg.chains, l, q.log),
-        calm_acts(l.acts),
-        quictls::api_spec::qs_link::pkts_told(q),
-    ensures
-        quictls::qsg::born_rtt::unprobed_log(q.log),
-        q.h3s.conn.rx_log.len() > 0 ==> !quic::rfc_conn::pkt_retires(q.h3s.conn.rx_log.last()),
-{
-    let r = raw(h, l.acts);
-    assert(calm_log(r)) by {
-        assert forall|i: int| 0 <= i < r.len() implies (#[trigger] r[i] matches TlsCall::Got { p, .. } ==> calm_frames(p.frames)) by {
-            assert(calm(l.acts[i]));
-        }
-    }
-    lemma_calm_norm(r);
-    lemma_calm_norm(q.log);
-    assert(norm(r) == norm(q.log)) by {
-        reveal(told_by);
-    }
-    assert forall|i: int| 0 <= i < q.log.len() implies (#[trigger] q.log[i] matches TlsCall::Got { p, .. } ==> quictls::qsg::born_rtt::unprobed(p.frames)) by {
-        if q.log[i] is Got {
-            assert(calm_frames(q.log[i]->Got_p.frames));
-        }
-    }
-    let c = q.h3s.conn;
-    if c.rx_log.len() > 0 {
-        lemma_calm_pkts(q.log);
-        let n = c.rx_log.len() - 1;
-        assert(quictls::api_spec::qs_link::rx_pkts(c) == got_pkts(q.log)) by {
-            reveal(quictls::api_spec::qs_link::pkts_told);
-        }
-        assert(quictls::api_spec::qs_link::rx_pkts(c)[n] == c.rx_log.last().p);
-        assert(calm_frames(c.rx_log.last().p.frames));
-    }
-}
-
-/// The acts `f` of the life's first, and what the view's life holds: all of them calm.
-proof fn lemma_calm_view(l: Life, f: Seq<Act>, b: Seq<Act>)
-    requires
-        calm_acts(l.acts.drop_last()),
-        l.acts.len() > 0 && l.acts.last() is Gone,
-        f.is_prefix_of(l.acts),
-        strip(f) == strip(b),
-    ensures
-        calm_acts(f),
-        calm_acts(b),
-{
-    assert forall|v: int| 0 <= v < f.len() implies calm(#[trigger] f[v]) by {
-        assert(f[v] == l.acts[v]);
-        if v < l.acts.len() - 1 {
-            assert(l.acts.drop_last()[v] == l.acts[v]);
-        }
-    }
-    assert forall|v: int| 0 <= v < b.len() implies calm(#[trigger] b[v]) by {
-        if b[v] is Opened {
-            let n = lemma_place(f, b, v);
-            assert(calm(f[n]));
-            assert(blank(f[n]) == blank(b[v]));
-        }
-    }
-}
 
 proof fn lemma_no_pkts(h: Seq<Ev>, a: Seq<Act>)
     requires
@@ -298,7 +172,6 @@ proof fn lemma_born_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         tls_failed_at(h, cfg, ls[j], ls[j].acts.drop_last(), e),
-        calm_acts(ls[j].acts.drop_last()),
         one_address(h, ls[j], x),
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
@@ -340,7 +213,6 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         !(run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j,
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        calm_acts(ls[j].acts.drop_last()),
         pkts(h, b).len() == 0,
         viewed_tls(h, cfg, run, units, ls, m + 1, c, j),
         tls(h, cfg, ls[j], whole_of(run, units, m + 1)[j]).2 is Some,
@@ -363,7 +235,7 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(new.cfg.chains == cfg.chains) by {
         lemma_cfg_upto(h, cfg, run, units, m + 1);
     }
-    lemma_calm_after(h, cfg, run, units, ls, m + 1, c, j);
+    quictls::qsg::born_frames::lemma_born_frames(d, 0, now, r, tp, q, ev);
     quictls::qsg::born_rtt::lemma_born_rtt_unsent(d, 0, now, r, tp, q, ev);
     assert(quictls::api_spec::qs_view::peer_told(q.h3s.conn, q.tls)) by {
         reveal(accepted_ok);
@@ -384,35 +256,6 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::mad_heard::lemma_mad_heard(cfg.chains, l.tp, q);
     crate::gone_tls::lemma_floor_by(s1, tls(h, cfg, l, f1).1, rtt(h, cfg, l, b, x));
     lemma_born_end(h, cfg, run, units, m, c, d, now, r, tp, ev);
-}
-
-/// The connection at view `k`, by the acts until then: its log has no such frame.
-#[verifier::spinoff_prover]
-pub(crate) proof fn lemma_calm_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= k <= units.len(),
-        run[k].slots.contains_key(c),
-        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
-        run[k].cfg.chains == cfg.chains,
-        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        calm_acts(ls[j].acts.drop_last()),
-        viewed_tls(h, cfg, run, units, ls, k, c, j),
-    ensures
-        quictls::qsg::born_rtt::unprobed_log(run[k].slots[c].q.log),
-        run[k].slots[c].q.h3s.conn.rx_log.len() > 0 ==> !quic::rfc_conn::pkt_retires(run[k].slots[c].q.h3s.conn.rx_log.last()),
-{
-    hide(server_ok_run);
-    reveal(viewed_tls);
-    let w = led_of(run, units, k).0;
-    lemma_calm_view(ls[j], whole_of(run, units, k)[j], w.ls[j].acts);
-    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
-    let q = run[k].slots[c].q;
-    assert(told_by(h, run[k].cfg.chains, w.ls[j], q.log) && quictls::api_spec::qs_link::pkts_told(q)) by {
-        reveal(crate::client_reset::life_like);
-    }
-    lemma_calm_told(h, cfg, w.ls[j], q);
 }
 
 /// The two lives, with loss recovery's acts and without, were born with one datagram.
