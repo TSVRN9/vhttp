@@ -3687,6 +3687,7 @@ proof fn lemma_dgram_done(
             let (tn, n) = (turn_of_unit(Src::Datagram, true, o.1@, v.0.backlog, v.1.backlog, ask), r.1.len() as int);
             &&& explained(v.1, rt.0, rt.1)
             &&& ran(r.0, r.1, rt.0, rt.1, Some(tn))
+            &&& crate::served_run::dry(rt.0, r.1, rt.1)
             &&& at_draw(v.1.hist, rt.0, rt.1, 3, p.0, p.1)
             &&& told_kept(v.0, v.1)
             &&& others_kept(v.0, o.0, v.1)
