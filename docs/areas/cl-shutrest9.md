@@ -34,4 +34,7 @@ that draw and the one whose packets it takes (`lemma_none_came`).
 
 ## Checked
 
-See the commit's message.
+At a24c07bf0: the `shell` modules this branch changed and their users (38 modules) in one Verus run per seed (rlimit 4, `--no-cheating`,
+`--no-lifetime`), seeds 0 to 4: 916 verified, 0 errors each, dearest `home_end::lemma_stayed_till`, 7.44M. `cargo test -p shell`: 50 passed.
+`textgate`, `check-quotes`, `proof-callers`, `exec-callers`, `ask-sites`, `gates-wired`, `stub-gate` pass. Not run: a whole crate, ct-check,
+prepush, `carryovers`, `cost-charge`, `deps-gate`, `rfc-quantity`.
