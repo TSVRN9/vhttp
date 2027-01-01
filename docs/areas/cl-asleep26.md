@@ -39,3 +39,13 @@ Wider only: at `t == s` it is the clause of the section above. Same limit: `!cho
 - A close by choice, as above.
 - An end shown only by a `Read` after a later clock read (`reads_on` stops at a `Tick`).
 
+
+Checked: `quick`-style Verus runs of shell `drain_read`, `uses_drain`, `uses_rest`, `uses_wake`, `uses_ended`, `gone_early`,
+`gone_first`, `gone_lead`, `took_run`, `took_over`, `ended_took`, `reasons`, `assembly`, `critic::premises`, seeds 0-4: 290
+verified, the dearest fn 6.65M (`lemma_drain_run`). `cargo test -p shell`; textgate (its pins gain `drain_read`), proof-callers,
+stub-gate, check-quotes, duvet, comment gate. No whole-crate run.
+
+## The `Close` side of the same ends
+No new case there. A Closed connection that the packet or a later `Read` ended was already out (`uses_took::took_and_ended`,
+through `reads_on`), and a Closing one with no close sent is out whatever ended it (`uses_held::close_held`, but for its bounds on
+the address and packet numbers).
