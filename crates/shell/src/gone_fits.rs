@@ -895,7 +895,6 @@ proof fn lemma_fits_order(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         went_before(ls[j].acts.drop_last(), s),
 {
     hide(led_of);
-    hide(run_told);
     if crate::dgram_order::opened_initial(ls[j].acts.drop_last()[s]) {
         let n = run[units.len() as int].hist.len() as int;
         lemma_fits_ordered(h, cfg, run, units, ts, j);
