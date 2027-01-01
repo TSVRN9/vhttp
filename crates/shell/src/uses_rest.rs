@@ -13,6 +13,7 @@
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use vstd::prelude::*;
+use quic::api_spec::conn_paths::v_due;
 
 use crate::blind::lemma_blind_owed;
 use crate::dropped::slot_sound;
@@ -104,7 +105,7 @@ pub open spec fn full_duty(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig
 /// A new connection ID of a connection short of one: it has its ground (`redue::marked`), so a draw since it was last heard from was
 /// repeated or matched a live client's first ID (`lemma_grounded`).
 pub open spec fn short_duty(v: SpecServer, c: ConnId, d: Duty) -> bool {
-    d is NewId && crate::redue::short(v.slots[c].q)
+    d is NewId && crate::redue::short(v.slots[c].q) && !v_due(v.slots[c].q.h3s.conn)
 }
 
 /// Life `l` is ending, lapsed, or without a path, by its acts until the clock read `h[n]`.
@@ -775,6 +776,12 @@ proof fn lemma_short(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Se
         }
         reveal(crate::redue::marked);
         assert(t.run[i].slots.contains_key(c));
+        assert(t.run[i] == v) by {
+            assert(woven_at_ok(t)) by {
+                reveal(told_ok);
+            }
+            reveal(woven_at_ok);
+        }
     }
     assert(owed_new(h.take(n), cfg, ms[j], a, timer_of(v, c), d)) by {
         reveal(owing);
