@@ -253,8 +253,8 @@ pub(crate) proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     ensures
         ({
             let (a, at) = (led_of(run, units, p).0.ls[j].acts, run[p].hist.len() as int);
-            holds_back(run[p], units[p], c) || closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || token_came(h, a, at)
-                || numbers_out(h, a)
+            holds_back(run[p], units[p], c) || closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some
+                || run[p].slots[c].q.h3s.conn.v_phase_spec() is Draining && !peer_end(run[p].slots[c].q.h3s.conn) || numbers_out(h, a)
         }),
 {
     hide(server_ok_run);
@@ -280,9 +280,7 @@ pub(crate) proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         let x = q.h3s.conn;
         if peer_end(x) {
             lemma_peer_told(h, a, x);
-        } else if token_end(s.hist, x) {
-            lemma_token_told(h, a, at, x);
-        } else {
+        } else if !(x.v_phase_spec() is Draining) {
             assert(closed_sent(x)) by {
                 reveal(quictls::shut::close_logged);
             }
@@ -341,14 +339,13 @@ proof fn lemma_close_on(f: Seq<Fr>, g: Seq<Fr>)
 
 /// An end, or numbers used up, that the logs of a view's connection showed, the whole acts show: the view's are the first of them.
 #[verifier::spinoff_prover]
-proof fn lemma_end_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int)
+proof fn lemma_end_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at2: int)
     requires
         a.is_prefix_of(b),
-        at <= at2,
         b.len() > 0 && b.last() is Gone,
-        closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || token_came(h, a, at) || numbers_out(h, a),
+        closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || numbers_out(h, a),
     ensures
-        end_told(h, b.drop_last(), at2),
+        end_told_late(h, b.drop_last(), at2),
 {
     let g = b.drop_last();
     assert(closed_by_us(h, b) == closed_by_us(h, g));
@@ -358,23 +355,14 @@ proof fn lemma_end_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int)
         lemma_us_on(h, a, b);
     } else if last_close(frames_in(h, a)) is Some {
         lemma_close_on(frames_in(h, a), frames_in(h, b));
-    } else if numbers_out(h, a) {
+    } else {
         let k = choose|k: quic::payload::PacketKind| #[trigger] count_of(pkts(h, a), k) >= quic::api_spec::numbered::spent_count(k);
         assert(b.take(a.len() as int) =~= a);
         crate::early_facts::lemma_count_upto(h, b, a.len() as int, k);
         assert(pkts(h, b) =~= pkts(h, g));
         assert(count_of(pkts(h, g), k) >= quic::api_spec::numbered::spent_count(k));
-    } else {
-        let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
-            0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
-                reset_token,
-                ..
-            } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token);
-        assert(frames_in(h, g)[i] == frames_in(h, a)[i]);
-        assert(h[n] is Recv);
-        assert(token_came(h, g, at2));
     }
-    reveal(end_told);
+    reveal(end_told_late);
 }
 
 /// The same of the acts of view `p`, which the whole life's begin with but for loss recovery's.
@@ -390,11 +378,10 @@ pub(crate) proof fn lemma_view_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         starts(led_of(run, units, p).0.ls[j].acts),
         ({
             let a = led_of(run, units, p).0.ls[j].acts;
-            closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || token_came(h, a, run[p].hist.len() as int)
-                || numbers_out(h, a)
+            closed_by_us(h, a) is Some || last_close(frames_in(h, a)) is Some || numbers_out(h, a)
         }),
     ensures
-        end_told(h, z.drop_last(), at),
+        end_told_late(h, z.drop_last(), at),
 {
     hide(server_ok_run);
     let n = units.len() as int;
@@ -412,8 +399,102 @@ pub(crate) proof fn lemma_view_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     lemma_blind_closed(h, a);
     assert(frames_in(h, fs[j]) == frames_in(h, a) && pkts(h, fs[j]) == pkts(h, a));
     assert(closed_by_us(h, fs[j]) == closed_by_us(h, a));
-    assert(token_came(h, fs[j], run[p].hist.len() as int) == token_came(h, a, run[p].hist.len() as int));
-    lemma_end_on(h, fs[j], z, run[p].hist.len() as int, at);
+    lemma_end_on(h, fs[j], z, at);
+}
+
+/// A view `p` that had the connection shut, not Closed and not held back: the acts of its life up to the drop at view `i` say why.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_shut_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, p: int, i: int, c: ConnId, j: int,
+    z: Seq<Act>)
+    requires
+        run_told(h, cfg, run, units, ts),
+        0 <= p < i < units.len(),
+        units[p] matches Unit::Observe { e } && e is Clock,
+        stays(run, c, p, i),
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, p).0.ls.len(),
+        0 <= j < led_of(run, units, i).0.ls.len(),
+        !(run[p].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        !(run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed),
+        z == whole_of(run, units, units.len() as int)[j],
+        z.len() > 0 && z.last() is Gone,
+        starts(z.drop_last()),
+        starts(led_of(run, units, p).0.ls[j].acts),
+        starts(led_of(run, units, i).0.ls[j].acts),
+        strip(z.drop_last()) == strip(led_of(run, units, i).0.ls[j].acts),
+    ensures
+        holds_back(run[p], units[p], c) || end_told_late(h, z.drop_last(), run[i].hist.len() as int),
+{
+    hide(server_ok_run);
+    assert(run_ok(h, cfg, run, units) && server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    lemma_run_len(h, cfg, run, units);
+    assert(run[p].slots.contains_key(c)) by {
+        assert(stays(run, c, p, i));
+    }
+    lemma_shut_at(h, cfg, run, units, ts, p, c, j);
+    if !holds_back(run[p], units[p], c) {
+        let q = run[p].slots[c].q.h3s.conn;
+        if q.v_phase_spec() is Draining && !peer_end(q) {
+            crate::gone_held::lemma_hist(h, cfg, run, units, i);
+            crate::token_drain::lemma_drained_on(h, cfg, run, units, p, i, c, z.drop_last());
+        } else {
+            crate::named::lemma_later(h, cfg, run, units, p, i);
+            reveal(crate::named::later);
+            lemma_view_on(h, cfg, run, units, p, j, z, run[i].hist.len() as int);
+        }
+    }
+}
+
+/// `lemma_shut_seen` of a life as the drop has it: a view with the connection not held back is no such one where the acts say nothing.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_shut_lifted(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr,
+    i: int, c: ConnId, p: int)
+    requires
+        crate::gone_lift::lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
+        0 <= p < i,
+        stays(run, c, p, i),
+        units[p] matches Unit::Observe { e } && e is Clock,
+        led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j,
+        0 <= j < led_of(run, units, p).0.ls.len(),
+        !(run[p].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        !(run[p].slots[c].q.h3s.conn.v_phase_spec() is Closed),
+        !holds_back(run[p], units[p], c),
+        !end_told_late(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
+    ensures
+        false,
+{
+    hide(server_ok_run);
+    reveal(crate::gone_lift::lift_from);
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    assert(j < led_of(run, units, i).0.ls.len()) by {
+        crate::waited_lives::lemma_life_kept(h, cfg, run, units, p, i, j);
+        crate::named::lemma_later(h, cfg, run, units, p, i);
+        reveal(crate::named::later);
+    }
+    let (a, e) = (led_of(run, units, p).0.ls[j].acts, led_of(run, units, i).0.ls[j].acts);
+    assert(e == ts[j].acts.drop_last());
+    assert(starts(e) && starts(ls[j].acts.drop_last()));
+    assert(strip(ls[j].acts.drop_last()) == strip(e));
+    assert(starts(a)) by {
+        crate::waited_lives::lemma_life_kept(h, cfg, run, units, p, i, j);
+        reveal(crate::named::later);
+        if a.len() > 0 {
+            assert(a[0] == e[0]);
+        }
+    }
+    let z = ls[j].acts;
+    assert(z == whole_of(run, units, units.len() as int)[j]);
+    assert(run_told(h, cfg, run, units, ts));
+    assert(z.len() > 0 && z.last() is Gone);
+    assert(0 <= p < i < units.len());
+    assert(stays(run, c, p, i));
+    assert(led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j);
+    lemma_shut_seen(h, cfg, run, units, ts, p, i, c, j, ls[j].acts);
 }
 
 // =====================================================================================================================
@@ -445,7 +526,9 @@ proof fn lemma_woken_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         starts(ts[j].acts.drop_last()),
         z == whole_of(run, units, units.len() as int)[j],
         z.len() > 0 && z.last() is Gone,
-        !end_told(h, z.drop_last(), run[i].hist.len() as int),
+        starts(z.drop_last()),
+        strip(z.drop_last()) == strip(led_of(run, units, i).0.ls[j].acts),
+        !end_told_late(h, z.drop_last(), run[i].hist.len() as int),
     ensures
         0 <= q < units.len(),
         run[q].slots.contains_key(c),
@@ -491,19 +574,16 @@ proof fn lemma_woken_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             assert(!crate::units::work_due(run[p].slots[c].q));
             reveal(crate::units::work_due);
         }
-        lemma_shut_at(h, cfg, run, units, ts, p, c, j);
-        if !holds_back(run[p], units[p], c) {
-            let e = led_of(run, units, p).0.ls[j].acts;
-            assert(starts(e)) by {
-                crate::waited_lives::lemma_life_kept(h, cfg, run, units, p, i, j);
-                reveal(crate::named::later);
-                if e.len() > 0 {
-                    assert(e[0] == ts[j].acts.drop_last()[0]);
-                }
+        let e = led_of(run, units, p).0.ls[j].acts;
+        assert(starts(e) && starts(led_of(run, units, i).0.ls[j].acts)) by {
+            crate::waited_lives::lemma_life_kept(h, cfg, run, units, p, i, j);
+            reveal(crate::named::later);
+            if e.len() > 0 {
+                assert(e[0] == ts[j].acts.drop_last()[0]);
             }
-            lemma_view_on(h, cfg, run, units, p, j, z, run[i].hist.len() as int);
-            assert(false);
         }
+        assert(stays(run, c, p, i));
+        lemma_shut_seen(h, cfg, run, units, ts, p, i, c, j, z);
         assert(run[p].slots.contains_key(c)) by {
             assert(stays(run, c, p, i));
         }
@@ -559,8 +639,9 @@ pub(crate) proof fn lemma_woken_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         ts[j].acts.len() > 0 && ts[j].acts.last() is Gone,
         ts[j].acts.drop_last() == led_of(run, units, i).0.ls[j].acts,
         starts(ts[j].acts.drop_last()),
+        starts(ls[j].acts.drop_last()),
         strip(ls[j].acts.drop_last()) == strip(led_of(run, units, i).0.ls[j].acts),
-        !end_told(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
+        !end_told_late(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
         !validated(h, ls[j].acts.drop_last(), x),
         slept_since(h, cfg, ls[j], ls[j].acts.drop_last(), k, x),
     ensures
@@ -611,7 +692,7 @@ proof fn lemma_woken_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
         l.acts.len() > 0 && l.acts.last() is Gone && a == l.acts.drop_last(),
     ensures
         woken_close_at(h, cfg, l, a, at, r.0),
-        crate::gone_first::took_far(a, r.0) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX,
+        crate::gone_first::took_far(a, r.0) && !end_told_late(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX,
         !validated(h, a, x),
         slept_since(h, cfg, l, a, r.1, x),
 {

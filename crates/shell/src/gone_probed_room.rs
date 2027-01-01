@@ -128,7 +128,7 @@ proof fn lemma_still_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         forall|k: int| u < k < ls[j].acts.drop_last().len() ==> !((#[trigger] ls[j].acts.drop_last()[k]) is Sent) && !heard_act(ls[j].acts.drop_last()[k]),
         time_of(h, ls[j].acts.drop_last().take(v)) < time_of(h, whole_of(run, units, m + 1)[j]) + kept_for(h, cfg, ls[j],
             whole_of(run, units, m + 1)[j], false),
-        !end_told(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
+        !end_told_late(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
         !asked_ever(h, ls[j].acts.drop_last()),
         !exists|q: int| #[trigger] timed_slot(run, units, q, i, c),
     ensures
@@ -155,9 +155,7 @@ proof fn lemma_still_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         crate::early_view::lemma_why_not(h, run, units, a, e, i, c, p, run[i].hist.len() as int);
         assert(false);
     } else if !holds_back(run[p], units[p], c) {
-        crate::gone_woken::lemma_shut_at(h, cfg, run, units, ts, p, c, j);
-        lemma_hist_on(h, cfg, run, units, p, i);
-        crate::gone_woken::lemma_view_on(h, cfg, run, units, p, j, ls[j].acts, run[i].hist.len() as int);
+        crate::gone_woken::lemma_shut_lifted(h, cfg, run, units, ts, ls, j, x, i, c, p);
         assert(false);
     }
 }
@@ -324,7 +322,7 @@ proof fn lemma_read_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(m < p0) by {
         lemma_held_after(h, cfg, run, units, m, i, c, p0);
     }
-    assert(!end_told(h, ls[j].acts.drop_last(), run[i].hist.len() as int) && !asked_ever(h, ls[j].acts.drop_last())) by {
+    assert(!end_told_late(h, ls[j].acts.drop_last(), run[i].hist.len() as int) && !asked_ever(h, ls[j].acts.drop_last())) by {
         reveal(probed_at);
     }
     let q = if p <= p0 {

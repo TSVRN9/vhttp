@@ -287,9 +287,9 @@ pub(crate) proof fn lemma_spent_told(h: Seq<Ev>, a: Seq<Act>, at: int, k: Packet
     requires
         count_of(pkts(h, a), k) >= spent_count(k),
     ensures
-        end_told(h, a, at),
+        end_told_late(h, a, at),
 {
-    reveal(end_told);
+    reveal(end_told_late);
 }
 
 } // verus!

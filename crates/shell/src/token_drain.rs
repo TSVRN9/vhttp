@@ -7,6 +7,7 @@ use crate::closing_frame::{lemma_took_last, took};
 use crate::drain_told::lemma_unit_as;
 use crate::drained::{lemma_unit_has, lives_grown};
 use crate::exact::*;
+use crate::strip::*;
 use crate::gone::*;
 use crate::gone_told::{lemma_logs_as, logs_as};
 use crate::heard::{raw, raw1};
@@ -21,8 +22,10 @@ use quic::api_spec::numbered::spent_all;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
 use quic::rfc_conn::{pkt_closes, pkt_retires};
-use quic::rfc_tokens::token_told;
+use quic::rfc_tokens::{token_at, token_told};
 use quic::route::{ConnId, SpecRoute};
+use quic::api_spec::numbered::spent_count;
+use quic::frame::SpecFrame;
 use quictls::api::qs_reset_step;
 use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
 use quictls::api_spec::qs_step::*;
@@ -681,6 +684,269 @@ pub(crate) proof fn lemma_drain_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
             lemma_why_born(run, units, i, c, view_acts(run, units, k, c));
         }
     }
+}
+
+// =====================================================================================================================
+// What the acts say
+// =====================================================================================================================
+
+/// A reason with no datagram before `h[0]` is one with none of a token's.
+pub proof fn lemma_told_late(h: Seq<Ev>, a: Seq<Act>, at: int)
+    requires
+        end_told(h, a, 0),
+    ensures
+        end_told_late(h, a, at),
+{
+    reveal(end_told);
+    reveal(end_told_late);
+}
+
+/// It is blind to loss recovery's acts.
+pub proof fn lemma_late_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        starts(a) && starts(b),
+        strip(a) == strip(b),
+        end_told_late(h, a, at),
+    ensures
+        end_told_late(h, b, at),
+{
+    crate::strip::lemma_blind(h, a);
+    crate::strip::lemma_blind(h, b);
+    crate::blind_gone::lemma_blind_closed(h, a);
+    crate::blind_gone::lemma_blind_closed(h, b);
+    reveal(end_told_late);
+    if told_retire(a) {
+        crate::blind_gone::lemma_retire_blind(a, b);
+    }
+    if asked_path(h, a) {
+        crate::blind_gone::lemma_asked_blind(h, a, b);
+    }
+    if token_late(h, a, at) {
+        let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
+            0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
+                reset_token,
+                ..
+            } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
+                && forall|z: int| 0 <= z < a.len() ==> ((#[trigger] a[z]) matches Act::Opened { at: o, .. } ==> o <= n);
+        assert forall|z: int| 0 <= z < b.len() implies ((#[trigger] b[z]) matches Act::Opened { at: o, .. } ==> o <= n) by {
+            if b[z] is Opened {
+                let k = crate::strip::lemma_place(a, b, z);
+                assert(blank(a[k]) == blank(b[z]));
+                assert(a[k]->Opened_at == b[z]->Opened_at);
+            }
+        }
+        assert(frames_in(h, b)[i] == frames_in(h, a)[i]);
+        assert(h[n] is Recv);
+        assert(token_late(h, b, at));
+    }
+}
+
+/// The token that drained the connection, as the acts have it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_late_acts(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, at: int)
+    requires
+        took(h, a, c.rx_log),
+        0 <= at <= h.len(),
+        late_token(h.take(at), c, a),
+    ensures
+        end_told_late(h, a, at),
+{
+    reveal(late_token);
+    reveal(end_told_late);
+    let rx = c.rx_log;
+    let (n, x) = choose|n: int, x: Seq<u8>|
+        0 <= n < h.take(at).len() && #[trigger] ends_with(h.take(at)[n], x) && #[trigger] token_told(rx, x) && forall|z: int|
+            0 <= z < a.len() ==> ((#[trigger] a[z]) matches Act::Opened { at: o, .. } ==> o <= n);
+    let (i, j) = choose|i: int, j: int| #[trigger] token_at(rx, i, j, x);
+    let m = crate::gone_told::lemma_frame_came(h, a, rx, i, j);
+    assert(h.take(at)[n] == h[n]);
+    assert(h[n] is Recv);
+    assert(frames_in(h, a)[m].f is NewConnectionId);
+    assert(token_late(h, a, at));
+}
+
+/// A last packet that retires IDs is told.
+pub proof fn lemma_late_retired(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, at: int)
+    requires
+        took(h, a, rx),
+        rx.len() > 0,
+        pkt_retires(rx.last()),
+    ensures
+        end_told_late(h, a, at),
+{
+    reveal(end_told_late);
+    let n = crate::gone_told::lemma_last_took(h, a, rx);
+    let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
+    assert(a[n]->Opened_p.frames[i] is NewConnectionId);
+    assert(retires_at(a, n));
+    assert(told_retire(a));
+}
+
+// =====================================================================================================================
+// A drained connection, later
+// =====================================================================================================================
+
+/// A token that drained a connection is late enough at every later view that has it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_late_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= p <= i <= units.len(),
+        stays(run, c, p, i),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[p].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        !peer_end(run[p].slots[c].q.h3s.conn),
+    ensures
+        led_of(run, units, p).0.who.contains_key(c),
+        late_token(run[i].hist, run[i].slots[c].q.h3s.conn, view_acts(run, units, i, c)),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing),
+        run[i].slots[c].q.h3s.conn.rx_log == run[p].slots[c].q.h3s.conn.rx_log,
+    decreases i - p,
+{
+    assert(run[p].slots.contains_key(c) && run[i].slots.contains_key(c));
+    if p == i {
+        lemma_drain_why(h, cfg, run, units, i, c);
+        reveal(drain_why);
+    } else {
+        let k = i - 1;
+        assert(run[k].slots.contains_key(c));
+        assert(led_of(run, units, k).0.who.contains_key(c)) by {
+            lemma_unit_has(h, cfg, run, units, k);
+            assert(led_of(run, units, k).0.who.dom().contains(c));
+        }
+        assert(stays(run, c, p, k));
+        lemma_late_upto(h, cfg, run, units, p, k, c);
+        lemma_late_next(h, cfg, run, units, k, c);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_late_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Closing),
+        late_token(run[i].hist, run[i].slots[c].q.h3s.conn, view_acts(run, units, i, c)),
+    ensures
+        late_token(run[i + 1].hist, run[i + 1].slots[c].q.h3s.conn, view_acts(run, units, i + 1, c)),
+        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
+        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Closing),
+        run[i + 1].slots[c].q.h3s.conn.rx_log == run[i].slots[c].q.h3s.conn.rx_log,
+{
+    lemma_fact_moved(h, cfg, run, units, i, c);
+    lemma_fact_late(h, cfg, run, units, i, c);
+}
+
+/// Of the acts of view `i`, a drained connection's token.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_late(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= i <= units.len(),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].hist.len() <= h.len(),
+        run[i].hist == h.take(run[i].hist.len() as int),
+        late_token(run[i].hist, run[i].slots[c].q.h3s.conn, view_acts(run, units, i, c)),
+    ensures
+        end_told_late(h, view_acts(run, units, i, c), run[i].hist.len() as int),
+{
+    lemma_took_view(h, cfg, run, units, i, c);
+    lemma_late_acts(h, view_acts(run, units, i, c), run[i].slots[c].q.h3s.conn, run[i].hist.len() as int);
+}
+
+/// A connection over with no close held back and no timer has a reason in its acts, and if a token is the only one, one that may have reset it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_gone_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c),
+        !held_since(run, units, i, c),
+        !timed_since(run, units, i, c),
+        run[i].last_now < u64::MAX,
+        run[i].hist.len() <= h.len(),
+        run[i].hist == h.take(run[i].hist.len() as int),
+    ensures
+        end_told_late(h, led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, run[i].hist.len() as int),
+{
+    let (v, at) = (run[i].slots[c].q.h3s.conn, run[i].hist.len() as int);
+    let a = view_acts(run, units, i, c);
+    assert(a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts) by {
+        reveal(view_acts);
+    }
+    lemma_drain_why(h, cfg, run, units, i, c);
+    reveal(drain_why);
+    if ended_else(run, units, i, c) {
+        reveal(ended_else);
+        lemma_took_view(h, cfg, run, units, i, c);
+        if v.rx_log.len() > 0 && pkt_retires(v.rx_log.last()) {
+            lemma_late_retired(h, a, v.rx_log, at);
+        } else {
+            lemma_logs_view(h, cfg, run, units, i, c);
+            crate::gone_told::lemma_logs_gone(h, a, 0, v);
+            lemma_told_late(h, a, at);
+        }
+    } else {
+        lemma_view_late(h, cfg, run, units, i, c);
+    }
+}
+
+/// The acts of view `k` are the connection's logs.
+proof fn lemma_logs_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        logs_as(h, view_acts(run, units, k, c), run[k].slots[c].q.h3s.conn),
+{
+    reveal(view_acts);
+    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
+    let w = led_of(run, units, k).0;
+    lemma_logs_as(h, run[k], w.ls[w.who[c]], run[k].slots[c].q);
+}
+
+/// A connection that drained with no close of the client's, at a view before the one that dropped it: the acts `e`, which are that
+/// view's but for loss recovery's, have the token.
+#[verifier::spinoff_prover]
+pub proof fn lemma_drained_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, p: int, i: int, c: ConnId, e: Seq<Act>)
+    requires
+        run_ok(h, cfg, run, units),
+        server_ok_run(h, cfg, run, units),
+        0 <= p <= i <= units.len(),
+        stays(run, c, p, i),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[p].slots[c].q.h3s.conn.v_phase_spec() is Draining,
+        !peer_end(run[p].slots[c].q.h3s.conn),
+        run[i].hist.len() <= h.len(),
+        run[i].hist == h.take(run[i].hist.len() as int),
+        starts(e) && starts(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
+        strip(e) == strip(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts),
+    ensures
+        end_told_late(h, e, run[i].hist.len() as int),
+{
+    let a = view_acts(run, units, i, c);
+    assert(a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts) by {
+        reveal(view_acts);
+    }
+    lemma_late_upto(h, cfg, run, units, p, i, c);
+    assert(run[i].slots.contains_key(c));
+    lemma_view_late(h, cfg, run, units, i, c);
+    lemma_late_blind(h, a, e, run[i].hist.len() as int);
 }
 
 } // verus!

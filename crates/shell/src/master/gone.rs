@@ -132,6 +132,28 @@ pub open spec fn end_told(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| asked_path(h, a)
 }
 
+/// ... and no packet of the acts is of a datagram after it. Only such a one can have reset the connection that took the last of them:
+/// packets taken later show that an earlier one reset nothing, as the token was not yet one the connection knew.
+pub open spec fn token_late(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    exists|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
+        0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
+            reset_token,
+            ..
+        } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
+            && forall|z: int| 0 <= z < a.len() ==> ((#[trigger] a[z]) matches Act::Opened { at: o, .. } ==> o <= n)
+}
+
+/// `end_told`, of the tokens only one that may have reset it (`token_late`): what a close of ours that never went is not excused by.
+#[verifier::opaque]
+pub open spec fn end_told_late(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    ||| closed_by_us(h, a) is Some
+    ||| last_close(frames_in(h, a)) is Some
+    ||| token_late(h, a, at)
+    ||| told_retire(a)
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
+    ||| asked_path(h, a)
+}
+
 /// The first `n` of the acts `a` gave a reason to end the connection, its time being up or one that a CONNECTION_CLOSE of ours would carry
 /// (`close_known`), and from there on it did nothing that an open connection does.
 pub open spec fn end_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {

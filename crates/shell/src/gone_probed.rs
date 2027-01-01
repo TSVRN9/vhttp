@@ -63,7 +63,7 @@ pub open spec fn probed_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& forall|i: int| u < i < a.len() ==> !((#[trigger] a[i]) is Sent) && !heard_act(a[i])
     &&& u < n <= a.len()
     &&& n == u + 1 || forall|m: int| 0 <= m < n ==> !#[trigger] reason_at(h, cfg, l, a, m)
-    &&& !end_told(h, a, at) && !asked_ever(h, a)
+    &&& !end_told_late(h, a, at) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
 }
 
@@ -350,7 +350,7 @@ pub proof fn lemma_gone_probed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         assert(one_address(h, l, x));
     }
     let (i, c) = crate::gone_lift::lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
-    assert(!end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX) by {
+    assert(!end_told_late(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX) by {
         reveal(probed_at);
     }
     crate::gone_halt::lemma_halted_why(h, cfg, run, units, ts, ls, j, x, i, c);
@@ -423,7 +423,7 @@ proof fn lemma_probed_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         ticks_ok(h, ts[j]),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         0 <= p < i && stays(run, c, p, i) && holds_back(run[p], units[p], c),
-        !end_told(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
+        !end_told_late(h, ls[j].acts.drop_last(), run[i].hist.len() as int),
         !validated(h, ls[j].acts.drop_last(), x),
         0 <= s < ls[j].acts.drop_last().len() && silent_after(h, cfg, ls[j], ls[j].acts.drop_last(), s, x) || exists|k: int|
             #[trigger] slept_since(h, cfg, ls[j], ls[j].acts.drop_last(), k, x),
@@ -600,14 +600,14 @@ proof fn lemma_probed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let l = ls[j];
     let (a, at) = (l.acts.drop_last(), l.acts.last()->Gone_at);
     let a0 = led_of(run, units, i).0.ls[j].acts;
-    assert(!end_told(h, a, at) && !asked_ever(h, a)) by {
+    assert(!end_told_late(h, a, at) && !asked_ever(h, a)) by {
         reveal(probed_at);
     }
     assert(strip(a) == strip(a0) && starts(a) && starts(a0));
     crate::gone_lift::lemma_kept_why(h, cfg, run, units, ts, m, i, c, v, a0);
     crate::gone_lift::lemma_why_blind(h, a0, a, at);
     assert(forall|k: quic::payload::PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)) by {
-        reveal(end_told);
+        reveal(end_told_late);
     }
     if end_of(run, m, c) <= run[i].last_now {
         lemma_probed_lasted(h, cfg, run, units, ts, ls, j, x, i, c, m, v, p0, u, n);

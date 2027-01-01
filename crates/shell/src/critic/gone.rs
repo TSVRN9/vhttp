@@ -55,6 +55,40 @@ pub proof fn lemma_dropped_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     }
 }
 
+/// A token in a datagram before one whose packet the connection then took reset nothing (RFC 9000 §10.3.1: the token is matched against a
+/// datagram that cannot be processed as a packet, of a token the endpoint knows then): `end_told` has it, and a close that never went is not
+/// excused by it (`end_told_late`).
+pub proof fn lemma_stale_token_rejects(h: Seq<Ev>, a: Seq<Act>, at: int, z: int)
+    requires
+        token_came(h, a, at),
+        0 <= z < a.len() && a[z] is Opened,
+        forall|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
+            0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
+                reset_token,
+                ..
+            } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
+                ==> n < a[z]->Opened_at,
+        closed_by_us(h, a) is None && last_close(frames_in(h, a)) is None,
+        !told_retire(a) && !asked_path(h, a),
+        forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k),
+    ensures
+        end_told(h, a, at),
+        !end_told_late(h, a, at),
+{
+    reveal(end_told);
+    reveal(end_told_late);
+    if token_late(h, a, at) {
+        let (n, i) = choose|n: int, i: int| #![trigger h[n], frames_in(h, a)[i]]
+            0 <= n < at && n < h.len() && h[n] is Recv && 0 <= i < frames_in(h, a).len() && (frames_in(h, a)[i].f matches SpecFrame::NewConnectionId {
+                reset_token,
+                ..
+            } && ev_data(h[n]).len() >= 16 && ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int) == reset_token)
+                && forall|y: int| 0 <= y < a.len() ==> ((#[trigger] a[y]) matches Act::Opened { at: o, .. } ==> o <= n);
+        assert(a[z] is Opened);
+        assert(a[z]->Opened_at <= n);
+    }
+}
+
 /// The good run whose client falls silent: dropped once it had been idle.
 pub proof fn lemma_good_gone(r: Run)
     requires

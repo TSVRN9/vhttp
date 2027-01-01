@@ -51,7 +51,7 @@ pub open spec fn stopped_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     &&& may_end(h, cfg, l, a, s + 1)
     &&& stop_only(h, cfg, l, a)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
-    &&& !end_told(h, a, at) && !asked_ever(h, a)
+    &&& !end_told_late(h, a, at) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
 }
 

@@ -50,7 +50,7 @@ pub open spec fn initial_room(h: Seq<Ev>, l: Life, a: Seq<Act>, s: int) -> bool 
 pub open spec fn fits_close_at(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
     &&& crate::gone_first::took_far(a, s)
     &&& forall|i: int| s < i < a.len() ==> !((#[trigger] a[i]) is Sent)
-    &&& !end_told(h, a, at) && !asked_ever(h, a)
+    &&& !end_told_late(h, a, at) && !asked_ever(h, a)
     &&& time_of(h, a) < u64::MAX
     &&& shaken_before(a, s + 1) || initial_room(h, l, a, s)
 }

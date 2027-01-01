@@ -97,7 +97,7 @@ pub proof fn lemma_gone_early(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     let s = choose|s: int| #[trigger] early_close_at(h, cfg, l, a, at, s);
     let (i, c) = crate::gone_lift::lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
     lemma_lifted(h, cfg, run, units, ts, ls, j, x, i, c);
-    assert(took_far(a, s) && !end_told(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
+    assert(took_far(a, s) && !end_told_late(h, a, at) && !asked_ever(h, a) && time_of(h, a) < u64::MAX);
     assert(!validated(h, a, x));
     let v = choose|v: int| #[trigger] timely_since(h, cfg, l, a, s, v, x);
     lemma_in_world(h, cfg, run, units, i, c);

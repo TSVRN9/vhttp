@@ -107,9 +107,7 @@ pub(crate) proof fn lemma_early_shown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spec
         lemma_period_over(h, cfg, run, units, ts, ls, j, x, i, c, p, s);
         lemma_why_not(h, run, units, a, e, i, c, p, run[i].hist.len() as int);
     } else {
-        crate::gone_woken::lemma_shut_at(h, cfg, run, units, ts, p, c, j);
-        lemma_hist_on(h, cfg, run, units, p, i);
-        crate::gone_woken::lemma_view_on(h, cfg, run, units, p, j, ls[j].acts, run[i].hist.len() as int);
+        crate::gone_woken::lemma_shut_lifted(h, cfg, run, units, ts, ls, j, x, i, c, p);
     }
 }
 
@@ -119,7 +117,7 @@ pub(crate) proof fn lemma_why_not(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<U
     requires
         asked_ever(h, a) ==> asked_ever(h, e),
         forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) <= count_of(pkts(h, e), k),
-        !end_told(h, e, at) && !asked_ever(h, e),
+        !end_told_late(h, e, at) && !asked_ever(h, e),
         stays(run, c, p, i),
         p <= i,
         !exists|m: int| #[trigger] timed_slot(run, units, m, i, c),
