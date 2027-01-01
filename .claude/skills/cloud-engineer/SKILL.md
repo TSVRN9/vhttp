@@ -26,6 +26,7 @@ How you get there is yours to decide. Only the coordinator changes scope or prio
 
 ## Hand over (then branch-handover for the checks)
 Run no crate whole, on any seed: the integrator does that once per batch, with a warm cache, and repairs or sends back what fails. Ready means: the
-modules you changed and their direct users pass (`scripts/quick.sh CRATE/MOD`); cheap gates and cargo test pass. The one exception is a merge of
+modules you changed and their direct users pass (`scripts/quick.sh CRATE/MOD`; for many, one `cargo verus focus` run with quick.sh's flags and
+several `--verify-only-module` costs one crate load, not one per module); cheap gates and cargo test pass. The one exception is a merge of
 several branches over most of a crate, once, on seed 0. Keep proving while a check runs. Put `Ready: <sha>` in that commit's
 message. Hand over every step that stands; do not hold finished work for a later one.
