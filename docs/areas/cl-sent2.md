@@ -23,3 +23,11 @@ The premise is weaker: `acts_left` takes the `walked` predicate beside `uncut`, 
 The turning acts that no view shows: those of the unit in which the connection stops being open (the datagram that closes it, the
 transmit or timer that ends it), and what it does after (closes, clock reads). And the three lefts of docs/areas/cl-sent1.md other than
 this one.
+
+## Checked
+
+act_ok, assembly, critic::premises, home_run, order_done, order_run, paths_all, paths_born, paths_carry, paths_cases, paths_heard,
+paths_join, paths_packet, paths_pumped, paths_unit, ruling and settled_joined in one run per seed, seeds 0-4: 459 verified, 0 errors.
+cargo test and the cheap gates pass. Nearest the 8M limit, each as on the base: paths_heard::lemma_from_unit 99.3%,
+paths_pumped::lemma_pg_of 98.6%, paths_heard::lemma_dg_no_drop 95.6%, paths_heard::lemma_dg_new 90.5%. act_ok::lemma_later_ok went
+from 0.9M to up to 6.5M with the `walked` premise, `settled` hidden; without that it is over the limit.
