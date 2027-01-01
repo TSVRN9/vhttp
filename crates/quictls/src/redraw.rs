@@ -54,6 +54,23 @@ pub proof fn lemma_short_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_redraw_term(m.conn);
 }
 
+pub proof fn lemma_armed_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        v_armed_kept(old.h3s.conn, new.h3s.conn),
+{
+    reveal(v_armed);
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    reveal(h3s_step_pump);
+    let (o, n) = (old.h3s, new.h3s);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(o.conn, m.conn, now, rand) && h3s_conn_only(o, m) && h3s_step_pump(m, n, Seq::empty(), ev);
+    lemma_pump_cids(m, n, Seq::empty(), ev);
+    lemma_unfold_v_phase_spec(m.conn);
+    lemma_unfold_v_phase_spec(n.conn);
+}
+
 pub proof fn lemma_armed_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
