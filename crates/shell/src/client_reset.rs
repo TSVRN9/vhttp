@@ -10,6 +10,7 @@ use vstd::prelude::*;
 
 use crate::credit::*;
 use crate::exact::*;
+use crate::gone_told::run_told;
 use crate::h3_told::*;
 use crate::heard::*;
 use crate::heard_step::*;
@@ -17,8 +18,6 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
-use crate::gone_told::run_told;
-use quictls::why_known::reasoned_by;
 use crate::told_clean::{lemma_run_step, lemma_run_told, lemma_run_turn, lemma_run_view, told_run};
 use crate::wrote::*;
 use crate::strip::{starts, strip};
@@ -49,6 +48,7 @@ use quictls::glue::TlsCall;
 use quic::datagram::SpecPlain;
 use crate::reset_drain::*;
 use quictls::resets::{lemma_receive_drained, lemma_reset_drained, quiet, tail_of};
+use quictls::why_known::reasoned_by;
 
 verus! {
 
@@ -413,6 +413,7 @@ pub open spec fn taken_at(old: SpecServer, u: Unit) -> int {
 
 /// What a reset leaves to say of its connection, `p` before and `q` after: the token is one to take; or it was closing, and its logs stay; or
 /// it was open, a packet of the datagram closed it first, and its record says why.
+#[verifier::opaque]
 spec fn reset_why(p: SpecQuicServer, q: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& !(q.h3s.conn.v_phase_spec() is Open)
     &&& p.h3s.conn.v_phase_spec() is Closing ==> q.h3s.conn.rx_log == p.h3s.conn.rx_log && sent_log(q) == sent_log(p)
@@ -420,8 +421,8 @@ spec fn reset_why(p: SpecQuicServer, q: SpecQuicServer, d: Seq<u8>) -> bool {
         && (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app))
 }
 
-/// The unit that took a datagram up and left the open connection of slot `c` reset: the datagram went to that connection, or it was told
-/// of it, and the token at its end is one to take.
+/// The unit that took a datagram up and left the connection of slot `c` reset: the datagram went to that connection, or it was told
+/// of it, and its logs show the token at its end.
 #[verifier::spinoff_prover]
 proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
@@ -456,7 +457,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         let (e, d, from, now) = (u->Told_c, u->Told_d, u->Told_from, u->Told_now);
         assert(crate::told_token::told_step(old, e, d, from, now, new));
         assert(e == c);
-        lemma_reset_on(old.slots[c], d, from, now, q);
+        lemma_unit_tabled(old.slots[c], p, d, from, now, q);
     } else {
         assert(u is Datagram);
         lemma_unit_dgram(old, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new, c);
@@ -514,6 +515,7 @@ proof fn lemma_unit_existing(p: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         d.len() >= 21 && token_held(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
         reset_why(p, q, d),
 {
+    reveal(reset_why);
     lemma_unit_received(p, d, path, now, rnd, q, ev);
     if p.h3s.conn.v_phase_spec() is Closing {
         lemma_receive_drained(p, d, path, now, rnd, q, ev);
@@ -523,28 +525,30 @@ proof fn lemma_unit_existing(p: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     }
 }
 
-/// And where the token alone did, or the connection was told of it: taken on the path of its address. The connection was open and reads
-/// nothing, or its logs stay.
+/// And where the token alone did, or the connection was told of it: it was open and reads nothing, or its logs stay.
 #[verifier::spinoff_prover]
-proof fn lemma_reset_on(s: SpecSlot, d: Seq<u8>, from: Addr, now: u64, q: SpecQuicServer)
+proof fn lemma_unit_tabled(s: SpecSlot, p: SpecQuicServer, d: Seq<u8>, from: Addr, now: u64, q: SpecQuicServer)
     requires
+        exists|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, d.subrange(d.len() - 16, d.len() as int), now, q, ev),
+        exists|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, d.subrange(d.len() - 16, d.len() as int), now, q, ev) && reset_on_path(s, from,
+            d.subrange(d.len() - 16, d.len() as int), now, q, ev),
+        reset_now(Some(p), q, d),
+        quic::api::conn::conn_inv(p.h3s.conn),
+        s.q == p,
         d.len() >= 21,
-        reset_now(Some(s.q), q, d),
-        quic::api::conn::conn_inv(s.q.h3s.conn),
-        exists|ev: Seq<AppEvent>| #[trigger] qs_reset_step(s.q, d.subrange(d.len() - 16, d.len() as int), now, q, ev)
-            && reset_on_path(s, from, d.subrange(d.len() - 16, d.len() as int), now, q, ev),
     ensures
         d.len() >= 21 && token_held(q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
-        reset_why(s.q, q, d),
+        reset_why(p, q, d),
 {
-    let p = s.q;
+    reveal(reset_why);
     let tail = d.subrange(d.len() - 16, d.len() as int);
-    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev) && reset_on_path(s, from, tail, now, q, ev);
+    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev);
     lemma_reset_drained(p, tail, now, q, ev);
-    let path = choose|path: PathId| #[trigger] s.addrs.contains_key(path) && s.addrs[path] == from && quictls::api::qs_reset_at(p, tail, path, now, q, ev);
-    quictls::resets::lemma_reset_heard_on(p, tail, path, now, q, ev);
+    let ev2 = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev) && reset_on_path(s, from, tail, now, q, ev);
+    let path = choose|path: PathId| #[trigger] s.addrs.contains_key(path) && s.addrs[path] == from && quictls::api::qs_reset_at(p, tail, path, now, q, ev2);
+    quictls::resets::lemma_reset_heard_on(p, tail, path, now, q, ev2);
     if p.h3s.conn.v_phase_spec() is Open && p.h3s.conn.v_reset_matches_on(tail, path) {
-        quictls::resets::lemma_reset_quiet(p, tail, path, now, q, ev);
+        quictls::resets::lemma_reset_quiet(p, tail, path, now, q, ev2);
     }
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(p.h3s.conn);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(q.h3s.conn);
@@ -679,7 +683,7 @@ proof fn lemma_new_reset(old: SpecServer, u: Unit, new: SpecServer, w: World, j:
             &&& u is Datagram || u is Told
             &&& 0 <= n < new.hist.len() && new.hist[n] is Recv
             &&& d.len() >= 21 && token_held(new.slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int))
-            &&& old.slots.contains_key(c) && reset_why(old.slots[c].q, new.slots[c].q, d)
+        &&& old.slots.contains_key(c) && reset_why(old.slots[c].q, new.slots[c].q, d)
         }),
 {
     let c = lemma_added_reset(old, u, new, w, j, i);
@@ -882,11 +886,6 @@ proof fn lemma_added_right(h: Seq<Ev>, h0: Seq<Ev>, new: SpecServer, w2: World, 
     assert(new.hist[born(l)] == h0[born(l)]);
     lemma_reset_right(h, new.cfg, l, a, n, new.slots[c].q);
     lemma_reset_turn(h, h0, new.hist, l, a, r);
-    assert(h[n] is Recv);
-    assert(this_turns(h, a, n));
-    let d = ev_data(h[n]);
-    assert(reset_told(new.slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) ==> reset_ok(h, a, n));
-    assert(!reset_told(new.slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) ==> exists|to: Addr| #[trigger] is_held_to(h, a, d, to));
 }
 
 /// The datagram of unit `k`, as the turn that took it up found the history: itself for a `Datagram`, and for a `Told` the unit it follows.
@@ -1092,15 +1091,22 @@ proof fn lemma_apart_intro(s: SpecServer, w: World, j: int, at: int)
     reveal(apart);
 }
 
-/// The datagram of a `Reset` just added is apart.
+/// A token that was one to take before the connection ended: it had ended (`shut_from`), and held it.
 #[verifier::spinoff_prover]
-proof fn lemma_new_apart(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int)
+proof fn lemma_reset_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, n: int)
     requires
-        told_run(h, cfg, run, units),
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
         0 <= k < units.len(),
-        0 <= j < led_of(run, units, k + 1).0.ls.len(),
-        (if j < led_of(run, units, k).0.ls.len() { led_of(run, units, k).0.ls[j].acts.len() } else { 0 }) <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
-        led_of(run, units, k + 1).0.ls[j].acts[i] is Reset,
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts.is_prefix_of(a),
+        led_of(run, units, k + 1).0.ls[led_of(run, units, k).0.who[c]].acts == a.push(Act::Reset { at: n }),
+        reset_why(run[k].slots[c].q, run[k + 1].slots[c].q, ev_data(h[n])),
+        !reset_told(run[k + 1].slots[c].q.h3s.conn, ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int)),
+        0 <= n < h.len() && h[n] is Recv,
+        exists|to: Addr| #[trigger] is_held_to(h, a, ev_data(h[n]), to),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
@@ -1431,33 +1437,47 @@ proof fn lemma_reset_placed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_placed_unit(h, cfg, run, units, k, c, whole(run, units, ls)[j], a, n);
 }
 
-/// The life that unit `k` takes the datagram at `n` for was begun by another.
+/// What the new view says of the life that unit `k` reset.
 #[verifier::spinoff_prover]
-proof fn lemma_born_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, n: int)
+proof fn lemma_reset_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int) -> (c: ConnId)
     requires
         told_run(h, cfg, run, units),
         0 <= k < units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        units[k] is Datagram || units[k] is Told,
-        n == taken_at(run[k], units[k]),
-        units[k] is Datagram ==> n == run[k].hist.len(),
-        units[k] is Told ==> units[k]->Told_c == c,
-        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        0 <= j < led_of(run, units, k + 1).0.ls.len(),
+        (if j < led_of(run, units, k).0.ls.len() { led_of(run, units, k).0.ls[j].acts.len() } else { 0 }) <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
+        led_of(run, units, k + 1).0.ls[j].acts[i] is Reset,
     ensures
         ({
-            let j = led_of(run, units, k).0.who[c];
-            0 <= born(led_of(run, units, k).0.ls[j]) < n
+            let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+            let (a, n) = (w2.ls[j].acts.take(i), taken_at(run[k], units[k]));
+            let d = ev_data(h[n]);
+            let q = run[k + 1].slots[c].q.h3s.conn;
+            &&& w.who.contains_key(c) && w.who[c] == j && w2.who.contains_key(c) && w2.who[c] == j
+            &&& j < w.ls.len() && w.ls[j].acts.is_prefix_of(a) && w2.ls[j].acts == a.push(Act::Reset { at: n })
+            &&& w2.ls[j].acts[i] == (Act::Reset { at: n })
+            &&& 0 <= n < run[k + 1].hist.len() && n < h.len() && h[n] is Recv
+            &&& reset_why(run[k].slots[c].q, run[k + 1].slots[c].q, d)
+            &&& this_turns(h, a, n)
+            &&& reset_told(q, d.subrange(d.len() - 16, d.len() as int)) ==> reset_ok(h, a, n)
+            &&& !reset_told(q, d.subrange(d.len() - 16, d.len() as int)) ==> exists|to: Addr| #[trigger] is_held_to(h, a, d, to)
         }),
 {
-    let (old, u, w) = (run[k], units[k], led_of(run, units, k).0);
-    let j = w.who[c];
+    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
+    let (old, u, new, at) = (run[k], units[k], run[k + 1], place_of(run, units, k));
+    lemma_run_step(h, cfg, run, units, k);
+    lemma_run_view(h, cfg, run, units, k + 1);
+    assert(r2 == led_next(old, u, new, at, r));
+    let c = lemma_led_reset(old, u, new, at, r, j, i);
+    lemma_run_told(h, cfg, run, units, k + 1, c);
+    let (h0, t) = lemma_taken_turn(h, cfg, run, units, k);
+    let n = h0.len() as int;
     lemma_run_told(h, cfg, run, units, k, c);
-    assert(0 <= born(w.ls[j]) < old.hist.len() && w.ls[j].acts.len() > 0 && takes(w.ls[j].acts[0], born(w.ls[j]))) by {
+    assert(0 <= born(r.0.ls[j]) < old.hist.len() && takes(r.0.ls[j].acts[0], born(r.0.ls[j]))) by {
         reveal(life_like);
     }
     if u is Told {
         crate::told_clean::lemma_told_clean(h, cfg, run, units, k);
-        assert(!takes(w.ls[j].acts[0], n)) by {
+        assert(born(r.0.ls[j]) != n) by {
             reveal(crate::told_clean::clean);
         }
     }
@@ -1483,7 +1503,6 @@ proof fn lemma_before_new(l: Life, l2: Life, i: int, n: int)
 #[verifier::spinoff_prover]
 proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, i: int)
     requires
-        told_run(h, cfg, run, units),
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= k < units.len(),
@@ -1495,89 +1514,17 @@ proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reset_held(h, cfg, ls, whole(run, units, ls), run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
         apart(run[k + 1], led_of(run, units, k + 1).0, j, led_of(run, units, k + 1).0.ls[j].acts[i]->Reset_at),
 {
-    let (r, r2) = (led_of(run, units, k), led_of(run, units, k + 1));
-    let (old, u, new, at) = (run[k], units[k], run[k + 1], place_of(run, units, k));
-    lemma_run_step(h, cfg, run, units, k);
-    lemma_run_view(h, cfg, run, units, k + 1);
-    assert(r2 == led_next(old, u, new, at, r));
-    let c = lemma_led_reset(old, u, new, at, r, j, i);
-    lemma_run_told(h, cfg, run, units, k + 1, c);
-    let (h0, t) = lemma_taken_turn(h, cfg, run, units, k);
-    let n = h0.len() as int;
-    lemma_born_before(h, cfg, run, units, k, c, n);
-    lemma_added_held(h, h0, cfg, run, units, ls, k, c, j, i, t);
+    assert(told_run(h, cfg, run, units)) by {
+        reveal(run_told);
+        reveal(told_run);
+    }
+    let c = lemma_reset_new(h, cfg, run, units, k, j, i);
     lemma_new_apart(h, cfg, run, units, k, j, i);
-}
-
-/// The `Reset` that unit `k` added is held: the token was one to take, or the connection had ended and held it.
-#[verifier::spinoff_prover]
-proof fn lemma_added_held(h: Seq<Ev>, h0: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int,
-    i: int, r: int)
-    requires
-        run_told(h, cfg, run, units, ls),
-        one_clock(h),
-        0 <= k < units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        led_of(run, units, k + 1).0.who.contains_key(c),
-        led_of(run, units, k).0.who[c] == j,
-        led_of(run, units, k + 1).0.who[c] == j,
-        life_grows(led_of(run, units, k).0.ls[j], led_of(run, units, k + 1).0.ls[j]),
-        led_of(run, units, k).0.ls[j].acts.len() <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
-        led_of(run, units, k + 1).0.ls[j].acts == led_of(run, units, k + 1).0.ls[j].acts.take(i).push(Act::Reset { at: h0.len() as int }),
-        h0.is_prefix_of(run[k + 1].hist),
-        h0.len() < run[k + 1].hist.len(),
-        run[k + 1].hist == h0.push(run[k + 1].hist.last()),
-        run[k + 1].hist.last() is Recv,
-        ev_data(run[k + 1].hist[h0.len() as int]).len() >= 21,
-        token_held(run[k + 1].slots[c].q.h3s.conn, ev_data(run[k + 1].hist[h0.len() as int]).subrange(ev_data(run[k + 1].hist[h0.len() as int]).len()
-            - 16, ev_data(run[k + 1].hist[h0.len() as int]).len() as int)),
-        reset_why(run[k].slots[c].q, run[k + 1].slots[c].q, ev_data(run[k + 1].hist[h0.len() as int])),
-        0 <= born(led_of(run, units, k + 1).0.ls[j]) < h0.len(),
-        life_like(h, run[k + 1], led_of(run, units, k + 1).0.ls[j], run[k + 1].slots[c].q),
-        crate::came::turn_at(h0, r),
-        run[k + 1].hist.is_prefix_of(h),
-    ensures
-        reset_held(h, cfg, ls, run[k + 1].hist.len() as int, led_of(run, units, k + 1).0, j, i),
-{
-    let w2 = led_of(run, units, k + 1).0;
-    lemma_added_right(h, h0, run[k + 1], w2, c, j, i, r);
-    lemma_reset_shut(h, cfg, run, units, ls, k, c, w2.ls[j].acts.take(i), h0.len() as int);
-}
-
-/// A token that was not one to take when the `Reset` came was held by a connection that had ended (`reset_shut_ok`).
-#[verifier::spinoff_prover]
-proof fn lemma_reset_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, a: Seq<Act>, n: int)
-    requires
-        run_told(h, cfg, run, units, ls),
-        one_clock(h),
-        0 <= k < units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        led_of(run, units, k + 1).0.who.contains_key(c),
-        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
-        life_grows(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], led_of(run, units, k + 1).0.ls[led_of(run, units, k).0.who[c]]),
-        led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts.len() <= a.len(),
-        led_of(run, units, k + 1).0.ls[led_of(run, units, k).0.who[c]].acts == a.push(Act::Reset { at: n }),
-        0 <= n < h.len() && h[n] is Recv,
-        !reset_told(run[k + 1].slots[c].q.h3s.conn, ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int))
-            ==> exists|to: Addr| #[trigger] is_held_to(h, a, ev_data(h[n]), to),
-        reset_why(run[k].slots[c].q, run[k + 1].slots[c].q, ev_data(h[n])),
-    ensures
-        !reset_told(run[k + 1].slots[c].q.h3s.conn, ev_data(h[n]).subrange(ev_data(h[n]).len() - 16, ev_data(h[n]).len() as int)) ==> reset_shut_ok(h, cfg, ls[led_of(run, units, k).0.who[c]], a, n),
-{
+    let (w2, n) = (led_of(run, units, k + 1).0, taken_at(run[k], units[k]));
+    let a = w2.ls[j].acts.take(i);
     let d = ev_data(h[n]);
-    if reset_told(run[k + 1].slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) {
-        return;
-    }
-    let j = led_of(run, units, k).0.who[c];
-    let (x, y) = (led_of(run, units, k).0.ls[j].acts, led_of(run, units, k + 1).0.ls[j].acts);
-    assert(x.is_prefix_of(a)) by {
-        assert(y.take(x.len() as int) == x);
-        assert(a.take(x.len() as int) =~= y.take(x.len() as int));
-    }
-    if run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing {
-        crate::over_why::lemma_closing_drained(h, cfg, run, units, ls, k, c, a, n);
-    } else {
-        crate::over_why::lemma_drained_end(h, cfg, run, units, ls, k + 1, c, a, n);
+    if !reset_told(run[k + 1].slots[c].q.h3s.conn, d.subrange(d.len() - 16, d.len() as int)) {
+        lemma_reset_shut(h, cfg, run, units, ls, k, c, a, n);
     }
 }
 
@@ -1617,7 +1564,6 @@ proof fn lemma_held_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 #[verifier::spinoff_prover]
 proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, i: int)
     requires
-        told_run(h, cfg, run, units),
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= k < units.len(),
@@ -1629,6 +1575,10 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         led_of(run, units, k + 1).0.ls[j].acts[i] is Reset ==> apart(run[k + 1], led_of(run, units, k + 1).0, j,
             led_of(run, units, k + 1).0.ls[j].acts[i]->Reset_at),
 {
+    assert(told_run(h, cfg, run, units)) by {
+        reveal(run_told);
+        reveal(told_run);
+    }
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     if j < w.ls.len() && i < w.ls[j].acts.len() {
         lemma_run_step(h, cfg, run, units, k);
@@ -1659,7 +1609,6 @@ proof fn lemma_held_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 #[verifier::spinoff_prover]
 proof fn lemma_held_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
     requires
-        told_run(h, cfg, run, units),
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= k < units.len(),
@@ -1682,7 +1631,6 @@ proof fn lemma_held_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 proof fn lemma_held_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
     requires
-        told_run(h, cfg, run, units),
         run_told(h, cfg, run, units, ls),
         one_clock(h),
         0 <= k <= units.len(),
@@ -1715,9 +1663,6 @@ pub proof fn lemma_lift_resets(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     hide(server_ok_run);
     let k = units.len() as int;
     let w = led_of(run, units, k).0;
-    assert(told_run(h, cfg, run, units)) by {
-        reveal(told_run);
-    }
     assert(run_told(h, cfg, run, units, ls)) by {
         reveal(run_told);
     }

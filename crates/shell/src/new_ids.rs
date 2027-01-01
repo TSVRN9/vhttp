@@ -127,7 +127,7 @@ proof fn lemma_timer_of_pool(h: Seq<Ev>, g: Seq<Ev>, u: Unit, q: int, x: Seq<u8>
     lemma_one_draw(h, g.len() as int, a.0, q);
     assert(g[q] == h[q]);
     let j = choose|j: int| 0 <= j < rand_cids(conn).len() && rand_cids(conn)[j] == x;
-    crate::drawn::lemma_timer_cid(p2, again, j);
+    crate::drawn::lemma_timer_cid(p2, if again { 1int } else { 0int }, j);
     let r = if again { j + 4 } else { j };
     assert(cand(p2, r) == x);
     assert(spared(p, r, cand(p2, r)));
@@ -590,7 +590,7 @@ proof fn lemma_draw_cand(p: Seq<u8>, p2: Seq<u8>, again: bool, conn: Seq<u8>, i:
         cand(p, z.1) == conn.subrange(24 * i, 24 * i + 8),
 {
     let r = if again { i + 4 } else { i };
-    crate::drawn::lemma_timer_cid(p2, again, i);
+    crate::drawn::lemma_timer_cid(p2, if again { 1int } else { 0int }, i);
     assert(rand_cids(conn)[i] == conn.subrange(24 * i, 24 * i + 8));
     assert(cand(p2, r) == conn.subrange(24 * i, 24 * i + 8));
     assert(spared(p, r, cand(p2, r)));

@@ -6,10 +6,6 @@
 use vstd::prelude::*;
 
 use crate::amps::{amp_told, amps_told, asked_to, lemma_amps_upto, no_drop, slot_amp};
-#[cfg(verus_keep_ghost)]
-use crate::asks::asks_data;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::chals_by::asked_data;
 use crate::exact::led_of;
 use crate::judged_run::{lemma_unit_at, unit_at};
 use crate::lives::*;
@@ -77,37 +73,6 @@ pub proof fn lemma_held_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: S
     };
     assert(tr(ps, p)[i] == t[i]);
     assert(crate::amps::ev_at(h, a, q.h3s.conn.rx_log, p, tr(ps, p)[i], m));
-}
-
-/// Each data a path not yet validated takes is one of the newest sent to its address.
-#[verifier::spinoff_prover]
-pub proof fn lemma_held_counted(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: quictls::api_spec::qs_view::SpecQuicServer,
-    m: Map<PathId, Addr>, p: PathId, d: [u8; 8])
-    requires
-        amp_told(h, o, j, n, a, q, m),
-        q.h3s.conn.paths.paths.wf(),
-        q.h3s.conn.paths.paths.has(p),
-        m.contains_key(p),
-        !(q.h3s.conn.paths.paths.state_spec(p) is Validated),
-        quic::path::takes(q.h3s.conn.paths.paths.path(p), d),
-    ensures
-        answer_counts(h, a, m[p], d@, false),
-{
-    let ps = q.h3s.conn.paths.paths;
-    ps.lemma_wf();
-    let y = ps.path(p);
-    assert(ps.has(p) && ps.ever(p));
-    assert(quic::path::path_ok(y));
-    assert(!validated_in(y.amp_trace));
-    let k = quic::api_spec::chals_by::lemma_taken_recent(y, d);
-    assert(tr(ps, p) == ps.amp_trace(p));
-    assert(asks_data(h, a, m[p]) == asked_data(tr(ps, p))) by {
-        reveal(amp_told);
-        reveal(crate::asks::asks_told);
-    }
-    let sent = asks_sent_to(h, a, m[p]);
-    assert(asks_data(h, a, m[p]).len() == sent.len());
-    assert(asks_data(h, a, m[p])[k] == sent[k].0);
 }
 
 /// What the acts `a` asked of an address, acts that are the same but for loss recovery's asked too.
@@ -257,8 +222,7 @@ proof fn lemma_view_asked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         ({
             let (s, a) = (run[k].slots[c], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
-            &&& forall|p: PathId, d: [u8; 8]| s.addrs.contains_key(p) && #[trigger] quic::path::takes(s.q.h3s.conn.paths.paths.path(p), d) ==> asked_to(h, a, d@, s.addrs[p])
-            &&& crate::paths_resp::takes_counted(h, a, s.q.h3s.conn.paths.paths, s.addrs)
+            forall|p: PathId, d: [u8; 8]| s.addrs.contains_key(p) && #[trigger] quic::path::takes(s.q.h3s.conn.paths.paths.path(p), d) ==> asked_to(h, a, d@, s.addrs[p])
         }),
 {
     hide(server_ok_run);
@@ -290,13 +254,6 @@ proof fn lemma_view_asked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         assert(ps.has(p));
         lemma_held_asked(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, q, m, p, d);
         lemma_strip_asked(h, w.ls[j].acts, a, d@, m[p]);
-    }
-    assert forall|p: PathId, d: [u8; 8]| m.contains_key(p) && !(ps.state_spec(p) is Validated) && #[trigger] quic::path::takes(ps.path(p), d) implies answer_counts(h, a, m[p],
-        d@, false) by {
-        assert(ps.has(p));
-        lemma_held_counted(h, w.owner, j, run[k].hist.len() as int, w.ls[j].acts, q, m, p, d);
-        crate::blind::lemma_blind_asks(h, w.ls[j].acts, m[p]);
-        crate::blind::lemma_blind_asks(h, a, m[p]);
     }
 }
 
@@ -511,21 +468,6 @@ pub proof fn lemma_view_near(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_view_counts(h, cfg, run, units, k, c);
 }
 
-/// An opened packet of no frames answers nothing and asks nothing.
-pub(crate) proof fn lemma_opened_none(h: Seq<Ev>, q: Seq<Act>, o: Act)
-    requires
-        o is Opened,
-    ensures
-        forall|to: Addr, full: bool| #[trigger] answered_in(h, q.push(cut_to(o, 0)), to, full) == answered_in(h, q, to, full),
-        forall|to: Addr| #[trigger] asks_sent_to(h, q.push(cut_to(o, 0)), to) == asks_sent_to(h, q, to),
-{
-    crate::road_upto::lemma_asks_flat(h, q, cut_to(o, 0));
-    assert forall|to: Addr, full: bool| #[trigger] answered_in(h, q.push(cut_to(o, 0)), to, full) == answered_in(h, q, to, full) by {
-        crate::road_upto::lemma_answered_push(h, q, cut_to(o, 0), to, full);
-        assert(o->Opened_p.frames.take(0) =~= Seq::<SpecFrame>::empty());
-    }
-}
-
 /// The same where a 1-RTT packet of the datagram's first begins, before any frame of it: an opened packet of no frames changes
 /// nothing the table is read against.
 pub proof fn lemma_agree_opened(h: Seq<Ev>, q: Seq<Act>, o: Act, pa: Paths, hs: PathId, m: Map<PathId, Addr>)
@@ -547,7 +489,7 @@ pub proof fn lemma_agree_opened(h: Seq<Ev>, q: Seq<Act>, o: Act, pa: Paths, hs: 
         }
     }
     assert(frames_out(h, x) =~= frames_out(h, q));
-    lemma_opened_none(h, q, o);
+    assert(frames_in(h, x) =~= frames_in(h, q));
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) by {
         crate::amps::lemma_since_all(h, q, to);
         crate::amps::lemma_since_all(h, x, to);
@@ -617,10 +559,6 @@ pub proof fn lemma_same_strip(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
             crate::blind::lemma_blind_valid(h, b, a, to);
         }
     }
-    assert forall|to: Addr| #[trigger] asks_sent_to(h, a, to) == asks_sent_to(h, b, to) by {
-        crate::blind::lemma_blind_asks(h, a, to);
-        crate::blind::lemma_blind_asks(h, b, to);
-    }
     assert forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, a, d, to) == asked_to(h, b, d, to) by {
         if asked_to(h, a, d, to) {
             lemma_strip_asked(h, a, b, d, to);
@@ -666,7 +604,6 @@ pub proof fn lemma_same_flat(h: Seq<Ev>, q: Seq<Act>, y: Act)
     }
     assert(frames_out(h, x) =~= frames_out(h, q));
     assert(frames_in(h, x) =~= frames_in(h, q));
-    crate::road_upto::lemma_asks_flat(h, q, y);
     assert forall|to: Addr| #[trigger] validated(h, x, to) == validated(h, q, to) by {
         crate::amps::lemma_since_all(h, q, to);
         crate::amps::lemma_since_all(h, x, to);
@@ -825,7 +762,7 @@ proof fn lemma_begun(h: Seq<Ev>, q: Seq<Act>, o: Act)
         }
     }
     assert(frames_out(h, x) =~= frames_out(h, q));
-    lemma_opened_none(h, q, o);
+    assert(frames_in(h, x) =~= frames_in(h, q));
     assert forall|to: Addr| #[trigger] validated(h, x, to) <==> validated(h, q, to) || (o->Opened_p.kind is Handshake && ev_peer(h[o->Opened_at]) == to) by {
         crate::amps::lemma_since_all(h, q, to);
         crate::amps::lemma_since_all(h, x, to);
@@ -861,11 +798,8 @@ proof fn lemma_long_valid(h: Seq<Ev>, q: Seq<Act>, o: Act, n: int)
     ensures
         forall|to: Addr| #[trigger] validated(h, q.push(cut_to(o, n)), to) == validated(h, q.push(cut_to(o, 0)), to),
         forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, q.push(cut_to(o, n)), d, to) == asked_to(h, q, d, to),
-        forall|to: Addr| #[trigger] asks_sent_to(h, q.push(cut_to(o, n)), to) == asks_sent_to(h, q.push(cut_to(o, 0)), to),
     decreases n,
 {
-    crate::road_upto::lemma_asks_flat(h, q, cut_to(o, n));
-    crate::road_upto::lemma_asks_flat(h, q, cut_to(o, 0));
     assert forall|d: Seq<u8>, to: Addr| #[trigger] asked_to(h, q.push(cut_to(o, n)), d, to) == asked_to(h, q, d, to) by {
         lemma_cut_asked(h, q, o, n, d, to);
     }

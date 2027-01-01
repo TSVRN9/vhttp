@@ -1207,7 +1207,7 @@ proof fn lemma_dg_shook(g: Dg, k: int, q: SpecQuicServer)
 /// `lemma_dg_shook` of every 1-RTT packet of the turn.
 proof fn lemma_dg_shooks(g: Dg, q: SpecQuicServer)
     requires
-        g.turn_runs(),
+        g.unit_runs(),
         g.log.take(g.n0 as int) == q.log,
         !quictls::api_spec::qs_gone::hs_got(q.log),
     ensures

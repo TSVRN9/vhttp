@@ -257,6 +257,13 @@ pub proof fn lemma_flight_path(r: LdRun, u: int, k: PacketKind, y: int)
     }
 }
 
+/// A packet of the batch's path `q`, of the path's current epoch `e`, left after its address was last confirmed (RFC 9000 §9.4).
+pub open spec fn fresh(h: Seq<Ev>, a: Seq<Act>, b: SpecRecBatch, e: u32, q: PathId, x: Addr) -> bool {
+    forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).to == x && (exists|y: int| 0 <= y < b.records.len() && (#[trigger] b.records[y]).pn == pkts(h, a)[i].pn
+        && b.records[y].epoch == e && b.records[y].path == q) ==> !too_old(h, a, pkts(h, a)[i])
+}
+
+
 /// Step `v` declares persistent congestion on path `q`: the acts `a`, which stand where that step does, show it of the address `m[q]`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_tab_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, fs: Seq<Flown>, m: Map<PathId, Addr>, q: PathId)
@@ -450,7 +457,7 @@ proof fn lemma_shown_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
             assert(b.records[n].path != p);
             assert(m[p] != m[q]);
             assert forall|i: int| 0 <= i < n implies (#[trigger] b.records[i]).path != p by {}
-            lemma_other_after(h, cfg, l, g, m[q], b, m[p], t.rtt[p], mad);
+            lemma_other_after(h, cfg, l, g, m[q], b, t.cc[p].epoch, p, m[p], t.rtt[p], mad);
         }
     } else {
         assert(persist_acts(t, b, m, n + 1) == persist_acts(t, b, m, n));
@@ -466,7 +473,7 @@ proof fn lemma_shown_next(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
 
 /// A `Persist` to one address leaves what another path's `Persist` needs.
 #[verifier::spinoff_prover]
-proof fn lemma_other_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, to: Addr, b: SpecRecBatch, x: Addr, e: SpecPathRtt, mad: u64)
+proof fn lemma_other_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, to: Addr, b: SpecRecBatch, ep: u32, p: PathId, x: Addr, e: SpecPathRtt, mad: u64)
     requires
         to != x,
         level(h, cfg, l, g, x, e, mad),

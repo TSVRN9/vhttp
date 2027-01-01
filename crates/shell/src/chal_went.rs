@@ -319,7 +319,7 @@ proof fn lemma_pumped_sendish(h: Seq<Ev>, v: SpecRecovery, w: SpecRecovery, mad:
     if !(v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int]) {
         let b = v.backlog[0];
         lemma_persist_sendish(h, w, b, mad, addrs, b.records.len() as int, now);
-        let ys = persist_acts(w, b, mad, addrs, b.records.len() as int);
+        let ys = persist_acts(w, b, addrs, b.records.len() as int);
         let a = pump_acts(v, w, mad, addrs);
         assert forall|m: int| 0 <= m < a.len() implies sendish(h, #[trigger] a[m], now) by {
             if m > 0 {
@@ -331,13 +331,13 @@ proof fn lemma_pumped_sendish(h: Seq<Ev>, v: SpecRecovery, w: SpecRecovery, mad:
 
 proof fn lemma_persist_sendish(h: Seq<Ev>, v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int, now: u64)
     ensures
-        forall|m: int| 0 <= m < persist_acts(v, b, mad, addrs, n).len() ==> sendish(h, #[trigger] persist_acts(v, b, mad, addrs, n)[m], now),
+        forall|m: int| 0 <= m < persist_acts(v, b, addrs, n).len() ==> sendish(h, #[trigger] persist_acts(v, b, addrs, n)[m], now),
     decreases n,
 {
     if n > 0 {
         lemma_persist_sendish(h, v, b, mad, addrs, n - 1, now);
-        let xs = persist_acts(v, b, mad, addrs, n - 1);
-        let ys = persist_acts(v, b, mad, addrs, n);
+        let xs = persist_acts(v, b, addrs, n - 1);
+        let ys = persist_acts(v, b, addrs, n);
         assert(ys == xs || ys == xs.push(Act::Persist { to: slot_addr(addrs, b.records[n - 1].path) }));
         assert forall|m: int| 0 <= m < ys.len() implies sendish(h, #[trigger] ys[m], now) by {
             if m < xs.len() {

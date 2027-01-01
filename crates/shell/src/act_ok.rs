@@ -2365,7 +2365,7 @@ proof fn lemma_held_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         reveal(life_had);
         reveal(ends_there);
     }
-    assert(to_count(h, cfg, l, a, k, pn));
+    assert(to_count(h, cfg, l, a, k, pn, grow));
     assert(grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)) by {
         reveal(grows_met);
     }
@@ -2399,30 +2399,6 @@ proof fn lemma_held_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, uncut: bo
         lemma_lost_let(h, cfg, l, a);
     }
     reveal(window_left);
-}
-
-/// Where each `Act::Path` of the whole lives stands.
-proof fn lemma_off_lives(h: Seq<Ev>, cfg: SpecConfig, y: Story)
-    requires
-        accounted_by(h, cfg, y),
-    ensures
-        forall|j: int| 0 <= j < y.whole().len() ==> off_road(h, (#[trigger] y.whole()[j]).acts),
-{
-    hide(server_ok_run);
-    assert(server_ok_run(h, cfg, y.run, y.units)) by {
-        reveal(accounted_by);
-    }
-    let n = y.units.len() as int;
-    crate::roads::lemma_off_upto(h, cfg, y.run, y.units, n);
-    crate::woven::lemma_wholes_upto(h, cfg, y.run, y.units, n, n);
-    assert(y.whole().len() == whole_of(y.run, y.units, n).len()) by {
-        reveal(accounted_by);
-        reveal(crate::exact::lives_are);
-        reveal(crate::woven::wholes);
-    }
-    assert forall|j: int| 0 <= j < y.whole().len() implies off_road(h, (#[trigger] y.whole()[j]).acts) by {
-        assert(y.whole()[j].acts == whole_of(y.run, y.units, n)[j]);
-    }
 }
 
 /// Where each `Act::Path` of the whole lives stands.

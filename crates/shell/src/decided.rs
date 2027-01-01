@@ -611,7 +611,7 @@ proof fn lemma_verdicts(h: Seq<Ev>, a: Seq<Act>, d: Seq<Fate>, est: Map<PathId, 
         assert forall|m: int| 0 <= m < n && !(#[trigger] d[m]).lost implies is_acked(a + verdicts(d, est, mad, n), space_kind(d[m].space), d[m].r.pn) by {
             assert(is_acked(b.push(x), space_kind(d[m].space), d[m].r.pn));
         }
-        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a + verdicts(d, est, n), k, pn) implies is_acked(a, k, pn) || exists|m: int|
+        assert forall|k: PacketKind, pn: u64| #[trigger] is_acked(a + verdicts(d, est, mad, n), k, pn) implies is_acked(a, k, pn) || exists|m: int|
             0 <= m < n && !(#[trigger] d[m]).lost && space_kind(d[m].space) == k && d[m].r.pn == pn by {
             assert(is_acked(b.push(x), k, pn) == (is_acked(b, k, pn) || x == (Act::Acked { k, pn })));
             if !is_acked(b, k, pn) {
@@ -665,7 +665,7 @@ proof fn lemma_front_space(r: LdRun, i: int)
 proof fn lemma_detect_acked(r: LdRun, i: int, y: int)
     requires
         0 <= i < r.steps.len(),
-        picks(r.steps[i].act) matches Some((k, m, n)) ==> 0 <= m <= n <= r.at(i).fl[sp(k)].len(),
+        picks(r.at(i), r.steps[i].act) matches Some((k, m, n)) ==> 0 <= m <= n <= r.at(i).fl[sp(k)].len(),
         0 <= y < detects(r.at(i), r.steps[i].act).len(),
         !detects(r.at(i), r.steps[i].act)[y].lost,
     ensures

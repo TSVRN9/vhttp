@@ -2516,7 +2516,7 @@ proof fn lemma_count_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     let j = led_of(run, units, m).0.who[c];
     lemma_run_at(h, cfg, run, units, m);
     crate::taken::lemma_unit_adds(run[m], units[m], run[m + 1]);
-    lemma_dry_on(h, cfg, ls[j], led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m].hist.len() as int, run[m + 1].hist.len() as int);
+    lemma_dry_on(h, cfg, ls[j], ls[j], led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m].hist.len() as int, run[m + 1].hist.len() as int);
     reveal(logs_why);
 }
 
@@ -2545,7 +2545,7 @@ proof fn lemma_count_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         reveal(run_ok);
     }
     crate::over_why::lemma_hist_on(h, cfg, run, units, m, m + 1);
-    lemma_dry_on(h, cfg, ls[j], led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m].hist.len() as int, run[m + 1].hist.len() as int);
+    lemma_dry_on(h, cfg, ls[j], ls[j], led_of(run, units, m).0.ls[j].acts, led_of(run, units, m + 1).0.ls[j].acts, run[m].hist.len() as int, run[m + 1].hist.len() as int);
     reveal(closed_why);
     reveal(logs_why);
 }

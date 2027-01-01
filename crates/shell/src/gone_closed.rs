@@ -696,28 +696,4 @@ pub proof fn lemma_moved_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life)
     lemma_ours_cases(h, cfg, m, s);
 }
 
-/// ... and by a close of ours.
-#[verifier::spinoff_prover]
-pub proof fn lemma_moved_ours(h: Seq<Ev>, cfg: SpecConfig, m: Life)
-    requires
-        one_clock(h),
-        clocked(h, m),
-        m.acts.len() > 0 && m.acts.last() is Gone,
-        gone_kept(h, cfg, m),
-        closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at),
-        forall|s: int| #[trigger] server_close_at(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at, s) ==> stays(h, cfg, m, m.acts.drop_last(), s + 1),
-    ensures
-        gone_ok(h, cfg, m, m.acts.drop_last()),
-{
-    hide(spent);
-    if spent(h, cfg, m, m.acts.drop_last()) {
-        return;
-    }
-    let (a, at) = (m.acts.drop_last(), m.acts.last()->Gone_at);
-    let s = choose|s: int| #[trigger] server_close_at(h, cfg, m, a, at, s);
-    assert(spoke_last(a, s));
-    assert(exists|s: int| #[trigger] spoke_last(a, s));
-    lemma_ours_cases(h, cfg, m, s);
-}
-
 } // verus!

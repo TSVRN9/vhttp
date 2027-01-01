@@ -54,7 +54,7 @@ pub open spec fn filler0() -> SpecOutPacket {
 pub open spec fn dropped_brim() -> Seq<Act> {
     seq![
         Act::Sent { at: 0, ps: seq![done_packet()], gens: Seq::empty() },
-        Act::Lost { k: PacketKind::OneRtt, pn: 1, est: arbitrary() },
+        Act::Lost { k: PacketKind::OneRtt, pn: 1, est: arbitrary(), mad: arbitrary() },
         Act::Sent { at: 0, ps: Seq::new(MAX_RECORDS as nat, |i: int| filler0()), gens: Seq::empty() },
     ]
 }

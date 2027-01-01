@@ -641,8 +641,7 @@ pub(crate) proof fn lemma_next_quiet(
         let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
         lemma_next_pathed(h, old, u, new, w, w2, fs, c);
         lemma_each_quiet(p, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.hist, road(old, c), road(new, c));
-        lemma_keeps_unsent(h, cfg, l);
-        lemma_each_strayed(keeps(h, cfg, l), old, u, new, c,
+        lemma_each_strayed(p, old, u, new, c,
             pathed(new.hist, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs), b.len() as int, road(old, c), road(new, c)));
     } else if cuts_here(old, u, new, w2, j) {
         let c = leader(w2, j);

@@ -305,7 +305,7 @@ proof fn lemma_walk_ripe(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
     assert(tagged(h, a1, r, t.cc, x)) by {
         lemma_walk_tagged(h, cfg, l, e, r, m, m0, b, big, p, mad, tail, i);
     }
-    assert forall|q: PathId| #[trigger] persists_on(t, x, mad, q) && m.contains_key(q) implies level(h, cfg, l, a1, m[q], t.rtt[q], mad) by {
+    assert forall|q: PathId| #[trigger] persists_on(t, x, q) && m.contains_key(q) implies level(h, cfg, l, a1, m[q], t.rtt[q], mad) by {
         lemma_walk_level(h, cfg, l, e, r, m, m0, b, big, p, mad, a, i, c, q);
     }
 }
@@ -784,7 +784,7 @@ proof fn lemma_walk_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: 
         grounds(h, cfg, l, e, r, m, m0, b, big, p, mad),
         e.steps.len() <= i < p,
         r.at(i).v.backlog.len() > 0,
-        persists_on(r.at(i + 1).v, r.at(i).v.backlog[0], mad, q),
+        persists_on(r.at(i + 1).v, r.at(i).v.backlog[0], q),
     ensures
         m0.contains_key(q),
 {
@@ -806,8 +806,8 @@ proof fn lemma_pump_kinds(v: quic::api_spec::conn_api::SpecRecovery, w: quic::ap
 {
     if v.backlog.len() > 0 {
         let x = v.backlog[0];
-        crate::home_cc::lemma_persist_kind(w, x, mad, m, x.records.len() as int);
-        let ps = persist_acts(w, x, mad, m, x.records.len() as int);
+        crate::home_cc::lemma_persist_kind(w, x, m, x.records.len() as int);
+        let ps = persist_acts(w, x, m, x.records.len() as int);
         let ys = pump_acts(v, w, mad, m);
         assert forall|n: int| 0 <= n < ys.len() implies (#[trigger] ys[n]) is Counted || ys[n] is Persist by {
             if n > 0 {
@@ -876,7 +876,7 @@ proof fn lemma_walk_level(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdR
         calm_from(h, cfg, l, b, a, r, m, e.steps.len() as int, i),
         c is Counted,
         r.at(i).v.backlog.len() > 0,
-        persists_on(r.at(i + 1).v, r.at(i).v.backlog[0], mad, q),
+        persists_on(r.at(i + 1).v, r.at(i).v.backlog[0], q),
         m.contains_key(q),
     ensures
         level(h, cfg, l, a.push(c), m[q], r.at(i + 1).v.rtt[q], mad),

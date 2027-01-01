@@ -284,7 +284,9 @@ pub(crate) proof fn lemma_shut_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
         if peer_end(x) {
             lemma_peer_told(h, a, x);
         } else if token_end(s.hist, x) {
-            lemma_token_told(h, a, at, x);
+            let (n, t) = choose|n: int, t: Seq<u8>| 0 <= n < s.hist.len() && #[trigger] ends_with(s.hist[n], t) && #[trigger] quic::rfc_tokens::token_told(x.rx_log, t);
+            assert(ends_with(h[n], t));
+            lemma_token_told(h, a, n, t, x);
         } else {
             assert(closed_sent(x)) by {
                 reveal(quictls::shut::close_logged);
