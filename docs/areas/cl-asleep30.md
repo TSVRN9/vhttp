@@ -17,7 +17,15 @@ at most once for that. Contracts:
 This also answers the first missing thing of the plan (a write that can go stays able to across flushes that move nothing): one flush now
 moves something if any queued write can go.
 
-## What is still open
+## What is still open: `lives_asleep_rest` is as narrow as before
 
-`moves::keeps` is unchanged, so `lives_asleep_rest` is not yet narrower. It needs: every turn of a queued connection flushes and sends what
-the flush handed on.
+`moves::keeps` is unchanged, so the premise is still false of a response of more than 8,192 bytes (row cl-flush-ends).
+
+Of the second missing thing of the plan, by reading the code: a queued connection's step does flush (`H3ServerG::pump`, `pump_core`,
+`sweep_flush`, `flush`), and the server transmits the slot it touched. No contract above quic's glue says so: quictls does not export
+`pq_call`, and the shell has no lemma that at a clock read every byte handed to a queued connection has been sent (the proofs that a byte
+is not owed take `!work_due`). Both are needed before `keeps` may take `Stream`.
+
+Found on the way: a stream we reset still has send room, so `flush` spends one of its sixteen writes, and bytes of its budget, to drop each
+write queued for it. With many such entries ahead of a live response, one flush hands on nothing. It ends (7 flushes at most), but that
+does not fit the 5 pumps `master::moves` leaves.

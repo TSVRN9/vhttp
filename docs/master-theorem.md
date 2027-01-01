@@ -35,7 +35,7 @@ not queued whose client had not moved, every duty that `master::lifted` names, a
 What is no premise, because it follows: `lives_asleep`, from `lives_asleep_rest` (`uses_rest::lemma_lives_asleep`); `asleep_ok` at a wait, from `lives_asleep` at the clock read that ended it (`assembly::lemma_slept`: nothing was queued and no timer was due,
 and the wait ended no later than the connection's own timer); `born_turns`, for the server takes one datagram a turn (`once::lemma_born_apart`); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`; `all_opened`, every packet of a datagram that opens (`assembly::lemma_packets_all`), and `errors_seen`, every one in error (`assembly::lemma_errors_all`).
 
-**None is known to be false of a run of our server.** `lives_asleep_rest` was, of the wait of a connection that kept a PATH_RESPONSE or a lost HANDSHAKE_DONE back
+**One is known to be false of a run of our server.** `lives_asleep_rest` is, of a response of more than 8,192 bytes: between the backlog steps that send it, bytes of it are owed and `moves::keeps` does not let the backlog keep them (row cl-flush-ends). It also was, of the wait of a connection that kept a PATH_RESPONSE or a lost HANDSHAKE_DONE back
 while all 1024 places of its table of packets sent were in use: the server closes there now (echo-held-records, closed).
 A wait with four short pieces unacknowledged, with a full table of packets sent (`N_DATA`, 992, for what is no probe), it allows since MM-101 and
 MM-102. One past three PTOs without their backoff it refused rightly: there the server was at fault, and is mended (row mm-idle-endless).
