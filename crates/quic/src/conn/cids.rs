@@ -1515,6 +1515,74 @@ impl Connection {
         super::hist::lemma_used_step(o.paths, e0, o.peer_cids.current_spec(), e1, self.peer_cids.current_spec(), o.closed_spec(), Some(c));
     }
 
+    /// `use_next` under `fresh_dcid` took the unused ID `c`: no path holds it, and `q` may take it (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_next_taken(&self, s0: Connection, q: PathId, c: Seq<u8>)
+        requires
+            s0.wf_rest(),
+            s0.dcids_weak(),
+            s0.paths.has(q),
+            s0.may_drop(q),
+            self.peer_cids.wf(),
+            *self == (Connection { peer_cids: self.peer_cids, ..s0 }),
+            self.peer_cids.received_cids() == s0.peer_cids.received_cids(),
+            self.peer_cids.current_spec() == s0.peer_cids.current_spec(),
+            self.peer_cids.largest_rpt_spec() == s0.peer_cids.largest_rpt_spec(),
+            self.peer_cids.zero_len_spec() == s0.peer_cids.zero_len_spec(),
+            self.peer_cids.acked() == s0.peer_cids.acked(),
+            self.peer_cids.retire_pending_spec() == s0.peer_cids.retire_pending_spec(),
+            self.peer_cids.retire_unacked_spec() == s0.peer_cids.retire_unacked_spec(),
+            forall|x: u64| #[trigger] self.peer_cids.evicted(x) == s0.peer_cids.evicted(x),
+            peer_has_cid(self.peer_cids.entries(), c),
+            exists|i: int|
+                0 <= i < s0.peer_cids.entries().len() && !(#[trigger] s0.peer_cids.entries()[i]).3 && c
+                    == s0.peer_cids.entries()[i].1@ && self.peer_cids.entries() == s0.peer_cids.entries().update(
+                    i,
+                    (
+                        s0.peer_cids.entries()[i].0,
+                        s0.peer_cids.entries()[i].1,
+                        s0.peer_cids.entries()[i].2,
+                        true,
+                        s0.peer_cids.entries()[i].4,
+                    ),
+                ),
+        ensures
+            self.unused_unheld(),
+            c.len() <= MAX_CID_LEN,
+            !super::hist::cid_in_use(self.paths, c),
+            forall|x: Seq<u8>| #[trigger]
+                peer_has_cid(self.peer_cids.entries(), x) == peer_has_cid(s0.peer_cids.entries(), x),
+            self.may_take(q, c),
+            self.may_drop(q),
+            self.dcids_weak(),
+            Connection::ids_kept(s0, *self),
+            forall|i: int|
+                0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3 ==> self.peer_cids.entries()[i].1@ != c,
+            self.wf_rest_but(Some(c)),
+            self.wf_hist_but(Some(c)),
+            self.wf_went(),
+            !self.closed_spec() && crate::api_spec::cid_hist::cid_tied(s0.peer_cids.received_cids(), c) ==> forall|r: PathId|
+                !#[trigger] crate::api_spec::cid_hist::cid_held(self.paths, r, c),
+    {
+        reveal(parts::wf_parts);
+        self.lemma_marked(s0, c);
+        self.lemma_marked_hist(s0, c);
+        assert(!super::hist::cid_in_use(self.paths, c));
+        self.lemma_may_first(q, c);
+        // never held: a live ID that a path held is a used one
+        if !self.closed_spec() && crate::api_spec::cid_hist::cid_tied(s0.peer_cids.received_cids(), c) {
+            reveal(parts::wf_hist);
+            assert(s0.wf_hist());
+            let e = s0.peer_cids.entries();
+            let w = choose|w: int| 0 <= w < e.len() && !(#[trigger] e[w]).3 && c == e[w].1@;
+            assert forall|r: PathId| !#[trigger] crate::api_spec::cid_hist::cid_held(self.paths, r, c) by {
+                if crate::api_spec::cid_hist::cid_held(self.paths, r, c) {
+                    assert(crate::api_spec::cid_hist::cid_held(s0.paths, r, e[w].1@));
+                }
+            }
+        }
+    }
+
     /// `q` takes an unused CID, its own; false, with nothing changed, if there is none.
     #[verifier::spinoff_prover]
     pub(super) fn fresh_dcid(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
@@ -1572,22 +1640,7 @@ impl Connection {
             None => false,
             Some(c) => {
                 proof {
-                    self.lemma_marked(s0, c@);
-                    self.lemma_marked_hist(s0, c@);
-                    assert(!super::hist::cid_in_use(self.paths, c@));
-                    self.lemma_may_first(q, c@);
-                    // never held: a live ID that a path held is a used one
-                    if !self.closed_spec() && crate::api_spec::cid_hist::cid_tied(s0.peer_cids.received_cids(), c@) {
-                        reveal(parts::wf_hist);
-                        assert(s0.wf_hist());
-                        let e = s0.peer_cids.entries();
-                        let w = choose|w: int| 0 <= w < e.len() && !(#[trigger] e[w]).3 && c@ == e[w].1@;
-                        assert forall|r: PathId| !#[trigger] crate::api_spec::cid_hist::cid_held(self.paths, r, c@) by {
-                            if crate::api_spec::cid_hist::cid_held(self.paths, r, c@) {
-                                assert(crate::api_spec::cid_hist::cid_held(s0.paths, r, e[w].1@));
-                            }
-                        }
-                    }
+                    self.lemma_next_taken(s0, q, c@);
                 }
                 proof { Budget::ask(bud, m_cid()); }
                 let ghost s1 = *self;
