@@ -380,3 +380,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **A clause on each act of a life, over the run**: `paths_fits_run::lemma_each_other` and `lemma_each_quiet` take any `p` that holds of what is no datagram (`of_sends`); what is left to write is
   the transmit (open after, ending, closed). For where a transmit's datagrams are, `chal_went::lemma_went_settled` with `chal_unit::lemma_went_weave` has the client stay put at each of them
   (`sent_aimed`). Look in `chal_*` before you write a lemma about the weave.
+
+## From cl-sent4
+- **Before you walk a history to prove a fold's verdicts, read what the fold reads.** `master::fated` reads only the last packet opened and gives no verdict without an ACK frame, so every act after such a packet is `settled`, on any
+  path and in any phase: a dozen lines (`shut_after::lemma_ack_free_settled`), where the walk needs facts from three crates.
