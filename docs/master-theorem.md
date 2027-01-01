@@ -29,7 +29,7 @@ not queued whose client had not moved, every duty that `master::lifted` names, a
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`); of a client with several addresses, only what `act_ok::act_left_held` names of a datagram sent, and of a window's growth nothing (docs/areas/cl-recpaths.md, "The join") | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
+| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`); of a client with several addresses, only what `act_ok::act_left_held` names of a datagram sent (the address of one that only closes, persistent congestion, the order), and of a window's growth nothing (docs/areas/cl-recpaths.md, "The join") | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
 | `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, echo-held-records |
 
 What is no premise, because it follows: `lives_asleep`, from `lives_asleep_rest` (`uses_rest::lemma_lives_asleep`); `asleep_ok` at a wait, from `lives_asleep` at the clock read that ended it (`assembly::lemma_slept`: nothing was queued and no timer was due,
