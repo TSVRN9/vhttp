@@ -933,6 +933,7 @@ pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& crate::api_spec::qs_tls::ran_ok(sat_log(), t)
     &&& forall|l: Level| #[trigger] crate::api_spec::qs_ate::rx_len(t, l) == 0
     &&& !(t.wire.out is Alert)
+    &&& t.wire.peer_tp is None
 }
 
 /// TLS at its start has neither completed nor failed.

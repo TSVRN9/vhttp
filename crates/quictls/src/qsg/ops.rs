@@ -342,6 +342,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             reveal(super::inv::qsg_known_ok);
         }
         crate::api_spec::qs_gone::lemma_gone(v);
+        assert(super::inv::tp_applied(v.h3s.conn, v.tls)) by {
+            reveal(super::inv::qsg_known_ok);
+        }
         reveal(crate::api_spec::qs_link::taken_same);
     }
 
