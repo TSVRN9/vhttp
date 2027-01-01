@@ -348,7 +348,7 @@ pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
 }
 
 /// Of the acts before the last, and of the last (split from `lemma_risen_at` for the rlimit).
-proof fn lemma_risen_split(h: Seq<Ev>, a: Seq<Act>, zs: Seq<Act>, y: Act)
+pub proof fn lemma_risen_split(h: Seq<Ev>, a: Seq<Act>, zs: Seq<Act>, y: Act)
     requires
         risen(h, a, zs.push(y)),
     ensures

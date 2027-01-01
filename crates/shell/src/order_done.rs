@@ -122,6 +122,53 @@ pub proof fn lemma_done_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     lemma_over_sent(h, cfg, l, a, y);
 }
 
+/// Acts that open nothing, whatever they send above every number named before them.
+pub proof fn lemma_done_unopened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: Seq<Act>)
+    requires
+        done(h, cfg, l, a),
+        forall|v: int| 0 <= v < t.len() ==> !((#[trigger] t[v]) is Opened),
+        risen(h, a, t),
+    ensures
+        done(h, cfg, l, a + t),
+        frames_in(h, a + t) == frames_in(h, a),
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        assert(a + t =~= a);
+    } else {
+        let (zs, y) = (t.drop_last(), t.last());
+        assert(t =~= zs.push(y));
+        assert forall|v: int| 0 <= v < zs.len() implies !((#[trigger] zs[v]) is Opened) by {
+            assert(zs[v] == t[v]);
+        }
+        assert(risen(h, a, zs) && risen(h, a, seq![y])) by {
+            lemma_risen_split(h, a, zs, y);
+        }
+        lemma_done_unopened(h, cfg, l, a, zs);
+        let b = a + zs;
+        assert(b.push(y) =~= a + t);
+        assert(b.push(y).drop_last() =~= b);
+        assert(!(t[t.len() - 1] is Opened));
+        if y is Sent {
+            lemma_risen_frames(h, a, b, seq![y]);
+            lemma_done_sent(h, cfg, l, b, y);
+        } else {
+            lemma_done_flat(h, cfg, l, b, y);
+        }
+    }
+}
+
+/// `risen` reads of the acts the numbers that their frames named.
+proof fn lemma_risen_frames(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        risen(h, a, xs),
+        frames_in(h, b) == frames_in(h, a),
+    ensures
+        risen(h, b, xs),
+{
+    reveal(risen);
+}
+
 /// A packet and what recovery did with it.
 pub proof fn lemma_done_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: Act, ys: Seq<Act>)
     requires
