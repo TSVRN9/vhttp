@@ -1912,7 +1912,6 @@ pub proof fn lemma_sched_part(
         aside_events(v0.hist, v1.hist, v0.last_now, v1.last_now),
         !clocked(v0, v1) ==> v1.timers == v0.timers && none_new(v0, v1),
         ended_ok(v0, v1),
-        crate::redue::no_issue(run4, units4, units0.len() as int, units4.len() as int),
     ensures
         run_at(q, v1, an),
         run_aside(r, q),

@@ -54,21 +54,6 @@ pub open spec fn accounted(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Co
     v_due(run[k].slots[c].q.h3s.conn) || exists|j: int| #[trigger] unheard_since(run, units, j, k, c)
 }
 
-/// Views `k` and `k + 2` are a turn's before and after it read the clock and drew: the draw is `h[q]` of view `j`'s history, the latest.
-pub open spec fn turn_from(run: Seq<SpecServer>, units: Seq<Unit>, k: int, q: int) -> bool {
-    &&& 0 <= k && k + 2 < units.len()
-    &&& units[k] is Observe && units[k + 1] is Observe
-    &&& q == run[k].hist.len() + 1
-    &&& run[k + 2].hist.len() == q + 1
-}
-
-/// No timer's unit issued from view `a` to view `b`, and no slot was opened.
-#[verifier::opaque]
-pub open spec fn no_issue(run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int) -> bool {
-    forall|i: int|
-        a <= i < b ==> !(#[trigger] units[i] is Timer) && forall|d: ConnId| #[trigger] run[i + 1].slots.contains_key(d) ==> run[i].slots.contains_key(d)
-}
-
 /// Slot `c` is there at every view from `a` to `b`.
 #[verifier::opaque]
 pub open spec fn present(run: Seq<SpecServer>, a: int, b: int, c: ConnId) -> bool {

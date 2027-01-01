@@ -356,6 +356,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_slot_new(s2, false);
                     lemma_placed_new(s2, false);
                     lemma_rested(s2);
+                    crate::marks::lemma_marked_boot(s2, run0, units0);
                     lemma_woven_new(s2, false, run0, units0);
                     lemma_key_boot(s2.hist, s2.cfg);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
@@ -832,6 +833,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_explained_held(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
             lemma_rested(v1);
             lemma_key_kept(v0.hist, v1.hist, v0.cfg);
+            lemma_stop_marked(sched@, v0, run@, units@, v1);
             lemma_woven_push(
                 sched@, sched2, run@, units@, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), v1, sched2.ts.last(),
             );
@@ -1789,6 +1791,27 @@ proof fn lemma_part_none(
     lemma_mem_bounded(v0, mem, tables, steps, asked);
     theorem_master_led(q, v0, an, run, units, led, Res { conns: slot_bytes(v0.slots), mem, steps, asked, boot });
     q
+}
+
+/// `Server::stop`'s step keeps the grounds of the new connection IDs (`redue::marked`): it reads no packet and runs no timer.
+proof fn lemma_stop_marked(sched: Run, v0: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, v1: SpecServer)
+    requires
+        woven(sched, run, units),
+        explained(v0, run, units),
+        explained(v1, run.push(v1), units.push(Unit::Observe { e: Ev::Stop })),
+        crate::dropped::slots_sound(v1),
+    ensures
+        crate::redue::marked(run.push(v1), units.push(Unit::Observe { e: Ev::Stop }), run.len() as int),
+{
+    let (r, u) = (run.push(v1), units.push(Unit::Observe { e: Ev::Stop }));
+    lemma_woven_last(sched, run, units);
+    assert(run.len() == units.len() + 1 && run.last() == v0) by {
+        reveal(explained);
+    }
+    assert(r.take(run.len() as int) =~= run);
+    assert(u.take(units.len() as int) =~= units);
+    assert(crate::compose::stretch(r, u, run.len() - 1, r.len() - 1, Some(aside())));
+    crate::marks::lemma_asided_marked(run, units, r, u, v0, v1);
 }
 
 /// `Server::part`'s books after its step (`part_work`): the schedule one aside later, the account gone on, and what the master says of both.
