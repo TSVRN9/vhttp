@@ -1,8 +1,8 @@
 //! `H3ServerApi`'s round-robin vocabulary (rulings H34F-R18, H34F-R19, H34F6-R1): `flush` serves the pending queue
 //! round robin, so every queued entry is written in turn. An entry never moves back in the queue between flushes while
 //! it stays queued (`pq_path`: a push goes to the back, a removal moves the back entry into the hole), and each flush
-//! writes the first `F_CALLS` entries and moves the rest `F_CALLS` places forward (`pq_rr_flush`). So an entry `r`
-//! places from the front is written within `r / F_CALLS + 1` flushes: within `ceil(H3S_PENDING_CAP / F_CALLS) = 7`
+//! tries the first `F_CALLS` entries or more and moves the rest as many places forward (`pq_rr_flush`). So an entry `r`
+//! places from the front is tried within `r / F_CALLS + 1` flushes: within `ceil(H3S_PENDING_CAP / F_CALLS) = 7`
 //! (`lemma_rr_live`, `lemma_rr_bound`). Each glue call that changes the queue ensures `pq_call` over the view's
 //! `pending` (H34F6-R1: the view is the trace's home across calls), and `lemma_h3s_rr_calls` is the bound a caller of
 //! `H3ServerApi` alone draws from seven of them. Spec and proof only.
@@ -26,11 +26,13 @@ pub open spec fn pq_at(p: Seq<SpecPending>, k: int, id: u64) -> bool {
     0 <= k < p.len() && p[k].id == id
 }
 
-/// One flush: `att` are the streams it wrote, in order; the first `F_CALLS` entries (or all) were written, and the
-/// entries after them moved `F_CALLS` places forward.
+/// One flush: `att` are the streams it tried, in order (a write the stream had no room for takes nothing); the first
+/// `F_CALLS` entries (or all) were tried, as many more as it passed over with them, and the entries after those moved as
+/// many places forward.
 pub open spec fn pq_rr_flush(v0: Seq<SpecPending>, v1: Seq<SpecPending>, att: Seq<u64>) -> bool {
-    &&& forall|j: int| 0 <= j < v0.len() && j < F_CALLS ==> j < att.len() && #[trigger] att[j] == v0[j].id
-    &&& forall|k: int| F_CALLS <= k < v0.len() ==> k - F_CALLS < v1.len() && #[trigger] v1[k - F_CALLS] == v0[k]
+    &&& att.len() >= F_CALLS || att.len() >= v0.len()
+    &&& forall|j: int| 0 <= j < v0.len() && j < att.len() ==> #[trigger] att[j] == v0[j].id
+    &&& forall|k: int| att.len() <= k < v0.len() ==> k - att.len() < v1.len() && #[trigger] v1[k - att.len()] == v0[k]
 }
 
 /// What is left to hand over: each entry's bytes, and one for the entry.
@@ -55,26 +57,6 @@ pub proof fn lemma_left_push(p: Seq<SpecPending>, x: SpecPending)
     } else {
         assert(p.push(x).skip(1) =~= p.skip(1).push(x));
         lemma_left_push(p.skip(1), x);
-    }
-}
-
-/// Every entry has something left to count.
-pub proof fn lemma_left_some(p: Seq<SpecPending>)
-    requires
-        p.len() > 0,
-        forall|i: int| 0 <= i < p.len() ==> (#[trigger] p[i]).off <= p[i].data.len(),
-    ensures
-        pq_left(p) > 0,
-    decreases p.len(),
-{
-    if p.len() > 1 {
-        assert forall|i: int| 0 <= i < p.skip(1).len() implies (#[trigger] p.skip(1)[i]).off <= p.skip(1)[i].data.len() by {
-            assert(p.skip(1)[i] == p[i + 1]);
-        }
-        lemma_left_some(p.skip(1));
-    } else {
-        assert(p.skip(1).len() == 0);
-        assert(pq_left(p.skip(1)) == 0);
     }
 }
 
@@ -280,13 +262,14 @@ pub proof fn lemma_rr_live(qs: Seq<Seq<SpecPending>>, st: Seq<RrStep>, id: u64, 
         assert(rr_ok(v0, v1, st[n]));
         match st[n] {
             RrStep::Flush(att) => {
-                if p < F_CALLS {
+                if p < att.len() {
                     assert(att[p] == v0[p].id);
                     assert(st[n] is Flush && st[n]->Flush_0[p] == id);
                     assert(false);
                 }
-                assert(v1[p - F_CALLS] == v0[p]);
-                assert(pq_at(v1, p - F_CALLS, id));
+                assert(att.len() >= F_CALLS);
+                assert(v1[p - att.len()] == v0[p]);
+                assert(pq_at(v1, p - att.len(), id));
                 assert(rr_flushes(st) == rr_flushes(st0) + 1);
                 assert(F_CALLS * rr_flushes(st) == F_CALLS * rr_flushes(st0) + F_CALLS) by (nonlinear_arith)
                     requires rr_flushes(st) == rr_flushes(st0) + 1;
@@ -380,10 +363,10 @@ proof fn lemma_flush_keeps(v0: Seq<SpecPending>, v1: Seq<SpecPending>, att: Seq<
         pq_has(v1, id),
 {
     let p = choose|p: int| 0 <= p < v0.len() && (#[trigger] v0[p]).id == id;
-    if p < F_CALLS {
+    if p < att.len() {
         assert(att[p] == v0[p].id);
     }
-    assert(v1[p - F_CALLS] == v0[p]);
+    assert(v1[p - att.len()] == v0[p]);
 }
 
 /// Steps alternating other operations and flushes hold one flush per two steps.

@@ -1243,3 +1243,40 @@ fn a_late_close_for_a_stop_of_an_unsent_control_stream_restarts_the_period() {
     assert!(!carried);
     assert_eq!(after, end + 100_000);
 }
+
+/// A response queued behind answers that the send buffers have no room for goes on at the next pump once its stream has room
+/// (docs/rca/2027-01-01-blocked-writes-ahead.md): such writes take none of a flush's `F_CALLS`.
+#[test]
+fn blocked_writes_hold_nothing_back() {
+    let mut s = est_of(wide_ltp(), big_ptp());
+    let mut app = Vec::new();
+    let a = ack_of(&one_rtt_pns(&poll_all(&mut s, 20)));
+    dgram(&mut s, 0, vec![stream(0, 0, &get(), true), Frame::Ack(a)], 40, &mut app);
+    assert!(s.send_response(0, &resp(&vec![7; 0x1_0000]), &mut app).is_ok());
+    let mut mine = one_rtt_pns(&poll_all(&mut s, 50));
+    for i in 1..100u64 {
+        dgram(&mut s, i, vec![stream(4 * i, 0, &connect(), true)], 51, &mut app);
+    }
+    let at = |s: &H3Server| (0..s.0.pend.len).map(|k| (s.0.pend.at(k).id, s.0.pend.at(k).off)).find(|e| e.0 == 0);
+    let (mut pn, mut behind) = (100, 0);
+    for now in 53..200 {
+        if !mine.is_empty() {
+            dgram(&mut s, pn, vec![Frame::Ack(ack_of(&mine))], now, &mut app);
+            pn += 1;
+            mine.clear();
+        }
+        H3ServerApi::backlog_step(&mut s.0, now, Tracked::assume_new());
+        let (room, before) = (quic::api::conn::ConnApi::stream_room(s.conn(), 0, Tracked::assume_new()), at(&s));
+        s.pump(&mut app);
+        if let (Some((_, off)), true) = (before, room > 0) {
+            assert!(at(&s).is_none_or(|e| e.1 > off), "now {now}: room for {room} and nothing handed on past {off}");
+            behind += usize::from(s.0.pend.len > 48);
+        }
+        for p in poll_all(&mut s, now).iter().flat_map(|d| d.packets.iter()) {
+            if p.frames.iter().any(|f| matches!(f, Frame::Stream { stream_id: 0, .. })) {
+                mine.push(p.pn);
+            }
+        }
+    }
+    assert!(behind > 8, "{behind}: the test needs the response behind many writes");
+}

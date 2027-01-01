@@ -387,10 +387,16 @@ pub open spec fn x_fstep() -> nat {
     F_STEP as nat + x_rel()
 }
 
+/// An entry passed over: the question about its room, a write of one byte, which is refused, and the scans.
+pub open spec fn x_fpass() -> nat {
+    c_conn_room() + x_conn(1) + x_fstep()
+}
+
 /// `flush`'s bound: at most `B_PUMP` bytes handed to `stream_write` over at most `F_CALLS` calls (each `x_conn(given)`),
-/// and per call `x_fstep`.
+/// per call the question about its room and `x_fstep`, and at most a queue's worth of entries passed over.
 pub open spec fn x_flush() -> nat {
-    0x4_0000 * (B_PUMP as nat + F_CALLS as nat) + F_CALLS as nat * x_fstep()
+    0x4_0000 * (B_PUMP as nat + F_CALLS as nat) + F_CALLS as nat * (c_conn_room() + x_fstep()) + H3S_PENDING_CAP as nat
+        * x_fpass()
 }
 
 /// `flush`'s budget over one try, `t` tries left (stated apart for the rlimit): the try's cost is there, and what it
@@ -400,17 +406,18 @@ proof fn lemma_flush_cost(left: nat, given: nat, t: nat)
         given <= left,
         t >= 1,
     ensures
-        x_conn(given) + x_fstep() <= 0x4_0000 * (left + t) + t * x_fstep(),
-        0x4_0000 * ((left - given) as nat + (t - 1) as nat) + (t - 1) as nat * x_fstep() + x_conn(given) + x_fstep()
-            == 0x4_0000 * (left + t) + t * x_fstep(),
+        c_conn_room() + x_conn(given) + x_fstep() <= 0x4_0000 * (left + t) + t * (c_conn_room() + x_fstep()),
+        0x4_0000 * ((left - given) as nat + (t - 1) as nat) + (t - 1) as nat * (c_conn_room() + x_fstep()) + c_conn_room()
+            + x_conn(given) + x_fstep() == 0x4_0000 * (left + t) + t * (c_conn_room() + x_fstep()),
 {
     lemma_conn_cost_values();
+    let f = c_conn_room() + x_fstep();
     assert(x_conn(given) == 0x4_0000 * (given + 1));
-    assert((t - 1) as nat * x_fstep() == t * x_fstep() - x_fstep()) by (nonlinear_arith)
+    assert((t - 1) as nat * f == t * f - f) by (nonlinear_arith)
         requires
             t >= 1,
     ;
-    assert((t - 1) as nat * x_fstep() >= 0) by (nonlinear_arith);
+    assert((t - 1) as nat * f >= 0) by (nonlinear_arith);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -598,8 +605,46 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
+    /// What a try of the front entry offers, `left` bytes and `F_CALLS - tries` tries left: nothing of these if its stream
+    /// has no room (then one byte, which is not taken); else as many of its bytes as leave each later try 256.
+    fn front_offer(&self, left: usize, tries: usize, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, usize))
+        requires
+            self.wf(),
+            self.pend.view().len() > 0,
+            tries < F_CALLS,
+            256 * (F_CALLS - tries) <= left <= B_PUMP,
+            old(b).n() >= c_conn_room(),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= c_conn_room(),
+            r.1 <= self.pend.view()[0].data.len() - self.pend.view()[0].off,
+            r.0 ==> r.1 == 1 && self.pend.view()[0].off < self.pend.view()[0].data.len() && self.conn.view().v_send_room_spec(
+                self.pend.view()[0].id) == 0,
+            !r.0 ==> r.1 <= left - 256 * (F_CALLS - tries - 1),
+            !r.0 && self.pend.view()[0].off < self.pend.view()[0].data.len() ==> r.1 > 0 && self.conn.view().v_send_room_spec(
+                self.pend.view()[0].id) > 0,
+    {
+        proof {
+            self.conn.lemma_wf();
+            assert(self.pend.view()[0].off <= self.pend.view()[0].data.len());
+        }
+        let (id, off, dlen) = {
+            let e = self.pend.at(0);
+            (e.id, e.off, e.data.len())
+        };
+        if off < dlen && self.conn.stream_room(id, Tracked(b)) == 0 {
+            (true, 1)
+        } else {
+            let rest = dlen - off;
+            let allow = left - 256 * (F_CALLS - tries - 1);
+            (false, if rest < allow { rest } else { allow })
+        }
+    }
+
     /// Hands the pending queue's writes to the connection, round robin from the cursor: at most `B_PUMP` bytes in all
-    /// and `F_CALLS` calls. FIN goes with the slice that reaches an entry's end; an entry the connection refuses is
+    /// and `F_CALLS` calls. An entry whose stream has no room takes none of these: it is offered one byte, which the
+    /// connection does not take, and passed over, a queue's worth at most in one call, so that a write that can go does
+    /// (docs/rca/2027-01-01-blocked-writes-ahead.md). FIN goes with the slice that reaches an entry's end; an entry the connection refuses is
     /// dropped (H34-R2); a fully handed-over entry is removed. A request stream whose entry left is released in the
     /// same call unless h3 still tracks it (H34F-R17), so each call frees the slot of every dead entry it tries.
     #[verifier::spinoff_prover]
@@ -617,7 +662,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3.view() == old(self).h3.view(),
             final(self).started == old(self).started,
             final(self).turned@ == old(self).turned@,
-            // Rulings H34F-R18, H34F-R19: round robin (`crate::h3s_rr`); `att` are the streams written, in order.
+            // Rulings H34F-R18, H34F-R19: round robin (`crate::h3s_rr`); `att` are the streams tried, in order.
             pq_rr_flush(old(self).pend.view(), final(self).pend.view(), att@),
             // What is left has bytes to hand over, on streams that were queued before (`crate::h3s_live`).
             resets_new(old(self).conn.view(), final(self).conn.view(), None),
@@ -630,10 +675,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).goaways == old(self).goaways,
             final(self).held == old(self).held,
             old(b).n() - final(b).n() <= x_flush(),
-            // What is left to hand over does not grow, and falls if one of the first `F_CALLS` entries can go; those behind
-            // them move `F_CALLS` places forward (`pq_rr_flush`).
+            // What is left to hand over does not grow, and falls if any entry can go.
             pq_left(final(self).pend.view()) <= pq_left(old(self).pend.view()),
-            forall|j: int| 0 <= j < old(self).pend.view().len() && j < F_CALLS && entry_goes(old(self).conn.view(), #[trigger] old(self).pend.view()[j])
+            forall|j: int| 0 <= j < old(self).pend.view().len() && entry_goes(old(self).conn.view(), #[trigger] old(self).pend.view()[j])
                 ==> pq_left(final(self).pend.view()) < pq_left(old(self).pend.view()),
     {
         let ghost c_init = self.conn.view();
@@ -643,26 +687,24 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost mut nd: Seq<SpecPending> = Seq::empty();
         let mut left: usize = B_PUMP as usize;
         let mut tries: usize = 0;
+        let mut over: usize = 0;
+        let len0 = self.pend.len;
         proof {
             lemma_pump_kept_refl(c_init);
             lemma_conn_cost_values();
             assert(x_fstep() == 0x5_0070);
+            assert(x_conn(1) == 0x8_0000);
+            assert(x_fpass() == 0xD_1070);
             assert(v_init.skip(0) + nd =~= v_init);
-            lemma_tried_none(v_init);
-            lemma_resets_none(c_init, c_init);
-            lemma_moved_none(c_init, v_init);
+            lemma_fl_start(c_init, v_init);
             assert(self.pend.wf());
         }
-        while tries < F_CALLS && left > 0 && self.pend.len > 0
+        while tries < F_CALLS && left > 0 && self.pend.len > 0 && over < len0
             invariant
-                sized() && C::capped() ==> b.asked() + 4 * left + (F_CALLS - tries) * 0xA800 <= old(b).asked() + 4 * B_PUMP + F_CALLS * 0xA800,
+                sized() && C::capped() ==> b.asked() + 4 * left + (F_CALLS - tries) * 0xA800 + (H3S_PENDING_CAP - over) * 0xA804
+                    <= old(b).asked() + 4 * B_PUMP + F_CALLS * 0xA800 + H3S_PENDING_CAP * 0xA804,
                 self.held == old(self).held,
                 self.wf(),
-                pump_kept(self.conn.view(), c_init),
-                resets_new(c_init, self.conn.view(), None),
-                pq_tried(v_init, self.pend.view(), tries as int),
-                self.conn.view().v_events_spec() == c_init.v_events_spec(),
-                self.conn.view().lc == c_init.lc,
                 self.h3.view() == old(self).h3.view(),
                 self.started == old(self).started,
                 self.turned@ == old(self).turned@,
@@ -671,74 +713,52 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.goaways == old(self).goaways,
                 left <= B_PUMP,
                 tries <= F_CALLS,
+                over <= len0,
+                len0 == v_init.len(),
+                len0 <= H3S_PENDING_CAP,
                 x_fstep() == 0x5_0070,
-                b.n() >= 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * x_fstep(),
-                n0 + 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * x_fstep()
-                    <= b.n() + x_flush(),
-                att.len() == tries,
-                forall|j: int| 0 <= j < tries && j < v_init.len() ==> #[trigger] att[j] == v_init[j].id,
-                tries <= v_init.len() ==> self.pend.view() == v_init.skip(tries as int) + nd,
+                x_fpass() == 0xD_1070,
+                b.n() >= 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * (c_conn_room() + x_fstep())
+                    + (H3S_PENDING_CAP - over) as nat * x_fpass(),
+                n0 + 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * (c_conn_room() + x_fstep())
+                    + (H3S_PENDING_CAP - over) as nat * x_fpass() <= b.n() + x_flush(),
                 // Ruling H34F5-R3: a reserve of `h3s_small` per try left, so all `F_CALLS` tries happen (an entry over
                 // it, the one application write, takes only the surplus).
                 left >= 256 * (F_CALLS - tries),
-                flush_moved(c_init, v_init, self.conn.view(), self.pend.view(), tries as int),
-                forall|i: int| 0 <= i < v_init.len() ==> (#[trigger] v_init[i]).off <= v_init[i].data.len(),
-            decreases F_CALLS - tries,
+                fl_at(c_init, v_init, self.conn.view(), self.pend.view(), att, nd, tries as int, over as int),
+            decreases F_CALLS - tries, len0 - over,
         {
             let ghost v0 = self.pend.view();
-            let (id, off, dlen) = {
-                let e = self.pend.at(0);
-                (e.id, e.off, e.data.len())
-            };
+            let id = self.pend.at(0).id;
             proof {
-                assert(v0[0].off <= v0[0].data.len());
+                lemma_fl_front(c_init, v_init, self.conn.view(), v0, att, nd, tries as int, over as int);
                 assert(h3s_entry_ok(self.conn.view(), self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
-                assert(dlen <= H3S_PIECE_CAP);
-                if tries < v_init.len() {
-                    assert(v0[0] == v_init[tries as int]);
-                }
+                lemma_flush_cost(left as nat, 0, (F_CALLS - tries) as nat);
             }
-            let rest = dlen - off;
-            let allow = left - 256 * (F_CALLS - tries - 1);
-            let given = if rest < allow { rest } else { allow };
+            let (blocked, given) = self.front_offer(left, tries, Tracked(b));
             let ghost c1 = self.conn.view();
-            let ghost b_in = b.n();
-            proof { lemma_flush_cost(left as nat, given as nat, (F_CALLS - tries) as nat); }
+            proof {
+                lemma_flush_cost(left as nat, if blocked { 0 } else { given as nat }, (F_CALLS - tries) as nat);
+                lemma_pass_cost((H3S_PENDING_CAP - over) as nat);
+            }
             let (done, Ghost(noff)) = self.flush_front(given, Tracked(b));
             proof {
-                lemma_moved_next(c_init, v_init, c1, v0, self.conn.view(), self.pend.view(), tries as int, given as int, done);
-                lemma_pump_kept_trans(self.conn.view(), c1, c_init);
-                lemma_resets_trans(c_init, c1, self.conn.view());
-                lemma_tried_next(v_init, v0, self.pend.view(), tries as int, done, noff);
-                if done {
-                    if tries < v_init.len() {
-                        assert(v0.skip(1) =~= v_init.skip(tries as int + 1) + nd);
-                    }
-                } else {
-                    let x = SpecPending { off: noff, ..v0[0] };
-                    if tries < v_init.len() {
-                        assert(pq_rotated(v0, noff) =~= v_init.skip(tries as int + 1) + nd.push(x));
-                    }
-                    nd = nd.push(x);
+                lemma_fl_next(c_init, v_init, c1, v0, self.conn.view(), self.pend.view(), att, nd, tries as int, over as int, given as int, done, noff, blocked);
+                if !done {
+                    nd = nd.push(SpecPending { off: noff, ..v0[0] });
                 }
                 att = att.push(id);
-                assert(b_in - b.n() <= x_fstep() + x_conn(given as nat));
             }
-            left = left - given;
-            tries = tries + 1;
+            if blocked {
+                over = over + 1;
+            } else {
+                left = left - given;
+                tries = tries + 1;
+            }
         }
         proof {
             assert(B_PUMP == 8192);
-            if tries < F_CALLS {
-                assert(self.pend.view().len() == 0);
-            }
-            lemma_moved_end(c_init, v_init, self.conn.view(), self.pend.view(), tries as int);
-            lemma_tried_all(v_init, self.pend.view(), tries as int);
-            assert forall|k: int| F_CALLS <= k < v_init.len() implies k - F_CALLS < self.pend.view().len()
-                && #[trigger] self.pend.view()[k - F_CALLS] == v_init[k] by {
-                assert(tries == F_CALLS);
-                assert(self.pend.view() == v_init.skip(F_CALLS as int) + nd);
-            }
+            lemma_fl_end(c_init, v_init, self.conn.view(), self.pend.view(), att, nd, tries as int, over as int);
         }
         Ghost(att)
     }
@@ -796,11 +816,163 @@ proof fn lemma_front_stayed(cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, gi
     lemma_front_left(vb, vb[0].off + w);
 }
 
-/// After `t` tries of the queue `v0` from `c0`: what is left fell, or no entry tried could go and every stream has its room.
+/// A queue's worth of entries to pass over holds this one.
+proof fn lemma_pass_cost(left: nat)
+    ensures
+        left >= 1 ==> left * x_fpass() == (left - 1) as nat * x_fpass() + x_fpass(),
+{
+    if left >= 1 {
+        assert(left * x_fpass() == (left - 1) * x_fpass() + x_fpass()) by (nonlinear_arith);
+    }
+}
+
+/// Where `flush` is after `att.len()` entries of the queue `v0` from `c0`, `w` of them written and `over` passed over,
+/// `nd` those put back.
 #[verifier::opaque]
-spec fn flush_moved(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, t: int) -> bool {
+spec fn fl_at(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, att: Seq<u64>, nd: Seq<SpecPending>, w: int, over: int) -> bool {
+    &&& pump_kept(c, c0)
+    &&& resets_new(c0, c, None)
+    &&& pq_tried(v0, v, att.len() as int)
+    &&& c.v_events_spec() == c0.v_events_spec()
+    &&& c.lc == c0.lc
+    &&& 0 <= w && 0 <= over && att.len() == w + over
+    &&& v.len() <= v0.len()
+    &&& forall|i: int| 0 <= i < v0.len() ==> (#[trigger] v0[i]).off <= v0[i].data.len()
+    &&& forall|i: int| 0 <= i < v.len() ==> (#[trigger] v[i]).off <= v[i].data.len()
+    &&& forall|j: int| 0 <= j < att.len() && j < v0.len() ==> #[trigger] att[j] == v0[j].id
+    &&& att.len() <= v0.len() ==> v == v0.skip(att.len() as int) + nd
+    &&& flush_moved(c0, v0, c, v, att.len() as int, w)
+    // A lone entry passed over has bytes left.
+    &&& w == 0 && over == 1 && v0.len() == 1 ==> forall|i: int| 0 <= i < v.len() ==> pq_some(#[trigger] v[i])
+}
+
+proof fn lemma_fl_start(c0: SpecConn, v0: Seq<SpecPending>)
+    requires
+        pq_lag(v0),
+        forall|i: int| 0 <= i < v0.len() ==> (#[trigger] v0[i]).off <= v0[i].data.len(),
+    ensures
+        fl_at(c0, v0, c0, v0, Seq::empty(), Seq::empty(), 0, 0),
+{
+    reveal(fl_at);
+    lemma_pump_kept_refl(c0);
+    lemma_resets_none(c0, c0);
+    lemma_tried_none(v0);
+    lemma_moved_none(c0, v0);
+    assert(v0.skip(0) + Seq::<SpecPending>::empty() =~= v0);
+}
+
+proof fn lemma_fl_front(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, att: Seq<u64>, nd: Seq<SpecPending>, w: int, over: int)
+    requires
+        fl_at(c0, v0, c, v, att, nd, w, over),
+        v.len() > 0,
+    ensures
+        v[0].off <= v[0].data.len(),
+{
+    reveal(fl_at);
+}
+
+/// One try.
+proof fn lemma_fl_next(c0: SpecConn, v0: Seq<SpecPending>, cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, va: Seq<SpecPending>, att: Seq<u64>, nd: Seq<SpecPending>, w: int, over: int, given: int, done: bool, noff: nat, blocked: bool)
+    requires
+        fl_at(c0, v0, cb, vb, att, nd, w, over),
+        vb.len() > 0,
+        pump_kept(ca, cb),
+        resets_new(cb, ca, None),
+        ca.v_events_spec() == cb.v_events_spec(),
+        ca.lc == cb.lc,
+        front_moved(cb, vb, ca, va, given, done),
+        done ==> va == vb.skip(1),
+        !done ==> va == pq_rotated(vb, noff) && noff < vb[0].data.len(),
+        0 <= given <= vb[0].data.len() - vb[0].off,
+        blocked ==> given == 1 && vb[0].off < vb[0].data.len() && cb.v_send_room_spec(vb[0].id) == 0,
+        !blocked && vb[0].off < vb[0].data.len() ==> given > 0 && cb.v_send_room_spec(vb[0].id) > 0,
+    ensures
+        fl_at(c0, v0, ca, va, att.push(vb[0].id), if done { nd } else { nd.push(SpecPending { off: noff, ..vb[0] }) }, if blocked { w } else { w + 1 }, if blocked { over + 1 } else { over }),
+{
+    reveal(fl_at);
+    let t = att.len() as int;
+    let att2 = att.push(vb[0].id);
+    let x = SpecPending { off: noff, ..vb[0] };
+    lemma_pump_kept_trans(ca, cb, c0);
+    lemma_resets_trans(c0, cb, ca);
+    lemma_tried_next(v0, vb, va, t, done, noff);
+    assert(vb[0].off <= vb[0].data.len());
+    if t < v0.len() {
+        assert(vb =~= v0.skip(t) + nd);
+        assert(vb[0] == v0[t]);
+    }
+    lemma_moved_next(c0, v0, cb, vb, ca, va, t, w, given, done, blocked);
+    assert forall|j: int| 0 <= j < att2.len() && j < v0.len() implies #[trigger] att2[j] == v0[j].id by {
+        if j < t {
+            assert(att[j] == v0[j].id);
+        }
+    }
+    if att2.len() <= v0.len() {
+        if done {
+            assert(va =~= v0.skip(t + 1) + nd);
+        } else {
+            assert(va =~= v0.skip(t + 1) + nd.push(x));
+        }
+    }
+    assert forall|i: int| 0 <= i < va.len() implies (#[trigger] va[i]).off <= va[i].data.len() by {
+        if i < vb.len() - 1 {
+            assert(va[i] == vb[i + 1]);
+        }
+    }
+    if (if blocked { w } else { w + 1 }) == 0 && (if blocked { over + 1 } else { over }) == 1 && v0.len() == 1 {
+        assert forall|i: int| 0 <= i < va.len() implies pq_some(#[trigger] va[i]) by {
+            assert(vb.len() == 1);
+            assert(va[i] == x);
+        }
+    }
+}
+
+proof fn lemma_fl_end(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, att: Seq<u64>, nd: Seq<SpecPending>, w: int, over: int)
+    requires
+        fl_at(c0, v0, c, v, att, nd, w, over),
+        w >= F_CALLS || v.len() == 0 || over >= v0.len(),
+    ensures
+        pump_kept(c, c0),
+        resets_new(c0, c, None),
+        c.v_events_spec() == c0.v_events_spec(),
+        c.lc == c0.lc,
+        pq_rr_flush(v0, v, att),
+        forall|i: int| 0 <= i < v.len() ==> pq_some(#[trigger] v[i]) && pq_has(v0, v[i].id),
+        pq_left(v) <= pq_left(v0),
+        forall|j: int| 0 <= j < v0.len() && entry_goes(c0, #[trigger] v0[j]) ==> pq_left(v) < pq_left(v0),
+{
+    reveal(fl_at);
+    if att.len() < 2 && v.len() > 0 {
+        assert(v0.len() == 1 && w == 0 && over == 1);
+    } else if v.len() == 0 {
+        assert(forall|i: int| 0 <= i < v.len() ==> pq_some(#[trigger] v[i]));
+    }
+    if att.len() >= 2 || v.len() == 0 {
+        lemma_tried_all(v0, v, att.len() as int);
+    } else {
+        lemma_tried_ids(v0, v, att.len() as int);
+    }
+    assert(att.len() >= F_CALLS || att.len() >= v0.len() || v.len() == 0);
+    if v.len() == 0 && att.len() < F_CALLS && att.len() < v0.len() {
+        // The queue lost an entry at each try or put it back: none is left only after all were tried.
+        assert(att.len() <= v0.len());
+        assert(v =~= v0.skip(att.len() as int) + nd);
+        assert(false);
+    }
+    lemma_moved_end(c0, v0, c, v, att.len() as int, w);
+    assert forall|k: int| att.len() <= k < v0.len() implies k - att.len() < v.len() && #[trigger] v[k - att.len()] == v0[k] by {
+        assert(v == v0.skip(att.len() as int) + nd);
+    }
+}
+
+/// After `t` entries of the queue `v0` from `c0`, `w` of them written: what is left fell, or none was written, no entry
+/// looked at could go and every stream has its room.
+#[verifier::opaque]
+spec fn flush_moved(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, t: int, w: int) -> bool {
     &&& pq_left(v) <= pq_left(v0)
     &&& pq_left(v) == pq_left(v0) ==> {
+        &&& w == 0
+        &&& v.len() == v0.len()
         &&& forall|x: u64| #[trigger] c.v_send_room_spec(x) == c0.v_send_room_spec(x)
         &&& forall|j: int| 0 <= j < t && j < v0.len() ==> !entry_goes(c0, #[trigger] v0[j])
     }
@@ -808,28 +980,37 @@ spec fn flush_moved(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<Spec
 
 proof fn lemma_moved_none(c0: SpecConn, v0: Seq<SpecPending>)
     ensures
-        flush_moved(c0, v0, c0, v0, 0),
+        flush_moved(c0, v0, c0, v0, 0, 0),
 {
     reveal(flush_moved);
 }
 
-proof fn lemma_moved_next(c0: SpecConn, v0: Seq<SpecPending>, cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, va: Seq<SpecPending>, t: int, given: int, done: bool)
+proof fn lemma_moved_next(c0: SpecConn, v0: Seq<SpecPending>, cb: SpecConn, vb: Seq<SpecPending>, ca: SpecConn, va: Seq<SpecPending>, t: int, w: int, given: int, done: bool, blocked: bool)
     requires
-        flush_moved(c0, v0, cb, vb, t),
+        flush_moved(c0, v0, cb, vb, t, w),
         front_moved(cb, vb, ca, va, given, done),
+        !done ==> va.len() == vb.len(),
         0 <= t,
+        0 <= w,
         t < v0.len() ==> vb[0] == v0[t],
         0 <= given <= vb[0].data.len() - vb[0].off,
         vb[0].off < vb[0].data.len() ==> given > 0,
         vb[0].off <= vb[0].data.len(),
+        blocked ==> vb[0].off < vb[0].data.len(),
+        !blocked && vb[0].off < vb[0].data.len() ==> cb.v_send_room_spec(vb[0].id) > 0,
+        blocked ==> cb.v_send_room_spec(vb[0].id) == 0,
     ensures
-        flush_moved(c0, v0, ca, va, t + 1),
+        flush_moved(c0, v0, ca, va, t + 1, if blocked { w } else { w + 1 }),
 {
     reveal(flush_moved);
     reveal(front_moved);
+    if blocked {
+        assert(!entry_goes(cb, vb[0]));
+    }
     if pq_left(va) == pq_left(v0) {
         assert(pq_left(vb) == pq_left(v0) && pq_left(va) == pq_left(vb) && !done);
         assert(given > 0);
+        assert(blocked);
         assert forall|x: u64| #[trigger] ca.v_send_room_spec(x) == c0.v_send_room_spec(x) by {
             assert(cb.v_send_room_spec(x) == c0.v_send_room_spec(x));
         }
@@ -842,19 +1023,16 @@ proof fn lemma_moved_next(c0: SpecConn, v0: Seq<SpecPending>, cb: SpecConn, vb: 
     }
 }
 
-proof fn lemma_moved_end(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, t: int)
+proof fn lemma_moved_end(c0: SpecConn, v0: Seq<SpecPending>, c: SpecConn, v: Seq<SpecPending>, t: int, w: int)
     requires
-        flush_moved(c0, v0, c, v, t),
+        flush_moved(c0, v0, c, v, t, w),
         forall|i: int| 0 <= i < v0.len() ==> (#[trigger] v0[i]).off <= v0[i].data.len(),
-        t >= F_CALLS || v.len() == 0,
+        w > 0 || t >= v0.len() || v.len() == 0,
     ensures
         pq_left(v) <= pq_left(v0),
-        forall|j: int| 0 <= j < v0.len() && j < F_CALLS && entry_goes(c0, #[trigger] v0[j]) ==> pq_left(v) < pq_left(v0),
+        forall|j: int| 0 <= j < v0.len() && entry_goes(c0, #[trigger] v0[j]) ==> pq_left(v) < pq_left(v0),
 {
     reveal(flush_moved);
-    if v0.len() > 0 && v.len() == 0 {
-        lemma_left_some(v0);
-    }
 }
 
 /// `sweep`'s cost per entry: the queue scans, the question to the transport, and a release.
@@ -1512,6 +1690,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Carries out h3's outputs, in order; whether one of them was the CloseConnection. At most one is a write, and it
     /// may join the queue (`h3s_outs_ok`). `outs` drops here; `x_feed` pays its slots and its free (`feed_*`), since this
     /// bound is nothing for an empty list.
+    #[verifier::spinoff_prover]
     pub fn apply_outs(
         &mut self,
         outs: CapVec<Output>,

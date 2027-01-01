@@ -329,6 +329,16 @@ pub proof fn lemma_tried_all(v: Seq<SpecPending>, p: Seq<SpecPending>, t: int)
 // The sweep
 // =============================================================================
 
+/// Of any number of tries: the entries left are of streams queued before.
+pub proof fn lemma_tried_ids(v: Seq<SpecPending>, p: Seq<SpecPending>, t: int)
+    requires
+        pq_tried(v, p, t),
+    ensures
+        forall|i: int| 0 <= i < p.len() ==> pq_has(v, (#[trigger] p[i]).id),
+{
+    reveal(pq_tried);
+}
+
 /// The entry of a stream reset already leaves the queue: nothing of it is owed (`tx_match`).
 pub proof fn lemma_tx_swept(c: SpecConn, h: SpecH3, es: Option<Streams>, p0: Seq<SpecPending>, p1: Seq<SpecPending>, em: Emitted, bt: Seq<SpecStreamEvent>, ex: Option<u64>, id: u64)
     requires
