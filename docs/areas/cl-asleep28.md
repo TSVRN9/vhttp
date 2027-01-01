@@ -24,3 +24,10 @@ out, a packet number space run dry, or a client that moved (cl-asleep27's list);
 - Other duties than `Wake` and `Close` of an open connection that the premise's named cases do not cover (cl-asleep25's table).
 
 ## Checked
+`quick.sh` on shell `uses_late`, `uses_rest`, `uses_drain`, `took_read`, `drain_read`, `ended_took`, `gone_kept`, `gone_early`,
+`gone_latest`, `gone_lead`, `gone_first`, `assembly`, `critic::premises`, seeds 0-4, and `took_over` (seeds 0-3): all verified, no fn
+over 8M. The dearest of the new module is `lemma_late_timer`, 7.22M (seed 2). `cargo test -p shell`; textgate (its pins gain
+`uses_late`), proof-callers, stub-gate, check-quotes, duvet, comment gate. No whole-crate run.
+
+`took_read::lemma_packet_end` cost 9.79M on seed 2 once its module changed (dev: 20% to 105% of the cap by seed); its `Read`
+branch is `lemma_packet_read` now, and the module is under 3.2M on five seeds.
