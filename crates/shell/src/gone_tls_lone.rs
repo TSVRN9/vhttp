@@ -526,6 +526,28 @@ proof fn lemma_lone_cuts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
+/// What `gone_lone::lemma_full_est` asks of the unit's acts.
+#[verifier::spinoff_prover]
+proof fn lemma_full_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>) -> (res: (Seq<Act>, int, int))
+    requires
+        lone_pre(h, cfg, run, units, ls, m, c, j, x, e, a),
+        units[m] is Datagram,
+        delivered(run[m], c, units[m]->Datagram_d, units[m]->Datagram_from, units[m]->Datagram_now, units[m]->Datagram_rnd, run[m + 1]),
+    ensures
+        ({
+            let (us, at, rd) = res;
+            let (w, w2) = (led_of(run, units, m).0, led_of(run, units, m + 1).0);
+            let (p, q) = (run[m].slots[c].q, run[m + 1].slots[c].q);
+            &&& said_only(us)
+            &&& at == run[m].hist.len() && rd == draw_ix(run[m].hist)
+            &&& w2.ls[j].acts == w.ls[j].acts + (log_acts(q.log, p.log.len() as int, q.log.len() as int, at, rd, w.ls[j].acts.len()) + us)
+        }),
+{
+    reveal(lone_pre);
+    let (r1, at, r) = lemma_unit_step(h, cfg, run, units, m, c, j);
+    (r1, at, r)
+}
+
 /// ... and every frame of it ran (`gone_lone::lemma_full_est`).
 #[verifier::spinoff_prover]
 proof fn lemma_lone_full(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId, j: int, x: Addr, e: int, a: Seq<Act>)
@@ -538,14 +560,14 @@ proof fn lemma_lone_full(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 {
     reveal(lone_pre);
     let p = run[m].slots[c].q;
-    let (r1, at, r) = lemma_unit_step(h, cfg, run, units, m, c, j);
+    let (r1, at, r) = lemma_full_acts(h, cfg, run, units, ls, m, c, j, x, e, a);
     lemma_stayed_at(h, cfg, run, units, ls, m + 1, units.len() as int, j, x);
     lemma_lone_cuts(h, cfg, run, units, ls, m, c, j, x, e, a);
     lemma_lone_over(h, cfg, run, units, ls, m + 1, c, j);
     assert(ran_ok(p.log, p.tls) && p.tls.cfg == cfg.chains && p.tls.tp == ls[j].tp && tls_fold(cfg.chains, ls[j].tp, p.log).2 is None) by {
         reveal(viewed_tls);
     }
-    crate::gone_lone::lemma_full_est(h, cfg, ls, run, units, m, j, x, r1);
+    crate::gone_lone::lemma_full_est(h, cfg, ls, run, units, m, j, x, r1, at, r);
 }
 
 /// With every packet taken mild the call's acts are mild, and its log quiet.

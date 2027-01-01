@@ -154,10 +154,12 @@ proof fn lemma_cut_whole_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// ... so the round trip it left is the whole life's.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_full_est(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, us: Seq<Act>)
+pub(crate) proof fn lemma_full_est(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, us: Seq<Act>, at: int, rd: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
+        at == run[i].hist.len(),
+        rd == draw_ix(run[i].hist),
         tps_as(led_of(run, units, i + 1).0, ls),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         stayed(h, led_of(run, units, i + 1).0, j, x),
@@ -175,8 +177,7 @@ pub(crate) proof fn lemma_full_est(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
             &&& ran_ok(p.log, p.tls) && p.tls.cfg == cfg.chains && p.tls.tp == ls[j].tp
             &&& tls_fold(cfg.chains, ls[j].tp, p.log).2 is None
             &&& tls_fold(cfg.chains, ls[j].tp, q.log).2 is Some
-            &&& w2.ls[j].acts == w.ls[j].acts + (log_acts(q.log, p.log.len() as int, q.log.len() as int, old.hist.len() as int, draw_ix(old.hist),
-                w.ls[j].acts.len()) + us)
+            &&& w2.ls[j].acts == w.ls[j].acts + (log_acts(q.log, p.log.len() as int, q.log.len() as int, at, rd, w.ls[j].acts.len()) + us)
         }),
     ensures
         crate::gone_tls::same_est(run[i + 1].slots[leader(led_of(run, units, i + 1).0, j)].q.h3s.conn.ld.now_state().v.rtt[0], rtt(h, cfg, ls[j],
