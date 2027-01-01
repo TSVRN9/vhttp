@@ -66,3 +66,11 @@ Its quic changes are not taken. They say (`held::hs_logged`, `shut_proved`) that
 recorded or the handshake's path validated; this side's `hs_logged` already says that the path is validated for every Handshake packet received,
 the last one too, which implies it. No shell proof of shutrest2 names them. Its shell and quictls changes are taken as they are, with `calm_acts`
 in `born_shut`'s merged ensures.
+
+## phase-cl-pathact3 and phase-cl-asleep23
+- asleep23 said the failed handshake's lemmas of `gone_tls` of the acts judged (`jud`) and of a home address (`acts_home`). The join keeps the moved client's lemmas
+  (`lemma_born_mild`, `lemma_born_prefix`, `lemma_newborn_tls`) without an address, now over `jud`; `quiet_end` takes the life here (`lone_last`), and
+  `uses_tls` says it of the cut life (`lemma_cut_failed`).
+- `lemma_tls_over` here asks where the connection was (`current_path`), so `uses_tls` shows it (`lemma_case_path`).
+- Split for the rlimit: `lemma_newborn_floor`, `lemma_time_le`, `lemma_case_path`, `lemma_head_of`.
+- pathact3's `stranded.rs` test calls `on_timeout_b` with our `ids` argument.

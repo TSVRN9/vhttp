@@ -612,6 +612,10 @@ mod uses_ended;
 #[cfg(verus_keep_ghost)]
 mod uses_took;
 #[cfg(verus_keep_ghost)]
+mod uses_tls;
+#[cfg(verus_keep_ghost)]
+mod then_rtt;
+#[cfg(verus_keep_ghost)]
 mod took_path;
 #[cfg(verus_keep_ghost)]
 mod took_run;

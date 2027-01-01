@@ -895,3 +895,6 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 - A big spec fn's unfolding in an `ensures` is paid for by every caller: state the bound through a small opaque spec fn
   (`later_room::close_within`).
 
+## From cl-asleep22
+- **A lemma spins when a plain fact it needs is inside an `opaque` predicate.** A bound like `0 <= s <= e` held by an opaque relation makes a later `d == z` over `take`s
+  unprovable, and z3 runs out rather than saying which fact is missing (`took_read::lemma_packet_end`). Make the bounds plain `requires` beside the opaque name.

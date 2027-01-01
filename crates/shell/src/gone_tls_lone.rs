@@ -397,7 +397,7 @@ pub(crate) open spec fn lone_pre(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     &&& ls[j].acts == whole_of(run, units, units.len() as int)[j]
     &&& tps_as(led_of(run, units, units.len() as int).0, ls)
     &&& stayed(h, led_of(run, units, units.len() as int).0, j, x)
-    &&& one_address(h, ls[j], x)
+    &&& crate::gone_tls::acts_home(h, ls[j], x)
     &&& ended_call(run[m].slots[c].q, run[m + 1].slots[c].q, run[m].last_now)
     &&& unit_ok(run[m], units[m], run[m + 1])
     &&& !(units[m] is Observe)

@@ -187,11 +187,16 @@ proof fn lemma_born_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     hide(server_ok_run);
     let l = ls[j];
     let f1 = whole_of(run, units, m + 1)[j];
-    lemma_there_prefix(h, cfg, run, units, ls, m, c, j, e);
+    let b = l.acts.drop_last().take(e);
+    assert(l.acts.drop_last().is_prefix_of(l.acts)) by {
+        assert(l.acts.drop_last() =~= l.acts.take(l.acts.len() - 1));
+    }
+    assert(e <= f1.len() && b =~= f1.take(e)) by {
+        lemma_there_prefix(h, cfg, run, units, ls, m, c, j, e, l.acts.drop_last());
+    }
     assert(f1.is_prefix_of(l.acts)) by {
         lemma_viewed_prefix(h, cfg, run, units, ls, m + 1, c, j);
     }
-    let b = l.acts.drop_last().take(e);
     assert(pkts(h, b).len() == 0) by {
         lemma_born_unsent(h, cfg, run, units, ls, m, c, j);
         assert forall|v: int| 0 <= v < b.len() implies !((#[trigger] b[v]) is Sent) by {
@@ -545,8 +550,8 @@ proof fn lemma_none_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, f0: Seq<Act>, f
     ensures
         false,
 {
-    lemma_failed_there(h, cfg, l, f1, e);
-    lemma_failed_past(h, cfg, l, f1, f0, e);
+    lemma_failed_there(h, cfg, l, f1, e, l.acts.drop_last());
+    lemma_failed_past(h, cfg, l, f1, f0, e, l.acts.drop_last());
     lemma_failed_same(h, cfg, l, f1, e);
     lemma_no_turn(h, cfg, l, f0, f1, w0, w1, ys, r1, r, e);
 }
