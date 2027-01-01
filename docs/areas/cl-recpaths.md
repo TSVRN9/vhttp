@@ -416,10 +416,10 @@ Of a client with several addresses, where the run's paths are held:
 `rtts_step::lemma_rtts_step`, `road_upto::lemma_road_rtts`, `rtts_step::lemma_dg_road`, then the two lemmas above.
 `rtts_step` no longer asks `lasting_views`: the views before give it (`paths_lasts::lemma_lasting_at`), so `dg_held` does not wait for itself.
 
-`paths_held` is `road_left` and `dg_left`. What they still ask, all row mm-rec-paths:
+`paths_held` is `road_left` (cl-recpaths16 proved `dg_left` of it, `settled_joined::lemma_joined_run`). What it still asks, row
+mm-rec-paths:
 
-- the road at a view after a timer that moves the server's path (recpaths5), or after a datagram of a path the acts hold failed;
-- `dg_left`: no answer to a challenge lost, and of each packet of a datagram what `rtts_step::entry_left` names.
+- the road at a view after a timer that moves the server's path (recpaths5), or after a datagram of a path the acts hold failed.
 
 A window's growth also asks `paths_met_run::uncut` of its life: no datagram ended the connection with acts of recovery from the packets in
 front of the one that did (`ending_heard::cuts_here`, from phase-srv-int). What those packets acknowledged may grow a window; the walk over
