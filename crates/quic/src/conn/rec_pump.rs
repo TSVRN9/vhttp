@@ -394,6 +394,7 @@ impl Connection {
             pump_report(old(self).rs.view()) is Some ==> old(self).rs.view().backlog[0].next < old(self).rs.view().backlog[0].records.len(),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(2),
     {
+        hide(pend_with);
         proof { reveal(parts::wf_pn); }
         let mad = self.peer_mad();
         let ghost o = *self;
@@ -430,6 +431,7 @@ impl Connection {
             let ghost np = pend_with(pend_empty(), *k, desc_pieces(p.frames@));
             proof {
                 Connection::lemma_pop_conn(o, *self, np);
+                reveal(pend_with);
             }
             self.set_pend(Ghost(np));
         }
