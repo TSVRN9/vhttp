@@ -1655,6 +1655,7 @@ mod crates/shell/src/lib.rs pub gone ;
 mod crates/shell/src/lib.rs pub gone_fed ;
 mod crates/shell/src/lib.rs pub gone_first ;
 mod crates/shell/src/lib.rs pub gone_halt ;
+mod crates/shell/src/lib.rs pub gone_stopped ;
 mod crates/shell/src/lib.rs pub gone_probed ;
 mod crates/shell/src/lib.rs pub gone_fits ;
 mod crates/shell/src/lib.rs pub gone_probed_room ;
