@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::order_run::viewed;
-use crate::shut_after::{idle_since, lemma_idle_why, lemma_shut_sent, lemma_told_why, shut_sent, told_why, walked_at};
+use crate::shut_after::{idle_since, lemma_idle_why, lemma_shut_sent, lemma_told_why, lemma_unacked_go, shut_sent, told_why, unacked_before, walked_at};
 use crate::aborted::*;
 #[allow(unused_imports)]
 use crate::came::*;
@@ -166,7 +166,7 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled). Nothing of an act that `walked` says is
 /// proved on every path: one that no datagram has closed the connection before (`order_run::viewed`), or that is or follows a datagram
 /// sent after the connection was open (`shut_after::shut_sent`), or finds that the client closed or the reason of a close not yet sent
-/// (`shut_after::told_why`).
+/// (`shut_after::told_why`), or comes after a packet with no ACK frame (`shut_after::unacked_before`).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, walked: bool) -> bool {
     // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told
@@ -2487,7 +2487,7 @@ proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSe
     hide(told_why);
     hide(settled);
     assert forall|n: int| 0 <= n < l.acts.len() && #[trigger] walked_at(run, units, j, n) && is_turning(l.acts[n]) implies turn_done(h, cfg, l, n) by {
-        assert(viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n) || idle_since(run, units, j, n)) by {
+        assert(viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n) || idle_since(run, units, j, n) || unacked_before(run, units, j, n)) by {
             reveal(walked_at);
         }
         if viewed(run, units, j, n) {
@@ -2499,6 +2499,8 @@ proof fn lemma_walked_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSe
             lemma_shut_sent(h, cfg, l, run, units, j, n);
         } else if told_why(run, units, j, n) {
             lemma_told_why(h, cfg, run, units, ls, l, j, n);
+        } else if unacked_before(run, units, j, n) {
+            lemma_unacked_go(h, cfg, l, run, units, j, n);
         } else {
             lemma_idle_why(h, cfg, l, run, units, j, n);
             assert(may_go_on(h, cfg, l, l.acts.take(n))) by {

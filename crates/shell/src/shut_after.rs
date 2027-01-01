@@ -65,10 +65,116 @@ pub open spec fn idle_since(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: i
     exists|m: int| 0 <= m <= n < a.len() && #[trigger] crate::order_run::viewed(run, units, j, m) && is_turning(a[m]) && forall|v: int| m <= v < n ==> idle_act(#[trigger] a[v])
 }
 
+/// The last packet opened among `a` carries no ACK frame: it decided nothing (RFC 9002 A.7).
+pub open spec fn ack_free(a: Seq<Act>) -> bool
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        true
+    } else {
+        match a.last() {
+            Act::Opened { p, .. } => forall|i: int| 0 <= i < p.frames.len() ==> !((#[trigger] p.frames[i]) is Ack),
+            _ => ack_free(a.drop_last()),
+        }
+    }
+}
+
+/// So of act `n` of life `j`: the last packet opened before it decided nothing.
+#[verifier::opaque]
+pub open spec fn unacked_before(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int) -> bool {
+    ack_free(whole_of(run, units, units.len() as int)[j].take(n))
+}
+
 /// Where the order of the acts is proved on every path (`act_ok::order_left`).
 #[verifier::opaque]
 pub open spec fn walked_at(run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int) -> bool {
-    crate::order_run::viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n) || idle_since(run, units, j, n)
+    crate::order_run::viewed(run, units, j, n) || shut_sent(run, units, j, n) || told_why(run, units, j, n) || idle_since(run, units, j, n) || unacked_before(run, units, j, n)
+}
+
+/// A packet with no ACK frame decides nothing, whatever stood before it.
+proof fn lemma_no_ack_fate(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, x: Pkt)
+    requires
+        o is Opened,
+        forall|i: int| 0 <= i < o->Opened_p.frames.len() ==> !((#[trigger] o->Opened_p.frames[i]) is Ack),
+        !is_acked(q, x.k, x.pn),
+        !is_lost(q, x.k, x.pn),
+    ensures
+        fate(h, cfg, l, q, o, n, x) is None,
+    decreases n,
+{
+    if 0 < n <= o->Opened_p.frames.len() {
+        lemma_no_ack_fate(h, cfg, l, q, o, n - 1, x);
+        let f = o->Opened_p.frames[n - 1];
+        assert(!(f is Ack));
+        assert(!names_pkt(f, o->Opened_p.kind, x));
+        assert(!news(h, cfg, l, q, o, n - 1)) by {
+            reveal_with_fuel(news, 1);
+        }
+    }
+}
+
+/// So of the fate that the acts give a packet that no act has acknowledged or lost.
+proof fn lemma_ack_free_fate(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt)
+    requires
+        ack_free(a),
+        !is_acked(a, x.k, x.pn),
+        !is_lost(a, x.k, x.pn),
+    ensures
+        fated(h, cfg, l, a, x) is None,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let q = a.drop_last();
+        assert(!is_acked(q, x.k, x.pn)) by {
+            if is_acked(q, x.k, x.pn) {
+                let v = choose|v: int| 0 <= v < q.len() && #[trigger] q[v] == (Act::Acked { k: x.k, pn: x.pn });
+                assert(a[v] == q[v]);
+            }
+        }
+        assert(!is_lost(q, x.k, x.pn)) by {
+            if is_lost(q, x.k, x.pn) {
+                let v = choose|v: int| 0 <= v < q.len() && (#[trigger] q[v] matches Act::Lost { k: k2, pn: n, .. } && k2 == x.k && n == x.pn);
+                assert(a[v] == q[v]);
+            }
+        }
+        match a.last() {
+            Act::Opened { p, .. } => {
+                lemma_no_ack_fate(h, cfg, l, q, a.last(), p.frames.len() as int, x);
+            },
+            _ => {
+                lemma_ack_free_fate(h, cfg, l, q, x);
+            },
+        }
+    }
+}
+
+/// So an act after a packet with no ACK frame may go on.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unacked_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, j: int, n: int)
+    requires
+        unacked_before(run, units, j, n),
+        l.acts == whole_of(run, units, units.len() as int)[j],
+    ensures
+        may_go_on(h, cfg, l, l.acts.take(n)),
+{
+    reveal(unacked_before);
+    lemma_ack_free_settled(h, cfg, l, l.acts.take(n));
+    reveal(may_go_on);
+}
+
+/// So all that the last packet decided is done.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ack_free_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        ack_free(a),
+    ensures
+        settled(h, cfg, l, a),
+{
+    hide(tls::server::spec_on_crypto);
+    assert forall|i: int| 0 <= i < pkts(h, a).len() && #[trigger] pkts(h, a)[i].counts && outstanding(h, cfg, l, a, pkts(h, a)[i]) implies fated(h, cfg, l, a,
+        pkts(h, a)[i]) is None by {
+        lemma_ack_free_fate(h, cfg, l, a, pkts(h, a)[i]);
+    }
 }
 
 /// From a view at which no open connection leads a life on, it takes nothing in and only closes.
