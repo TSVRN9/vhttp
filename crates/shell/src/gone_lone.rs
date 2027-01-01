@@ -128,6 +128,30 @@ proof fn lemma_put_est(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, us: Se
     crate::gone_tls::lemma_mild_rtt(h, cfg, l, f, a.len() as int, x);
 }
 
+/// A life that a unit cut is woven from what it was by the history before the ending packet.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_whole_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
+    ensures
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let c = leader(w2, j);
+            whole_of(run, units, i + 1)[j] == woven(weave_ld(old, u, new, c), new.slots[c].addrs, false, old.slots[c].q.h3s.conn.ld.steps.len() as int,
+                whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_unit_at(h, cfg, run, units, i);
+    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
+}
+
 /// ... so the round trip it left is the whole life's.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_full_est(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr, us: Seq<Act>)
@@ -137,6 +161,7 @@ pub(crate) proof fn lemma_full_est(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
         tps_as(led_of(run, units, i + 1).0, ls),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         stayed(h, led_of(run, units, i + 1).0, j, x),
+        units[i] is Datagram,
         cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
         homebody(h, whole_of(run, units, i + 1)[j], x),
         crate::gone_tls::said_only(us),
@@ -174,8 +199,7 @@ pub(crate) proof fn lemma_full_est(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r
         reveal(crate::gone_tls::said_only);
     }
     lemma_heard_shut(g.r, g.addrs, g.o, g.b, zs, us);
-    lemma_unit_at(h, cfg, run, units, i);
-    crate::ending_heard::lemma_cuts_shape(h, old, u, new, w, w2, whole_of(run, units, i), j);
+    lemma_cut_whole_is(h, cfg, run, units, i, j);
     assert(whole_of(run, units, i + 1)[j] == put_all(a, us));
     lemma_put_est(h, cfg, ls[j], a, us, x);
     // the last of recovery's steps are no frame's

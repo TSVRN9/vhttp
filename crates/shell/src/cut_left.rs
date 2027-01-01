@@ -255,6 +255,7 @@ pub(crate) proof fn lemma_closing_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         tps_as(led_of(run, units, i + 1).0, ls),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         stayed(h, led_of(run, units, i + 1).0, j, x),
+        units[i] is Datagram,
         cuts_here(run[i], units[i], run[i + 1], led_of(run, units, i + 1).0, j),
         ({
             let (old, u, new) = (run[i], units[i], run[i + 1]);
