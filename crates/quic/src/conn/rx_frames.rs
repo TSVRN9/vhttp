@@ -321,6 +321,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        proof { reveal(Connection::strand_ready); }
         proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); }
         match f {
@@ -395,6 +396,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        proof { reveal(Connection::strand_ready); }
         proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -424,13 +426,21 @@ impl Connection {
             self.paths.lemma_wf();
         }
         let a = self.paths.active();
+        let ghost e0 = self.peer_cids.entries();
         if let Some(d) = self.paths.dcid(a) {
             self.peer_cids.use_this(d, Tracked(bud));
+            proof {
+                let e1 = self.peer_cids.entries();
+                assert forall|i: int| 0 <= i < e0.len() implies (#[trigger] e1[i]).0 == e0[i].0 && e1[i].4 == e0[i].4 by {}
+            }
         }
         proof {
             // The used mark moves no entry's number or send mark (`cid_went`).
-            let (e0, e1) = (n0.peer_cids.entries(), self.peer_cids.entries());
+            let e1 = self.peer_cids.entries();
+            assert(e1.len() == e0.len());
+            assert(forall|i: int| 0 <= i < e0.len() ==> (#[trigger] e1[i]).0 == e0[i].0 && e1[i].4 == e0[i].4);
             assert forall|s: u64| crate::cid_went::went(e0, s) implies #[trigger] crate::cid_went::went(e1, s) by {
+                reveal(crate::cid_went::went);
                 let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == s && e0[i].4 != 0;
                 assert(e1[i].0 == s && e1[i].4 == e0[i].4);
             }
