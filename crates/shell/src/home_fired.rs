@@ -2861,6 +2861,57 @@ pub proof fn lemma_whole_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     reveal(crate::home_rtt::at_home);
 }
 
+/// Lives that only grew have the parameters of the last.
+pub(crate) proof fn lemma_tps_grown(w: World, w2: World, ls: Seq<Life>)
+    requires
+        grows(w.ls, w2.ls),
+        tps_as(w2, ls),
+    ensures
+        forall|m: int| 0 <= m < w.ls.len() ==> (#[trigger] w.ls[m]).tp == ls[m].tp,
+{
+    assert forall|m: int| 0 <= m < w.ls.len() implies (#[trigger] w.ls[m]).tp == ls[m].tp by {
+        assert(life_grows(w.ls[m], w2.ls[m]));
+    }
+}
+
+/// What HTTP/3 read and answered in a timer's unit was said.
+proof fn lemma_timer_said(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+    requires
+        u is Timer,
+        acts_as(w2, acts_next(old, u, new, w)),
+        0 <= j < w.ls.len() && j < w2.ls.len(),
+    ensures
+        ({
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            forall|v: int| 0 <= v < xs.len() ==> crate::h3_told::is_said(#[trigger] xs[v])
+        }),
+{
+    let m = w.ls[j].acts.len() as int;
+    assert(moved_next(old, u, new, w) == w) by {
+        reveal(moved_next);
+    }
+    let ss = lemma_more_said(old, u, new, w, w2, j, m);
+    assert(w.ls[j].acts.skip(m) =~= Seq::<Act>::empty());
+    assert(w2.ls[j].acts.skip(m) =~= ss);
+}
+
+/// `lemma_due_upto`'s fact of one slot's clock, alone.
+proof fn lemma_sampled_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        sampled_by(run[k].slots[c].q.h3s.conn.ld, run[k].last_now),
+{
+    hide(server_ok_run);
+    lemma_due_upto(h, cfg, ls, run, units, k, led_of(run, units, k).0.who[c], x);
+}
+
 /// The unit that ran the slot's timer, as the lemmas of one unit take it: at the unit's time, then what HTTP/3 read and answered.
 #[verifier::spinoff_prover]
 pub proof fn lemma_timer_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr) -> (got: (LdEnv, Seq<Act>))
@@ -2907,10 +2958,8 @@ pub proof fn lemma_timer_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         reveal(led_next);
     }
     lemma_stayed_back(h, old, u, new, w, w2, j, x);
-    assert forall|m: int| 0 <= m < w.ls.len() implies (#[trigger] w.ls[m]).tp == ls[m].tp by {
-        assert(life_grows(w.ls[m], w2.ls[m]));
-    }
-    lemma_due_upto(h, cfg, ls, run, units, i, j, x);
+    lemma_tps_grown(w, w2, ls);
+    lemma_sampled_at(h, cfg, ls, run, units, i, c, x);
     lemma_quiet_now(old, u, new);
     lemma_view_clock(h, old, u, new, w, w2, c);
     assert(!hears(old, u, new, c)) by {
@@ -2933,16 +2982,7 @@ pub proof fn lemma_timer_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         assert(timer_unit(h, cfg, ls[j], s, n, a, t, x, env));
         reveal(timer_unit);
     }
-    // what HTTP/3 then read and answered
-    assert forall|v: int| 0 <= v < xs.len() implies crate::h3_told::is_said(#[trigger] xs[v]) by {
-        let m = w.ls[j].acts.len() as int;
-        assert(moved_next(old, u, new, w) == w) by {
-            reveal(moved_next);
-        }
-        let ss = lemma_more_said(old, u, new, w, w2, j, m);
-        assert(w.ls[j].acts.skip(m) =~= Seq::<Act>::empty());
-        assert(xs =~= ss);
-    }
+    lemma_timer_said(old, u, new, w, w2, j);
     lemma_whole_home(h, cfg, run, units, i + 1, j, x);
     reveal(timer_step);
     (env, xs)

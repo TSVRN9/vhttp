@@ -3314,6 +3314,7 @@ fn tell_sweep<'a, U: Units<'a>, I: Io>(
         let (a, z) = lemma_swept_run(v3, v4, m, v5, run@, units@, run1@, units1@, jj, now);
         run2 = a;
         units2 = z;
+        assert(v5.hist.take(v3.hist.len() as int) =~= v3.hist);
         lemma_tally_sent(old(io).seen(), io.seen(), v3.hist, v5.hist);
     }
     (Ghost(run2), Ghost(units2))

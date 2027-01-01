@@ -1266,10 +1266,7 @@ proof fn lemma_born_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let born = lemma_accept_says(old, u, new, c);
     lemma_ran_timed(born, r, q.log, 1, t);
     if xs.len() > 0 {
-        let whole = woven(r, n.addrs, u is Transmit, 0, b, xs);
-        assert(whole.len() > 0 && (whole[0] is Opened || whole[0] is Refused) && time_of(h, whole) == t) by {
-            reveal(crate::home_run::home_slot);
-        }
+        lemma_slot_time(h, cfg, ls[j], n, woven(r, n.addrs, u is Transmit, 0, b, xs), t, x);
     }
     ss
 }

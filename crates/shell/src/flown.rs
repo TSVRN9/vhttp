@@ -418,9 +418,6 @@ proof fn lemma_flown_had(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         slot_shown(run[k + 1], c),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
     if n < life_at(run, units, k, c).acts.len() {
         lemma_old_act(h, cfg, run, units, k, c, n);
     } else {
@@ -462,9 +459,6 @@ proof fn lemma_old_act(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     ensures
         slot_shown(run[k + 1], c),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
     lemma_old_hello(h, cfg, run, units, k, c, n);
     lemma_old_shown(h, cfg, run, units, k, c, n);
 }

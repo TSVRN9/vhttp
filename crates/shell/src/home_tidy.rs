@@ -306,6 +306,86 @@ proof fn lemma_tidy_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_tidy_put(h, cfg, ls[j], a, rest, x);
 }
 
+/// What a transmit's unit adds to its connection's life is sent.
+proof fn lemma_transmit_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        led_of(run, units, i).0.who.contains_key(c),
+        0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let xs = led_of(run, units, i + 1).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int);
+            forall|u: int| 0 <= u < xs.len() ==> (#[trigger] xs[u]) is Sent
+        }),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, i).0.who[c];
+    lemma_transmit_acts(h, cfg, run, units, i, j);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    assert(a.len() <= b.len());
+    let xs = b.skip(a.len() as int);
+    assert forall|u: int| 0 <= u < xs.len() implies (#[trigger] xs[u]) is Sent by {
+        assert(xs[u] == b[a.len() + u]);
+    }
+}
+
+/// Where a transmit begins: its connection's acts are kept up at the view.
+proof fn lemma_sent_synced(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c], x),
+    ensures
+        ({
+            let (old, new) = (run[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            &&& world_ok(old, w) && world_ok(new, w2) && grows(w.ls, w2.ls) && unit_ok(old, units[i], new)
+            &&& old.slots.contains_key(c) && 0 <= j < w.ls.len()
+            &&& stayed(h, w, j, x) && tps_as(w, ls) && acts_as(w2, acts_next(old, units[i], new, w))
+            &&& crate::home::sync(h, cfg, ls[j], whole_of(run, units, i)[j], old.slots[c].q.h3s.conn.ld.now_state(), 0, x)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(world_ok(old, w) && world_ok(new, w2) && grows(w.ls, w2.ls) && unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
+    assert(old.slots.contains_key(c) && 0 <= j < w.ls.len()) by {
+        reveal(unit_at);
+        assert(w.who.dom().contains(c));
+    }
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_stayed_back(h, old, u, new, w, w2, j, x);
+    crate::home_fired::lemma_tps_grown(w, w2, ls);
+    lemma_home_upto(h, cfg, ls, run, units, i, x);
+    let e = old.slots[c].q.h3s.conn.ld;
+    let b = fs[j];
+    assert(crate::home::sync(h, cfg, ls[j], b, e.now_state(), 0, x)) by {
+        reveal(home_at);
+        reveal(home_slot);
+    }
+}
+
 /// What a transmit of an open connection gives to the two lemmas of what it keeps (`home_fired::lemma_sent_looked`).
 #[verifier::spinoff_prover]
 proof fn lemma_sent_premises(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, top: int, r: quic::api_spec::ld_run::LdRun)
@@ -354,28 +434,9 @@ proof fn lemma_sent_premises(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_unit_at(h, cfg, run, units, i);
-    assert(world_ok(old, w) && world_ok(new, w2) && grows(w.ls, w2.ls) && unit_ok(old, u, new)) by {
-        reveal(unit_at);
-    }
-    assert(old.slots.contains_key(c) && 0 <= j < w.ls.len()) by {
-        reveal(unit_at);
-        assert(w.who.dom().contains(c));
-    }
-    assert(acts_as(w2, acts_next(old, u, new, w))) by {
-        reveal(led_next);
-    }
-    lemma_stayed_back(h, old, u, new, w, w2, j, x);
-    assert forall|m: int| 0 <= m < w.ls.len() implies (#[trigger] w.ls[m]).tp == ls[m].tp by {
-        assert(life_grows(w.ls[m], w2.ls[m]));
-    }
-    lemma_home_upto(h, cfg, ls, run, units, i, x);
+    lemma_sent_synced(h, cfg, ls, run, units, i, c, x);
     let e = old.slots[c].q.h3s.conn.ld;
     let b = fs[j];
-    assert(crate::home::sync(h, cfg, ls[j], b, e.now_state(), 0, x)) by {
-        reveal(home_at);
-        reveal(home_slot);
-    }
     lemma_whole_shape(h, cfg, run, units, i, j, x);
     lemma_whole_shape(h, cfg, run, units, i + 1, j, x);
     lemma_judged_upto(h, cfg, run, units, i);
@@ -384,11 +445,8 @@ proof fn lemma_sent_premises(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     crate::home_pto::lemma_view_in(h, cfg, run, units, i);
     crate::home_pto::lemma_view_in(h, cfg, run, units, i + 1);
     lemma_told_last(h, old, w, c);
-    lemma_transmit_acts(h, cfg, run, units, i, j);
+    lemma_transmit_said(h, cfg, run, units, i, c);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
-        assert(xs[v] == w2.ls[j].acts[w.ls[j].acts.len() + v]);
-    }
     crate::rooms::lemma_unit_lots(h, cfg, run, units, i, c, top);
 }
 

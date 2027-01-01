@@ -1869,7 +1869,94 @@ proof fn lemma_timer_done(v0: SpecServer, s1: SpecServer, v3: SpecServer, cc: Co
     }
 }
 
+/// Slot `c`, `g`, has been taken out of `a`, leaving `z`.
+#[verifier::opaque]
+pub closed spec fn took<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>, z: UnitsG<'a, S, R>, c: ConnId, g: SlotG<S>) -> bool {
+    &&& a.inv()
+    &&& c < MAX_CONNS
+    &&& a.slots@[c as int] == Some(g)
+    &&& z.slots@ == a.slots@.update(c as int, None)
+    &&& super::owners::held_ok(z.owners, z.slots@)
+    &&& z.owners->0.mem_len() == a.owners->0.mem_len()
+    &&& z.cfg == a.cfg && z.names == a.names && z.stop == a.stop && z.rst == a.rst && z.tp == a.tp && z.adm == a.adm && z.free == a.free
+    &&& z.route == a.route && z.timers == a.timers && z.backlog == a.backlog && z.hs == a.hs && z.v == a.v && z.handler == a.handler
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+    /// The timer unit's end: `finish` on the slot its `on_timeout` left, and what the unit ensures.
+    #[verifier::spinoff_prover]
+    fn timer_ended(
+        &mut self,
+        c: usize,
+        now: u64,
+        g: SlotG<S>,
+        Ghost(g0): Ghost<SlotG<S>>,
+        ev: CapVec<AppEvent>,
+        Ghost(a): Ghost<Self>,
+        Ghost(rnd): Ghost<Seq<u8>>,
+        Ghost(ids): Ghost<bool>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            took(a, *old(self), c as u64, g0),
+            g.q.wf(),
+            g.addrs == g0.addrs && g.hshake == g0.hshake,
+            !ids ==> g.q.view().h3s.conn.cids.issued_g == g0.q.view().h3s.conn.cids.issued_g,
+            ids && g.q.view().h3s.conn.v_phase_spec() is Open
+                ==> quic::api_spec::conn_paths::v_short_refused(g0.q.view().h3s.conn, g.q.view().h3s.conn, rand_of(rnd).conn),
+            slot_due(a.v@, c as u64, now),
+            rnd.len() == RAND_POOL,
+            ids == part_fresh(rnd, a.v@.route),
+            ev.wf(),
+            ev.cap() <= qs_ev_cap(),
+            timeout_step(g0.q.view(), now, rand_of(rnd).conn, g.q.view(), ev@),
+            old(b).n() >= x_back(),
+        ensures
+            final(self).inv(),
+            r.0 == Some(c as u64) && r.1@ == c as u64,
+            unit_ok(a.v@, Unit::Timer { now, rnd: rand_of(rnd) }, r.2@[0]),
+            timer_ran(a.v@, now, r.0, final(self).v@),
+            cids_drawn(a.v@.route, final(self).v@.route, rnd, 4),
+            ring_grew(a.v@.backlog, final(self).v@.backlog),
+            tail_ok(r, final(self).v@),
+            unit_served(a.v@, r.1@, r.2@),
+            units_frame(a.v@, final(self).v@, Some(r.1@)),
+            unit_frame(a.v@, final(self).v@, r.0),
+            a.v@.slots[c as u64].q.v_conn_spec().v_updates_spec().len() == 0 ==> forall|k: Seq<u8>| #[trigger]
+                find_key(a.v@.route.cids, k) == Some(c as u64) ==> find_key(final(self).v@.route.cids, k) == Some(c as u64),
+            quictls::api_spec::qs_ensures::qs_swept(final(self).v@.slots[c as u64].q),
+            old(b).n() - final(b).n() <= x_back(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_tail(),
+    {
+        let ghost v0 = a.v@;
+        let ghost cc = c as u64;
+        let ghost ks = timer_ks(rnd, ids);
+        let ghost rr = rand_of(rnd).conn;
+        proof {
+            reveal(took);
+            super::tail_view::lemma_slots_at(v0);
+            lemma_timer_pre::<S>(v0, cc, g.q.view(), now, rnd, ids, ev@);
+            lemma_conn_fresh(rnd, v0.route);
+        }
+        let ghost base0 = SpecServer {
+            slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
+            ..v0
+        };
+        proof {
+            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
+            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+        }
+        let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        proof {
+            lemma_conn_fresh(rnd, v0.route);
+            lemma_timer_done(v0, r.2@[0], self.v@, cc, now, rnd, ev@);
+            super::tail_view::lemma_slots_at(self.v@);
+            super::routes::lemma_timer_route::<S>(v0, cc, now, rr, ev@, r.2@);
+            reveal(served_calm);
+        }
+        r
+    }
+
     /// The timer unit on slot `c`, due: its `on_timeout`, which issues IDs (`ids`) once the connection's part of its pool is fresh
     /// (`part_fresh`),
     /// then `finish`.
@@ -1913,6 +2000,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
+        let ghost g0 = g;
+        proof {
+            reveal(took);
+        }
+        assert(took(a, *self, cc, g0));
         let mut draw = pool_part(rnd, 0);
         let ghost rr = draw;
         let ghost q0 = g.q.view();
@@ -1925,29 +2017,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         // the call's randomness is done with (tr-43)
         wipe129(&mut draw);
         assert(draw@ == zeroed(129));
-        let ghost ks = timer_ks(rnd@, ids);
-        proof {
-            assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
-            lemma_timer_pre::<S>(v0, cc, g.q.view(), now, rnd@, ids, ev@);
-        }
-        let ghost base0 = SpecServer {
-            slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
-            ..v0
-        };
-        proof {
-            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
-            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
-        }
-        let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
-        proof {
-            assert(rr@ == rand_of(rnd@).conn);
-            lemma_conn_fresh(rnd@, v0.route);
-            lemma_timer_done(v0, r.2@[0], self.v@, cc, now, rnd@, ev@);
-            super::tail_view::lemma_slots_at(self.v@);
-            super::routes::lemma_timer_route::<S>(v0, cc, now, rr@, ev@, r.2@);
-            reveal(served_calm);
-        }
-        r
+        self.timer_ended(c, now, g, Ghost(g0), ev, Ghost(a), Ghost(rnd@), Ghost(ids), Tracked(b))
     }
 
     /// A stopping server's step on slot `c`: the client told (`goaway`) if its h3 has started and it is not to be ended,

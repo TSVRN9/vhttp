@@ -1055,6 +1055,7 @@ proof fn lemma_good_flat(r: Run)
 }
 
 /// The run's close is its last act, and its first close.
+#[verifier::spinoff_prover]
 proof fn lemma_good_close(r: Run)
     requires
         good_run(r),

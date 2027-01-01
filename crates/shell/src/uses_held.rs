@@ -658,7 +658,6 @@ proof fn lemma_held_clock(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
         t.run[t.at[k]].hist.len() == pos(t.r, k),
         0 <= pos(t.r, k) < h.len() && h[pos(t.r, k)] is Clock,
 {
-    hide(server_ok_run);
     hide(run_ok);
     let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
     let v = t.r.views[k];
