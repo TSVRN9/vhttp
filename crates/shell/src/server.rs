@@ -4377,6 +4377,13 @@ proof fn lemma_idle_unit(
     lemma_others_frame(v2, None, v2);
 }
 
+/// A datagram's unit asks no more than the turn's middle allows.
+proof fn lemma_middle_covers(d: nat)
+    ensures
+        m_datagram(d) <= m_middle(d),
+{
+}
+
 /// The work's unit: a backlog step or the held datagram, whose turn it is when both wait. `r.0` is
 /// the slot it touched, `r.1` what stays held, `r.4` the bytes it received, `r.5` whose turn is next, `r.6` the turn.
 #[verifier::spinoff_prover]
@@ -4516,6 +4523,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             );
             proof {
                 lemma_answered_asked(v2, rx@.subrange(0, len as int), from);
+            }
+            proof {
+                lemma_middle_covers(len as nat);
             }
             (t, None, rt, ut, Ghost(len as nat), false, tn)
         },

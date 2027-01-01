@@ -604,6 +604,7 @@ pub proof fn lemma_names_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, a: Se
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_received(r: Run, ls: Seq<Life>, i: nat, b: nat)
     requires
         i == 4 && b == 7 || i == 8 && b == 15 || i == 16 && b == 17 && closes(r),

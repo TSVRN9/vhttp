@@ -262,6 +262,72 @@ proof fn lemma_pump_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     lemma_call_ended(p, q, now, None, false);
 }
 
+/// A stateless reset that ended it.
+proof fn lemma_told_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.len() <= new.hist.len(),
+        hears(old, u, new, c) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        u is Told,
+    ensures
+        unit_ended(old.slots[c].q, new.slots[c].q, old.last_now, times_out(old, u, new, c)),
+        deaf(old.slots[c].q.log, new.slots[c].q.log),
+{
+    reveal(hears);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (e, d, now) = (u->Told_c, u->Told_d, u->Told_now);
+    assert(e == c);
+    let t = d.subrange(d.len() - 16, d.len() as int);
+    let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+    lemma_over_reset(p, t, now, q, ev);
+    lemma_log_reset(p, t, now, q, ev);
+    assert(call_at(p, q, now));
+    lemma_call_ended(p, q, now, Some(t), false);
+}
+
+/// The shell's own step, or a part of a datagram, that ended it.
+proof fn lemma_still_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.len() <= new.hist.len(),
+        hears(old, u, new, c) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        u is Slot || u is Part,
+    ensures
+        unit_ended(old.slots[c].q, new.slots[c].q, old.last_now, times_out(old, u, new, c)),
+        deaf(old.slots[c].q.log, new.slots[c].q.log),
+{
+    reveal(hears);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    match u {
+        Unit::Slot { c: e } => {
+            assert(e == c && shell_moved(p, q));
+            lemma_log_still(p, q, old.last_now);
+            quictls::ends::lemma_over_still(p, q, old.last_now);
+            assert(call_at(p, q, old.last_now));
+            lemma_call_ended(p, q, old.last_now, None, false);
+        },
+        Unit::Part { c: e, end, now } => {
+            assert(e == c && part_step(p, end, now, q));
+            assert(quictls::api::qs_end_step(p, q, now) || still_call(p, q));
+            lemma_log_still(p, q, now);
+            quictls::ends::lemma_over_still(p, q, now);
+            assert(call_at(p, q, now));
+            lemma_call_ended(p, q, now, None, false);
+        },
+        _ => {},
+    }
+}
+
 /// Any unit that heard nothing for the connection it ended.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
@@ -285,15 +351,7 @@ pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, 
         Unit::Datagram { d, from, now, rnd } => {
             lemma_datagram_ended(old, d, from, now, rnd, new, c);
         },
-        Unit::Told { c: e, d, from, now } => {
-            assert(e == c);
-            let t = d.subrange(d.len() - 16, d.len() as int);
-            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
-            lemma_over_reset(p, t, now, q, ev);
-            lemma_log_reset(p, t, now, q, ev);
-            assert(call_at(p, q, now));
-            lemma_call_ended(p, q, now, Some(t), false);
-        },
+        Unit::Told { c: e, d, from, now } => lemma_told_unit_ended(old, u, new, c),
         Unit::Timer { now, rnd } => lemma_timer_ended(old, u, new, c),
         Unit::Pump { now, rnd } => {
             lemma_pumped_is(old, u, new);
@@ -304,21 +362,8 @@ pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, 
             let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
             lemma_chain_ended(old, c, now, new, chain, paths, chain.len() - 1);
         },
-        Unit::Slot { c: e } => {
-            assert(e == c && shell_moved(p, q));
-            lemma_log_still(p, q, old.last_now);
-            quictls::ends::lemma_over_still(p, q, old.last_now);
-            assert(call_at(p, q, old.last_now));
-            lemma_call_ended(p, q, old.last_now, None, false);
-        },
-        Unit::Part { c: e, end, now } => {
-            assert(e == c && part_step(p, end, now, q));
-            assert(quictls::api::qs_end_step(p, q, now) || still_call(p, q));
-            lemma_log_still(p, q, now);
-            quictls::ends::lemma_over_still(p, q, now);
-            assert(call_at(p, q, now));
-            lemma_call_ended(p, q, now, None, false);
-        },
+        Unit::Slot { c: e } => lemma_still_unit_ended(old, u, new, c),
+        Unit::Part { c: e, end, now } => lemma_still_unit_ended(old, u, new, c),
         _ => {
             assert(new.slots[c] == old.slots[c]);
         },
