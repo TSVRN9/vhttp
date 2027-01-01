@@ -3,7 +3,8 @@
 //! often it is the first datagram of all. What it needs is said of the acts (`closed_by_tls`): no packet of the datagram of the last one
 //! opened had an ACK, a PATH_RESPONSE or a frame that has us retire connection IDs, so the round trip is the one the datagrams before it
 //! left (RFC 9002 §5.3); or that packet was the only one of its datagram, not 1-RTT and not of the first, so the round trip is read off it
-//! (`gone_lone::lone_last`, proved in `gone_tls_lone`).
+//! (`gone_lone::lone_last`, proved in `gone_tls_lone`); or that packet was the last of all, not 1-RTT or past the handshake, not of
+//! the first datagram, and had us retire nothing, whatever it and the others acknowledged (`gone_tls_lone::read_last`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -90,7 +91,7 @@ pub open spec fn mild_last(h: Seq<Ev>, a: Seq<Act>, e: int) -> bool {
 
 /// The packets of the call that failed leave the round trip readable.
 pub open spec fn quiet_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int) -> bool {
-    mild_acts(a) || mild_last(h, a, e) || crate::gone_lone::lone_last(h, cfg, l, a, e)
+    mild_acts(a) || mild_last(h, a, e) || crate::gone_lone::lone_last(h, cfg, l, a, e) || crate::gone_tls_lone::read_last(h, cfg, l, a, e)
 }
 
 /// A handshake that failed ended the connection, and no other ground of a drop is there.
@@ -597,21 +598,28 @@ pub(crate) proof fn lemma_born_not_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         forall|v: int| 0 <= v < ss.len() ==> !((#[trigger] ss[v]) is Opened),
         agree(f1, a),
         e <= f1.len(),
-        crate::gone_lone::lone_last(h, cfg, l, a, e),
+        crate::gone_lone::lone_last(h, cfg, l, a, e) || crate::gone_tls_lone::read_last(h, cfg, l, a, e),
     ensures
         false,
 {
     reveal(agree);
-    reveal(crate::gone_lone::lone_last);
     let ys = log_acts(log, 1, log.len() as int, at, r, 0);
     let nw = ys + ss;
     assert(f1.skip(0) =~= f1);
     assert(w1 =~= nw);
     lemma_log_opened(log, 1, log.len() as int, at, r, 0);
-    let j = choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| 0 <= i < a.len() && i != j
-            && (#[trigger] a[i]) is Opened && (j < i || a[i]->Opened_at == a[j]->Opened_at) ==> mild(a[i]))
-        && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && (a[j]->Opened_p.kind is OneRtt ==> hs_complete(h, cfg, l, before_tick(a.take(j))))
-        && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]));
+    let j = if crate::gone_lone::lone_last(h, cfg, l, a, e) {
+        reveal(crate::gone_lone::lone_last);
+        choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| 0 <= i < a.len() && i != j
+                && (#[trigger] a[i]) is Opened && (j < i || a[i]->Opened_at == a[j]->Opened_at) ==> mild(a[i]))
+            && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && (a[j]->Opened_p.kind is OneRtt ==> hs_complete(h, cfg, l, before_tick(a.take(j))))
+            && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]))
+    } else {
+        reveal(crate::gone_tls_lone::read_last);
+        choose|j: int| #![trigger a[j]] 0 <= j < e && j < a.len() && a[j] is Opened && (forall|i: int| j < i < a.len() ==> !((#[trigger] a[i]) is Opened))
+            && (exists|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at) && (a[j]->Opened_p.kind is OneRtt ==> hs_complete(h, cfg, l, before_tick(a.take(j))))
+            && (forall|f: int| 0 <= f < a[j]->Opened_p.frames.len() ==> !quic::conn::retires(#[trigger] a[j]->Opened_p.frames[f]))
+    };
     let i = choose|i: int| 0 <= i < j && (#[trigger] a[i]) is Opened && a[i]->Opened_at != a[j]->Opened_at;
     assert(a[j] == f1[j]);
     assert(a[i] == f1[i]);
@@ -1971,7 +1979,7 @@ pub(crate) proof fn lemma_born_mild(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     let (ss, at, rd) = lemma_born_step(h, cfg, run, units, m, c, j, d, now, r, tp, ev);
     let e0 = Seq::<Act>::empty();
     assert(e0.is_prefix_of(f1));
-    if crate::gone_lone::lone_last(h, cfg, l, a, e) {
+    if crate::gone_lone::lone_last(h, cfg, l, a, e) || crate::gone_tls_lone::read_last(h, cfg, l, a, e) {
         lemma_born_not_lone(h, cfg, l, a, f1, w1, ss, q.log, at, rd, e);
     }
     lemma_new_mild(h, a, e0, f1, e0, w1, ss, q.log, 1, at, rd, 0, e);
