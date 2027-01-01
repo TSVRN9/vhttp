@@ -240,6 +240,7 @@ proof fn lemma_unsent_asked(h: Seq<Ev>, b: Seq<Act>, x: Addr)
         asked_ever(h, b),
     decreases b.len(),
 {
+    reveal(unsent_to);
     if b.len() == 0 {
         assert(unsent_to(h, b, x) =~= b);
     } else {
@@ -893,26 +894,53 @@ proof fn lemma_fits_order(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         went_before(ls[j].acts.drop_last(), s),
 {
+    hide(led_of);
+    hide(run_told);
+    if crate::dgram_order::opened_initial(ls[j].acts.drop_last()[s]) {
+        let n = run[units.len() as int].hist.len() as int;
+        lemma_fits_ordered(h, cfg, run, units, ts, j);
+        lemma_fits_before(ts[j], ls[j], n, s);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_ordered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, j: int)
+    requires
+        run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < ts.len(),
+    ensures
+        crate::dgram_order::ordered(ts[j].acts, run[units.len() as int].hist.len() as int),
+{
     hide(server_ok_run);
     hide(led_of);
-    let f = ls[j].acts;
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    crate::dgram_order::lemma_ordered_life(h, cfg, run, units, j);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_fits_before(t: Life, l: Life, n: int, s: int)
+    requires
+        crate::dgram_order::ordered(t.acts, n),
+        same_life(t, l),
+        l.acts.len() > 0,
+        0 <= s < l.acts.drop_last().len(),
+        crate::dgram_order::opened_initial(l.acts.drop_last()[s]),
+        forall|i: int| s < i < l.acts.drop_last().len() ==> !((#[trigger] l.acts.drop_last()[i]) is Sent),
+    ensures
+        went_before(l.acts.drop_last(), s),
+{
+    let f = l.acts;
     let a = f.drop_last();
-    if crate::dgram_order::opened_initial(a[s]) {
-        assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-            reveal(run_told);
-        }
-        crate::dgram_order::lemma_ordered_upto(h, cfg, run, units, units.len() as int);
-        let t = ts[j].acts;
-        let n = run[units.len() as int].hist.len() as int;
-        assert(crate::dgram_order::ordered(t, n));
-        assert(a[s] == f[s]);
-        assert(crate::strip::strip(t) == crate::strip::strip(f)) by {
-            reveal(crate::strip::same_life);
-        }
-        crate::dgram_order::lemma_went_before(t, f, n, s);
-        assert forall|k: int| 0 <= k < a.len() implies ((#[trigger] a[k]) matches Act::Sent { at, .. } ==> at < a[s]->Opened_at) by {
-            assert(a[k] == f[k]);
-        }
+    assert(a[s] == f[s]);
+    assert(crate::strip::strip(t.acts) == crate::strip::strip(f)) by {
+        reveal(crate::strip::same_life);
+    }
+    crate::dgram_order::lemma_went_before(t.acts, f, n, s);
+    assert forall|k: int| 0 <= k < a.len() implies ((#[trigger] a[k]) matches Act::Sent { at, .. } ==> at < a[s]->Opened_at) by {
+        assert(a[k] == f[k]);
     }
 }
 

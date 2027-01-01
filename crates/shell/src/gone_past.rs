@@ -404,15 +404,25 @@ proof fn lemma_past_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, k: int,
     ensures
         gone_ok(h, cfg, l, l.acts.drop_last()),
 {
+    hide(kept_for);
     let a = l.acts.drop_last();
     lemma_past_stays(h, cfg, l, l.acts.last()->Gone_at, s, x);
     lemma_held_over(h, cfg, l, s);
-    assert(current_path(h, cfg, l, a) == x) by {
-        crate::home::lemma_home_path(h, cfg, l, a, x);
-    }
-    assert(shut_unsaid(h, cfg, l, a, s + 1)) by {
-        reveal(shut_unsaid);
-    }
+    lemma_past_path(h, cfg, l, x);
+    crate::gone_held::lemma_unsaid_read(h, cfg, l, s, k, x);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_past_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
+    requires
+        crate::gone_idle::clocked(h, l),
+        one_address(h, l, x),
+        l.acts.len() > 1,
+    ensures
+        current_path(h, cfg, l, l.acts.drop_last()) == x,
+{
+    lemma_before(h, l, x);
+    crate::home::lemma_home_path(h, cfg, l, l.acts.drop_last(), x);
 }
 
 } // verus!

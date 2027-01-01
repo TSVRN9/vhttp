@@ -878,6 +878,28 @@ proof fn lemma_held_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int)
     }
 }
 
+/// ... or by the first read at or past the end of the period, which had no room for the close.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_unsaid_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, k: int, x: Addr)
+    requires
+        l.acts.len() > 1,
+        0 < s < l.acts.drop_last().len(),
+        current_path(h, cfg, l, l.acts.drop_last()) == x,
+        exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, l.acts.drop_last().take(s + 1), app, c),
+        forall|v: int| s + 1 <= v < l.acts.len() - 1 ==> !((#[trigger] l.acts.drop_last()[v]) is Opened) && !(l.acts.drop_last()[v] is Sent),
+        time_of(h, l.acts.drop_last().take(s + 1)) + kept_for(h, cfg, l, l.acts.drop_last().take(s + 1), false) <= time_of(h, l.acts.drop_last()),
+        first_read_past(h, l.acts.drop_last(), time_of(h, l.acts.drop_last().take(s + 1)) + kept_for(h, cfg, l, l.acts.drop_last().take(s + 1),
+            false)) == Some(k),
+        !close_fits(h, cfg, l, l.acts.drop_last(), k as nat, x),
+    ensures
+        gone_ok(h, cfg, l, l.acts.drop_last()),
+{
+    let a = l.acts.drop_last();
+    assert(shut_unsaid(h, cfg, l, a, s + 1)) by {
+        reveal(shut_unsaid);
+    }
+}
+
 /// The slot was found holding the close back.
 #[verifier::spinoff_prover]
 proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
