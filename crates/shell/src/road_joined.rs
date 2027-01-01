@@ -367,6 +367,7 @@ proof fn lemma_quiet_xs(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
             forall|i: int| 0 <= i < xs.len() ==> calm(h, got, #[trigger] xs[i], x)
         }),
 {
+    hide(unit_ok);
     let j = w.who[c];
     let m = moved_next(old, u, new, w);
     let g = said_next(old, u, new, m);
@@ -388,11 +389,22 @@ proof fn lemma_quiet_xs(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     assert(xs =~= ys + ss);
     lemma_said_calm(h, got, conn_in(old, c), new.slots[c].q, m.ls[j].acts, at, x);
-    assert forall|i: int| 0 <= i < xs.len() implies calm(h, got, #[trigger] xs[i], x) by {
+    lemma_calm_after_tls(h, got, ys, ss, x);
+}
+
+/// What TLS is fed is calm, so calm acts after it leave all of them calm.
+proof fn lemma_calm_after_tls(h: Seq<Ev>, got: Seq<Fr>, ys: Seq<Act>, ss: Seq<Act>, x: Addr)
+    requires
+        forall|i: int| 0 <= i < ys.len() ==> (#[trigger] ys[i]) is Tls,
+        forall|i: int| 0 <= i < ss.len() ==> calm(h, got, #[trigger] ss[i], x),
+    ensures
+        forall|i: int| 0 <= i < (ys + ss).len() ==> calm(h, got, #[trigger] (ys + ss)[i], x),
+{
+    assert forall|i: int| 0 <= i < (ys + ss).len() implies calm(h, got, #[trigger] (ys + ss)[i], x) by {
         if i < ys.len() {
-            assert(xs[i] == ys[i] && ys[i] is Tls);
+            assert((ys + ss)[i] == ys[i] && ys[i] is Tls);
         } else {
-            assert(xs[i] == ss[i - ys.len()]);
+            assert((ys + ss)[i] == ss[i - ys.len()]);
         }
     }
 }
