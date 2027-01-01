@@ -3205,6 +3205,7 @@ impl Connection {
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
+            m.phase_spec() is Closed ==> crate::conn::frame_stop::ran_or_ended(b.rxq(), p.kind, p@.dcid, p@.frames, m.peer_cids),
         ensures
             c.took_mid(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
@@ -3240,6 +3241,7 @@ impl Connection {
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
+            m.phase_spec() is Closed ==> crate::conn::frame_stop::ran_or_ended(b.rxq(), p.kind, p@.dcid, p@.frames, m.peer_cids),
         ensures
             c.took_mid(o, path, len, first, p@),
             Connection::one_judged(o, c, path, len, first, p@, None),
@@ -3679,6 +3681,7 @@ impl Connection {
                 &&& exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), *final(self), e, cx, i, false)
                 &&& old(bud).n() + final(self).open_debt() <= final(bud).n() + p@.frames.len() + c_frames(p@.frames) + old(self).open_debt()
             },
+            final(self).phase_spec() is Closed ==> crate::conn::frame_stop::ran_or_ended(old(self).rxq(), p@.kind, p@.dcid, p@.frames, final(self).peer_cids),
     {
         proof { reveal(Connection::asks_rx); }
         let ghost g = frames_crypto(p@.frames);
@@ -4519,6 +4522,7 @@ impl Connection {
             Connection::frames_judged(*old(self), *final(self), k, dcid@, frames_view(frames@), r),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            final(self).phase_spec() is Closed ==> crate::conn::frame_stop::ran_or_ended(old(self).rxq(), k, dcid@, frames_view(frames@), final(self).peer_cids),
     {
         let ghost fs = frames_view(frames@);
         let mut retired = false;
@@ -4767,6 +4771,7 @@ impl Connection {
             rr is Ok && c.phase_spec() is Open ==> crate::api_spec::ld_resp::frames_moved(o.ld_run(), c.ld_run(), o.paths, c.paths, o.hs_path, cx.path, k, fs, o.now, o.peer_ack_tp_spec()),
             Connection::frames_judged(o, c, k, dcid, fs, rr),
             Connection::n9_from(o, c, cx.rand),
+            c.phase_spec() is Closed ==> crate::conn::frame_stop::ran_or_ended(o.rxq(), k, dcid, fs, c.peer_cids),
     {
         reveal(parts::wf_parts);
         assert(s1.paths.wf() && c.paths.wf() && o.paths.wf());
@@ -4825,6 +4830,12 @@ impl Connection {
                     crate::conn::frame_stop::lemma_given_run(o.rxq(), k, dcid, fs, s1.rxq());
                 }
                 assert(crate::conn::frame_stop::given_by(o.peer_cids, fs, c.peer_cids));
+            }
+        }
+        if c.phase_spec() is Closed {
+            reveal(Connection::frames_judged);
+            if r is Ok && s1.phase_spec() is Open {
+                assert(crate::conn::frame_stop::frames_run(o.rxq(), k, dcid, fs, s1.rxq()) && s1.rxq().peer_cids == c.peer_cids);
             }
         }
     }

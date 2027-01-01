@@ -34,7 +34,7 @@ use crate::codes::*;
 use crate::conn::{
     ids_of, conn_cids_ok, conn_close_kept, conn_counted, conn_frames_judged, ended_by, conn_ids_left, conn_ids_sent, conn_judges_kept, error_code_v, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, gate_kept, in_tail, log_pns, marks_from, marks_run,
     packet_runs, packet_settles, packet_stops, packet_taken, sent_frames, packets_from, past_floor, packets_pns, packets_run, plain_frames, pns_built,
-    peer_tp_stands, polled_placed, polled_streams, rxq_of, RxQ,
+    peer_tp_stands, polled_placed, polled_streams, ran_or_ended, rxq_of, RxQ,
 };
 #[allow(unused_imports)]
 use crate::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
@@ -50,6 +50,8 @@ use crate::rfc_cids::*;
 use crate::rfc_close::*;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_crypto::*;
+#[cfg(verus_keep_ghost)]
+use crate::rfc_given::{ids_given, lemma_given_ran, lemma_given_stop};
 #[cfg(verus_keep_ghost)]
 use crate::rfc_tokens::{lemma_tokens_dgram, lemma_tokens_kept, lemma_tokens_new, rets_below, tokens_given, tokens_moved};
 #[cfg(verus_keep_ghost)]
@@ -1870,6 +1872,90 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
     } else {
         lemma_dgram_tied_all(old, new, path, len, now, ps, err, v0, n, v, a);
         None
+    }
+}
+
+/// The record of the client's IDs is whole: it holds what each frame received gave, but what Retire Prior To took, and it has dropped
+/// none and has number 0.
+pub open spec fn record_whole(v: SpecConn) -> bool {
+    let q = v.cids.peer_cids;
+    &&& q.wf()
+    &&& ids_given(q, v.rx_log)
+    &&& none_evicted(q)
+    &&& q.largest_rpt_spec() == 0 ==> q.received_cids().dom().contains(0)
+}
+
+/// A frame of `p` was in error, or was the client's CONNECTION_CLOSE: what stood behind it was not read.
+pub open spec fn stopped_short(p: SpecPlain) -> bool {
+    ||| exists|q: RxQ, x: u64| #[trigger] frames_end(q, p.kind, p.dcid, p.frames, Some(x), false)
+    ||| exists|q: RxQ| #[trigger] frames_end(q, p.kind, p.dcid, p.frames, None, true)
+}
+
+proof fn lemma_zero_given(g: Seq<SpecFrame>)
+    ensures
+        given_seqs(g).contains(0),
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        lemma_zero_given(g.drop_last());
+    }
+}
+
+/// An open connection that a datagram closed for good, and for want of no more than an ID, keeps its record of the client's whole: the
+/// frames behind the one that retired the last of them ran too (`settle_stranding`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_closed_record(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        conn_tied(old),
+        old.v_phase_spec() is Open,
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        conn_frames_judged(old, new, path, len, ps, err),
+        new.v_phase_spec() is Closed,
+    ensures
+        new.rx_log.len() > old.rx_log.len(),
+        record_whole(new) || stopped_short(new.rx_log.last().p),
+{
+    reveal(conn_frames_judged);
+    assert(ps.len() > 0);
+    reveal(conn_rx_logged);
+    let (v0, n, v, a) = choose|v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(old, new, path, len, now, ps, err, v0, n, v, a);
+    assert(n < ps.len());
+    reveal(packet_stops);
+    let (p, log, l0) = (ends_of(old), old.out_log, old.rx_log);
+    let (first, t, y) = (ps[0].dcid, rx_time(old, now), ps[n]);
+    let x = RxPkt { path, now: t, sent: log.len(), p: y };
+    assert(new.rx_log =~= (l0 + a).push(x));
+    assert(new.rx_log.last() == x);
+    assert(rxq_of(v0) == rxq_of(old));
+    assert(q_tied(p, rx_of(l0), log, rxq_of(v0)) && v0.cids.peer_cids.wf() && ids_given(v0.cids.peer_cids, l0)) by {
+        reveal(q_tied);
+    }
+    assert(ran_or_ended(rxq_of(v), y.kind, y.dcid, y.frames, new.cids.peer_cids));
+    if !stopped_short(y) {
+        assert(exists|m: RxQ| #[trigger] frames_run(rxq_of(v), y.kind, y.dcid, y.frames, m) && m.peer_cids == new.cids.peer_cids) by {
+            assert forall|x: u64| !#[trigger] frames_end(rxq_of(v), y.kind, y.dcid, y.frames, Some(x), false) by {
+                if frames_end(rxq_of(v), y.kind, y.dcid, y.frames, Some(x), false) {
+                    assert(stopped_short(y));
+                }
+            }
+            if frames_end(rxq_of(v), y.kind, y.dcid, y.frames, None, true) {
+                assert(stopped_short(y));
+            }
+        }
+        let m = choose|m: RxQ| #[trigger] frames_run(rxq_of(v), y.kind, y.dcid, y.frames, m) && m.peer_cids == new.cids.peer_cids;
+        lemma_packets_ran(p, l0, log, v0, path, len, t, log.len(), first, ps.take(n), v, a);
+        lemma_given_ran(l0, v0, path, len, t, log.len(), first, ps.take(n), v, a);
+        lemma_taken_opens(v, path, len, first, y);
+        lemma_given_stop(rxq_of(v), x, m, l0 + a);
+        let g = rx_of(l0 + a);
+        lemma_frames_ran(p, g, log, rxq_of(v), y.kind, y.dcid, y.frames, m);
+        let g2 = frames_of(g + rx_frames(y.kind, y.dcid, y.frames));
+        assert(peer_tied(p.cs, m.cid_limit, g2, m.peer_cids)) by {
+            reveal(q_tied);
+        }
+        lemma_zero_given(g2);
+        reveal(peer_tied);
+        assert(record_whole(new));
     }
 }
 

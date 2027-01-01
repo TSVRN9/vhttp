@@ -296,6 +296,7 @@ impl Connection {
             // §8.1: where the Initial space was gone, an earlier Handshake packet had validated the path.
             o.wf(),
             hs && !o.live(PacketKind::Initial) ==> o.paths.state_spec(o.hs_path) is Validated,
+            old(self).phase_spec() is Closed ==> crate::conn::frame_stop::ran_or_ended(b.rxq(), p@.kind, p@.dcid, p@.frames, old(self).peer_cids),
         ensures
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             final(self).streams == old(self).streams || final(self).streams is None,
@@ -443,6 +444,7 @@ impl Connection {
             Connection::rw_kept(o, m),
             m.amp_grew(o),
             m.crypto_kept_g(o, frames_crypto(p@.frames)),
+            m.phase_spec() is Closed ==> crate::conn::frame_stop::ran_or_ended(b.rxq(), p@.kind, p@.dcid, p@.frames, m.peer_cids),
         ensures
             final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !hs),
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),

@@ -222,6 +222,20 @@ proof fn lemma_packet_given(q: PeerCids, q2: PeerCids, l: Seq<RxPkt>, x: RxPkt)
     }
 }
 
+/// One more packet whose every frame ran (the one a datagram stopped at).
+pub proof fn lemma_given_stop(q: RxQ, x: RxPkt, q2: RxQ, l: Seq<RxPkt>)
+    requires
+        q.peer_cids.wf(),
+        ids_given(q.peer_cids, l),
+        frames_run(q, x.p.kind, x.p.dcid, x.p.frames, q2),
+    ensures
+        q2.peer_cids.wf(),
+        ids_given(q2.peer_cids, l.push(x)),
+{
+    lemma_frames_given(q, x.p.kind, x.p.dcid, x.p.frames, q2);
+    lemma_packet_given(q.peer_cids, q2.peer_cids, l, x);
+}
+
 /// The packets of a datagram up to one that stops it (`add`).
 pub proof fn lemma_given_ran(l: Seq<RxPkt>, v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
     requires
