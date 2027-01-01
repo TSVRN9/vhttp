@@ -958,6 +958,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         lemma_sat_held(zc);
         z.crypto.ctx_i.lemma_wf();
         z.crypto.ctx_h.lemma_wf();
+        assert(z.tls_out.h =~= z.crypto.ctx_h.all_written());
+        assert(zc.tls_out.h =~= zc.crypto.ctx_h.all_written());
         crate::api_spec::conn_flown::lemma_flown_none(z);
         crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
         zc.crypto.ctx_i.lemma_wf();
@@ -1623,6 +1625,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.streams.dead is None,
         sat_ctx(z.crypto.ctx_i),
         sat_ctx(z.crypto.ctx_h),
+        z.tls_out.h =~= z.crypto.ctx_h.all_written(),
         z.cids.cid_updates.len() == 0,
         crate::conn::n9_polled(z),
         z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1,
@@ -1733,6 +1736,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.streams.dead is None
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
+    &&& z.tls_out.h =~= z.crypto.ctx_h.all_written()
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_polled(z)
     &&& z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1
