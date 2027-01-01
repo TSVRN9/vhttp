@@ -916,7 +916,7 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
-    hide(server_ok_run);
+    hide(run_ok);
     let l = ls[j];
     let a = l.acts.drop_last();
     crate::gone_closed::lemma_before(h, l, x);
