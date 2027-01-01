@@ -54,38 +54,6 @@ pub proof fn lemma_waits_grown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
-/// One act that sends `x` one challenge, and the entry it puts in the history.
-pub proof fn lemma_waits_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act, t: Seq<AmpEv>, q: AmpEv, x: Addr)
-    requires
-        waits_placed(h, cfg, l, a, t, x),
-        asks_sent_to(h, a, x) == asked_pairs(t),
-        asks_sent_to(h, a.push(e), x).len() == asks_sent_to(h, a, x).len() + 1,
-        q is Asked,
-        waits_until(h, cfg, l, a, ev_now(h[e->Sent_at]), x) == q->Asked_now + 3 * q->Asked_pto_us,
-    ensures
-        waits_placed(h, cfg, l, a.push(e), t.push(q), x),
-{
-    hide(waits_until);
-    reveal(waits_placed);
-    let (b, u) = (a.push(e), t.push(q));
-    assert forall|s: int| 0 <= s < u.len() && (#[trigger] u[s]) is Asked implies exists|n: int| #[trigger] placed(h, b, x, n, asked_pairs(u.take(s)).len() as int)
-        && waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), x) == u[s]->Asked_now + 3 * u[s]->Asked_pto_us by {
-        if s < t.len() {
-            assert(u[s] == t[s] && u.take(s) =~= t.take(s));
-            let k = asked_pairs(t.take(s)).len() as int;
-            let n = choose|n: int| #[trigger] placed(h, a, x, n, k) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) == t[s]->Asked_now + 3 * t[s]->Asked_pto_us;
-            assert(b[n] == a[n] && b.take(n) =~= a.take(n) && b.take(n + 1) =~= a.take(n + 1));
-            assert(placed(h, b, x, n, k));
-        } else {
-            let n = a.len() as int;
-            assert(u.take(s) =~= t);
-            assert(b.take(n) =~= a && b.take(n + 1) =~= b);
-            assert(b[n] == e);
-            assert(placed(h, b, x, n, asked_pairs(t).len() as int));
-        }
-    }
-}
-
 /// ... and one that sends `x` at most one, with what else the history gained.
 pub proof fn lemma_waits_added(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act, t: Seq<AmpEv>, u: Seq<AmpEv>, x: Addr)
     requires

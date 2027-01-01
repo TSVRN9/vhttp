@@ -1112,3 +1112,6 @@ among the unit's acts, so the packet is no earlier than any wait that is over.
 
 Found on the way: a `hide` in a body over this run cost more than it saved in most of these lemmas (`lemma_due_usable`,
 `lemma_own_unit`, `lemma_road_same`, `lemma_path_next` ran out with hides and pass without, moves 14 and 24).
+
+The joined induction needed none of `lemma_lives_upto`, `lemma_followed_unfailed`, `lemma_unfailed_kept` and `lemma_waits_sent`
+(named above), so they are gone and `proof-callers` passes again.

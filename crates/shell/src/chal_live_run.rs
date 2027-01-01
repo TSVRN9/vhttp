@@ -948,37 +948,4 @@ pub(crate) proof fn lemma_was(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     crate::paths_run::lemma_was_open(h, cfg, run, units, m, c);
 }
 
-#[verifier::spinoff_prover]
-pub proof fn lemma_lives_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        tps_as(led_of(run, units, units.len() as int).0, ls),
-        sends_settled(h, cfg, ls, run, units),
-        road_upto(h, cfg, ls, run, units, m),
-        rtts_upto(h, cfg, ls, run, units, m),
-        0 <= m <= units.len(),
-    ensures
-        lives_upto(h, cfg, ls, run, units, m),
-    decreases m,
-{
-    if m == 0 {
-        reveal(lives_upto);
-        assert forall|k: int, c: ConnId| 0 <= k <= 0 && #[trigger] open_one(run, units, k, c) implies lives_at(h, cfg, ls, run, units, k, c) by {
-            assert(!open_one(run, units, 0, c));
-        }
-    } else {
-        assert(road_upto(h, cfg, ls, run, units, m - 1) && rtts_upto(h, cfg, ls, run, units, m - 1)) by {
-            reveal(road_upto);
-            reveal(rtts_upto);
-        }
-        lemma_lives_upto(h, cfg, ls, run, units, m - 1);
-        lemma_chals_upto(h, cfg, ls, run, units, m - 1);
-        assert(sends_settled_at(h, cfg, ls, run, units, m - 1)) by {
-            assert(sends_settled(h, cfg, ls, run, units));
-        }
-        lemma_lives_step(h, cfg, ls, run, units, m - 1);
-    }
-}
-
 } // verus!
