@@ -903,7 +903,7 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
             &&& forall|q1: SpecQuicServer| !conn_ended(sat_hs(q)) ==> #[trigger] pump_less(t, sat_moved(t, c, q1), c)
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
             &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
-                timeout_step(sat_hs(q), 5, rand_of(rnd).conn, q1, ev) ==> {
+                timeout_step(sat_hs(q), 5, rand_of(rnd).conn, q1, ev) && timer_ids(t.route, rand_of(rnd).conn, sat_hs(q), q1) ==> {
                     let t1 = sat_moved(t, c, q1);
                     unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(
                         t1,
@@ -988,7 +988,7 @@ pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId
         sat_Units_transmit(t, c, q1, 9);
     }
     assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
-        timeout_step(q, 5, rand_of(rnd).conn, q1, ev) implies {
+        timeout_step(q, 5, rand_of(rnd).conn, q1, ev) && timer_ids(t.route, rand_of(rnd).conn, q, q1) implies {
         let t1 = sat_moved(t, c, q1);
         unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
     } by {
@@ -1067,6 +1067,13 @@ pub proof fn sat_Units_transmit(s: SpecServer, c: ConnId, q1: SpecQuicServer, no
     assert(units_inv(s2));
 }
 
+/// What `on_timeout` ensures of a connection's IDs besides `timeout_step`, as a timer's unit says it.
+pub open spec fn timer_ids(route: quic::route::SpecTable, rand: Seq<u8>, q0: SpecQuicServer, q1: SpecQuicServer) -> bool {
+    &&& crate::theorem::conn_fresh(route, rand) && q1.h3s.conn.v_phase_spec() is Open
+        ==> quic::api_spec::conn_paths::v_short_refused(q0.h3s.conn, q1.h3s.conn, rand)
+    &&& !crate::theorem::conn_fresh(route, rand) ==> q1.h3s.conn.cids.issued_g == q0.h3s.conn.cids.issued_g
+}
+
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):
 /// the slot `c` due at `now` moves from `q0` to `q1`, its timer set again, nothing else.
 #[allow(non_snake_case)]
@@ -1084,6 +1091,7 @@ pub proof fn sat_Units_timer(
         s.timers.contains_key(c),
         s.timers[c] <= now,
         timeout_step(s.slots[c].q, now, rand_of(rnd).conn, q1, ev),
+        timer_ids(s.route, rand_of(rnd).conn, s.slots[c].q, q1),
         work_due(q1) ==> s.backlog.contains(c),
     ensures
         ({
