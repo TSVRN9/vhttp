@@ -420,6 +420,13 @@ close (a connection that is not open logs no packet; that `peer_cids` stands is 
 `stopped_short`; and of `ids_kept`, that each path's record has the ID it has now, which quic's `ids_logged` says only of a connection
 that may still send. `lemma_road_timed` still assumes `unretired`.
 
+Where that last one stands (by reading). The stranded close can be judged on the state right after the datagram that closed it, so the
+record need not be carried over later calls. But `strand_active` closes (`close_silently`) and then gives the active path the current
+ID, and `put_dcid` records only while the connection is not closed (`dcid_set`'s `rec`): the ID is on the path and not in its record,
+and `repair_pairs` may do the same to a path joined with it. Recording it would break the join of an ID's holders (`wf_hist`). What
+quic can export instead, to be proved: a path whose ID is not the current one has it in its record, and the current one, if it counts,
+is in the record of a path that held it before.
+
 Unusable paths, by reading (nothing proved). `paths_agree` has "the path is Validated iff the acts validate its address", so a
 validated address whose path cannot be used is one whose path is `mtu_failed`: `mtu_acts::lemma_too_small`. It takes four facts that no
 lemma has of a run: the statement waits no longer for the challenge than the server did; the connection's clock is not after the acts';
