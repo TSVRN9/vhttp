@@ -29,6 +29,7 @@ use crate::uses_ended::*;
 use crate::wake::timer_of;
 use crate::woven::*;
 use crate::still::all_within;
+use crate::ended_arms::unended_left;
 use crate::wrote::lemma_led_heard;
 use quic::api_spec::numbered::spent_count;
 use quic::payload::PacketKind;
@@ -40,7 +41,12 @@ verus! {
 /// a packet, its datagram's first, that must end the connection by itself or with a stream read after it, which nothing had before.
 pub open spec fn took_and_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     until_tick(l, n) matches Some(a) && closed_by_us(h.take(n), a) is None && (exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x))
-        && exists|s: int, t: int| #[trigger] reads_on(a, s, t) && took_far(a, s) && unended_upto(h.take(n), cfg, l, a, t) && ending(h.take(n), cfg, l, a.take(t + 1))
+        && exists|s: int, t: int| #[trigger] reads_on(a, s, t) && took_far(a, s) && unended_left(h.take(n), cfg, l, a, s) && ended_first_at(h.take(n), cfg, l, a, s, t) && ending(h.take(n), cfg, l, a.take(t + 1))
+}
+
+/// Nothing ended the connection after the acts until `s`, before those until `t`.
+pub open spec fn ended_first_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int, t: int) -> bool {
+    forall|i: int| s < i <= t ==> !ending(h, cfg, l, #[trigger] a.take(i))
 }
 
 /// Act `t` of `a` is the packet `s` itself, or a `Read` after it with no clock read between: one that its unit's HTTP/3 made.
@@ -71,8 +77,9 @@ pub proof fn lemma_took_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     let a = until_tick(z, n)->0;
     lemma_ended_facts(t, h, cfg, ls, ms, j, c, k);
     let x = choose|x: Addr| #[trigger] stayed_till(h, z, a, n, x);
-    let (s, e) = choose|s: int, e: int| #[trigger] reads_on(a, s, e) && took_far(a, s) && unended_upto(g, cfg, z, a, e) && ending(g, cfg, z, a.take(e + 1));
+    let (s, e) = choose|s: int, e: int| #[trigger] reads_on(a, s, e) && took_far(a, s) && unended_left(g, cfg, z, a, s) && ended_first_at(g, cfg, z, a, s, e) && ending(g, cfg, z, a.take(e + 1));
     if close_wanted(g, cfg, z, a, pk) {
+        lemma_lives(t, h, cfg, ls, ms, j);
         lemma_took_case(h, cfg, run, units, ls, ms, i, c, j, x, s, e);
         lemma_over_unwanted(g, cfg, z, a, pk);
     }
@@ -95,6 +102,30 @@ proof fn lemma_unwanted_unowed(h: Seq<Ev>, cfg: SpecConfig, z: Life, n: int, unt
         !owing(h, cfg, z, n, until, Duty::Close(pk)),
 {
     reveal(owing);
+}
+
+/// HTTP/3 of the whole life read what the server was given.
+#[verifier::spinoff_prover]
+proof fn lemma_lives(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+        0 <= j < ms.len(),
+    ensures
+        reads_heard(h, ms[j]),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, t.run, t.units) && lives_are(t.run, t.units, ls) && same_lives(ls, ms)) by {
+        reveal(told_ok);
+    }
+    assert(j < ls.len() && same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    crate::uses_close::lemma_ok_run(h, cfg, t.run, t.units);
+    crate::lifted::lemma_lift_each(h, cfg, t.run, t.units, ls, j);
+    crate::blind::lemma_blind_heard(h, cfg, ls[j], ms[j]);
 }
 
 } // verus!

@@ -1164,7 +1164,7 @@ pub proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: 
     }
 }
 
-proof fn lemma_blind_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+pub(crate) proof fn lemma_blind_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
         reads_heard(h, l),

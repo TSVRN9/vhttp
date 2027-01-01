@@ -9,6 +9,7 @@ pub mod h3_silent;
 pub mod h3_limit;
 pub mod h3_refused;
 pub mod h3_req_ends;
+pub mod h3_uni_on;
 pub mod h3_spoken;
 pub mod h3_unsaid;
 pub mod h3_wlen;
