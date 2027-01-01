@@ -862,6 +862,26 @@ fn queued_bytes_are_work() {
     assert_eq!(s.pending_bytes(), 0);
 }
 
+/// Between two steps of the backlog the server holds response bytes that nothing keeps back: it has sent all it has to send,
+/// no input waits, and the next step sends more with no datagram from the client. The shell reads its clock between the two
+/// (`shell::moves::keeps` allows no such debt there: docs/areas/cl-asleep29.md).
+#[test]
+fn queued_bytes_owed_between_steps() {
+    let (mut s, mut app) = (est_with(big_ptp()), Vec::new());
+    let mut w = work::Meter::default();
+    exchange(&mut w, false, &mut s, 0, vec![stream(0, 0, &get(), true)], &mut app, &mut Vec::new());
+    assert!(s.send_response(0, &resp(&[7; 12000]), &mut app).is_ok());
+    let sent = |v: &[OutDatagram]| -> usize {
+        polled_frames(v).iter().map(|f| if let Frame::Stream { stream_id: 0, data, .. } = f { data.len() } else { 0 }).sum()
+    };
+    let first = sent(&poll_all(&mut s, 60));
+    assert!(first > 0 && first < 12000, "{first}");
+    assert!(poll_all(&mut s, 60).is_empty());
+    assert!(s.pending_bytes() > 0 && H3ServerApi::has_backlog(&s.0, Tracked::assume_new()));
+    s.pump(&mut app);
+    assert!(sent(&poll_all(&mut s, 60)) > 0, "the window had no room: not a debt");
+}
+
 /// RFC 9000 §8.2.1: a path validated with challenges below 1200 bytes "MUST" be validated again at 1200. One datagram
 /// answers three such challenges; the first two spend its probe draws, so the active path's own probe starts with the
 /// next packet on it.

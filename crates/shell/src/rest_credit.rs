@@ -25,7 +25,7 @@ use crate::resting::{lemma_cut_home, lemma_run_len, lemma_tps_back};
 use crate::soon::*;
 use crate::theorem::*;
 use crate::turn_lives::*;
-use crate::uses_rest::{lemma_acts_now, lemma_no_work};
+use crate::uses_rest::lemma_acts_now;
 use crate::woven::{whole, whole_of};
 use crate::wake::timer_of;
 use crate::strip::{same_life, same_lives};
@@ -180,13 +180,15 @@ proof fn lemma_slot_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         crate::dropped::slot_sound(run[i].slots[c].q),
         quictls::rested::pumped(run[i].slots[c].q.h3s),
         quictls::api_spec::tls_broke::unbroken(run[i].slots[c].q),
-        !crate::units::work_due(run[i].slots[c].q),
+        !run[i].slots[c].q.v_has_backlog_spec(),
     ensures
         fed(cfg, run[i].slots[c].q),
 {
     hide(server_ok_run);
     let q = run[i].slots[c].q;
-    lemma_no_work(q);
+    assert(crate::used::idle(q)) by {
+        reveal(crate::used::idle);
+    }
     lemma_ours_at(h, cfg, run, units, ls, ls, i, c, x);
     lemma_took_at(h, cfg, run, units, i, c, x);
     lemma_fed_of(cfg, q);
@@ -451,6 +453,9 @@ pub proof fn lemma_credit_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     lemma_slot_heard(h, cfg, run, units, ls, i, c, x);
     if d is Streams {
         assert(!crate::units::work_due(q));
+        assert(!q.v_has_backlog_spec()) by {
+            reveal(crate::units::work_due);
+        }
         lemma_slot_fed(h, cfg, run, units, ls, i, c, x);
     }
     lemma_polls_cut(run, units, i);
@@ -459,6 +464,99 @@ pub proof fn lemma_credit_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     let g = run[i].hist;
     assert(g == h.take(n));
     lemma_credit_sent(g, cfg, ms, r2, u2, i, c, x, timer_of(v, c), d);
+    reveal(owing);
+}
+
+/// Of a slot that sent all it could and read all that came, by the run cut at its view: no byte of a stream is owed.
+#[verifier::spinoff_prover]
+proof fn lemma_stream_sent(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, id: u64, o: nat)
+    requires
+        server_ok_run(g, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
+        i == units.len(),
+        tps_as(led_of(run, units, i).0, ls),
+        outs_as(led_of(run, units, i).0, ls),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].hist == g,
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(g, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+        slot_done(run[i].slots[c].q),
+        crate::dropped::slot_sound(run[i].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[i].slots[c]),
+        fed(cfg, run[i].slots[c].q),
+        !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
+    ensures
+        !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::Stream(id, o)),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, i).0.who[c];
+    let (l, a) = (ls[j], whole_of(run, units, i)[j]);
+    if owes(g, cfg, l, a, until, Duty::Stream(id, o)) {
+        assert(hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a));
+        assert(owes_stream(g, cfg, a, l, id, o) && has_credit(g, cfg, l, a, id, o) && !(is_new(g, l, a, id, o) && held_up(g, cfg, l, a, id)));
+        lemma_home_owed(g, cfg, ls, run, units, i, c, x);
+        assert(sent_all(g, cfg, ls, run, units, i, c, x));
+        if is_new(g, l, a, id, o) {
+            crate::home_new::lemma_news_quiet(g, cfg, ls, run, units, i, c, x);
+            crate::home_new::lemma_new_paid(g, cfg, l, a, id, o);
+        } else {
+            crate::home_sent::lemma_bytes_quiet(g, cfg, ls, run, units, i, c, x);
+            crate::home_sent::lemma_ends_quiet(g, cfg, ls, run, units, i, c, x);
+            crate::home_sent::lemma_old_paid(g, cfg, l, a, id, o);
+        }
+    }
+}
+
+/// **An open connection, its client not moved, owes no byte of a stream at a clock read, queued or not, while no input waits for it and
+/// none of its output waits for room in a stream's send queue.** So of one queued for requests that the application holds.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stream_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, id: u64, o: nat)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        lives_told(h, cfg, ls),
+        reads_at(t.r, k),
+        leads(t.run, t.units, t.at[k], c, j),
+        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !t.r.views[k].slots[c].q.v_has_backlog_spec(),
+        !quic::h3_server_api::h3s_flush_due(t.r.views[k].slots[c].q.h3s),
+        until_tick(ms[j], pos(t.r, k)) matches Some(a) && exists|x: Addr| #[trigger] stayed_till(h, ms[j], a, pos(t.r, k), x),
+    ensures
+        !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Stream(id, o)),
+{
+    hide(server_ok_run);
+    let (v, n, i) = (t.r.views[k], pos(t.r, k), t.at[k]);
+    let (run, units, len) = (t.run, t.units, t.units.len() as int);
+    lemma_view_at(t, h, cfg, ls, ms, j, c, k);
+    lemma_read_view(t, h, cfg, ls, ms, j, c, k);
+    lemma_acts_now(h, cfg, run, units, ls, ms, i, c, j);
+    let a = whole_of(run, units, i)[j];
+    assert(led_of(run, units, len).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    let w = led_of(run, units, i).0;
+    assert(w.who.contains_key(c) && w.who[c] == j);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, i);
+    assert(0 <= j < w.ls.len()) by {
+        assert(w.who.dom().contains(c));
+    }
+    assert(tps_as(led_of(run, units, len).0, ms) && tps_as(led_of(run, units, len).0, ls) && outs_as(led_of(run, units, len).0, ms)) by {
+        reveal(same_lives);
+    }
+    lemma_tps_back(h, cfg, run, units, ms, i, len);
+    lemma_tps_back(h, cfg, run, units, ls, i, len);
+    lemma_outs_at(h, cfg, run, units, ms, i, len);
+    let x = choose|x: Addr| #[trigger] stayed_till(h, ms[j], a, n, x);
+    lemma_had_stayed(h, cfg, run, units, ls, ms[j], j, i, x);
+    lemma_slot_flushed(h, cfg, run, units, i, c);
+    lemma_slot_heard(h, cfg, run, units, ls, i, c, x);
+    lemma_slot_fed(h, cfg, run, units, ls, i, c, x);
+    lemma_polls_cut(run, units, i);
+    lemma_cut_home(h, cfg, run, units, i, c, x);
+    let (r2, u2) = cut(run, units, i);
+    let g = run[i].hist;
+    assert(g == h.take(n));
+    lemma_stream_sent(g, cfg, ms, r2, u2, i, c, x, timer_of(v, c), id, o);
     reveal(owing);
 }
 

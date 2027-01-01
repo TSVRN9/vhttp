@@ -17,9 +17,26 @@ loss recovery's queue is empty at a clock read (`settled::clocked_ok`).
 Left of the first flight: a byte never sent while another packet of the Initial space's CRYPTO data is in flight and fewer than
 `FLOOR` bytes are unsent (as the Handshake level's `under_way` and `early` leave it).
 
+## Out: stream bytes of a connection queued only for held requests (`uses_rest::held_duty`)
+A server whose application answers later keeps its connection in the backlog for the request alone (`h3s_req_due`). Where no input
+waits (`!v_has_backlog_spec`) and no stream's send queue has room for output the glue holds (`!h3s_flush_due`), HTTP/3 read all that
+came (`home_streams::fed`), so no byte of a stream, sent before or never, and no end, is owed at a clock read of a client that had
+not moved (`rest_credit::lemma_stream_done`). Before, only a connection out of the backlog had this (`rested_duty`).
+
+## Open: the premise is false of a response of more than `B_PUMP` bytes
+`flush` moves at most 8,192 bytes of the glue's queue to the connection a call, so after a longer response the connection is queued
+with `h3s_flush_due`, and the shell reads its clock before the next step. There the rest is owed (`master`'s `Duty::Stream`: the
+window and the client's credit have room, and no clause of `held_up` holds), and `moves::keeps` lets the backlog keep only `uses`.
+So `lives_asleep` does not hold of such a run, and the theorem says nothing of it. The server is lawful: it sends the rest in the
+next steps with no datagram from the client. Shown by `queued_bytes_owed_between_steps` (crates/quic/tests/h3_server_g.rs).
+What would close it (a change of the statement, so not made here): `keeps` takes `Stream` of a queued connection with
+`h3s_flush_due`, and `done_soon` says that so many steps move the bytes on, which needs carryover `cl-flush-ends`.
+
 ## Checked
 One Verus run per crate and seed, seeds 0-4: `quic` `api_spec::{crypto_log, crypt_kept, road_early, conn_crypt}`,
 `conn::{tx_record, tx_commit, api_lemmas, tls, tx_collect, crypto_out, cid_log, accept, half_rtt}`, `conn`, `api::conn`; `shell`
 `home_crypto`, `uses_hs`, `uses_rest`, `resting`, `rest_held`, `home_first`, `assembly`. All verified. The dearest is
 `api::conn::sat_ConnApi_open`, 7.75M on seed 0, the same on the parent. `cargo test -p shell -p quic`; textgate, proof-callers,
 stub-gate, duvet, comment gate. check-quotes names 19 quotes, none in a file changed here. No whole-crate run.
+For `held_duty`: seeds 0-4 of `shell` `rest_credit`, `uses_rest`, `uses_hs`, `uses_held`, `uses_close`, `assembly`, and seed 0 of
+`resting`, `rest_held`, `home_first`; none over 8M.
