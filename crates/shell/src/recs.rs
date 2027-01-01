@@ -861,7 +861,7 @@ pub proof fn lemma_unit_recs(old: SpecServer, u: Unit, new: SpecServer, w: World
 }
 
 /// The server's clock never goes back.
-proof fn lemma_now_on(old: SpecServer, u: Unit, new: SpecServer)
+pub(crate) proof fn lemma_now_on(old: SpecServer, u: Unit, new: SpecServer)
     requires
         unit_ok(old, u, new),
     ensures

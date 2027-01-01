@@ -387,3 +387,10 @@ and the critic lemmas that build an address from nothing then need it to share `
   it (cl-shutrest2). Before a row about what an excuse lets go, take the conjunct out and run the modules.
 - **An arm asks more of the acts than the lemma below needs.** `closed_at_birth` asked no ACK because `born_rtt::lemma_born_first` did, which used only
   that there was no PATH_RESPONSE, while a sibling lemma already allowed ACKs. Read what each premise is used for.
+## From cl-recpaths16: a joined induction over the run
+- **Write the composed step first, the one unproved case a `requires` of the internal lemmas with a name of its own** (`settled_joined::dg_moved_fine`): it shows that the
+  invariant closes before the last case costs anything. It is no premise of the theorem until something public calls it, and nothing may.
+- **A per-unit lemma of one fact of one path: first split on what needs no case** (the new path usable; its time over), then per kind show only "the active path's id kept
+  and the old one's time not over" (`settled_due::lemma_due_active`). Five kinds of unit then take a few lines each.
+- **A fact of the active path that a state does not show can often come from a packet**: a wait that is over is answered by a later packet from the address (`came_from`).
+

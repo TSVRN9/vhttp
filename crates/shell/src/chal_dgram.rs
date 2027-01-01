@@ -66,7 +66,7 @@ pub proof fn lemma_live_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spec
 
 /// The unit's acts go on, forget no path, and open what the connection logged.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (path: PathId)
+pub(crate) proof fn lemma_unit_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId) -> (path: PathId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -92,7 +92,7 @@ proof fn lemma_unit_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// The connection's table and the addresses of its slot are of the same paths.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub(crate) proof fn lemma_unit_keys(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),

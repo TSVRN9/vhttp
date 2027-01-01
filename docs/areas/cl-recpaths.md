@@ -416,10 +416,10 @@ Of a client with several addresses, where the run's paths are held:
 `rtts_step::lemma_rtts_step`, `road_upto::lemma_road_rtts`, `rtts_step::lemma_dg_road`, then the two lemmas above.
 `rtts_step` no longer asks `lasting_views`: the views before give it (`paths_lasts::lemma_lasting_at`), so `dg_held` does not wait for itself.
 
-`paths_held` is `road_left` and `dg_left`. What they still ask, all row mm-rec-paths:
+`paths_held` is `road_left` (cl-recpaths16 proved `dg_left` of it, `settled_joined::lemma_joined_run`). What it still asks, row
+mm-rec-paths:
 
-- the road at a view after a timer that moves the server's path (recpaths5), or after a datagram of a path the acts hold failed;
-- `dg_left`: no answer to a challenge lost, and of each packet of a datagram what `rtts_step::entry_left` names.
+- the road at a view after a timer that moves the server's path (recpaths5), or after a datagram of a path the acts hold failed.
 
 A window's growth also asks `paths_met_run::uncut` of its life: no datagram ended the connection with acts of recovery from the packets in
 front of the one that did (`ending_heard::cuts_here`, from phase-srv-int). What those packets acknowledged may grow a window; the walk over
@@ -952,3 +952,187 @@ Read, not proved:
   back once a packet came from there after the probe's wait (`path_failed` is then false), and `reverts_past` excuses only a lack of
   an ID, not `too_small`. So a later revert may differ. Either `last_valid` leaves out `too_small` addresses or quic's history keeps
   them; settle it with a run before the timer's road step.
+
+## cl-recpaths15: row mm-revert-too-small: the run, and why only the statement can be at fault
+
+Run: `shell/tests/respond_g.rs`, `a_revert_passes_over_a_path_that_carries_no_1200_bytes`. The client moves from `a` to `b` in
+small datagrams; `b` is validated, the probe of 1200 bytes there is lost (the server marks `b` and reverts to `a`). The client
+moves on to `n`; a packet it sent from `b` before comes after that and after the probe's time. The validation of `n` fails and
+the server reverts to `a`.
+
+`master` has it at `b`: the late packet is a `came_from` after the probe's wait, so `path_failed(b)` is false (until a
+later probe of `b` is given up), and `last_valid` takes the newest `heard_at`, the packet at `b` that carried the answer. No
+`Act::Path` to `a` passes there: `path_ok` asks an `Opened` last act, or `reverts_past`, which excuses `no_id_for` alone. So
+`acts_allowed` is false of this run.
+
+The server is not at fault. `b` carries no 1200 bytes (`master::too_small` still says so of it), and RFC 9000 §14.2: "it MUST
+immediately cease sending QUIC packets, except for those in PMTU probes or those containing CONNECTION_CLOSE frames, on the
+affected path". A server that reverts to `b` can send its data nowhere. Putting `b` back into quic's history would also need
+`fall_back`'s ensures that the path it takes is usable (`usable(active) || Closed`) to be weakened. No change was made to
+quic or master.
+
+For the statement (done since, on the coordinator's ruling; row closed): the revert should pass over `too_small` as it passes over a
+lack of an ID, that is, `last_homed` asks `!unusable` and `reverts_past` asks `unusable(x)` in place of `no_id_for(x)`.
+
+Ruled and done: `reverts_past` asks `unusable(x)`, `revertible` asks `!too_small(x)`; witnesses both ways in
+`critic/lawful.rs` (`lemma_reverts_past_a_small_path_allowed`, `lemma_reverts_to_small_rejects`).
+
+## cl-recpaths15: the joint induction over the table's paths, so far
+
+The invariant is `met_paths::met_told` of each path of the table, with the path's address `x`, over the acts of its life: the
+history's challenges are the acts' sends to `x` in order (`asks_sent_to == asked_pairs`, matched by place, not by data); no act
+sent `x` two; each answer in the history is one an act counted after at least as many sends; no timed challenge was replaced
+(`path_met::none_replaced`); and 1200 bytes the history says the path carries, the acts have it carry. From it a usable path that
+is served in time has not failed (`met_paths::lemma_usable_unfailed`).
+
+Proved, one kind of unit at a time:
+- a unit that is no transmit, of a path the table held, of an open connection whose timers were served
+  (`met_units::lemma_met_unit`);
+- one send (`met_sends::lemma_met_sent`), and any other act (`met_sends::lemma_met_other`).
+
+Still to prove: the transmit unit as a chain of polls and acts; the timer unit (its timers are not served before it); a path new
+to the table (and a connection born); the run induction; then the active unvalidated path and `sends_settled`.
+
+Choices and findings:
+- quic `answered_path` took a challenge of 1200 bytes older than the newest nine to say the path carries 1200 bytes; fixed
+  (docs/rca/2026-12-31-a-wide-challenge-older-than-the-newest.md).
+- `conn_fed` now says a validation started is so at the connection's clock at the latest, as it said of one given up.
+- `hide` of the run predicates made every lemma of `met_units` run out of rlimit; with none they pass.
+
+The transmit unit is done along its chain of polls (`met_chain::lemma_met_chain`).
+
+The timer unit needs one fact of quic that no spec says yet: a validation the timer starts is over no timed challenge. In the
+code it holds: `expire_paths` gives up every expired one first, and the probe of the path fallen back to leaves a timed path
+as it is (`conn/timers.rs`, its ensures). But `paths_step` of the timer allows `Expired` and `Started` in any order, and
+`val_may` allows a start over an expired challenge. So the clause goes on the timer step's spec (no server change).
+
+Done since: `paths_step` of the timer says `path_heard::timer_free` (no `Started` over a timed challenge), proved at
+`timeout_probe`, which starts one only on a path with none out (`needs_mtu_probe`). The timer's case of the induction is
+`met_timer::lemma_met_timer`; the acts of the unit, which send nothing, are `met_chain::lemma_met_steps`.
+
+Seen, not of this line: `quic::conn::rec_ack::rs_ack_after` takes 8533870 on seed 0, over the 8,000,000 of the rlimit gate,
+here and on the accepted 5614715cd alike.
+
+The table's invariant (`met_table::table_told`: each path told, every send to a path's address) now holds over each kind of unit
+of a connection that was there: `lemma_table_timer`, `lemma_table_transmit`, `lemma_table_fed` (a path the unit added starts
+told: nothing was sent to its address, its history sent no challenge, and 1200 bytes it says it carries came by a Handshake
+packet, `met_units::lemma_unit_new`). Paths are never evicted (`evict_for_new` has no caller), which is what makes that so.
+
+Still to prove, in order: the connection a datagram creates; the run induction, with its side facts of each view (`timers_run`,
+`conn.now <= last_now`, the table's addresses apart and grown, a path ever held still held); the active unvalidated path; then
+`chal_run::sends_settled`.
+
+The connection a datagram creates is `met_born::lemma_table_born`, and the run induction is `met_views::lemma_table_upto`: at
+every view, the table of every open connection is told (`table_told`) and the connection keeps its invariant.
+
+For whoever proves beside these: a `quick.sh` run of a module does not apply the 8,000,000 cap (verus stops at 12,000,000), so
+read the per-function counts in `target/quick/*.json`. `server_ok_run` and `run_ok` unfolded beside a unit's facts are beyond
+the limit; `met_table::ran` keeps them opaque. A predicate that binds the table and the address map by a tuple `let` cannot use
+its own quantifier: the trigger does not match.
+
+Still to prove: the active unvalidated path; then `chal_run::sends_settled`.
+
+The active unvalidated path, read and not proved. The fact cannot be "an active validated path carries no mark": the mark is set
+only as a challenge expires (`path.rs`, `expire_one`) and the timer then falls back from a marked active path, but a later packet
+from that address can move the connection back to it while the mark stands. The acts do not hold it failed then, since a packet
+came from there after the probe's wait (`came_from`). So the fact to carry is: an active path that is marked was followed by
+such a packet.
+
+State at the end of this session. Item 2 is done for the table (`met_views::lemma_table_upto`); its two facts of the active
+unvalidated path, and all of item 3, are not. No premise of the theorem has gone. `proof-callers` is red for seven lemmas that
+wait for `sends_settled` (`lemma_table_upto`, `lemma_usable_unfailed`, `lemma_told_failed`, `lemma_lives_upto`,
+`lemma_road_strayed`, `lemma_address_came`, `lemma_came_stayed`), and `tools/proof-uncalled.txt` is over `MAX_UNCALLED`.
+Seeds 0-4 pass on `met_table`, `met_born`, `met_views`, `chal_live_run` (`chal_poll` seeds 1-4); `cargo test --workspace`
+passed. Not run: seeds 1-4 of the other `met_*` modules and of the quic modules the timer clause changed; whole `shell`.
+
+The fact of the road, in the acts' words, is that the address the connection is on has not failed (`sends_settled`'s second
+half). Two of its steps are proved (`met_road`): a packet the connection follows clears the address it came from, marked or not
+yet validated (`lemma_followed_unfailed`), so a move back to such a path is covered; and at a standing clock the address does not
+fail unless a new send's wait is over already (`lemma_unfailed_kept`). Both wait for a caller, which makes `proof-callers` red for nine lemmas.
+
+The step left is the clock moving on. It needs a fact of every path of the table that no invariant holds yet: each unanswered
+send to it is either the challenge out, with the deadline the send's wait ends at (`chal_wait::chal_told` gives that of a
+history entry), or one whose wait was over when the challenge was given up. With served timers that leaves the road no send
+whose wait has just ended. It is one more joint induction with `lives_upto`, a step for each kind of unit; after it the timer's
+fall back takes `met_paths::lemma_usable_unfailed`, and `chal_live_run::lemma_lives_upto`, taken in the same induction, gives `sends_settled`.
+
+Correction to the step above, and its state. `chal_told` finds a send's wait by the challenge's data, which may go twice, so it
+does not give the wait of a particular unanswered send. `met_waits::waits_placed` matches each `Asked` of a path's history to
+the act at its place among the sends to the address. Proved: it holds on while the history gains no `Asked`
+(`lemma_waits_grown`), it takes one send with its wait (`lemma_waits_sent`), and with it an unanswered send whose wait is not
+over by the clock is the challenge out, with that deadline, or was short on a validated path (`lemma_unmet_waits`). No new
+induction is needed for that last fact beyond `waits_placed` itself. All three wait for a caller.
+
+Left, in order:
+1. `waits_placed` of each path of the table at every view. A unit that is no transmit, and a new path or connection, add no
+   `Asked`: `lemma_waits_grown`, or nothing to show. A transmit needs the chain of `met_chain` with each send's wait
+   (`waits_until == Asked_now + 3 * Asked_pto_us`, which `chal_run`'s step has for `chal_told`).
+2. `lemma_unmet_waits`'s clock premise on `Started`: `amps::expired_by` says it of `Expired` alone; `conn_fed` gives both.
+3. The road's induction over `met_road` and `met_paths::lemma_usable_unfailed`. A transmit needs the fact to begin with, and
+   the road's step (`road_joined::lemma_road_step`, from `road_left`) and `rtts_step` (from `dg_left`, a premise of the theorem)
+   are stated over whole runs, so `sends_settled` needs them taken one view at a time first.
+
+Step 1, so far. `met_waits_chain::lemma_waits_chain` carries each send's wait along a transmit's polls, and `met_waits_table`
+states it of a whole table (`waits_table`) over the two kinds of unit: `lemma_waits_quiet` (no challenge sent: datagram,
+pump, timer, a transmit of another connection, a birth with `a` empty) and `lemma_waits_transmit`. What is left of step 1 is
+the run induction: for each unit kind, `quiet_path` of every path of the table from what `met_views` and `met_born` already
+derive, and at a transmit of the connection the premises `chal_live_run::lemma_sent_from` derives (`starts`, `settled_on`).
+The last makes it one more member of the joint induction with `lives_upto`, and needs `sends_settled` of the view, as
+`chals_upto` does. Steps 2 and 3 are not begun.
+
+`met_waits_chain` and `met_waits` were made stable over seeds by hiding `waits_until`.
+
+## cl-recpaths16: the joined induction
+
+`settled_run::joined_upto(m)` conjoins `road_upto`, `rtts_upto`, `chals_upto`, `lives_upto` and `path_upto` (`due_at`: the active
+path's address has not failed, or the path's time is over; `waits_at`: `waits_table`) over every open connection at every view up to
+`m`. `settled_joined::lemma_joined_next` takes it from `m` to `m + 1`, and `lemma_joined_run` gives `sends_settled` and
+`dg_left` from it (`settled_run::lemma_joined_gives`). Its one premise is `road_left`: `paths_join` calls it, and `dg_left` is no
+longer a conjunct of `paths_held`, so the theorem asks less.
+
+The waits: `settled_waits` (born, another's transmit, own transmit, every other unit). `due_at`: `settled_due`, a usable path at
+any view (`lemma_due_usable`), a connection born (`lemma_due_born`), its own transmit (`lemma_due_own`: sends at the view's clock
+do not make a settled path fail), the shell's units and observations (`lemma_due_quiet`), a timer (`lemma_due_timer`: a path whose
+time is over gives way to a usable one), a datagram or pump that keeps the path or goes to a usable one (`lemma_due_dgram`).
+
+Checks: every changed module of `quic`, `quictls` and `shell`, and the users of the changed lemmas, by `quick.sh` on seeds 0-4
+verify with every fn under 8M. The nearest: `quic::Paths::abandon_at` 7.98M, `shell::roads::lemma_new_opened` 7.74M. The merge with
+`phase-land-paths` had left `server::datagram_unit` without the proof of its `dry` clause and `work_rest` at 8.6M; the first now
+comes from `lemma_dgram_done`, and the second has its transmit half in `rest_sent`. No crate was run whole.
+
+### The last case (row mm-moved-unasked, closed)
+A datagram's or pump's unit that changes the active path to one that cannot be used. `quic` now says it: `path::stays_home` (a
+usable active path is left only for a usable one) holds of every step that chooses no path, and of a receive
+`ld_resp::homed` / `followed::homed_since`: or the new active path is the datagram's, and a 1-RTT packet that did more than probe
+is among those added to `rx_log`. `quictls` passes it on with `rx_followed`. `shell::settled_joined::lemma_due_moved` finds that
+packet's `Opened` act among the unit's (`roads::lemma_plains_told`) and shows the address has not failed: no send and no clock read
+among the unit's acts, so the packet is no earlier than any wait that is over.
+
+Found on the way: a `hide` in a body over this run cost more than it saved in most of these lemmas (`lemma_due_usable`,
+`lemma_own_unit`, `lemma_road_same`, `lemma_path_next` ran out with hides and pass without, moves 14 and 24).
+
+The joined induction needed none of `lemma_lives_upto`, `lemma_followed_unfailed`, `lemma_unfailed_kept` and `lemma_waits_sent`
+(named above), so they are gone and `proof-callers` passes again.
+
+## cl-recpaths17
+
+Split first: `Paths::abandon_at` (7.98M) and `roads::lemma_new_opened` (7.74M) are under 4.1M on seeds 0-4.
+
+The timer's arm of `road_left` is proved and gone from the premise. It was false of a lawful run, by the account: see
+docs/rca/2027-01-01-a-revert-the-account-left-out.md. `strays` is now any timer that changes the path, and `strayed` writes
+the act if the new path is not the one validated last, as before, or if the acts do not have the server there (`off_stated`).
+The second is said for any longer history and any life with the slot's transport parameters, so that no lemma has to carry
+`current_path` from the slot's history to the run's. By reading, not proved: of a run whose account said enough it adds no
+act, for `current_path` reads of a life its transport parameters alone (`odcid` is read for the Initial keys and by `act_ok`, by
+nothing that `current_path` calls) and of the history only the events that its acts name.
+
+The datagram arm is proved too, and `road_left`, `paths_held` and `acts_left`'s `held` are gone. A datagram or a pump that reads for a
+connection found its timers served (`wake::routed_run`, `moved_run`), so by the joined invariant its path has not failed
+(`settled_run::lemma_timed_road`): `road_unproved`'s second case was never reached, and `road_late.rs` is deleted. One that leaves
+the slot as it was appends nothing and moves nothing (`road_joined::lemma_road_quiet`). The joined induction now takes no premise
+and gives the road step (`settled_joined::lemma_joined_roads`). Deleted as uncalled: `lemma_chals_upto`, `lemma_told_failed`,
+`lemma_wait_over` and what only they called.
+
+Measured (seeds 0-4, the changed modules and their users together): all verify. Nearest the 8,000,000 cap:
+`chal_live_run::lemma_else_same` at 7.49M (seed 3; not changed here, and `hide`s in it make it run out) and
+`paths_lasts::lemma_queued_step` at 7.03M.

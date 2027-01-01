@@ -102,6 +102,7 @@ pub proof fn lemma_send_none(c: SpecQuicServer, now: u64, d: SpecQuicServer)
         transmit_step(c, now, d, None, Seq::empty()),
     ensures
         tr_same(c.h3s.conn.paths.paths, d.h3s.conn.paths.paths),
+        forall|q: PathId| #[trigger] d.h3s.conn.paths.paths.has(q) == c.h3s.conn.paths.paths.has(q),
 {
     let v = qs_updated(c, now, false);
     reveal(transmit_step);
@@ -115,6 +116,10 @@ pub proof fn lemma_send_none(c: SpecQuicServer, now: u64, d: SpecQuicServer)
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_paths_kept(m.h3s.conn, v.h3s.conn);
     }
     reveal(paths_sent);
+    assert forall|q: PathId| #[trigger] d.h3s.conn.paths.paths.has(q) == c.h3s.conn.paths.paths.has(q) by {
+        reveal(h3s_step_transmit);
+        quictls::qsg::recs::lemma_polled_last(m.h3s.conn, d.h3s.conn, now, dg);
+    }
 }
 
 /// A poll's steps take no sample: smoothed round trips and variations stay.

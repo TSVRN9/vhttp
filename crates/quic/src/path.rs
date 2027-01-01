@@ -730,6 +730,11 @@ pub open spec fn usable(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_failed
 }
 
+/// From `a` to `b` an active path that was usable stayed so, and a move went to a usable one. Steps compose.
+pub open spec fn stays_home(a: Paths, b: Paths) -> bool {
+    b.active_spec() != a.active_spec() || usable(a.path(a.active_spec())) ==> usable(b.path(b.active_spec()))
+}
+
 /// A path that has proved all a validation asks (RFC 9000 §8.2, §8.2.1): its address, and that it carries 1200 bytes. It stays so.
 pub open spec fn proven(p: SpecPath) -> bool {
     p.state is Validated && p.mtu_ok
@@ -811,7 +816,7 @@ pub open spec fn lost_after(p: SpecPath) -> u8 {
 /// too, so that a padded probe can go (§8.2.3) and the small one's end says nothing of the MTU.
 pub open spec fn answered_path(p: SpecPath, data: [u8; 8]) -> SpecPath {
     let cur = answers(p, data);
-    let wide = p.mtu_ok || (cur && p.challenge.unwrap().2) || past_wide(p.past, data);
+    let wide = p.mtu_ok || past_wide(p.sent, data);
     let retire = !cur && !wide && !p.owed && (p.challenge matches Some(c) && !c.2);
     SpecPath {
         state: PathState::Validated,
@@ -3121,7 +3126,7 @@ impl Paths {
             self.lemma_pick(data, s1, s2, pick);
         }
         match pick {
-            Some((a, wide)) => {
+            Some((a, _)) => {
                 proof {
                     assert(self.paths@[a as int]@ == self.path(self.paths@[a as int].id)) by {
                         self.lemma_index(a as int);
@@ -3134,7 +3139,7 @@ impl Paths {
                         }
                     }
                 }
-                Some(self.answer_at(a, data, wide))
+                Some(self.answer_at(a, data))
             },
             None => None,
         }
@@ -3244,8 +3249,7 @@ impl Paths {
             takes(old(self).paths@[i as int]@, data),
             recent(old(self).paths@[i as int]@, data),
             cur == answers(old(self).paths@[i as int]@, data),
-            wide == (old(self).paths@[i as int]@.mtu_ok || (cur && old(self).paths@[i as int]@.challenge.unwrap().2)
-                || past_wide(old(self).paths@[i as int]@.past, data)),
+            wide == (old(self).paths@[i as int]@.mtu_ok || past_wide(old(self).paths@[i as int]@.sent, data)),
             older == shadowed(old(self).paths@[i as int]@, data),
             failed == (!cur && !wide && (old(self).paths@[i as int]@.mtu_failed || older)),
         ensures
@@ -3299,15 +3303,14 @@ impl Paths {
         }
     }
 
-    /// Entry `i`, which takes `data`, is answered; `wide` is its kept challenge's, when none out has the data.
+    /// Entry `i`, which takes `data`, is answered.
     #[verifier::spinoff_prover]
-    fn answer_at(&mut self, i: usize, data: [u8; 8], wide: bool) -> (q: PathId)
+    fn answer_at(&mut self, i: usize, data: [u8; 8]) -> (q: PathId)
         requires
             old(self).wf(),
             i < old(self).paths@.len(),
             takes(old(self).paths@[i as int]@, data),
             recent(old(self).paths@[i as int]@, data),
-            !answers(old(self).paths@[i as int]@, data) ==> wide == past_wide(old(self).paths@[i as int]@.past, data),
         ensures
             final(self).wf(),
             q == old(self).paths@[i as int].id,
@@ -3339,22 +3342,15 @@ impl Paths {
             },
             None => false,
         };
-        // A kept challenge may have the data of the one out: either going in 1200 bytes says the path carries them.
-        let wide = self.paths.index(i).mtu_ok || if cur {
-            (match self.paths.index(i).challenge {
-                Some((_, _, padded)) => padded,
-                None => false,
-            }) || match self.paths.index(i).past.find(data) {
-                Some(w) => w,
-                None => {
-                    proof {
-                        assert(!past_wide(self.paths@[i as int]@.past, data));
-                    }
-                    false
-                },
-            }
-        } else {
-            wide
+        // Only one among the newest sent says so (`recent`): a kept one can be older.
+        let wide = self.paths.index(i).mtu_ok || match self.paths.index(i).sent.find(data) {
+            Some(w) => w,
+            None => {
+                proof {
+                    assert(!past_wide(self.paths@[i as int]@.sent, data));
+                }
+                false
+            },
         };
         let older = !cur && !matches!(self.paths.index(i).state, PathState::Validated) && self.paths.index(i).past.older(
             data,

@@ -246,3 +246,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-31-another-path-not-given-the-linked-id.md`: only the active path was given an ID joined to it, so a connection closed with another validated path that could have taken one (C6).
 - `2026-12-31-a-shared-unsent-id-counted-as-used.md`: two paths shared an ID that nothing went under and both stopped being `lone`, so it was not taken back and the connection closed though it could send (C5).
 - `2026-12-31-a-small-paths-id-counted-for-its-address.md`: the statement kept a connection for the ID of a path that had failed its check in 1200 bytes (C6).
+- `2026-12-31-a-wide-challenge-older-than-the-newest.md`: a kept challenge of 1200 bytes older than the newest sends, its data drawn again for a short one, said the path carries 1200 bytes (C9). Fixed: only the newest sends say it.
+- `2026-12-31-a-revert-past-a-path-too-small.md`: the statement let a revert pass over an address for lack of an ID alone, not for a path that carries no 1200 bytes (RFC 9000 §14.2). Fixed: it asks `unusable` in both places.

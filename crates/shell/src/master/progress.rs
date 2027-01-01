@@ -82,7 +82,7 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 
 /// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
 /// either (the packet retired the ID it had there, say), it goes on at an address that was validated and that it can use. Or the path
-/// failed and the last validated one has no ID (`reverts_past`).
+/// failed and it cannot use the last validated one (`reverts_past`).
 #[verifier::opaque]
 pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
@@ -102,14 +102,15 @@ pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
 //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
 //# more than one destination address.
-/// Validating the connection's path failed, and no ID is left to send to the last validated address with, so it cannot revert there: it goes
-/// to the newest validated address that it has an ID for (`last_homed`), and to no other.
+/// Validating the connection's path failed, and it cannot use the last validated address (`unusable`: no ID is left to send there with, or
+/// the path carries no 1200 bytes, RFC 9000 §14.2), so it cannot revert there: it goes to the newest validated address that it can use
+/// (`last_homed`), and to no other.
 pub open spec fn reverts_past(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
     &&& a.len() > 0 && !(a.last() is Opened) && !(a.last() is Gone)
     &&& reverted_to(h, cfg, l, a, x)
     &&& last_valid(h, cfg, l, a, a.len()) == Some(x)
-    &&& no_id_for(h, a, x)
+    &&& unusable(h, cfg, l, a, x)
     &&& validated(h, a, to)
     &&& last_homed(h, cfg, l, a, a.len()) == Some(to)
 }
@@ -120,12 +121,12 @@ pub open spec fn reverted_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         && forall|m: int| n <= m <= a.len() ==> current_path(h, cfg, l, #[trigger] a.take(m)) == x
 }
 
-/// The address `x` has not failed, and there is an ID to send to it with.
+/// The address `x` has not failed, there is an ID to send to it with, and its path was not found too small (RFC 9000 §14.2).
 pub open spec fn revertible(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    !path_failed(h, cfg, l, a, x) && !no_id_for(h, a, x)
+    !path_failed(h, cfg, l, a, x) && !no_id_for(h, a, x) && !too_small(h, cfg, l, a, x)
 }
 
-/// `last_valid` among the addresses that there is an ID for.
+/// `last_valid` among the addresses that the connection can go back to (`revertible`).
 pub open spec fn last_homed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
     decreases n,
 {

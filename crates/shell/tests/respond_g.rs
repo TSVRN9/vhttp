@@ -1043,6 +1043,103 @@ fn moved_client_without_a_cid() {
     check_response(&body);
 }
 
+/// Row mm-revert-too-small. RFC 9000 §14.2: no datagram but a probe or a close goes on a path found to carry no 1200 bytes. The client moves to
+/// `b`, answers the short challenge there, loses the one in 1200 bytes, and is heard at `b` again once its time is over. It then moves to `n`,
+/// which never answers. The server reverts to `a`, though it validated `b` last and heard the client there since: `master::last_valid` names `b`,
+/// which is `too_small`, so `reverts_past` lets the server go past it.
+#[test]
+fn a_revert_passes_over_a_path_that_carries_no_1200_bytes() {
+    let (mut r, mut c, mut got) = (Rig::new(), Client::without_cid(), Vec::new());
+    let (a, b, n) = (addr(52020), addr(52021), addr(52022));
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    let mut spare = None;
+    for d in r.exchange(a, ds) {
+        for (_, fs) in c.absorb(&d) {
+            for f in fs {
+                if let Frame::NewConnectionId { cid, .. } = f {
+                    spare = Some(cid);
+                }
+            }
+        }
+    }
+    let ack = |c: &Client| {
+        let largest = c.largest[idx(Level::OneRtt)].unwrap();
+        Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None })
+    };
+    // One datagram from `from`, then turns with no time passing but the clock's own reads.
+    let say = |r: &mut Rig, c: &mut Client, from: Addr, fs: Vec<Frame>| {
+        let ds = c.datagrams(Some(fs));
+        r.io.out.clear();
+        r.io.inq.extend(ds.into_iter().map(|d| (d, from)));
+        r.io.until = Some(0);
+        for _ in 0..8 {
+            r.turn();
+        }
+        r.io.until = None;
+        let mut out = Vec::new();
+        for (d, to) in std::mem::take(&mut r.io.out) {
+            for (_, fs) in c.absorb(&d) {
+                out.push((to.b, d.len(), fs));
+            }
+        }
+        out
+    };
+    let challenge = |out: &[([u8; 19], usize, Vec<Frame>)], at: &Addr| {
+        out.iter().filter(|x| x.0 == at.b).flat_map(|x| x.2.iter().filter_map(move |f| match f {
+            Frame::PathChallenge(d) => Some((*d, x.1)),
+            _ => None,
+        })).next_back()
+    };
+    // To `b`, in small datagrams: the challenge there is a short one, and its answer brings the one in 1200 bytes.
+    c.dcid = spare.expect("a second connection ID of the server's");
+    let f = vec![ack(&c), Frame::Ping];
+    let out = say(&mut r, &mut c, b, f);
+    let (short, len) = challenge(&out, &b).expect("a challenge at b");
+    assert!(len < 1200);
+    let f = vec![ack(&c), Frame::PathResponse(short)];
+    let out = say(&mut r, &mut c, b, f);
+    let f = vec![ack(&c), Frame::Ping];
+    let out2 = say(&mut r, &mut c, b, f);
+    let (_, len) = challenge(&out, &b).or(challenge(&out2, &b)).expect("the probe of 1200 bytes");
+    assert_eq!(len, 1200);
+    // Its time passes: `b` is marked, and the connection is back on `a`.
+    r.io.now += 4_000_000;
+    r.turn();
+    // A packet the client sent from `b` before it left there comes late: after the probe's time, and after one from `n`, which it
+    // moves to with a request whose response stays unacknowledged.
+    let f = vec![ack(&c), Frame::Ping];
+    let late = c.datagrams(Some(f));
+    let f = vec![ack(&c), stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)];
+    let out = say(&mut r, &mut c, n, f);
+    assert!(challenge(&out, &n).is_some(), "no challenge at n");
+    r.io.now += 1_000_000;
+    r.io.out.clear();
+    r.io.inq.extend(late.into_iter().map(|d| (d, b)));
+    let probing = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding);
+    let t = r.io.now;
+    r.io.until = Some(0);
+    for _ in 0..4 {
+        r.turn();
+    }
+    r.io.until = None;
+    // The time of the challenge at `n` passes, that of a second probe at `b` not yet.
+    let mut back = None;
+    while back.is_none() && r.io.now < t + 2_500_000 {
+        for (d, to) in std::mem::take(&mut r.io.out) {
+            for (_, fs) in c.absorb(&d) {
+                if fs.iter().any(|f| !probing(f)) && to.b != n.b {
+                    back = Some(to.b[18]);
+                }
+                assert!(to.b != b.b || fs.iter().all(probing), "data to b");
+            }
+        }
+        r.io.now += 100_000;
+        r.turn();
+    }
+    assert_eq!(back, Some(a.b[18]), "the revert goes to a (b is {})", b.b[18]);
+}
+
 /// RFC 9000 §9.3.2, §8.2.4 (docs/rca/2026-12-29-validation-expired-served-late.md): two connections' timers are due at once and the
 /// turn's timer goes to the other one. The datagram's connection, whose validation of its new path is over, is back at the address it
 /// had validated before it takes the datagram or sends for it.

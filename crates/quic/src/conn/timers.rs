@@ -3011,6 +3011,7 @@ impl Connection {
                 && (crate::path::timed(c.paths.path(q)) ==> c.paths.path(q) == m.paths.path(q)),
             crate::api_spec::path_heard::paths_step(m.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@),
             crate::api_spec::path_heard::chals_held(m.paths, c.paths),
+            crate::api_spec::path_heard::timer_free(m.paths, c.paths),
             crate::conn::chals_from(m.paths, c.paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] c.paths.chals(q) != m.paths.chals(q) ==> q == c.paths.active_spec() && q != o.paths.active_spec(),
             crate::api_spec::path_heard::chals_held(m.paths, c.paths),
@@ -3185,6 +3186,7 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, old(self).now, rand@),
             // §8.2.1: the challenge drawn here is owed, not sent
             crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
+            crate::api_spec::path_heard::timer_free(old(self).paths, final(self).paths),
             crate::conn::chals_from(old(self).paths, final(self).paths, rand@, 0, 1),
             forall|q: PathId| #[trigger] final(self).paths.chals(q) != old(self).paths.chals(q) ==> q == final(self).paths.active_spec() && q != before,
     {
@@ -3236,6 +3238,7 @@ impl Connection {
                 crate::conn::lemma_chals_kept(o.paths, self.paths, rand@, 0);
                 crate::conn::lemma_chals_ext(o.paths, self.paths, o.paths, self.paths, rand@, 0, 1);
                 crate::api_spec::path_heard::lemma_step_same(o.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, self.now, rand@);
+                crate::api_spec::path_heard::lemma_free_same(o.paths, self.paths);
                 self.lemma_calm_same(self.now, rand@);
             }
         }

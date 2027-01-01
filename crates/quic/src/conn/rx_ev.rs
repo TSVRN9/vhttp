@@ -1162,6 +1162,7 @@ impl Connection {
             b.paths.wf(),
             paths_took(a.paths, b.paths, a.hs_path, cx.path, seq![cx.packets[i].frames[j]]),
             cx.packets[i].frames[j] matches SpecFrame::PathResponse(y) ==> crate::api_spec::ld_resp::resp_step(a.ld_run(), b.ld_run(), a.paths, b.paths, y),
+            crate::path::stays_home(a.paths, b.paths),
         ensures
             crate::api_spec::ld_resp::frame_moved(a.ld_run(), b.ld_run(), a.paths, b.paths, a.hs_path, cx.path, (cx.packets[i].kind, cx.packets[i].frames[j]), cx.now, cx.tp),
     {
@@ -1702,6 +1703,7 @@ impl Connection {
             b.hs_path == a.hs_path,
             c.paths.ids() == b.paths.ids(),
             c.paths.wf(),
+            crate::api_spec::ld_resp::homed(b.paths, c.paths, path, cx.packets[i].kind, fs),
         ensures
             crate::api_spec::ld_resp::pkt_moved(a.ld_run(), c.ld_run(), a.paths, c.paths, a.hs_path, path, cx.packets[i].kind, fs, now, a.peer_ack_tp_spec()),
     {

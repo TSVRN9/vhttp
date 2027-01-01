@@ -215,6 +215,7 @@ impl Connection {
             pto == old(self).pto_spec(),
             now == old(self).now,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             Connection::shut_rx(*old(self), *final(self)),
             final(self).wf(),
             *final(self) == (Connection { lc: final(self).lc, streams: None, dead: final(self).dead, ..*old(self) }),
@@ -246,6 +247,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 10 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_rw_stale() + c_owed(),
             final(self).lc == old(self).lc,
@@ -290,6 +292,7 @@ impl Connection {
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             // Only a NEW_CONNECTION_ID moves the connection (RFC 9000 §5.1.2).
             f@ is RetireConnectionId ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
@@ -369,6 +372,7 @@ impl Connection {
             frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             dcid.len() <= MAX_CID_LEN,
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 11 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             // No frame closes for want of an ID: the packet's end does (`settle_stranding`).
@@ -492,6 +496,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             crate::frame::frame_wf(SpecFrame::RetireConnectionId(s)),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() <= old(bud).asked() + 32,
             old(bud).n() - final(bud).n() <= c_frame(SpecFrame::RetireConnectionId(s)),
             // T4: the verdict, and what moved (frame_stop.rs).
@@ -670,6 +675,7 @@ impl Connection {
             old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
         ensures
             final(self).peer_cids == old(self).peer_cids,
+            crate::path::stays_home(old(self).paths, final(self).paths),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
@@ -778,6 +784,7 @@ impl Connection {
             offset + data@.len() <= VARINT_MAX,
             old(bud).n() >= c_crypto(data@.len()),
         ensures
+            crate::path::stays_home(old(self).paths, final(self).paths),
             crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_frags(data@.len()),
             r is Ok ==> crypto_moves(old(self).rxq().crx(k), offset, data@, final(self).rxq().crx(k)),
             forall|j: PacketKind| j != k ==> #[trigger] final(self).rxq().crx(j) == old(self).rxq().crx(j),
@@ -837,6 +844,7 @@ impl Connection {
         ensures
             final(self).peer_cids == old(self).peer_cids,
             !(final(self).phase_spec() is Closed),
+            crate::path::stays_home(old(self).paths, final(self).paths),
             final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + 6 * crate::avl::node_bytes::<()>() + crate::streams::feed_ask(f@),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),

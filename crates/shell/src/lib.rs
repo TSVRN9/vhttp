@@ -437,8 +437,6 @@ pub mod road_units;
 #[cfg(verus_keep_ghost)]
 pub mod road_joined;
 #[cfg(verus_keep_ghost)]
-pub mod road_late;
-#[cfg(verus_keep_ghost)]
 pub mod rtts_step;
 #[cfg(verus_keep_ghost)]
 pub mod paths_join;
@@ -461,6 +459,32 @@ pub mod chal_live_run;
 #[cfg(verus_keep_ghost)]
 pub mod chal_due;
 #[cfg(verus_keep_ghost)]
+pub mod met_paths;
+#[cfg(verus_keep_ghost)]
+pub mod met_road;
+#[cfg(verus_keep_ghost)]
+pub mod met_steps;
+#[cfg(verus_keep_ghost)]
+pub mod met_units;
+#[cfg(verus_keep_ghost)]
+pub mod met_sends;
+#[cfg(verus_keep_ghost)]
+pub mod met_chain;
+#[cfg(verus_keep_ghost)]
+pub mod met_timer;
+#[cfg(verus_keep_ghost)]
+pub mod met_table;
+#[cfg(verus_keep_ghost)]
+pub mod met_born;
+#[cfg(verus_keep_ghost)]
+pub mod met_views;
+#[cfg(verus_keep_ghost)]
+pub mod met_waits;
+#[cfg(verus_keep_ghost)]
+pub mod met_waits_chain;
+#[cfg(verus_keep_ghost)]
+pub mod met_waits_table;
+#[cfg(verus_keep_ghost)]
 pub mod chal_dgram;
 #[cfg(verus_keep_ghost)]
 pub mod chal_kept;
@@ -478,6 +502,15 @@ pub mod chal_still;
 pub mod chal_unit;
 #[cfg(verus_keep_ghost)]
 pub mod chal_went;
+// the one induction over the run that gives `sends_settled` and `dg_left`
+#[cfg(verus_keep_ghost)]
+pub mod settled_due;
+#[cfg(verus_keep_ghost)]
+mod settled_joined;
+#[cfg(verus_keep_ghost)]
+pub mod settled_run;
+#[cfg(verus_keep_ghost)]
+pub mod settled_waits;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]

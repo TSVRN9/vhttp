@@ -81,6 +81,10 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& forall|i: PathId, m: int|
         tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() && (#[trigger] tr(b.paths.paths, i)[m]) is Expired
             ==> tr(b.paths.paths, i)[m]->Expired_now <= b.now
+    // and so is one started (§8.2.1)
+    &&& forall|i: PathId, m: int|
+        tr(a.paths.paths, i).len() <= m < tr(b.paths.paths, i).len() && (#[trigger] tr(b.paths.paths, i)[m]) is Started
+            ==> tr(b.paths.paths, i)[m]->Started_now <= b.now
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) && (
         a.paths.paths.has(i) || !a.paths.paths.ever(i)) { n } else { 0 }
     // and no less, of a path it holds (RFC 9000 §8.1)
@@ -773,6 +777,7 @@ pub proof fn lemma_fed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, 
     if b.v_phase_spec() is Open {
         lemma_takes_datagram(a, b, path, len, now, packets, error, took);
     }
+    super::conn_vocab::unfold::lemma_unfold_v_now_spec(b);
     lemma_fed_heard(a, b, len, error, now, took, evs, w.hs, cx, first);
 }
 
@@ -787,6 +792,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
         paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, first),
         cx.len == len as nat,
+        cx.now <= b.now,
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),
         super::echoes::echoes_fed(a, b),
@@ -828,6 +834,10 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         }
         assert(!of_send(e));
         assert(backed(lb.skip(la.len() as int), i, e));
+    }
+    assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(q, i).len() && (#[trigger] tr(q, i)[m]) is Started implies tr(q, i)[m]->Started_now <= b.now by {
+        reveal(paths_heard);
+        assert(path_ev_ok(tr(q, i)[m], i, evs, hs, cx));
     }
     assert forall|i: PathId| #[trigger] q.ever(i) implies p.ever(i) || i == cx.path by {
         reveal(paths_heard);

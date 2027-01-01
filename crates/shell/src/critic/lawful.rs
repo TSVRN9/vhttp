@@ -535,11 +535,11 @@ pub proof fn lemma_flees_to_useless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_path_must(h, cfg, l, a, to);
 }
 
-/// A connection goes to another path when a packet opened, and else only from an address that it reverted to and has no ID for.
+/// A connection goes to another path when a packet opened, and else only from an address that it reverted to and cannot use.
 pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         a.len() > 0 && !(a.last() is Opened),
-        !no_id_for(h, a, current_path(h, cfg, l, a)) || last_valid(h, cfg, l, a, a.len()) != Some(current_path(h, cfg, l, a)) || !reverted_to(
+        !unusable(h, cfg, l, a, current_path(h, cfg, l, a)) || last_valid(h, cfg, l, a, a.len()) != Some(current_path(h, cfg, l, a)) || !reverted_to(
             h, cfg, l, a, current_path(h, cfg, l, a)),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
@@ -548,13 +548,14 @@ pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     lemma_path_must(h, cfg, l, a, to);
 }
 
-/// The breach: the path failed and the last validated address still has an ID; the connection goes past it.
+/// The breach: the path failed and the last validated address still has an ID and is not known to be too small; the connection goes past it.
 pub proof fn lemma_reverts_past_an_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Seq<u8>, to: Addr)
     requires
         a.len() > 0 && !(a.last() is Opened),
         cid_for(h, a, c, current_path(h, cfg, l, a)),
         counts_for(h, a, c, current_path(h, cfg, l, a)),
         forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != current_path(h, cfg, l, a) ==> !without_id(h, a, y),
+        !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -607,15 +608,52 @@ pub proof fn lemma_reverts_to_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
-    lemma_homed_unfailed(h, cfg, l, a, to, a.len() as nat);
+    lemma_homed_revertible(h, cfg, l, a, to, a.len() as nat);
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
 }
 
-/// The walk ends at no failed address.
-proof fn lemma_homed_unfailed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, n: nat)
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// Lawful (row mm-revert-too-small): validating the path failed, and the last validated address, where the client is by the acts, was
+/// found to carry no 1200 bytes. The connection goes on to the newest validated address that it can use.
+pub proof fn lemma_reverts_past_a_small_path_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        path_failed(h, cfg, l, a, to),
+        a.len() > 1 && !(a.last() is Opened) && !(a.last() is Gone),
+        current_path(h, cfg, l, a) != to,
+        reverted_to(h, cfg, l, a, current_path(h, cfg, l, a)),
+        last_valid(h, cfg, l, a, a.len()) == Some(current_path(h, cfg, l, a)),
+        too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
+        validated(h, a, to),
+        last_homed(h, cfg, l, a, a.len()) == Some(to),
+    ensures
+        act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+    lemma_path_may(h, cfg, l, a, to);
+}
+
+/// The breach (RFC 9000 §14.2): it goes back to an address whose path carries no 1200 bytes.
+pub proof fn lemma_reverts_to_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0 && !(a.last() is Opened),
+        too_small(h, cfg, l, a, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    lemma_homed_revertible(h, cfg, l, a, to, a.len() as nat);
+    reveal(path_ok);
+    lemma_path_must(h, cfg, l, a, to);
+}
+
+/// The walk ends at no address that cannot be gone back to.
+proof fn lemma_homed_revertible(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, n: nat)
+    requires
+        !revertible(h, cfg, l, a, to),
     ensures
         last_homed(h, cfg, l, a, n) != Some(to),
     decreases n,
@@ -623,7 +661,7 @@ proof fn lemma_homed_unfailed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     if !(n == 0 || n > a.len()) {
         if !(exists|x: Addr| #[trigger] heard_at(h, a, n, x) && revertible(h, cfg, l, a, x)) && !(exists|x: Addr| #[trigger] validated_by(h, a, n, x)
             && revertible(h, cfg, l, a, x)) {
-            lemma_homed_unfailed(h, cfg, l, a, to, (n - 1) as nat);
+            lemma_homed_revertible(h, cfg, l, a, to, (n - 1) as nat);
         }
     }
 }

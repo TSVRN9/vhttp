@@ -32,6 +32,7 @@ pub struct PathVal {
     pub taken: Seq<[u8; 8]>,
     pub past: Seq<([u8; 8], bool)>,
     pub lost: u8,
+    pub sent: Seq<([u8; 8], bool)>,
 }
 
 pub open spec fn val_of(p: SpecPath) -> PathVal {
@@ -46,6 +47,7 @@ pub open spec fn val_of(p: SpecPath) -> PathVal {
         taken: p.responses_taken,
         past: p.past,
         lost: p.lost,
+        sent: p.sent,
     }
 }
 
@@ -62,6 +64,7 @@ pub open spec fn val0() -> PathVal {
         taken: Seq::empty(),
         past: Seq::empty(),
         lost: 0,
+        sent: Seq::empty(),
     }
 }
 
@@ -117,11 +120,11 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
-        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, past: past_trim(v.past), lost: lost_trim(v.past, v.lost), ..v },
+        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, past: past_trim(v.past), lost: lost_trim(v.past, v.lost), sent: past_push(v.sent, (data, padded)), ..v },
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
-            let wide = v.mtu_ok || (cur && (v.challenge->0).2) || past_wide(v.past, x);
+            let wide = v.mtu_ok || past_wide(v.sent, x);
             let retire = !cur && !wide && !v.owed && (v.challenge matches Some(c) && !c.2);
             let older = !(v.state is Validated) && !cur && past_older(v.past, x, v.lost);
             PathVal {

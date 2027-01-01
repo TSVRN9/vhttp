@@ -98,6 +98,7 @@ pub open spec fn frame_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId,
     &&& b.ids() == a.ids()
     &&& a.wf() ==> b.wf()
     &&& forall|q: PathId| #[trigger] a.has(q) && a.state_spec(q) is Validated ==> b.state_spec(q) is Validated
+    &&& crate::path::stays_home(a, b)
     &&& match x.1 {
         SpecFrame::PathResponse(y) => resp_step(o, n, a, b, y),
         _ => paths_took(a, b, hs, path, seq![x.1]),
@@ -171,13 +172,53 @@ pub proof fn lemma_moved_chain(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathI
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
+/// `stays_home`, but that a packet of `fs` on `path` that did more than probe may have taken the connection there, usable or not.
+pub open spec fn homed(a: Paths, b: Paths, path: PathId, k: PacketKind, fs: Seq<SpecFrame>) -> bool {
+    b.active_spec() != a.active_spec() || crate::path::usable(a.path(a.active_spec())) ==> crate::path::usable(b.path(b.active_spec()))
+        || b.active_spec() == path && k is OneRtt && !super::conn_paths::frames_probe(fs)
+}
+
+/// Frames taken move no path but to a usable one.
+proof fn lemma_moved_stays(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
+    requires
+        frames_moved(o, n, a, b, hs, path, k, fs, now, tp),
+    ensures
+        crate::path::stays_home(a, b),
+    decreases fs.len(),
+{
+    reveal_with_fuel(frames_moved, 1);
+    if fs.len() > 0 {
+        let (m, p) = choose|m: LdRun, p: Paths| frames_moved(o, m, a, p, hs, path, k, fs.drop_last(), now, tp) && #[trigger] frame_moved(m, n, p, b, hs, path, (k, fs.last()), now, tp);
+        lemma_moved_stays(o, m, a, p, hs, path, k, fs.drop_last(), now, tp);
+    }
+}
+
+/// So does a packet processed, but for the one way a packet moves the connection.
+pub proof fn lemma_end_homed(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, p: SpecPlain, now: u64, tp: AckTp)
+    requires
+        pkt_end(o, n, a, b, hs, path, p, true, now, tp),
+    ensures
+        homed(a, b, path, p.kind, p.frames),
+{
+    reveal(pkt_end);
+    let (m, q) = choose|m: LdRun, q: Paths| gap(o, m, a, q, hs, path) && #[trigger] pkt_moved(m, n, q, b, hs, path, p.kind, p.frames, now, tp) && taken_facts(b, hs, path, p)
+        && taken_left(n, b, path, p);
+    reveal(pkt_moved);
+    let (m2, q2) = choose|m2: LdRun, q2: Paths| #[trigger] frames_moved(m, m2, q, q2, hs, path, p.kind, p.frames, now, tp) && ld_idle(m2, n) && paths_took(q2, b, hs, path, Seq::empty())
+        && b.ids() == q2.ids() && homed(q2, b, path, p.kind, p.frames);
+    lemma_moved_stays(m, m2, q, q2, hs, path, p.kind, p.frames, now, tp);
+}
+
 /// A whole packet processed, its frames and then what its record does: the frames moved recovery and the paths one by one
 /// (`frames_moved`), and after them recovery took only steps of no frame and the table only what a packet of no frames may
 /// (`paths_took`: no path validated but the handshake's, no challenge answered for that was not).
 #[verifier::opaque]
 pub open spec fn pkt_moved(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp) -> bool {
     &&& a.wf() ==> b.wf()
-    &&& exists|m: LdRun, p: Paths| #[trigger] frames_moved(o, m, a, p, hs, path, k, fs, now, tp) && ld_idle(m, n) && paths_took(p, b, hs, path, Seq::empty()) && b.ids() == p.ids()
+    &&& exists|m: LdRun, p: Paths| #[trigger] frames_moved(o, m, a, p, hs, path, k, fs, now, tp) && ld_idle(m, n) && paths_took(p, b, hs, path, Seq::empty()) && b.ids() == p.ids() && homed(p, b, path, k, fs)
 }
 
 pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b: Paths, hs: PathId, path: PathId, k: PacketKind, fs: Seq<SpecFrame>, now: u64, tp: AckTp)
@@ -187,6 +228,7 @@ pub proof fn lemma_pkt_moved(o: LdRun, m: LdRun, n: LdRun, a: Paths, p: Paths, b
         paths_took(p, b, hs, path, Seq::empty()),
         b.ids() == p.ids(),
         a.wf() ==> b.wf(),
+        homed(p, b, path, k, fs),
     ensures
         pkt_moved(o, n, a, b, hs, path, k, fs, now, tp),
 {
@@ -205,6 +247,8 @@ pub open spec fn gap(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, path: P
     &&& a.has(path) ==> b.ids() == a.ids()
     &&& a.wf() ==> b.wf()
     &&& gap_path(o, n, a, b, path)
+    // RFC 9000 §9.3.2: no move but to a usable path.
+    &&& crate::path::stays_home(a, b)
 }
 
 /// RFC 9002 A.1, RFC 9000 §9.4: the only estimator the steps from `o` to `n` start is that of the datagram's path, when the
@@ -431,7 +475,7 @@ pub proof fn lemma_end_split(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId,
     assert(b.ids() == q.ids()) by {
         reveal(pkt_moved);
         let (y, z) = choose|y: LdRun, z: Paths| #[trigger] frames_moved(m, y, q, z, hs, path, p.kind, p.frames, now, tp) && ld_idle(y, n) && paths_took(z, b, hs, path, Seq::empty())
-            && b.ids() == z.ids();
+            && b.ids() == z.ids() && homed(z, b, path, p.kind, p.frames);
         lemma_moved_ids(m, y, q, z, hs, path, p.kind, p.frames, now, tp);
     }
     lemma_end_of(m, n, q, b, hs, path, p, true, now, tp);
@@ -452,7 +496,7 @@ pub proof fn lemma_end_has(o: LdRun, n: LdRun, a: Paths, b: Paths, hs: PathId, p
             && taken_left(n, b, path, p);
         reveal(pkt_moved);
         let (m2, q2) = choose|m2: LdRun, q2: Paths| #[trigger] frames_moved(m, m2, q, q2, hs, path, p.kind, p.frames, now, tp) && ld_idle(m2, n) && paths_took(q2, b, hs, path, Seq::empty())
-            && b.ids() == q2.ids();
+            && b.ids() == q2.ids() && homed(q2, b, path, p.kind, p.frames);
         lemma_moved_ids(m, m2, q, q2, hs, path, p.kind, p.frames, now, tp);
         assert(q.has(x));
     }

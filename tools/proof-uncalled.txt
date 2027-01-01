@@ -74,11 +74,6 @@ shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable fro
 shell::sat_Units	spec sanity witness: Units' methods are satisfiable (design s7.3; timer and pump from QuicServerApi's slot steps), no caller by design
 shell::theorem_every_step_gated	theorem for review (catalog C10): over every run, what a stranger can make the server keep grows only on a packet that opened; the statement itself, so no caller
 shell::lemma_open_findings	the findings against server_ok still open (docs/areas/cl-mastercheck.md): each shows a bad history accepted, so nothing in the proof of the server can use it, no caller
-shell::lemma_history_counted	staged (row mm-late-answer): an answer in the history is one the acts count; for the induction of sends_settled, no caller yet (docs/areas/cl-recpaths.md)
-shell::lemma_lives_upto	staged (row mm-late-answer): live_told at every view; waits for sends_settled, no caller yet (docs/areas/cl-recpaths.md)
-shell::lemma_road_strayed	staged (row mm-rec-paths): a timer's unit that writes where it went keeps the road; for the timer's road step, no caller yet (docs/areas/cl-recpaths.md)
-shell::lemma_told_failed	staged (row mm-late-answer): a challenge timed past the clock has failed by the acts; for the failed arms of dg_left, no caller yet (docs/areas/cl-recpaths.md)
-shell::lemma_wait_over	staged (row mm-rec-paths): the converse of chal_told, for the failed arms of dg_left; no caller yet (docs/areas/cl-recpaths.md)
 shell::lemma_too_small	open work (row mm-path-act, item 3): its premises (2) to (5) are not proved of runs, so nothing calls it yet (docs/areas/cl-pathact.md)
 shell::lemma_clause_witnesses	spec sanity witnesses (RFC 9000 §8.2.4 master::answer_counts, §9.3.2 master::reverts_to_close): what the clauses allow (and token_lives::lemma_tokens_given, closed row aud-s5); no caller by design
 tls::lemma_u16_list_roundtrip	the only statement that rfc_u16_list accepts every encoded list (the converse, lemma_u16_list_canonical, is called); the server serializes no u16 list, so no caller
@@ -97,3 +92,4 @@ shell::lemma_road_stop	an arm of gone_ok for a client that moved, over the road 
 shell::lemma_road_timer_at	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_views_rtts	an arm of gone_ok for a client that moved, over the road premise (docs/areas/cl-gonemoved.md, row e5-deadlines)
 shell::lemma_moved_tls	gone_ok of a failed handshake of a client that moved; its caller waits for the road of tls_new_road and rtts_told at the views (row cl-gonemoved-tls-road)
+shell::lemma_reverts_past_a_small_path_allowed	non-vacuity witness: path_ok allows a revert past a path too small for 1200 bytes (RFC 9000 §14.2); no caller by design
