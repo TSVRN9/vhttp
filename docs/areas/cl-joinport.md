@@ -1,6 +1,7 @@
 # cl-joinport: phase-cl-joinlives (86f3125ad) ported onto phase-cl-batch15 (4b20d25de)
 
-The port verifies module by module; the merges listed at the end are not in it yet.
+The port verifies module by module. phase-land-paths' fix-ups, shutrest3, shutrest4 and asleep25 are merged in; the rest of the list
+at the end is not yet.
 
 ## Checked
 At d20550aac.
@@ -53,9 +54,25 @@ At d20550aac.
   `lemma_sent_wants`.
 - `tools/proof-uncalled.txt` is the tip's plus eight rows. joinlives' other rows name lemmas that are not here or that now have a caller.
 
+## Every shell module, after asleep25
+A whole-crate run by the coordinator of d20550aac with the fix-ups failed six functions: modules the port had never checked
+("changed modules and direct users" had missed them). So every shell module with code in it was run on seed 0, in five runs over
+the file list (588 modules; `critic::get`, `rfc9110` and `units_g` are no modules to Verus). What failed or was over 8M, and the fix:
+- `moved_over::lemma_token_frame`: `token_came` asks that a packet opened no later than the datagram gave the token. The acts before
+  a `Reset` are now known to be of no later event (`client_reset::reset_after`, ensured by `lemma_lift_resets`).
+- `critic::frames::lemma_timed_unit`: the critic's `timed` carries the timer step's two draw clauses.
+- `late_room::lemma_room_at_read`: `close_fits` counts by `bytes_close`.
+- `uses_tls` (`lemma_since_cut` never proved the token field; `lemma_tls_acts` over the limit), and over the limit or over 8M:
+  `paths_q_quiet::lemma_ending_unit_o`, `gone_probed_room::lemma_probed_room`, `took_read::lemma_packet_end` (seed 1),
+  `later_room::lemma_unfit_either`, `shut_owes::lemma_close_sent_in`, `chal_live_run::lemma_sent_step` and `lemma_else_same`.
+
+asleep25 met the port in one place: its `long_pto` holds only of a client with one address, and our `gone_paths_took` proves
+`first_ended` of moving clients too, so `first_ended` asks `long_pto` under one address (`gone_first::long_at`).
+
 ## To merge after this, in order
-shutrest3 482449330, shutrest4 d82dbe395, asleep25 9e236ec58, pathact4 da15c4af2 (accepted head; was 1e5e15cba) (re-measure `Paths::on_response`,
+pathact4 5a9811046 (re-measure `Paths::on_response`,
 `lemma_path_open`, `sat_qs_rx_kp`, `receive_kept`, `lemma_pipe_grown` on five seeds), asleep26 5d08848df, recpaths16 317ef8e27, asleep27 f2f3a5f87, shutrest6 d71de3a6e,
 shutrest5 f93d4205e, recpaths17 ea568fc53 (road_left proved and gone; acts_left no longer takes held),
 sent1 1c6e77571 (aimed datagrams; `window_held` asks the path of closes alone),
-shutrest7 427fe8e2d (server fix in quic: a later ACK does not shorten the closing period), sent2 39175a6d6, asleep28 bfc79a897.
+shutrest7 427fe8e2d (server fix in quic: a later ACK does not shorten the closing period), sent3 a3c476ac4, asleep28 bfc79a897,
+shutrest9 6ea6dc3fd, sent4 c1930123e, asleep29 a7abe20e4, asleep30 593286efb.

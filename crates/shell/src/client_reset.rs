@@ -1442,6 +1442,29 @@ proof fn lemma_reset_placed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_placed_unit(h, cfg, run, units, k, c, whole(run, units, ls)[j], a, n);
 }
 
+/// The acts before the `Reset` that unit `k` put are of the history after that unit, which ends at the reset's datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_new_within(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int, c: ConnId, n: int)
+    requires
+        told_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == j,
+        0 <= i < led_of(run, units, k + 1).0.ls[j].acts.len(),
+        run[k + 1].hist.len() == n + 1,
+    ensures
+        crate::still::all_within(led_of(run, units, k + 1).0.ls[j].acts.take(i), n + 1),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+        reveal(told_run);
+    }
+    crate::shut_silent::lemma_acts_in(h, cfg, run, units, k + 1, c);
+    let a = led_of(run, units, k + 1).0.ls[j].acts;
+    assert forall|x: int| 0 <= x < i implies crate::still::within(#[trigger] a.take(i)[x], n + 1) by {
+        assert(crate::still::within(a[x], n + 1));
+    }
+}
+
 /// What the new view says of the life that unit `k` reset.
 #[verifier::spinoff_prover]
 proof fn lemma_reset_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, i: int) -> (c: ConnId)
@@ -1488,16 +1511,7 @@ proof fn lemma_reset_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }
     }
     lemma_added_right(h, h0, new, r2.0, c, j, i, t);
-    assert(crate::still::all_within(r2.0.ls[j].acts.take(i), n + 1)) by {
-        assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
-            reveal(told_run);
-        }
-        crate::shut_silent::lemma_acts_in(h, cfg, run, units, k + 1, c);
-        assert(new.hist.len() == n + 1);
-        assert forall|x: int| 0 <= x < i implies crate::still::within(#[trigger] r2.0.ls[j].acts.take(i)[x], n + 1) by {
-            assert(crate::still::within(r2.0.ls[j].acts[x], n + 1));
-        }
-    }
+    lemma_new_within(h, cfg, run, units, k, j, i, c, n);
     assert(r2.0.ls[j].acts == r2.0.ls[j].acts.take(i).push(Act::Reset { at: n }));
     assert(life_grows(r.0.ls[j], r2.0.ls[j]));
     lemma_before_new(r.0.ls[j], r2.0.ls[j], i, n);
