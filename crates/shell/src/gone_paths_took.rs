@@ -129,10 +129,17 @@ proof fn lemma_cut_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
             crate::home::lemma_home_push(h, q, y, w);
             crate::home::lemma_home_path(h, cfg, l, q, w);
             crate::home::lemma_home_path(h, cfg, l, a, w);
-            assert(p == 0 && path_slot(p) == path_slot(0));
+            assert(n.addrs.contains_key(p));
+            assert(p == 0);
             assert(kept_cut(h, cfg, l, a, f, false) == ptos_to(h, cfg, l, b, w)) by {
                 reveal(kept_cut);
             }
+            assert(z == w);
+            assert(path_slot(0) == 0) by (compute);
+            assert(3 * n.q.h3s.conn.v_pto_spec() == ptos_to(h, cfg, l, b, w));
+            assert(kept_cut(h, cfg, l, a, f, true) >= kept_cut(h, cfg, l, a, f, false));
+            assert(kept_upto(h, cfg, l, a, y->Opened_p.frames.len(), true) >= kept_cut(h, cfg, l, a, f, true));
+            assert(ended_for(h, cfg, l, a, true) == kept_upto(h, cfg, l, a, y->Opened_p.frames.len(), true));
         }
     }
 }
