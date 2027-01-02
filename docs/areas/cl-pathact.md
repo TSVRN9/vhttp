@@ -456,8 +456,13 @@ What the join needed: `quic` had to keep `path::stays_home` through pathact4's h
 `late_room::lemma_room_at_read` and `critic::cut_short::lemma_failed_is_given_up` needed a step each, and ten lemmas went over the cap in the
 joined context. Cures: `spinoff_prover` or `hide(server_ok_run)` taken out; `hide(unit_ok)` in `UnitsG::timer_unit`;
 `later_room::lemma_unfit_either` and `gone_probed_room::lemma_probed_room` by case; `gone_held::lemma_held_back` calls `lemma_unfit` from a
-lemma whose `requires` leave `held_close_at` out. No statement changed.
+lemma whose `requires` leave `held_close_at` out; `gone_probed_room::lemma_probed_earlier`, `gone_told::lemma_addrs_step` and
+`gone_kept::lemma_unit_ended` gave steps to lemmas of their own. No statement changed.
 
-Checked: seed 0, every `shell` module (in batches), `quic` `conn::{cids, rx}` and whole `quictls`; seeds 1-4, the `shell` modules the cures
-changed; `cargo test -p quic -p quictls -p shell`; `textgate`, `proof-callers`, `carryovers`. Red and left to the merge: `rfc-quantity`
+The first `Ready: db2fad7c5` was wrong: its seed runs were judged by exit code, and three of those lemmas were over 8M on some seed.
+`quick.sh CRATE/MOD` exits 0 with a function over the cap (the gate is the whole-crate run's); read the counts in
+`target/quick/CRATE.MOD.json`.
+
+Checked: seed 0, every `shell` module (in batches), `quic` `conn::{cids, rx}` and whole `quictls`; seeds 0-4, the `shell` modules the cures
+changed, largest 7.87M; `cargo test -p quic -p quictls -p shell`; `textgate`, `proof-callers`, `carryovers`. Red and left to the merge: `rfc-quantity`
 (digests of `quictls::api_spec::qs_ensures::{allowed_qs_superseded_err, allowed_qs_key_changes_err}` moved).
