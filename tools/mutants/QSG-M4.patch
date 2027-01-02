@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
-index 89dc732cf..295f93ff3 100644
+index 0a2393377..f49b992b3 100644
 --- a/crates/quictls/src/qsg/feed.rs
 +++ b/crates/quictls/src/qsg/feed.rs
-@@ -1473,7 +1473,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -1475,7 +1475,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
          let ghost v0 = self.view();
          self.drop_app(was);
          let ghost vf = self.view();

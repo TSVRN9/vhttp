@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rec_room.rs b/crates/quic/src/conn/rec_room.rs
-index 25b0172ea..cbdf3723d 100644
+index e09e0d381..3a2396dd9 100644
 --- a/crates/quic/src/conn/rec_room.rs
 +++ b/crates/quic/src/conn/rec_room.rs
-@@ -872,7 +872,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
-         assert(r0.view().space_count[1] == r0.store(h).ents().len());
-         assert(r0.view().space_count[2] == r0.store(o).ents().len());
-     }
--    let k = if rs.has_three_core(i) {
-+    let k = if !rs.store_empty_core(i) {
+@@ -1178,7 +1178,7 @@ fn rs_evict(rs: &mut RecSpaces, mad: u64, Tracked(bud): Tracked<&mut Budget>)
+     let ai = rs.has_five_core(i) && rs.largest_acked_core(i).is_some();
+     let ah = rs.has_five_core(h) && rs.largest_acked_core(h).is_some();
+     let ao = rs.has_five_core(o) && rs.largest_acked_core(o).is_some();
+-    let k = if ai {
++    let k = if rs.largest_acked_core(i).is_some() {
          i
-     } else if rs.has_three_core(h) {
+     } else if ah {
          h

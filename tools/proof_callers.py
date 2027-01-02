@@ -48,7 +48,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_names  # noqa: E402
 
-MAX_UNCALLED = 98  # lower this in the commit that deletes lines; raised by the merge of cl-gonemoved6, whose lemmas of a moved client wait for the road induction (rows mm-path-act, cl-gonemoved-tls-road)
+MAX_UNCALLED = 104  # lower this in the commit that deletes lines; 98 -> 104 with the port of cl-joinlives onto batch15: lemmas whose callers the two branches replaced wait for the road induction, or go (rows mm-rec-paths, mm-path-act, e5-deadlines)
 MAX_UNSHIPPED = 180  # the same for tools/proof-unshipped.txt
 LIST, HELD = 'tools/proof-uncalled.txt', 'tools/proof-unshipped.txt'
 MAX_PROVED = 17  # the same for tools/proved-unshipped.txt

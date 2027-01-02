@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 0c9ecdaa8..61fa06daf 100644
+index ae57026ac..98a8088d8 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -3756,7 +3756,7 @@ impl Connection {
+@@ -3840,7 +3840,7 @@ impl Connection {
              !ids ==> final(self).issued_g@ == old(self).issued_g@,
      {
          let t = if now > self.now { now } else { self.now };

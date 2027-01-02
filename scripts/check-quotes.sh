@@ -12,7 +12,7 @@ scopes=${3:-/dev/null}
 [ $# -gt 0 ] || scopes=$root/tools/quote-scopes.tsv
 [ -d "$spec" ] || { echo "check-quotes: no $spec" >&2; exit 1; }
 [ -d "$src" ] || { echo "check-quotes: no $src" >&2; exit 1; }
-out=$(find "$src" -name '*.rs' -not -path '*/target/*' -print0 | sort -z | xargs -0 python3 -I "$root/tools/check_quotes.py" --spec-dir "$spec" --scopes "$scopes") || {
+out=$(find "$src" -name '*.rs' -not -path '*/target/*' -print0 | sort -z | xargs -0 -s 1500000 python3 -I "$root/tools/check_quotes.py" --spec-dir "$spec" --scopes "$scopes") || {
     printf '%s\n' "$out" >&2
     echo "check-quotes: bad quotes (above)" >&2
     exit 1

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 498e8894c..c3a7669ab 100644
+index fd1d70399..b948e7601 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -2225,7 +2225,6 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+@@ -2272,7 +2272,6 @@ fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
          // ALPN first: §8.1's close is owed whatever else is wrong.
          if let Err(c) = check_alpn(alpn) {
              proof { Budget::ask(bud, 0); }

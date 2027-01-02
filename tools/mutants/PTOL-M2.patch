@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 1961bce0a..4ea2cc317 100644
+index ae57026ac..5fcedcc75 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
-@@ -2491,7 +2491,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
+@@ -2638,7 +2638,10 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
          lemma_by_refl(o0.ld(), c);
          crate::api_spec::ld_out::lemma_out_none(o0.ld(), o0.ld().steps.len() as int);
      }
