@@ -303,7 +303,7 @@ proof fn lemma_sat_rec_paths(z: SpecConn)
     }
 }
 
-/// Of one packet received none is before the last, and the handshake's path is held.
+/// With no Handshake packet received none is to be recorded, and the handshake's path is held.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_held(z: SpecConn)
     requires
@@ -327,8 +327,7 @@ proof fn lemma_sat_held(z: SpecConn)
 
 proof fn lemma_sat_logged(z: SpecConn)
     requires
-        z.rx_log.len() <= 1,
-        z.rx_log.len() > 0 ==> !(z.rx_log[0].p.kind is Handshake),
+        forall|j: int| 0 <= j < z.rx_log.len() ==> !((#[trigger] z.rx_log[j]).p.kind is Handshake),
         z.paths.paths.ids() == seq![0u64],
         z.hs.hs_path == 0,
         z.out_log.len() == 0 || z.out_log == seq![sat_ping()],

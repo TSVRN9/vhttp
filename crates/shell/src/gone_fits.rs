@@ -262,6 +262,58 @@ proof fn lemma_take_unasked(h: Seq<Ev>, c: Seq<Act>, i: int)
     }
 }
 
+proof fn lemma_unsent_asked(h: Seq<Ev>, b: Seq<Act>, x: Addr)
+    requires
+        asked_ever(h, unsent_to(h, b, x)),
+    ensures
+        asked_ever(h, b),
+    decreases b.len(),
+{
+    reveal(unsent_to);
+    if b.len() == 0 {
+        assert(unsent_to(h, b, x) =~= b);
+    } else {
+        let d = b.drop_last();
+        let cd = unsent_to(h, d, x);
+        if asked_ever(h, cd) {
+            lemma_unsent_asked(h, d, x);
+            lemma_asked_on(h, d, b);
+        } else {
+            assert(unsent_to(h, b, x) == cd || unsent_to(h, b, x) == cd.push(b.last()));
+            lemma_asked_pushed(h, cd, d, b.last());
+            assert(b =~= d.push(b.last()));
+        }
+    }
+}
+
+/// One act put behind other acts brings the same frames.
+proof fn lemma_asked_pushed(h: Seq<Ev>, cd: Seq<Act>, d: Seq<Act>, a: Act)
+    requires
+        !asked_ever(h, cd),
+        asked_ever(h, cd.push(a)),
+    ensures
+        asked_ever(h, d.push(a)),
+{
+    let (c, b) = (cd.push(a), d.push(a));
+    assert(c.drop_last() =~= cd);
+    assert(b.drop_last() =~= d);
+    let tail = match a {
+        Act::Sent { at, ps, .. } => frames_of(ev_now(h[at]), ev_peer(h[at]), ps),
+        _ => Seq::empty(),
+    };
+    assert(frames_out(h, c) == frames_out(h, cd) + tail);
+    assert(frames_out(h, b) == frames_out(h, d) + tail);
+    let n = choose|n: int| 0 <= n < frames_out(h, c).len() && (#[trigger] frames_out(h, c)[n]).f is PathChallenge;
+    if n < frames_out(h, cd).len() {
+        assert(frames_out(h, c)[n] == frames_out(h, cd)[n]);
+        assert(asked_ever(h, cd));
+    } else {
+        let m = n - frames_out(h, cd).len();
+        assert(frames_out(h, c)[n] == tail[m]);
+        assert(frames_out(h, b)[frames_out(h, d).len() + m] == tail[m]);
+    }
+}
+
 proof fn lemma_asked_on(h: Seq<Ev>, d: Seq<Act>, b: Seq<Act>)
     requires
         b.len() > 0,

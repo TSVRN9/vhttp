@@ -929,3 +929,11 @@ When the fn is dear after the calls' facts are all in hand, move the reasoning t
 is then the dear part, wrap each call in an exec fn whose `ensures` is one opaque predicate of what the lemma needs, and have the lemma
 take and reveal the predicates (`server::part_work`, cl-newid5: over 8M to 2.4M). One wrapper around both calls does not do it: their facts
 meet again in its own context (15M).
+
+## From cl-shutrest3
+
+- The same two-line step (`reveal(shut_unsaid)`, then `gone_ok`) took 0.4M in `gone_held` and over 12M in `gone_past`: when a trivial lemma is
+  dear, try it in a leaner module before cutting it further.
+- `strip(a) == strip(f)` in the same context as `whole(..)[j]` and `whole_of(..)[j]` looped. Put the facts about a view behind an opaque
+  predicate (`gone_stopped::slot_shown`) and the comparison in a lemma that sees nothing else.
+- `dev.sh` remembers the `hide`s it dropped for a set of targets, so its warning stays after the `hide` is gone. `quick.sh` is what tells.

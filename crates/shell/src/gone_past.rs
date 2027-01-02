@@ -8,6 +8,7 @@ use vstd::prelude::*;
 use crate::early_facts::*;
 use crate::early_view::lemma_early_view;
 use crate::exact::*;
+use crate::gone_closed::{lemma_before, lemma_home_stays};
 use crate::gone::*;
 use crate::gone_first::took_far;
 use crate::gone_held::*;
@@ -60,20 +61,6 @@ pub open spec fn read_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr, 
     &&& bytes_from(h, cfg, l, k as nat, x) <= u64::MAX / 4
 }
 
-/// A client that stayed at `x`: from the packet on the connection's path is that one.
-proof fn lemma_past_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr)
-    requires
-        crate::gone_idle::clocked(h, l),
-        one_address(h, l, x),
-        l.acts.len() > 0 && l.acts.last() is Gone,
-        0 <= s < l.acts.drop_last().len() && l.acts.drop_last()[s] is Opened,
-    ensures
-        crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
-{
-    crate::gone_closed::lemma_before(h, l, x);
-    crate::gone_closed::lemma_home_stays(h, cfg, l, l.acts.drop_last(), s + 1, x);
-}
-
 /// The first read at or past the end of the period came after the datagram that brought the packet, and the read before it was not past it.
 #[verifier::spinoff_prover]
 proof fn lemma_past_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr) -> (r: (int, int))
@@ -91,7 +78,7 @@ proof fn lemma_past_read(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, x: Addr) 
 {
     hide(kept_for);
     let e = l.acts.drop_last();
-    lemma_past_stays(h, cfg, l, s, x);
+    lemma_past_stays(h, cfg, l, l.acts.last()->Gone_at, s, x);
     lemma_held_over(h, cfg, l, s);
     let d = time_of(h, e.take(s + 1)) + kept_for(h, cfg, l, e.take(s + 1), false);
     let t = last_tick(e)->0;
@@ -188,8 +175,24 @@ proof fn lemma_past_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, n: int,
         gone_ok(h, cfg, l, l.acts.drop_last()),
 {
     lemma_unsent_parts(h, cfg, l, l.acts.drop_last(), l.acts.last()->Gone_at, s);
-    lemma_past_stays(h, cfg, l, s, x);
+    lemma_past_stays(h, cfg, l, l.acts.last()->Gone_at, s, x);
     lemma_held_waited(h, cfg, l, s, n);
+}
+
+/// At one address, the connection stayed where it was from the packet on.
+proof fn lemma_past_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, s: int, x: Addr)
+    requires
+        crate::gone_idle::clocked(h, l),
+        one_address(h, l, x),
+        unsent_at(h, cfg, l, l.acts.drop_last(), at, s),
+    ensures
+        l.acts.len() > 1,
+        crate::gone_closed::stays(h, cfg, l, l.acts.drop_last(), s + 1),
+{
+    let a = l.acts.drop_last();
+    assert(took_far(a, s));
+    lemma_before(h, l, x);
+    lemma_home_stays(h, cfg, l, a, s + 1, x);
 }
 
 proof fn lemma_unsent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int)
@@ -401,16 +404,25 @@ proof fn lemma_past_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: int, k: int,
     ensures
         gone_ok(h, cfg, l, l.acts.drop_last()),
 {
+    hide(kept_for);
     let a = l.acts.drop_last();
-    lemma_past_stays(h, cfg, l, s, x);
+    lemma_past_stays(h, cfg, l, l.acts.last()->Gone_at, s, x);
     lemma_held_over(h, cfg, l, s);
-    crate::gone_closed::lemma_before(h, l, x);
-    assert(current_path(h, cfg, l, a) == x) by {
-        crate::home::lemma_home_path(h, cfg, l, a, x);
-    }
-    assert(shut_unsaid(h, cfg, l, a, s + 1)) by {
-        reveal(shut_unsaid);
-    }
+    lemma_past_path(h, cfg, l, x);
+    crate::gone_held::lemma_unsaid_read(h, cfg, l, s, k, x);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_past_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
+    requires
+        crate::gone_idle::clocked(h, l),
+        one_address(h, l, x),
+        l.acts.len() > 1,
+    ensures
+        current_path(h, cfg, l, l.acts.drop_last()) == x,
+{
+    lemma_before(h, l, x);
+    crate::home::lemma_home_path(h, cfg, l, l.acts.drop_last(), x);
 }
 
 } // verus!

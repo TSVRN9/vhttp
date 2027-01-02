@@ -333,6 +333,26 @@ proof fn lemma_moved_ordered(old: SpecServer, u: Unit, new: SpecServer, w: World
     }
 }
 
+/// ... so of each life at the end.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_ordered_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
+    ensures
+        ordered(led_of(run, units, units.len() as int).0.ls[j].acts, run[units.len() as int].hist.len() as int),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    let n = units.len() as int;
+    let (w, at) = (led_of(run, units, n).0, run[n].hist.len() as int);
+    lemma_ordered_upto(h, cfg, run, units, n);
+    assert(all_ordered(w, at));
+    assert(ordered(w.ls[j].acts, at));
+}
+
 /// The order holds of every life at every view of a run.
 pub(crate) proof fn lemma_ordered_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
