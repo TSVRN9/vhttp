@@ -605,6 +605,42 @@ proof fn lemma_lives_else(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     }
 }
 
+/// The whole acts of that life, once the ledger has its acts as they were.
+#[verifier::spinoff_prover]
+proof fn lemma_else_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Transmit,
+        world_ok(run[k + 1], led_of(run, units, k + 1).0),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        led_of(run, units, k + 1).0.ls[led_of(run, units, k).0.who[c]].acts == led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts,
+        run[k].slots.contains_key(c),
+        run[k + 1].slots[c] == run[k].slots[c],
+        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]] == whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+{
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, g) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let j = w.who[c];
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k, k);
+    let fs = whole_of(run, units, k);
+    assert(j < fs.len()) by {
+        reveal(wholes);
+    }
+    assert(j < g.ls.len()) by {
+        reveal(world_ok);
+        assert(g.who.dom().contains(c));
+    }
+    lemma_whole_still(old, u, new, w, g, fs, c);
+    assert(whole_of(run, units, k + 1) == whole_next(old, u, new, w, g, fs));
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_else_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, e: ConnId, now: u64)
     requires
@@ -642,17 +678,8 @@ proof fn lemma_else_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(acts_next);
         reveal(moved_next);
     }
-    crate::woven::lemma_wholes_upto(h, cfg, run, units, k, k);
-    let fs = whole_of(run, units, k);
-    assert(j < fs.len()) by {
-        reveal(wholes);
-    }
-    assert(j < g.ls.len()) by {
-        reveal(world_ok);
-        assert(g.who.dom().contains(c));
-    }
-    lemma_whole_still(old, u, new, w, g, fs, c);
-    assert(whole_of(run, units, k + 1) == whole_next(old, u, new, w, g, fs));
+    assert(g.who.contains_key(c) && g.who[c] == j && g.ls[j].acts == w.ls[j].acts);
+    lemma_else_whole(h, cfg, run, units, k, c);
 }
 
 /// The acts of a life that a transmit does not touch.
