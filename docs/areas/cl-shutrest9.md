@@ -37,6 +37,16 @@ does includes these acts already.
 the packet's act stands next to the acts before the unit (`after_first`) is false once the backlog sends again: it has to allow recovery's
 acts before it, and `gone_lead` and `early_facts` read it.
 
+What that case has to show, read from the code and not yet tried:
+
+- `gone_first::first_ended` bounds the PTO of the connection after the unit by `ended_for` of the acts before the packet. For a pump these
+  have to take in the backlog step's acts (`woven::pump_acts`): `Counted` always, and `Persist`, which resets `min_rtt`, when a lost batch is
+  done. Whether the bound holds without them is not known.
+- So `counts_seen` is needed at the slot between the backlog step and TLS's calls (`fed_cut`'s `m`), a state no view of the run has. The
+  home invariant is proved across a whole unit only.
+- `lemma_slot_first`, `lemma_slot_log` and `lemma_slot_pto` are stated over `receive_step`, and each needs a pump's form.
+- Where the backlog is empty, torn down or of an old generation (`pump_acts` empty), only the last item is needed.
+
 ## Checked
 
 At a24c07bf0 (the narrowed `fed_kept`): the `shell` modules changed and their users (38 modules), seeds 0 to 4, 916 verified, 0 errors each,
