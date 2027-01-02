@@ -72,6 +72,7 @@ pub open spec fn failing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
     &&& unproven(h, a, x, n)
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_failed_gives(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> (n: int)
     requires
         path_failed(h, cfg, l, a, x),
@@ -85,10 +86,27 @@ proof fn lemma_failed_gives(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
         &&& forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t)
         &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     };
-    reveal(wait_of);
-    reveal(quiet_after);
-    reveal(unproven);
+    assert(wait_of(h, cfg, l, a, x, n) == waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)) by {
+        reveal(wait_of);
+    }
+    lemma_quiet_of(h, a, x, n, wait_of(h, cfg, l, a, x, n));
+    assert(unproven(h, a, x, n)) by {
+        reveal(unproven);
+    }
+    // the ensures, one by one (rlimit: together they ran out on two seeds)
+    assert(0 <= n < a.len() && ask_met(h, a, n, x, false));
+    assert(failing(h, cfg, l, a, x, n));
+    assert(wait_of(h, cfg, l, a, x, n) <= time_of(h, a));
     n
+}
+
+proof fn lemma_quiet_of(h: Seq<Ev>, a: Seq<Act>, x: Addr, n: int, t: int)
+    requires
+        forall|i: int| n < i < a.len() ==> !#[trigger] ask_met(h, a, i, x, true) && !came_from(h, a, i, x, t),
+    ensures
+        quiet_after(h, a, x, n, t),
+{
+    reveal(quiet_after);
 }
 
 proof fn lemma_failed_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: int)
