@@ -1401,7 +1401,6 @@ proof fn lemma_views_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 {
     hide(server_ok_run);
     hide(led_of);
-    hide(whole_of);
     let end = units.len() as int;
     crate::woven::lemma_wholes_upto(h, cfg, run, units, k, k);
     crate::woven::lemma_wholes_upto(h, cfg, run, units, k + 1, k + 1);
