@@ -1776,6 +1776,7 @@ pub proof fn lemma_unit_preserves_transmit(
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
+    reveal(crate::flushed::swept_at);
     let (r0, u0) = lemma_sends_run(v, run, units, slot, now, mid);
     let s = Unit::Slot { c: slot };
     assert(none_new(v, mid));

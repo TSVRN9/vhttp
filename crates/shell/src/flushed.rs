@@ -36,6 +36,7 @@ pub open spec fn spent_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: Con
 }
 
 /// Step `k` is that poll and step `k + 1` the poll of `c`'s CID updates after it.
+#[verifier::opaque]
 pub open spec fn swept_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
     &&& spent_at(run, units, k, c)
     &&& units[k + 1] == (Unit::Slot { c })
@@ -223,6 +224,7 @@ pub proof fn lemma_flushed_synced(run: Seq<SpecServer>, units: Seq<Unit>, n: int
     ensures
         tokens_synced(run[n]),
 {
+    reveal(swept_at);
     reveal(flushed);
     reveal(tokens_synced);
     assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies run[n].slots[c].q.v_conn_spec().v_tokens_in_sync() by {
@@ -247,6 +249,7 @@ pub proof fn lemma_flushed_settled(run: Seq<SpecServer>, units: Seq<Unit>, n: in
     ensures
         forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) ==> run[n].slots[c].q.v_conn_spec().v_updates_spec().len() == 0,
 {
+    reveal(swept_at);
     reveal(flushed);
     assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies run[n].slots[c].q.v_conn_spec().v_updates_spec().len() == 0 by {
         let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
@@ -355,6 +358,7 @@ pub proof fn lemma_flushed_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run:
     ensures
         flushed(run, units, n),
 {
+    reveal(swept_at);
     reveal(flushed);
     assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies exists|k: int|
         0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c] by {
@@ -401,6 +405,7 @@ pub proof fn lemma_flushed_but_on(
     ensures
         flushed_but(run, units, run.len() - 1, t),
 {
+    reveal(swept_at);
     reveal(ran);
     reveal(crate::compose::ran_part);
     reveal(explained);

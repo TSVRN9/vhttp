@@ -5179,7 +5179,6 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
         U::capped() ==> final(b).asked() <= old(b).asked() + m_drain() + m_unit_transmit(grown(old(u).view().hist, final(u).view().hist)),
         grown(old(u).view().hist, final(u).view().hist) <= MAX_POLL_DGRAMS,
 {
-    hide(x_timer);
     let t = r0.0;
     let ghost v3 = u.view();
     proof {

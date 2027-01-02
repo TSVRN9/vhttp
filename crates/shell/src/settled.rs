@@ -335,6 +335,7 @@ pub(crate) proof fn lemma_flushed_empty(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
     ensures
         none_waiting(run[n].slots[c].q),
 {
+    reveal(crate::flushed::swept_at);
     reveal(flushed);
     let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
     assert(unit_ok(run[k], units[k], run[k + 1]));
@@ -355,6 +356,7 @@ pub(crate) proof fn lemma_flushed_but_empty(h: Seq<Ev>, cfg: SpecConfig, run: Se
     ensures
         none_waiting(run[n].slots[c].q),
 {
+    reveal(crate::flushed::swept_at);
     reveal(flushed_but);
     let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
     assert(unit_ok(run[k], units[k], run[k + 1]));
@@ -396,6 +398,7 @@ proof fn lemma_flushed_none(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: C
     ensures
         owes_none(run[n].slots[c].q),
 {
+    reveal(crate::flushed::swept_at);
     reveal(flushed);
     let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
     let (a, b) = (run[k + 1].slots[c].q, run[k + 2].slots[c].q);
