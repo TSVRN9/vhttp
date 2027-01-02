@@ -501,22 +501,6 @@ proof fn lemma_token_frame(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, t: int, at: int
     assert(crate::master::token_given_by(h, a, m, t));
 }
 
-/// The frames of a prefix of the acts are the first of theirs.
-proof fn lemma_frames_first(h: Seq<Ev>, a: Seq<Act>, n: int)
-    requires
-        0 <= n <= a.len(),
-    ensures
-        frames_in(h, a.take(n)).is_prefix_of(frames_in(h, a)),
-    decreases a.len() - n,
-{
-    if n < a.len() {
-        lemma_frames_first(h, a, n + 1);
-        assert(a.take(n + 1).drop_last() =~= a.take(n));
-    } else {
-        assert(a.take(n) =~= a);
-    }
-}
-
 /// So its life was over, with that reason.
 #[verifier::spinoff_prover]
 pub proof fn lemma_over_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
