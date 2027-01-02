@@ -16,7 +16,7 @@ use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
 use crate::path::newest;
 #[cfg(verus_keep_ghost)]
-use crate::path::{lost_push, lost_trim, past_has, past_older, past_push, past_trim, past_wide, PAST_CAP};
+use crate::path::{lost_push, lost_trim, past_has, past_older, past_push, past_trim, past_wide, MAX_PAST, PAST_CAP};
 
 verus! {
 
@@ -774,6 +774,203 @@ pub proof fn theorem_amp_rfc9000_8_1(t: Seq<AmpEv>, n: int)
     assert(u.drop_last() =~= t.take(n));
     assert(u.last() == t[n]);
     assert(!validated_in(u));
+}
+
+// ---- §14.2: a challenge of 1200 bytes stays taken until one such is answered.
+
+/// What the path still answers for, oldest first: the kept challenges, then the one out.
+pub open spec fn still_kept(v: PathVal) -> Seq<([u8; 8], bool)> {
+    match v.challenge {
+        Some(c) if !v.owed => v.past.push((c.0, c.2)),
+        _ => v.past,
+    }
+}
+
+/// Each challenge of 1200 bytes among the newest sent is still kept, no older there than among the sent, unless the path
+/// takes 1200 bytes.
+#[verifier::opaque]
+pub open spec fn wide_ring(v: PathVal) -> bool {
+    &&& v.past.len() <= PAST_CAP
+    &&& v.sent.len() <= PAST_CAP
+    &&& !v.mtu_ok ==> forall|i: int| 0 <= i < v.sent.len() && (#[trigger] v.sent[i]).1 ==> kept_as(still_kept(v), v.sent[i].0, v.sent.len() - i)
+}
+
+/// `d` is in `s`, at most `n` from its end.
+pub open spec fn kept_as(s: Seq<([u8; 8], bool)>, d: [u8; 8], n: int) -> bool {
+    exists|j: int| 0 <= j < s.len() && (#[trigger] s[j]).0 == d && s.len() - j <= n
+}
+
+/// One more kept: what is at most `PAST_CAP` from the end stays.
+proof fn lemma_kept_push(s: Seq<([u8; 8], bool)>, e: ([u8; 8], bool), d: [u8; 8], n: int)
+    requires
+        s.len() <= PAST_CAP,
+        n <= PAST_CAP,
+        kept_as(s.push(e), d, n),
+    ensures
+        kept_as(past_push(s, e), d, n),
+{
+    let k = s.push(e);
+    let j = choose|j: int| 0 <= j < k.len() && (#[trigger] k[j]).0 == d && k.len() - j <= n;
+    let r = past_push(s, e);
+    if s.len() < PAST_CAP {
+        assert(r[j] == k[j]);
+    } else {
+        assert(r[j - 1] == k[j]);
+    }
+}
+
+proof fn lemma_wide_step(v: PathVal, e: AmpEv)
+    requires
+        wide_ring(v),
+        val_may(v, e),
+    ensures
+        wide_ring(val_step(v, e)),
+{
+    reveal(wide_ring);
+    let w = val_step(v, e);
+    if !w.mtu_ok {
+        assert(!v.mtu_ok);
+        assert forall|i: int| 0 <= i < w.sent.len() && (#[trigger] w.sent[i]).1 implies kept_as(still_kept(w), w.sent[i].0, w.sent.len() - i) by {
+            let d = w.sent[i].0;
+            let n = w.sent.len() - i;
+            match e {
+                AmpEv::Asked { data, padded, .. } => {
+                    let k = still_kept(w);
+                    if i == w.sent.len() - 1 {
+                        assert(k[k.len() - 1].0 == d);
+                    } else {
+                        let o = if v.sent.len() < PAST_CAP { i } else { i + 1 };
+                        assert(v.sent[o] == w.sent[i]);
+                        assert(v.sent.len() - o == n - 1);
+                        assert(kept_as(v.past, d, n - 1));
+                        let j = choose|j: int| 0 <= j < v.past.len() && (#[trigger] v.past[j]).0 == d && v.past.len() - j <= n - 1;
+                        if v.past.len() > MAX_PAST {
+                            assert(k[j - 1] == v.past[j]);
+                        } else {
+                            assert(k[j] == v.past[j]);
+                        }
+                    }
+                },
+                AmpEv::Started { .. } => {
+                    assert(v.sent[i] == w.sent[i]);
+                    assert(kept_as(still_kept(v), d, n));
+                    match v.challenge {
+                        Some(c) if !v.owed => lemma_kept_push(v.past, (c.0, c.2), d, n),
+                        _ => {},
+                    }
+                },
+                AmpEv::Expired { .. } => {
+                    assert(v.sent[i] == w.sent[i]);
+                    assert(kept_as(still_kept(v), d, n));
+                    let c = v.challenge->0;
+                    lemma_kept_push(v.past, (c.0, c.2), d, n);
+                },
+                AmpEv::Answered(x) => {
+                    assert(v.sent[i] == w.sent[i]);
+                    assert(kept_as(still_kept(v), d, n));
+                    // A padded answer would show the size.
+                    assert(!past_wide(v.sent, x));
+                    assert(w.sent.contains((d, true)));
+                    let s = still_kept(v);
+                    let j = choose|j: int| 0 <= j < s.len() && (#[trigger] s[j]).0 == d && s.len() - j <= n;
+                    match v.challenge {
+                        Some(c) if !v.owed => {
+                            if c.0 == x {
+                                assert(j < v.past.len());
+                                assert(still_kept(w)[j] == s[j]);
+                            } else if !c.2 {
+                                lemma_kept_push(v.past, (c.0, c.2), d, n);
+                            }
+                        },
+                        _ => {},
+                    }
+                },
+                _ => {
+                    assert(v.sent[i] == w.sent[i]);
+                    assert(kept_as(still_kept(v), d, n));
+                },
+            }
+        }
+    }
+}
+
+proof fn lemma_wide_run(t: Seq<AmpEv>)
+    requires
+        run_may(t),
+    ensures
+        wide_ring(val_run(t)),
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        reveal(wide_ring);
+    } else {
+        lemma_wide_run(t.drop_last());
+        lemma_wide_step(val_run(t.drop_last()), t.last());
+    }
+}
+
+/// What was sent changes by a send alone, and `mtu_ok` is never taken back.
+proof fn lemma_sizes_run(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        super::path_heard::tr_grew(a, b),
+        forall|n: int| a.len() <= n < b.len() ==> !(#[trigger] b[n] is Asked),
+    ensures
+        val_run(b).sent == val_run(a).sent,
+        val_run(a).mtu_ok ==> val_run(b).mtu_ok,
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        assert(super::path_heard::tr_grew(a, b.drop_last()));
+        assert forall|n: int| a.len() <= n < b.drop_last().len() implies !(#[trigger] b.drop_last()[n] is Asked) by {
+            assert(b.drop_last()[n] == b[n]);
+        }
+        lemma_sizes_run(a, b.drop_last());
+        assert(!(b[b.len() - 1] is Asked));
+    }
+}
+
+/// ... said of two states of a path.
+pub proof fn lemma_sizes_grew(p: SpecPath, r: SpecPath)
+    requires
+        path_ran(p),
+        path_ran(r),
+        super::path_heard::tr_grew(p.amp_trace, r.amp_trace),
+        forall|n: int| p.amp_trace.len() <= n < r.amp_trace.len() ==> !(#[trigger] r.amp_trace[n] is Asked),
+    ensures
+        crate::conn::size_kept(p, r),
+{
+    reveal(path_ran);
+    lemma_sizes_run(p.amp_trace, r.amp_trace);
+    assert(val_run(p.amp_trace) == val_of(p));
+    assert(val_run(r.amp_trace) == val_of(r));
+}
+
+/// RFC 9000 §14.2: while a path has not shown that it takes 1200 bytes, it still takes the data of each of the newest
+/// challenges it sent in a datagram of that size.
+pub proof fn lemma_wide_taken(p: SpecPath, d: [u8; 8])
+    requires
+        path_ran(p),
+        crate::path::past_wide(p.sent, d),
+        !p.mtu_ok,
+    ensures
+        crate::path::takes(p, d),
+{
+    reveal(path_ran);
+    lemma_wide_run(p.amp_trace);
+    reveal(wide_ring);
+    let v = val_run(p.amp_trace);
+    assert(v == val_of(p));
+    let i = choose|i: int| 0 <= i < v.sent.len() && v.sent[i] == (d, true);
+    assert(v.sent[i].1);
+    assert(kept_as(still_kept(v), d, v.sent.len() - i));
+    let s = still_kept(v);
+    let j = choose|j: int| 0 <= j < s.len() && (#[trigger] s[j]).0 == d && s.len() - j <= v.sent.len() - i;
+    if j < v.past.len() {
+        assert(v.past[j] == s[j]);
+        assert(v.past.contains((d, s[j].1)));
+    }
 }
 
 } // verus!

@@ -6544,6 +6544,31 @@ impl Connection {
         }
     }
 
+    /// A challenge owed on `q` changes nothing that a path answers for.
+    proof fn lemma_asked_same(a: crate::path::Paths, b: crate::path::Paths, q: PathId)
+        requires
+            a.has(q),
+            b.has(q),
+            b.path(q).owed,
+            b.path(q).sent == a.path(q).sent,
+            b.path(q).state is Validated == (a.path(q).state is Validated),
+            forall|d: [u8; 8]| #[trigger] crate::path::takes(b.path(q), d) ==> crate::path::takes(a.path(q), d),
+            forall|r: PathId| r != q ==> #[trigger] b.path(r) == a.path(r),
+            forall|r: PathId| r != q ==> #[trigger] b.has(r) == a.has(r),
+        ensures
+            crate::api_spec::path_heard::chals_held(a, b),
+    {
+        assert forall|r: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(a, r), crate::conn::known_path(b, r)) by {
+            if r == q {
+                let (x, y) = (a.path(q), b.path(q));
+                assert(y.owed && y.sent == x.sent && y.state is Validated == x.state is Validated);
+            } else {
+                assert(b.path(r) == a.path(r));
+                assert(b.has(r) == a.has(r));
+            }
+        }
+    }
+
     /// Starts a challenge on `q` from the next slice of `rand`, if one is left.
     #[verifier::spinoff_prover]
     pub(super) fn challenge_path(&mut self, q: PathId, now: u64, rand: &[u8; RAND_LEN])
@@ -6619,18 +6644,10 @@ impl Connection {
                 assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
                 crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
                 assert(o.paths.wf()) by { reveal(parts::wf_parts); }
-                assert forall|r: PathId| crate::conn::chal_same(#[trigger] crate::conn::known_path(o.paths, r), crate::conn::known_path(self.paths, r)) by {
-                    if r == q {
-                        let (x, y) = (o.paths.path(q), self.paths.path(q));
-                        assert(y.owed && y.sent == x.sent && y.state is Validated == x.state is Validated);
-                        assert forall|d: [u8; 8]| #[trigger] crate::path::takes(y, d) implies crate::path::takes(x, d) by {
-                            assert(crate::path::past_has(y.past, d));
-                        }
-                    } else {
-                        assert(self.paths.path(r) == o.paths.path(r));
-                        assert(self.paths.has(r) == o.paths.has(r));
-                    }
+                assert forall|d: [u8; 8]| #[trigger] crate::path::takes(self.paths.path(q), d) implies crate::path::takes(o.paths.path(q), d) by {
+                    assert(crate::path::past_has(self.paths.path(q).past, d));
                 }
+                Connection::lemma_asked_same(o.paths, self.paths, q);
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
                 Connection::lemma_probes_step(o, *self, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
                 if o.paths.path(q).challenge is None {

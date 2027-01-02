@@ -285,6 +285,7 @@ proof fn lemma_sat_one_slot(r: crate::api_spec::ld_run::LdRun)
 }
 
 /// The handshake's path is held, and each of the one controller's slots is a path's.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_rec_paths(z: SpecConn)
     requires
         z.paths.paths.ids() == seq![0u64],

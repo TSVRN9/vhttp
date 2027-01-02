@@ -1382,6 +1382,8 @@ impl SpecConn {
 
     /// What `on_timeout(now, ..)` guarantees of `self`, from `o`.
     pub closed spec fn v_timed_out(&self, o: SpecConn, now: u64) -> bool {
+        // §14.2: a timer sends nothing, and takes back no path's size
+        &&& crate::api_spec::path_heard::sizes_kept(o.paths.paths, self.paths.paths)
         // P15 (§9.3.2, §14.2), in every phase: the active path's challenge expired, so the active path
         // is usable.
         &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now) ==> usable(

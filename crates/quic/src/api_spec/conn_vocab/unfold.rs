@@ -1680,6 +1680,7 @@ pub proof fn lemma_unfold_v_td_pending(this: SpecConn)
 pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_timed_out(o, now) == ({
+            &&& crate::api_spec::path_heard::sizes_kept(o.paths.paths, this.paths.paths)
             &&& expired(o.paths.paths.path(o.paths.paths.active_spec()), now) ==> usable(
                 this.paths.paths.path(this.paths.paths.active_spec()),
             ) || this.lc.lc.phase_spec() is Closed

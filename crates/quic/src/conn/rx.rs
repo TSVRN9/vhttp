@@ -4180,6 +4180,7 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
+        hide(Connection::frames_judged);  // revealed where the loop ends early (rlimit)
         *retired = false;
         let ghost fs = frames@;
         let ghost b0 = bud.n();
@@ -4679,9 +4680,12 @@ impl Connection {
                     assert forall|q: PathId| #[trigger] p.has(q) && !(p.state_spec(q) is Validated) && b2.state_spec(q) is Validated implies crate::path::sole_taker(p, q, d) by {
                         assert(b.has(q));
                     }
-                    assert forall|q: PathId| #[trigger] p.has(q) && crate::path::sole_taker(p, q, d) implies b2.state_spec(q) is Validated by {
+                    assert forall|q: PathId| #[trigger] p.has(q) && crate::path::sole_taker(p, q, d) implies b2.state_spec(q) is Validated
+                        && (crate::path::past_wide(p.path(q).sent, d) ==> b2.path(q).mtu_ok) by {
                         assert(b.has(q));
                         assert(b.state_spec(q) is Validated);
+                        assert(b2.has(q));
+                        assert(path_idle(known_path(b, q), b2.path(q)));
                     }
                     assert forall|q: PathId| #[trigger] b2.has(q) && crate::path::answers(b2.path(q), d) implies crate::path::sent_elsewhere(p, q, d) by {
                         assert(b.has(q));

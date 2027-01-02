@@ -51,11 +51,19 @@ pub open spec fn chal_same(p: SpecPath, r: SpecPath) -> bool {
     &&& forall|d: [u8; 8]| #[trigger] crate::path::recent(r, d) <==> crate::path::recent(p, d)
 }
 
+/// §14.2: what was sent, and what showed that the path takes 1200 bytes, stay. Apart from `chal_same`: the facts of a
+/// packet taken and of a timer need it, not those of a send.
+pub open spec fn size_kept(p: SpecPath, r: SpecPath) -> bool {
+    &&& r.sent == p.sent
+    &&& p.mtu_ok ==> r.mtu_ok
+}
+
 /// A path `p` left alone by the PATH frames' rules: nothing recorded, nothing owed, no new sent challenge.
 pub open spec fn path_idle(p: SpecPath, r: SpecPath) -> bool {
     &&& r.challenges_rcvd == p.challenges_rcvd
     &&& r.responses == p.responses
     &&& chal_same(p, r)
+    &&& size_kept(p, r)
 }
 
 pub open spec fn paths_idle(o: crate::path::Paths, c: crate::path::Paths) -> bool {
@@ -67,6 +75,7 @@ pub open spec fn path_took(p: SpecPath, r: SpecPath, ch: Seq<Seq<u8>>, fs: Seq<S
     &&& data_views(r.challenges_rcvd) == data_views(p.challenges_rcvd) + ch
     &&& data_views(r.responses) == owed_cap(data_views(p.responses) + ch)
     &&& chal_same(p, r)
+    &&& size_kept(p, r)
     &&& !hs && r.state is Validated && !(p.state is Validated) ==> answered_in(p, fs)
 }
 
@@ -78,11 +87,15 @@ pub open spec fn out_unanswered(o: crate::path::Paths, c: crate::path::Paths, fs
 }
 
 /// RFC 9000 §8.2.3: a PATH_RESPONSE of `fs` whose data a path of `c` still answers for validated that path, where the
-/// path was the data's sole taker (`path::sole_taker`; else the answer is told of no challenge, §8.2.1).
+/// path was the data's sole taker (`path::sole_taker`; else the answer is told of no challenge, §8.2.1). §14.2: where
+/// the data went in 1200 bytes on that path and on no other, it takes 1200 bytes, whether the challenge was still kept or
+/// an answer had come before.
 #[verifier::opaque]
 pub open spec fn resp_landed(o: crate::path::Paths, c: crate::path::Paths, fs: Seq<SpecFrame>) -> bool {
-    forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::takes(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
+    &&& forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::takes(c.path(q), d) && fs.contains(SpecFrame::PathResponse(d@))
         ==> c.state_spec(q) is Validated || !crate::path::sole_taker(o, q, d)
+    &&& forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::past_wide(known_path(o, q).sent, d) && fs.contains(SpecFrame::PathResponse(d@))
+        && !crate::path::sent_elsewhere(o, q, d) ==> c.path(q).mtu_ok
 }
 
 /// The sole taker of `d` stays it while its path still takes `d`, over paths that are as `chal_same` has them.
@@ -326,6 +339,19 @@ pub(super) proof fn lemma_took_response(o: crate::path::Paths, c: crate::path::P
             assert(fs[0] == SpecFrame::PathResponse(d@));
             assert(d =~= a);
         }
+        assert forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::past_wide(known_path(o, q).sent, d) && fs.contains(SpecFrame::PathResponse(d@))
+            && !crate::path::sent_elsewhere(o, q, d) implies c.path(q).mtu_ok by {
+            assert(fs[0] == SpecFrame::PathResponse(d@));
+            assert(d =~= a);
+            assert(o.has(q));
+            assert(chal_same(known_path(o, q), c.path(q)));
+            if !o.path(q).mtu_ok {
+                assert(crate::path::path_ok(o.path(q)));
+                crate::api_spec::path_run::lemma_wide_taken(o.path(q), d);
+                assert(crate::path::recent(o.path(q), d));
+                assert(crate::path::sole_taker(o, q, d));
+            }
+        }
     }
     assert forall|q: PathId| #[trigger] c.has(q) implies path_took(known_path(o, q), c.path(q), Seq::empty(), fs, q == hs) by {
         let p = known_path(o, q);
@@ -444,6 +470,34 @@ proof fn lemma_landed_cat(a: crate::path::Paths, b: crate::path::Paths, c: crate
             }
         }
     }
+    assert forall|q: PathId, d: [u8; 8]| c.has(q) && #[trigger] crate::path::past_wide(known_path(a, q).sent, d) && fs.contains(SpecFrame::PathResponse(d@))
+        && !crate::path::sent_elsewhere(a, q, d) implies c.path(q).mtu_ok by {
+        assert(a.has(q));
+        assert(b.has(q));
+        assert forall|r: PathId| #[trigger] b.has(r) implies chal_same(known_path(a, r), b.path(r)) by {
+            assert(path_took(known_path(a, r), b.path(r), if r == path {
+                challenges_in(f1)
+            } else {
+                Seq::empty()
+            }, f1, r == hs));
+        }
+        assert(chal_same(known_path(a, q), b.path(q)));
+        assert(chal_same(known_path(b, q), c.path(q)));
+        let j = choose|j: int| 0 <= j < fs.len() && fs[j] == SpecFrame::PathResponse(d@);
+        if j < f1.len() {
+            assert(f1[j] == fs[j]);
+            assert(b.path(q).mtu_ok);
+        } else {
+            assert(f2[j - f1.len()] == fs[j]);
+            assert(crate::path::past_wide(known_path(b, q).sent, d));
+            if crate::path::sent_elsewhere(b, q, d) {
+                let r = choose|r: PathId| r != q && #[trigger] b.has(r) && crate::path::recent(b.path(r), d);
+                assert(chal_same(known_path(a, r), b.path(r)));
+                assert(crate::path::recent(known_path(a, r), d));
+                assert(a.has(r));
+            }
+        }
+    }
 }
 
 /// What a taking of frames says of the paths, one by one, and of the PATH_RESPONSEs.
@@ -453,8 +507,16 @@ pub proof fn lemma_took_landed(o: crate::path::Paths, c: crate::path::Paths, hs:
     ensures
         forall|q: PathId| #[trigger] c.has(q) ==> chal_same(known_path(o, q), c.path(q)),
         resp_landed(o, c, fs),
+        crate::api_spec::path_heard::sizes_kept(o, c),
 {
     reveal(paths_took);
+    assert forall|q: PathId| o.has(q) && #[trigger] c.has(q) implies size_kept(o.path(q), c.path(q)) by {
+        assert(path_took(known_path(o, q), c.path(q), if q == path {
+            challenges_in(fs)
+        } else {
+            Seq::empty()
+        }, fs, q == hs));
+    }
     assert forall|q: PathId| #[trigger] c.has(q) implies chal_same(known_path(o, q), c.path(q)) by {
         assert(path_took(known_path(o, q), c.path(q), if q == path {
             challenges_in(fs)
@@ -538,7 +600,7 @@ impl Connection {
         ensures
             Connection::frames_took(o, o, path, fs, 0),
     {
-        reveal(Connection::frames_took);
+            reveal(Connection::frames_took);
         lemma_took_idle(o.paths, o.paths, o.hs_path, path);
         lemma_streams_took_same(o.streams, Seq::empty());
         assert(fs.take(0) =~= Seq::<SpecFrame>::empty());
@@ -808,7 +870,7 @@ impl Connection {
             o.dgram_took(o, path, ps, Seq::empty()),
             forall|p: SpecPlain| #[trigger] Connection::packet_took(o, o, path, p, false),
     {
-        reveal(Connection::dgram_took);
+            reveal(Connection::dgram_took);
         reveal(Connection::packet_took);
         lemma_took_idle(o.paths, o.paths, o.hs_path, path);
         lemma_streams_took_same(o.streams, Seq::empty());

@@ -133,6 +133,10 @@ pub open spec fn takes_fed(a: SpecConn, b: SpecConn) -> bool {
     // and the challenge it answers is out no more, on a validated path too, but where another path had sent the same data
     &&& forall|q: PathId, d: [u8; 8]| b.paths.paths.has(q) && #[trigger] crate::path::answers(b.paths.paths.path(q), d) && got_resp(a, b, d)
         ==> crate::path::sent_elsewhere(a.paths.paths, q, d)
+    &&& super::path_heard::sizes_kept(a.paths.paths, b.paths.paths)
+    // RFC 9000 §14.2: an answer to a challenge of 1200 bytes that only this path sent showed that it takes them
+    &&& forall|q: PathId, d: [u8; 8]| b.paths.paths.has(q) && #[trigger] crate::path::past_wide(crate::conn::known_path(a.paths.paths, q).sent, d)
+        && got_resp(a, b, d) && !crate::path::sent_elsewhere(a.paths.paths, q, d) ==> b.paths.paths.path(q).mtu_ok
 }
 
 /// What another path had sent among its newest over paths that are as `chal_same` has them, it had sent before.
@@ -167,6 +171,7 @@ proof fn lemma_takes_quiet(a: SpecConn, b: SpecConn)
         b.hs.hs_path == a.hs.hs_path,
         b.rx_log == a.rx_log,
         forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), b.paths.paths.path(q)),
+        super::path_heard::sizes_kept(a.paths.paths, b.paths.paths),
     ensures
         takes_fed(a, b),
 {
@@ -201,6 +206,17 @@ pub proof fn lemma_takes_unsent(a: SpecConn, b: SpecConn)
             crate::path::lemma_recent_sent(x.path(q), d);
             crate::path::lemma_recent_sent(y.path(q), d);
             assert(x.path(q).amp_trace == y.path(q).amp_trace);
+        }
+    }
+    assert forall|q: PathId| x.has(q) && #[trigger] y.has(q) implies crate::conn::size_kept(x.path(q), y.path(q)) by {
+        assert(crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)));
+        x.lemma_wf();
+        y.lemma_wf();
+        assert(x.ever(q) && y.ever(q));
+        assert(tr(y, q) == tr(x, q));
+        assert(crate::path::path_ok(x.path(q)) && crate::path::path_ok(y.path(q)));
+        assert(super::path_run::val_of(x.path(q)) == super::path_run::val_of(y.path(q))) by {
+            reveal(super::path_run::path_ran);
         }
     }
     lemma_takes_quiet(a, b);
@@ -265,6 +281,25 @@ proof fn lemma_takes_trans(a: SpecConn, m: SpecConn, b: SpecConn)
         } else {
             assert(got_resp(m, b, d));
             lemma_elsewhere_before(x, y, q, d);
+        }
+    }
+    assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::past_wide(crate::conn::known_path(x, q).sent, d) && got_resp(a, b, d)
+        && !crate::path::sent_elsewhere(x, q, d) implies z.path(q).mtu_ok by {
+        assert(x.has(q));
+        assert(y.has(q));
+        assert(crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)));
+        assert(crate::conn::chal_same(crate::conn::known_path(y, q), z.path(q)));
+        assert(crate::path::past_wide(crate::conn::known_path(y, q).sent, d));
+        let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
+        if k < m.rx_log.len() {
+            assert(b.rx_log.take(m.rx_log.len() as int)[k] == b.rx_log[k]);
+            assert(answers(m.rx_log[k], d@));
+            assert(got_resp(a, m, d));
+        } else {
+            assert(got_resp(m, b, d));
+            if crate::path::sent_elsewhere(y, q, d) {
+                lemma_elsewhere_before(x, y, q, d);
+            }
         }
     }
 }
@@ -404,6 +439,13 @@ proof fn lemma_takes_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize
         assert(crate::conn::out_unanswered(x, z, fs));
         reveal(crate::conn::out_unanswered);
     }
+    assert forall|q: PathId, d: [u8; 8]| z.has(q) && #[trigger] crate::path::past_wide(crate::conn::known_path(x, q).sent, d) && got_resp(a, b, d)
+        && !crate::path::sent_elsewhere(x, q, d) implies z.path(q).mtu_ok by {
+        let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] answers(b.rx_log[k], d@);
+        let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());
+        assert(b.rx_log[k] == crate::rfc_conn::marked_pkts(path, t, sent, ps, took)[k - a.rx_log.len()]);
+        lemma_marked_taken(path, t, sent, ps, took, k - a.rx_log.len(), SpecFrame::PathResponse(d@));
+    }
     assert forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake implies b.rx_log[k].path == a.hs.hs_path by {
         let (t, sent) = (crate::rfc_conn::rx_time(a, now), a.out_log.len());
         assert(b.rx_log[k] == crate::rfc_conn::marked_pkts(path, t, sent, ps, took)[k - a.rx_log.len()]);
@@ -531,6 +573,23 @@ pub proof fn lemma_fed_unheld(a: SpecConn, b: SpecConn, p: PathId, n: nat)
     super::conn_counted::lemma_counted_none(a, b, Some(p));
 }
 
+/// Histories grow over two stretches one after the other.
+proof fn lemma_trs_grew(p: crate::path::Paths, q: crate::path::Paths, r: crate::path::Paths)
+    requires
+        forall|i: PathId| tr_grew(tr(p, i), #[trigger] tr(q, i)),
+        forall|i: PathId| tr_grew(tr(q, i), #[trigger] tr(r, i)),
+    ensures
+        forall|i: PathId| tr_grew(tr(p, i), #[trigger] tr(r, i)),
+{
+    assert forall|i: PathId| tr_grew(tr(p, i), #[trigger] tr(r, i)) by {
+        assert(tr_grew(tr(p, i), tr(q, i)));
+        assert(tr_grew(tr(q, i), tr(r, i)));
+        assert forall|m: int| 0 <= m < tr(p, i).len() implies #[trigger] tr(r, i)[m] == tr(p, i)[m] by {
+            assert(tr(q, i)[m] == tr(p, i)[m]);
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat, m: nat)
     requires
@@ -580,13 +639,7 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     assert forall|i: PathId| #[trigger] r.ever(i) implies p.ever(i) || path == Some(i) by {
         assert(q.ever(i) || path == Some(i));
     }
-    assert forall|i: PathId| tr_grew(tr(p, i), #[trigger] tr(r, i)) by {
-        assert(tr_grew(tr(p, i), tr(q, i)));
-        assert(tr_grew(tr(q, i), tr(r, i)));
-        assert forall|m: int| 0 <= m < tr(p, i).len() implies #[trigger] tr(r, i)[m] == tr(p, i)[m] by {
-            assert(tr(q, i)[m] == tr(p, i)[m]);
-        }
-    }
+    lemma_trs_grew(p, q, r);
     assert(super::conn_counted::counted_fed(a, c, path, n + m)) by {
         super::conn_counted::lemma_counted_trans(a, b, c, path, n, m);
     }
@@ -654,6 +707,7 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
         reveal(paths_step);
         assert(crate::conn::chal_same(crate::conn::known_path(a.paths.paths, q), crate::conn::known_path(b.paths.paths, q)));
     }
+    super::conn_vocab::unfold::lemma_unfold_v_timed_out(b, a, now);
     lemma_takes_quiet(a, b);
     reveal(conn_fed);
     reveal(crate::conn::conn_rec_kept);

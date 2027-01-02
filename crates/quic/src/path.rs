@@ -875,7 +875,8 @@ pub open spec fn response_taken(o: Paths, c: Paths, y: Seq<u8>) -> bool {
 
 pub open spec fn response_data(o: Paths, c: Paths, a: [u8; 8]) -> bool {
     &&& forall|q: PathId| #[trigger] o.has(q) && !(o.state_spec(q) is Validated) && c.state_spec(q) is Validated ==> sole_taker(o, q, a)
-    &&& forall|q: PathId| #[trigger] o.has(q) && sole_taker(o, q, a) ==> c.state_spec(q) is Validated
+    // §14.2: and the size its datagram showed
+    &&& forall|q: PathId| #[trigger] o.has(q) && sole_taker(o, q, a) ==> c.state_spec(q) is Validated && (past_wide(o.path(q).sent, a) ==> c.path(q).mtu_ok)
     // a challenge with that data is out no more, but where another path had sent it too and it was nobody's
     &&& forall|q: PathId| #[trigger] c.has(q) && answers(c.path(q), a) ==> sent_elsewhere(o, q, a)
 }
