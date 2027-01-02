@@ -4,7 +4,14 @@ The port verifies module by module. phase-land-paths' fix-ups, shutrest3, shutre
 at the end is not yet.
 
 ## Checked
-At d20550aac.
+At 1166fc6c9:
+- every shell module with code (590), seed 0, in five runs: 0 errors, nothing over 7.94M.
+- the 31 shell modules changed since d20550aac, and the modules run with them, seeds 1-4: nothing over 8M (`client_reset` after
+  its last split: seeds 0-4).
+- `cargo test --locked --workspace` passes; the text gates and `cargo check --all-targets --all-features` pass.
+- not run: any crate whole, ct-check, mutants; quic since d20550aac but for `conn_vocab::sat` (the one file changed), seeds 0-4.
+
+At d20550aac:
 - quic and quictls whole, seeds 0-4 (`scripts/rlimit-seeds.sh`). quictls passes (dearest 7.8M). quic had one fn over, `lemma_path_open`
   (8.5M, seed 2); it was split after the run and its module alone passes on seeds 0-4. quic was not run whole again.
 - The 133 changed shell modules in one run, seeds 0-4 (no whole-crate run: the coordinator's). Seeds 1-4 each found fns over 8M, all cut
@@ -21,9 +28,7 @@ At d20550aac.
   as they were.
 
 ## State of the gates
-- `scripts/proof-callers.sh` fails on the count alone (104 lines, `MAX_UNCALLED` = 98), and the rfc-quantity check on the allow list's digest
-  (joinlives' `allowed_qs_tp_err` line and its quictls vouch digests, which ask for a re-review). Both are left to the merge.
-- `scripts/carryovers.sh` and `scripts/requirements.sh` cannot walk their ratchets on this machine: the clone is shallow.
+All pass at 1166fc6c9, with `MAX_UNCALLED` and the digests as phase-land-paths set them.
 
 ## Open
 1. The new connection ID of a connection short of one is proved only where its redraw is not due and every timer so far had a fresh part
@@ -57,7 +62,7 @@ At d20550aac.
 ## Every shell module, after asleep25
 A whole-crate run by the coordinator of d20550aac with the fix-ups failed six functions: modules the port had never checked
 ("changed modules and direct users" had missed them). So every shell module with code in it was run on seed 0, in five runs over
-the file list (588 modules; `critic::get`, `rfc9110` and `units_g` are no modules to Verus). What failed or was over 8M, and the fix:
+the file list (590 modules; `critic::get`, `rfc9110` and `units_g` are no modules to Verus). What failed or was over 8M, and the fix:
 - `moved_over::lemma_token_frame`: `token_came` asks that a packet opened no later than the datagram gave the token. The acts before
   a `Reset` are now known to be of no later event (`client_reset::reset_after`, ensured by `lemma_lift_resets`).
 - `critic::frames::lemma_timed_unit`: the critic's `timed` carries the timer step's two draw clauses.
