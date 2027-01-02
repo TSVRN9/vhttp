@@ -446,3 +446,18 @@ left the path's `mtu_ok` set. Per step `quic` has it (`api_spec::conn_fed::takes
 is proved of runs only under `chal_run::sends_settled` (row mm-rec-paths), so `too_small` of a run is no better than that premise. By
 reading, not proved: the shorter form is one run invariant, `mtu_failed` => `too_small`, set where the challenge expires
 (`chal_live::lemma_live_failed` gives `path_failed`, and with `validated` that is `too_small`), in place of the facts at the last view.
+
+## cl-pathact5: the merge of phase-cl-recpaths17
+
+`phase-cl-recpaths17` (c08255b97) is merged over the accepted phase-cl-pathact4 (439b988e5). Its `settled_joined::lemma_joined_run` proves
+`chal_run::sends_settled` of runs, which "Item (3)" took to be unproved.
+
+What the join needed: `quic` had to keep `path::stays_home` through pathact4's holder-only ID paths (`conn::cids`, `conn::rx`); in `shell`,
+`late_room::lemma_room_at_read` and `critic::cut_short::lemma_failed_is_given_up` needed a step each, and ten lemmas went over the cap in the
+joined context. Cures: `spinoff_prover` or `hide(server_ok_run)` taken out; `hide(unit_ok)` in `UnitsG::timer_unit`;
+`later_room::lemma_unfit_either` and `gone_probed_room::lemma_probed_room` by case; `gone_held::lemma_held_back` calls `lemma_unfit` from a
+lemma whose `requires` leave `held_close_at` out. No statement changed.
+
+Checked: seed 0, every `shell` module (in batches), `quic` `conn::{cids, rx}` and whole `quictls`; seeds 1-4, the `shell` modules the cures
+changed; `cargo test -p quic -p quictls -p shell`; `textgate`, `proof-callers`, `carryovers`. Red and left to the merge: `rfc-quantity`
+(digests of `quictls::api_spec::qs_ensures::{allowed_qs_superseded_err, allowed_qs_key_changes_err}` moved).
