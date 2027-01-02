@@ -44,7 +44,7 @@ seed() {
     cargo clean -q -p "$crate" --target-dir "$tdir/verus-partial" || fail "cargo clean -p $crate failed"
     # A failing seed still writes its JSON (FAIL rows); rlseeds.py reads every seed before it judges.
     # shellcheck disable=SC2086 # $vf is a word list
-    (cd "crates/$crate" && cargo verus focus $vf -- --rlimit 4 --no-cheating --smt-option smt.random_seed="$i" --output-json --time-expanded "$@") \
+    (cd "crates/$crate" && cargo verus focus $vf -- --rlimit 4 --no-cheating ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} --smt-option smt.random_seed="$i" --output-json --time-expanded "$@") \
         > "$out/seed-$i.json" 2> "$out/seed-$i.err" || { bad="$bad $i"; return 0; }
 }
 if [ "$n" -gt 1 ]; then

@@ -53,7 +53,7 @@ for c in "$@"; do
         cp "$out/seeds/$n/seed-0.json" "$out/$n.json" || fail "$n: no seed-0.json"
     else
         # shellcheck disable=SC2086 # $vf is a word list
-        (cd "$c" && cargo verus focus $vf -- --rlimit 4 --no-cheating --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
+        (cd "$c" && cargo verus focus $vf -- --rlimit 4 --no-cheating ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
     fi
     case $n in quic|quictls|byteq|shell|loader|textgate) lim="--max $cap" ;; *) lim= ;; esac
     # shellcheck disable=SC2086 # $lim is an option and its value, or empty
