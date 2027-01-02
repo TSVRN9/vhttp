@@ -112,6 +112,7 @@ pub(crate) open spec fn took_in(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     &&& p == u64::MAX || 3 * p >= ended_for(g, cfg, l, q.push(o), false)
     &&& app_kept(g, cfg, l, q.push(o), run[m + 1].slots[c].q.h3s.conn)
     &&& crate::gone_first::long_at(g, cfg, l, q, o, run[m + 1].slots[c])
+    &&& crate::gone_first::app_closing(run[m + 1].slots[c].q.h3s.conn) ==> crate::gone_first::whole_pto(g, cfg, l, q, o, run[m + 1].slots[c])
     &&& quictls::ends::ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, false)
 }
 

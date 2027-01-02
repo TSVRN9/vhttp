@@ -141,7 +141,7 @@ pub(crate) proof fn lemma_one_path(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
 /// The unit `m` that ended the connection, by the history `g` of view `i`: the acts `f` until then say how long it is kept, three of the
 /// PTO the unit left, and its period ends that long after the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_ended_deadline(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int, x: Addr)
+pub(crate) proof fn lemma_ended_deadline(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, i: int, m: int, c: ConnId, v: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -158,6 +158,7 @@ proof fn lemma_ended_deadline(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             let (a, b) = (run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn);
             &&& 3 * b.v_pto_spec() == kept_for(g, cfg, ms[j], f, false)
             &&& time_of(g, f) == run[m].last_now
+            &&& crate::gone_exact::same_end(g, cfg, ms[j], whole_of(run, units, m)[j], f)
             &&& b.v_phase_spec() is Closing || b.v_phase_spec() is Draining ==> b.lc.lc.deadline_spec() == Some(spec_sat_add(
                 quic::api_spec::ld_run::clamped(run[m].last_now, a.now), spec_sat3(b.v_pto_spec())))
         }),

@@ -193,7 +193,7 @@ pub(crate) proof fn lemma_took_unended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Spe
     lemma_rest(h, g, cfg, z, ls[j], a, y, s, v);
 }
 
-/// The packet that ends the connection was not among the acts of the view the ending unit began at: those had nothing that had to end it.
+/// The act that ends the connection, the packet or a `Read` of it, was not among the acts of the view the ending unit began at: those had nothing that had to end it.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_took_not_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, i: int, m: int, c: ConnId,
     v: int, j: int, x: Addr, s: int)
@@ -213,7 +213,6 @@ pub(crate) proof fn lemma_took_not_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<
         reads_heard(h, ms[j]),
         tps_as(led_of(run, units, i).0, ms),
         stayed(h, led_of(run, units, i).0, j, x),
-        took_far(led_of(run, units, i).0.ls[j].acts, v),
         v < led_of(run, units, m).0.ls[j].acts.len(),
         ({
             let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
@@ -223,7 +222,7 @@ pub(crate) proof fn lemma_took_not_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<
             &&& all_within(a, g.len() as int)
             &&& a.is_prefix_of(ms[j].acts)
             &&& 0 < s < a.len() && strip(b.take(v)) == strip(a.take(s))
-            &&& blank(b[v]) == blank(a[s]) && a[s] is Opened
+            &&& blank(b[v]) == blank(a[s]) && (a[s] is Opened || a[s] is Read) && (b[v] is Opened || b[v] is Read)
             &&& 0 < v < b.len()
             &&& closed_by_them(g, a.take(s + 1)) || must_close(g, cfg, ms[j], a.take(s + 1))
         }),
@@ -242,7 +241,9 @@ pub(crate) proof fn lemma_took_not_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<
     assert(strip(b.take(v + 1)) == strip(p)) by {
         assert(b.take(v + 1).drop_last() =~= b.take(v) && p.drop_last() =~= a.take(s));
         assert(b.take(v + 1).last() == b[v] && p.last() == a[s]);
-        assert(!is_rec(a[s]) && !is_rec(b[v]));
+        assert(!is_rec(a[s]) && !is_rec(b[v])) by {
+            assert(a[s] is Opened || a[s] is Read);
+        }
     }
     assert(alike(z, ls[j], p, q)) by {
         lemma_took_alike(z, ls[j], a, b, y, s + 1, v + 1);

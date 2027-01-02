@@ -395,6 +395,11 @@ pub open spec fn long_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
         q, y, n)
 }
 
+/// With path 0 alone, three of the PTO that the packet left, where all its frames were taken, are no more than what they give.
+pub open spec fn whole_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot) -> bool {
+    (forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0) ==> 3 * n.q.h3s.conn.v_pto_spec() <= kept_for(h, cfg, l, q.push(y), false)
+}
+
 /// What such a call left: `y` is the packet, after the whole acts `q`.
 #[verifier::opaque]
 pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, now: u64) -> bool {
@@ -403,6 +408,7 @@ pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     // HTTP/3 closed for what the packet brought, or the AEAD's limits were met: all its frames had been taken
     &&& whole_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
     &&& long_at(h, cfg, l, q, y, n)
+    &&& app_closing(n.q.h3s.conn) ==> whole_pto(h, cfg, l, q, y, n)
     &&& ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false)
 }
 
@@ -431,6 +437,7 @@ proof fn lemma_first_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
             &&& p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
             &&& f == y->Opened_p.frames.len() ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
         }),
+        f == y->Opened_p.frames.len() ==> whole_pto(h, cfg, l, q, y, n),
         long_pto(h, cfg, l, q, y, n),
 {
     let (a, b) = (s.q.h3s.conn, n.q.h3s.conn);
@@ -607,6 +614,7 @@ proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
             &&& p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
             &&& whole_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
         }),
+        app_closing(n.q.h3s.conn) ==> whole_pto(h, cfg, l, q, y, n),
         long_pto(h, cfg, l, q, y, n),
 {
     hide(tp_is);

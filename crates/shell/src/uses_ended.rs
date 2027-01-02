@@ -296,6 +296,7 @@ pub(crate) open spec fn ended_cut(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     &&& led_of(r2, u2, i).0.who[c] == j
     &&& led_of(r2, u2, m) == led_of(run, units, m) && led_of(r2, u2, m + 1) == led_of(run, units, m + 1)
     &&& whole_of(r2, u2, m + 1)[j] == whole_of(run, units, m + 1)[j]
+    &&& whole_of(r2, u2, m)[j] == whole_of(run, units, m)[j]
     &&& led_of(r2, u2, i) == led_of(run, units, i)
     &&& last_word(led_of(r2, u2, i).0.ls[j].acts, v, led_of(r2, u2, m).0.ls[j].acts.len())
     &&& tps_as(led_of(r2, u2, m).0, ms)
