@@ -383,7 +383,7 @@ proof fn lemma_call_held(p: SpecQuicServer, q: SpecQuicServer, now: u64, pto: u6
 
 /// A unit that is no `transmit` of slot `c` calls its connection once at most, at the time last read.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_call(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub(crate) proof fn lemma_unit_call(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -572,7 +572,7 @@ pub open spec fn ends_at(chain: Seq<SpecQuicServer>, p: SpecQuicServer, q: SpecQ
 }
 
 /// The chain of a `transmit` unit of slot `c`, from the slot before to the slot after.
-proof fn lemma_unit_sends(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (chain: Seq<SpecQuicServer>)
+pub(crate) proof fn lemma_unit_sends(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (chain: Seq<SpecQuicServer>)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -675,7 +675,7 @@ proof fn lemma_other_unit_held(old: SpecServer, u: Unit, new: SpecServer, c: Con
 // =====================================================================================================================
 
 /// No view's connection is ahead of the clock.
-proof fn lemma_view_clock(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub(crate) proof fn lemma_view_clock(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < run.len(),

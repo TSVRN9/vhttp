@@ -79,17 +79,18 @@ proof fn lemma_ending_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, b: Se
     assert(ending(h, cfg, l, b));
 }
 
-/// The run cut at view `i` says of the units before it what the run says.
-proof fn lemma_since_cut(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
+/// A slot stays over the same views of the run cut at view `i`, and those views and their units are the run's.
+proof fn lemma_stays_cut(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
     requires
         run.len() == units.len() + 1,
         0 <= k <= i <= units.len(),
     ensures
-        since(cut(run, units, i).0, cut(run, units, i).1, k, c) == since(run, units, k, c),
+        forall|v: int| 0 <= v < k ==> #[trigger] stays(cut(run, units, i).0, c, v, k) == stays(run, c, v, k),
+        forall|v: int| 0 <= v < k ==> #[trigger] cut(run, units, i).0[v] == run[v] && cut(run, units, i).0[v + 1] == run[v + 1] && cut(run, units,
+            i).1[v] == units[v],
 {
     let (r2, u2) = cut(run, units, i);
-    assert forall|v: int| 0 <= v < k implies #[trigger] stays(r2, c, v, k) == stays(run, c, v, k) && r2[v] == run[v] && r2[v + 1] == run[v + 1] && u2[v]
-        == units[v] by {
+    assert forall|v: int| 0 <= v < k implies #[trigger] stays(r2, c, v, k) == stays(run, c, v, k) by {
         assert forall|w: int| v <= w <= k implies #[trigger] r2[w] == run[w] by {}
         if stays(run, c, v, k) {
             assert forall|w: int| v <= w <= k implies (#[trigger] r2[w]).slots.contains_key(c) by {
@@ -102,24 +103,80 @@ proof fn lemma_since_cut(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int,
             }
         }
     }
-    let (h1, h2) = (held_since(run, units, k, c), held_since(r2, u2, k, c));
-    if h1 {
+}
+
+proof fn lemma_held_cut(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
+    requires
+        run.len() == units.len() + 1,
+        0 <= k <= i <= units.len(),
+    ensures
+        held_since(cut(run, units, i).0, cut(run, units, i).1, k, c) == held_since(run, units, k, c),
+{
+    let r2 = cut(run, units, i).0;
+    let u2 = cut(run, units, i).1;
+    lemma_stays_cut(run, units, i, k, c);
+    if held_since(run, units, k, c) {
         let v = choose|v: int| 0 <= v < k && stays(run, c, v, k) && #[trigger] holds_back(run[v], units[v], c);
         assert(stays(r2, c, v, k) && holds_back(r2[v], u2[v], c));
     }
-    if h2 {
+    if held_since(r2, u2, k, c) {
         let v = choose|v: int| 0 <= v < k && stays(r2, c, v, k) && #[trigger] holds_back(r2[v], u2[v], c);
         assert(stays(run, c, v, k) && holds_back(run[v], units[v], c));
     }
-    let (t1, t2) = (timed_since(run, units, k, c), timed_since(r2, u2, k, c));
-    if t1 {
+}
+
+proof fn lemma_timed_cut(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
+    requires
+        run.len() == units.len() + 1,
+        0 <= k <= i <= units.len(),
+    ensures
+        timed_since(cut(run, units, i).0, cut(run, units, i).1, k, c) == timed_since(run, units, k, c),
+{
+    let r2 = cut(run, units, i).0;
+    let u2 = cut(run, units, i).1;
+    lemma_stays_cut(run, units, i, k, c);
+    if timed_since(run, units, k, c) {
         let v = choose|v: int| 0 <= v < k && stays(run, c, v, k) && #[trigger] times_out(run[v], units[v], run[v + 1], c);
         assert(stays(r2, c, v, k) && times_out(r2[v], u2[v], r2[v + 1], c));
     }
-    if t2 {
+    if timed_since(r2, u2, k, c) {
         let v = choose|v: int| 0 <= v < k && stays(r2, c, v, k) && #[trigger] times_out(r2[v], u2[v], r2[v + 1], c);
         assert(stays(run, c, v, k) && times_out(run[v], units[v], run[v + 1], c));
     }
+}
+
+proof fn lemma_tok_cut(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
+    requires
+        run.len() == units.len() + 1,
+        0 <= k <= i <= units.len(),
+    ensures
+        tok_since(cut(run, units, i).0, cut(run, units, i).1, k, c) == tok_since(run, units, k, c),
+{
+    let r2 = cut(run, units, i).0;
+    let u2 = cut(run, units, i).1;
+    lemma_stays_cut(run, units, i, k, c);
+    reveal(tok_since);
+    if tok_since(run, units, k, c) {
+        let v = choose|v: int| 0 <= v < k && stays(run, c, v, k) && #[trigger] tok_unit(run[v], units[v], run[v + 1], c);
+        assert(stays(r2, c, v, k) && tok_unit(r2[v], u2[v], r2[v + 1], c));
+    }
+    if tok_since(r2, u2, k, c) {
+        let v = choose|v: int| 0 <= v < k && stays(r2, c, v, k) && #[trigger] tok_unit(r2[v], u2[v], r2[v + 1], c);
+        assert(stays(run, c, v, k) && tok_unit(run[v], units[v], run[v + 1], c));
+    }
+}
+
+/// The run cut at view `i` says of the units before it what the run says.
+proof fn lemma_since_cut(run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
+    requires
+        run.len() == units.len() + 1,
+        0 <= k <= i <= units.len(),
+    ensures
+        since(cut(run, units, i).0, cut(run, units, i).1, k, c) == since(run, units, k, c),
+{
+    lemma_held_cut(run, units, i, k, c);
+    lemma_timed_cut(run, units, i, k, c);
+    lemma_tok_cut(run, units, i, k, c);
 }
 
 /// The same of what the state tells.
@@ -399,8 +456,6 @@ proof fn lemma_cut_base(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             &&& run.len() == units.len() + 1 && 0 <= i < units.len() && 0 <= m < i
         }),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     reveal(ended_pre);
     lemma_run_len(h, cfg, run, units);
     lemma_shut_cut(h, cfg, run, units, ms, i, m, c, j, x);
@@ -560,7 +615,7 @@ proof fn lemma_has_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// The acts of a view start as the life's do: with its first packet (split from `lemma_tls_acts` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_head_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, a: Seq<Act>)
+pub(crate) proof fn lemma_head_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, a: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -586,6 +641,55 @@ proof fn lemma_head_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     if n > 0 {
         assert(a.take(n)[0] == a[0]);
     }
+}
+
+/// The unit that ended the connection Closed at view `i`, and what the views around it say of slot `c`'s acts.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int) -> (m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        0 <= j < led_of(run, units, i).0.ls.len() && j < ls.len(),
+    ensures
+        ({
+            let (a, f) = (whole_of(run, units, i)[j], whole_of(run, units, m + 1)[j]);
+            &&& ends_unit(run, m, i, c)
+            &&& run_ok(h, cfg, run, units) && run_told(h, cfg, run, units, ls)
+            &&& f.len() <= a.len() && a.take(f.len() as int) == f && f.is_prefix_of(a)
+            &&& a.len() > 0 && led_of(run, units, i).0.ls[j].acts.len() > 0
+            &&& led_of(run, units, m + 1).0.who.contains_key(c) && led_of(run, units, m + 1).0.who[c] == j
+            &&& j < led_of(run, units, m + 1).0.ls.len() && j < whole_of(run, units, i).len() && j < whole_of(run, units, m + 1).len()
+        }),
+{
+    hide(server_ok_run);
+    let a = whole_of(run, units, i)[j];
+    let b = led_of(run, units, i).0.ls[j].acts;
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    assert(run_told(h, cfg, run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_run_len(h, cfg, run, units);
+    let m = lemma_ends_unit(h, cfg, run, units, i, c);
+    assert(run[m + 1].slots.contains_key(c)) by {
+        assert(stays(run, c, m + 1, i));
+    }
+    crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
+    lemma_has_life(h, cfg, run, units, m + 1, j);
+    lemma_has_life(h, cfg, run, units, i, j);
+    lemma_ender_acts(h, cfg, run, units, ls, i, m, c, j);
+    let f = whole_of(run, units, m + 1)[j];
+    assert(b.len() > 0 && a.len() > 0) by {
+        let b1 = led_of(run, units, m + 1).0.ls[j].acts;
+        assert(b.take(b1.len() as int).len() == b1.len());
+        assert(a.take(f.len() as int).len() == f.len());
+    }
+    m
 }
 
 /// The unit that ended it, and what the acts until then and until view `i` are.
@@ -634,27 +738,8 @@ proof fn lemma_tls_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     hide(server_ok_run);
     let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
     let (z, b) = (ms[j], led_of(run, units, i).0.ls[j].acts);
-    assert(run_ok(h, cfg, run, units)) by {
-        reveal(server_ok_run);
-    }
-    assert(run_told(h, cfg, run, units, ls)) by {
-        reveal(run_told);
-    }
-    lemma_run_len(h, cfg, run, units);
-    let m = lemma_ends_unit(h, cfg, run, units, i, c);
-    assert(run[m + 1].slots.contains_key(c)) by {
-        assert(stays(run, c, m + 1, i));
-    }
-    crate::gone_told::lemma_who_back(h, cfg, run, units, m + 1, i, c);
-    lemma_has_life(h, cfg, run, units, m + 1, j);
-    lemma_has_life(h, cfg, run, units, i, j);
-    lemma_ender_acts(h, cfg, run, units, ls, i, m, c, j);
+    let m = lemma_tls_start(h, cfg, run, units, ls, i, c, j);
     let f = whole_of(run, units, m + 1)[j];
-    assert(b.len() > 0 && a.len() > 0) by {
-        let b1 = led_of(run, units, m + 1).0.ls[j].acts;
-        assert(b.take(b1.len() as int).len() == b1.len());
-        assert(a.take(f.len() as int).len() == f.len());
-    }
     lemma_head_of(h, cfg, run, units, i, j, a);
     lemma_home_clocked(h, cfg, run, units, ls, i, j, z, a, x);
     lemma_mk_pre(h, cfg, run, units, ms, i, m, c, j, x, e);
@@ -826,7 +911,6 @@ proof fn lemma_tls_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
             end_at(g, cfg, ms[j], a, false) matches Some(t) && t <= time_of(g, a)
         }),
 {
-    hide(server_ok_run);
     let (g, a) = (run[i].hist, whole_of(run, units, i)[j]);
     let (z, b) = (ms[j], led_of(run, units, i).0.ls[j].acts);
     let m = lemma_tls_left(h, cfg, run, units, ls, ms, i, c, j, x, e);

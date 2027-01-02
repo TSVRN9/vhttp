@@ -91,6 +91,12 @@ pub(crate) proof fn lemma_took_case(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
     assert(0 < s < a.len()) by {
         assert(took_far(a, s));
     }
+    assert(closed_by_us(g, a.take(s)) is None) by {
+        if closed_by_us(g, a.take(s)) is Some {
+            crate::gone_wake::lemma_closed_stays(g, a, s, a.len() as int);
+            assert(a.take(a.len() as int) =~= a);
+        }
+    }
     lemma_took_unended(h, cfg, run, units, ls, ms, i, m, c, v, j, x, s);
     assert(unended_upto(g, cfg, z, a, e)) by {
         lemma_both(g, cfg, z, a, s, e);
@@ -132,7 +138,7 @@ proof fn lemma_both(g: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, s: int, e
 
 /// The slot held the connection before the unit that ended it: the packet `v` is its datagram's first, so it was not born of that one.
 #[verifier::spinoff_prover]
-proof fn lemma_was_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, m: int, c: ConnId, v: int, j: int)
+pub(crate) proof fn lemma_was_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, m: int, c: ConnId, v: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),

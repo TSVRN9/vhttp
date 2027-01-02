@@ -345,7 +345,8 @@ proof fn lemma_fold_unfed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log
 #[verifier::opaque]
 pub open spec fn led_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot) -> bool {
     let p = n.q.h3s.conn.v_pto_spec();
-    p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
+    &&& p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
+    &&& crate::gone_first::long_pto(h, cfg, l, q, y, n)
 }
 
 /// The period that the call began is no shorter than what the closing packet `y` asks, after the acts `q`, when the first `f` of its frames
@@ -381,6 +382,11 @@ proof fn lemma_led_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     let a = q.push(y);
     assert(a.last() == y);
     lemma_upto_bounds(h, cfg, l, a, f, y->Opened_p.frames.len());
+    crate::gone_took::lemma_left_long(h, cfg, l, q, y, f, x);
+    crate::gone_took::lemma_upto_cut(h, cfg, l, a, f, y->Opened_p.frames.len());
+    if forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0 {
+        crate::pto_one::lemma_pto_one(n);
+    }
     reveal(led_pto);
 }
 

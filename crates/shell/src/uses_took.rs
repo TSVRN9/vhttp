@@ -71,6 +71,7 @@ pub proof fn lemma_took_close(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     ensures
         !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), Duty::Close(pk)),
 {
+    hide(server_ok_run);
     let (run, units, i, n) = (t.run, t.units, t.at[k], pos(t.r, k));
     let z = ms[j];
     let g = h.take(n);
@@ -106,7 +107,7 @@ proof fn lemma_unwanted_unowed(h: Seq<Ev>, cfg: SpecConfig, z: Life, n: int, unt
 
 /// HTTP/3 of the whole life read what the server was given.
 #[verifier::spinoff_prover]
-proof fn lemma_lives(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
+pub(crate) proof fn lemma_lives(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
     requires
         told_ok(t, h, cfg, ls, ms),
         ms == whole(t.run, t.units, ls),

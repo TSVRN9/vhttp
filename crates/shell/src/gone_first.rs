@@ -383,6 +383,18 @@ pub open spec fn lasted_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
 }
 
+/// With path 0 alone, three of the PTO that the packet left are no more than the longest it may be kept for.
+pub open spec fn long_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot) -> bool {
+    (forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0) ==> 3 * n.q.h3s.conn.v_pto_spec() <= ended_for(h, cfg, l, q.push(y), true)
+}
+
+/// ... said of every address that the acts before the packet and the packet were at: a server on one path cannot tell the period of a client that
+/// moved from the acts' longest.
+pub open spec fn long_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: SpecSlot) -> bool {
+    forall|x: Addr| #[trigger] homebody(h, q, x) && home_act(h, y, x) && q.len() > 0 && (q[0] is Opened || q[0] is Refused) ==> long_pto(h, cfg, l,
+        q, y, n)
+}
+
 /// What such a call left: `y` is the packet, after the whole acts `q`.
 #[verifier::opaque]
 pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, now: u64) -> bool {
@@ -390,6 +402,7 @@ pub open spec fn first_ended(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     &&& p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
     // HTTP/3 closed for what the packet brought, or the AEAD's limits were met: all its frames had been taken
     &&& whole_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
+    &&& long_at(h, cfg, l, q, y, n)
     &&& ended_in(s.q.h3s.conn, n.q.h3s.conn, now, false)
 }
 
@@ -418,6 +431,7 @@ proof fn lemma_first_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
             &&& p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
             &&& f == y->Opened_p.frames.len() ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
         }),
+        long_pto(h, cfg, l, q, y, n),
 {
     let (a, b) = (s.q.h3s.conn, n.q.h3s.conn);
     let (e, z) = (a.ld, b.ld);
@@ -446,6 +460,15 @@ proof fn lemma_first_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
         reveal(quictls::api_spec::qs_gone::timer_told);
     }
     assert(q.push(y).last() == y);
+    assert(homebody(h, q, x)) by {
+        reveal(counts_seen);
+        reveal(home_slot);
+    }
+    crate::gone_took::lemma_left_long(h, cfg, l, q, y, f, x);
+    crate::gone_took::lemma_upto_cut(h, cfg, l, q.push(y), f, y->Opened_p.frames.len());
+    if forall|p: PathId| #[trigger] n.addrs.contains_key(p) <==> p == 0 {
+        crate::pto_one::lemma_pto_one(n);
+    }
     lemma_upto_bounds(h, cfg, l, q.push(y), f, y->Opened_p.frames.len());
     if f == y->Opened_p.frames.len() {
         assert(homebody(h, q, x)) by {
@@ -584,6 +607,7 @@ proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
             &&& p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
             &&& whole_closing(n.q.h3s.conn) ==> p == u64::MAX || 3 * p >= kept_for(h, cfg, l, q.push(y), false)
         }),
+        long_pto(h, cfg, l, q, y, n),
 {
     hide(tp_is);
     let f = lemma_one_heard(s.q, d, 0, now, rnd, n.q, ev, k);

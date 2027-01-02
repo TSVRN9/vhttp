@@ -100,6 +100,7 @@ proof fn lemma_cut_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
         n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= ended_for(h, cfg, l, q.push(y), false),
         whole_closing(n.q.h3s.conn) ==> n.q.h3s.conn.v_pto_spec() == u64::MAX || 3 * n.q.h3s.conn.v_pto_spec() >= kept_for(h, cfg, l,
             q.push(y), false),
+        crate::gone_first::long_at(h, cfg, l, q, y, n),
 {
     let a = q.push(y);
     let b = q.push(cut_to(y, f));
@@ -118,6 +119,21 @@ proof fn lemma_cut_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act
     if whole_closing(n.q.h3s.conn) {
         assert(y->Opened_p.frames.take(f) =~= y->Opened_p.frames);
         assert(cut_to(y, f) == y);
+    }
+    assert forall|w: Addr| #[trigger] homebody(h, q, w) && home_act(h, y, w) && q.len() > 0 && (q[0] is Opened || q[0] is Refused) implies
+        crate::gone_first::long_pto(h, cfg, l, q, y, n) by {
+        crate::gone_took::lemma_left_long(h, cfg, l, q, y, f, w);
+        crate::gone_took::lemma_upto_cut(h, cfg, l, a, f, y->Opened_p.frames.len());
+        if forall|r: PathId| #[trigger] n.addrs.contains_key(r) <==> r == 0 {
+            crate::pto_one::lemma_pto_one(n);
+            crate::home::lemma_home_push(h, q, y, w);
+            crate::home::lemma_home_path(h, cfg, l, q, w);
+            crate::home::lemma_home_path(h, cfg, l, a, w);
+            assert(p == 0 && path_slot(p) == path_slot(0));
+            assert(kept_cut(h, cfg, l, a, f, false) == ptos_to(h, cfg, l, b, w)) by {
+                reveal(kept_cut);
+            }
+        }
     }
 }
 
