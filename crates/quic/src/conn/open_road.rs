@@ -17,9 +17,11 @@ impl Connection {
             self.wf(),
         ensures
             road_ok(self.view_spec()),
+            crate::api_spec::road::hs_wide(self.view_spec()),
             crate::api_spec::home_ids::home_ok(self.view_spec()),
     {
         reveal(road_ok);
+        reveal(crate::api_spec::road::hs_wide);
         assert(crate::api_spec::home_ids::home_ok(self.view_spec())) by {
             reveal(crate::api_spec::home_ids::home_ok);
             assert(self.wf_hist());
@@ -37,7 +39,7 @@ impl Connection {
             reveal(parts::wf_parts);
         }
         ps.lemma_wf();
-        assert(self.hs_seen() ==> ps.state_spec(x) is Validated) by {
+        assert(self.hs_seen() ==> ps.state_spec(x) is Validated && ps.path(x).mtu_ok) by {
             assert(self.wf_epoch());
             reveal(parts::wf_epoch);
         }

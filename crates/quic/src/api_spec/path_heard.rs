@@ -47,27 +47,6 @@ pub open spec fn sizes_kept(a: Paths, b: Paths) -> bool {
     forall|q: PathId| a.has(q) && #[trigger] b.has(q) ==> crate::conn::size_kept(a.path(q), b.path(q))
 }
 
-/// ... of any stretch of the histories that has no send (`why_ok`).
-pub proof fn lemma_sizes_traced(a: Paths, b: Paths)
-    requires
-        a.wf(),
-        b.wf(),
-        forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q)),
-        forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> !(#[trigger] tr(b, q)[n] is Asked),
-    ensures
-        sizes_kept(a, b),
-{
-    assert forall|q: PathId| a.has(q) && #[trigger] b.has(q) implies crate::conn::size_kept(a.path(q), b.path(q)) by {
-        a.lemma_wf();
-        b.lemma_wf();
-        assert(a.ever(q) && b.ever(q));
-        assert(tr(a, q) == a.path(q).amp_trace && tr(b, q) == b.path(q).amp_trace);
-        assert(crate::path::path_ok(a.path(q)) && crate::path::path_ok(b.path(q)));
-        assert(tr_grew(tr(a, q), tr(b, q)));
-        super::path_run::lemma_sizes_grew(a.path(q), b.path(q));
-    }
-}
-
 /// No path of `b` has sent data among its newest that it had not in `a`, where `a` held it: from `a` to `b` no
 /// challenge was sent.
 pub open spec fn claims_kept(a: Paths, b: Paths) -> bool {

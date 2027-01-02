@@ -1036,11 +1036,24 @@ impl Connection {
             b.amp_trace(id).len() > 0 && b.amp_trace(id).drop_last() == a.amp_trace(id),
         ensures
             forall|q: PathId| #[trigger] a.state_spec(q) is Validated ==> b.state_spec(q) is Validated,
+            forall|q: PathId| a.has(q) && (#[trigger] a.path(q)).mtu_ok ==> b.path(q).mtu_ok,
     {
         a.lemma_wf();
         b.lemma_wf();
         assert(b.has(id));
         assert(path_ok(a.path(id)) && path_ok(b.path(id)));
+        let t = b.amp_trace(id);
+        assert(crate::api_spec::path_heard::tr_grew(a.amp_trace(id), t)) by {
+            assert forall|i: int| 0 <= i < a.amp_trace(id).len() implies #[trigger] t[i] == a.amp_trace(id)[i] by {
+                assert(t.drop_last()[i] == t[i]);
+            }
+        }
+        crate::api_spec::path_run::lemma_mtu_grew(a.path(id), b.path(id));
+        assert forall|q: PathId| a.has(q) && (#[trigger] a.path(q)).mtu_ok implies b.path(q).mtu_ok by {
+            if q != id {
+                assert(b.path(q) == a.path(q));
+            }
+        }
     }
 
     /// `self` is `o` with path `id` edited, its sends unchanged.
@@ -1080,6 +1093,14 @@ impl Connection {
                 if q != id {
                     assert(self.paths.path(q) == o.paths.path(q));
                 }
+            }
+            o.paths.lemma_wf();
+            self.paths.lemma_wf();
+            assert(self.paths.has(id));
+            assert(crate::path::path_ok(o.paths.path(id)) && crate::path::path_ok(self.paths.path(id)));
+            crate::api_spec::path_run::lemma_mtu_grew(o.paths.path(id), self.paths.path(id));
+            if self.hs_path != id {
+                assert(self.paths.path(self.hs_path) == o.paths.path(o.hs_path));
             }
             Connection::lemma_epoch_kept(o, *self);
         }
@@ -1236,6 +1257,8 @@ impl Connection {
             k is Handshake ==> !old(self).live(PacketKind::Initial),
             // RFC 9000 §8.1: and once it validated the address of the handshake's path.
             k is Handshake ==> old(self).paths.state_spec(old(self).hs_path) is Validated,
+            // §14.2: ... which showed that it takes 1200 bytes.
+            k is Handshake ==> old(self).paths.path(old(self).hs_path).mtu_ok,
             old(self).initial_done() || k is Handshake && old(self).live(k),
             old(self).live(k),
             old(self).phase_spec() is Open,
@@ -3537,6 +3560,7 @@ impl Connection {
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
             final(self).paths.state_spec(final(self).hs_path) is Validated,
+            final(self).paths.path(final(self).hs_path).mtu_ok,
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -3874,6 +3898,11 @@ impl Connection {
             Connection::lemma_crypto_kept_g_refl(*self, 0);
             self.lemma_grew_same(*self);
             Connection::lemma_quiet_took(*self, *self, path, SpecFrame::Ping);
+            // §14.2: with the Initial space gone an earlier Handshake packet was taken (`spaces_kept`), and showed it.
+            if k is Handshake && !self.live_i {
+                assert(self.recv_h.received_pns() != Set::<u64>::empty());
+                Connection::lemma_hs_seen_validated(*self);
+            }
         }
         //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
         //# Thus, a client MUST discard Initial keys when it first sends a

@@ -1258,7 +1258,6 @@ pub fn accept_conn<C: ConnApi>(
         r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
         old(b).n() - final(b).n() <= x_conn(d@.len() as nat) + x_received(d@.len()),
 {
-    hide(rfc_open_datagram);
     proof {
         reveal(accept_datagram_step);
         reveal(allowed_accept_err);

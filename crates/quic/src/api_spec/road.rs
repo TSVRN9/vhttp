@@ -52,6 +52,12 @@ pub open spec fn road_ok(v: SpecConn) -> bool {
     &&& v.rs matches Some(r) ==> rec_exact(r)
 }
 
+/// RFC 9000 §14.2: once a Handshake packet came, the handshake's path has shown that it takes 1200 bytes.
+#[verifier::opaque]
+pub open spec fn hs_wide(v: SpecConn) -> bool {
+    v.spaces.recv_h.received_pns() != Set::<u64>::empty() ==> v.paths.paths.path(v.hs.hs_path).mtu_ok
+}
+
 /// `road_ok` refuses a limit on what goes to a validated address.
 pub proof fn lemma_road_rejects(v: SpecConn, q: PathId)
     requires

@@ -909,13 +909,11 @@ proof fn lemma_wide_run(t: Seq<AmpEv>)
     }
 }
 
-/// What was sent changes by a send alone, and `mtu_ok` is never taken back.
-proof fn lemma_sizes_run(a: Seq<AmpEv>, b: Seq<AmpEv>)
+/// `mtu_ok` is never taken back.
+proof fn lemma_mtu_run(a: Seq<AmpEv>, b: Seq<AmpEv>)
     requires
         super::path_heard::tr_grew(a, b),
-        forall|n: int| a.len() <= n < b.len() ==> !(#[trigger] b[n] is Asked),
     ensures
-        val_run(b).sent == val_run(a).sent,
         val_run(a).mtu_ok ==> val_run(b).mtu_ok,
     decreases b.len(),
 {
@@ -923,26 +921,21 @@ proof fn lemma_sizes_run(a: Seq<AmpEv>, b: Seq<AmpEv>)
         assert(a =~= b);
     } else {
         assert(super::path_heard::tr_grew(a, b.drop_last()));
-        assert forall|n: int| a.len() <= n < b.drop_last().len() implies !(#[trigger] b.drop_last()[n] is Asked) by {
-            assert(b.drop_last()[n] == b[n]);
-        }
-        lemma_sizes_run(a, b.drop_last());
-        assert(!(b[b.len() - 1] is Asked));
+        lemma_mtu_run(a, b.drop_last());
     }
 }
 
 /// ... said of two states of a path.
-pub proof fn lemma_sizes_grew(p: SpecPath, r: SpecPath)
+pub proof fn lemma_mtu_grew(p: SpecPath, r: SpecPath)
     requires
         path_ran(p),
         path_ran(r),
         super::path_heard::tr_grew(p.amp_trace, r.amp_trace),
-        forall|n: int| p.amp_trace.len() <= n < r.amp_trace.len() ==> !(#[trigger] r.amp_trace[n] is Asked),
     ensures
-        crate::conn::size_kept(p, r),
+        p.mtu_ok ==> r.mtu_ok,
 {
     reveal(path_ran);
-    lemma_sizes_run(p.amp_trace, r.amp_trace);
+    lemma_mtu_run(p.amp_trace, r.amp_trace);
     assert(val_run(p.amp_trace) == val_of(p));
     assert(val_run(r.amp_trace) == val_of(r));
 }

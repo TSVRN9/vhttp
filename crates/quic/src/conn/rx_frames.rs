@@ -403,7 +403,6 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand@),
     {
         proof { reveal(Connection::strand_ready); }
-        proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let limit = self.local_tp.active_connection_id_limit;
@@ -417,6 +416,7 @@ impl Connection {
         );
         if let Err(c) = r {
             proof {
+                reveal(allowed_conn_frame_err);
                 assert forall|k: PacketKind| s0.phase_spec() is Open implies #[trigger] Connection::frame_judged(s0, *self, k, dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, Err(c)) by {
                     reveal(Connection::frame_judged);
                     reveal(super::frame_stop::given_by);
@@ -426,6 +426,12 @@ impl Connection {
             return Err(c);
         }
         let ghost n0 = *self;
+        // an ID that was taken is no ground for any close (the ensures of the end, said where little is in scope)
+        proof {
+            assert forall|c: u64| !(#[trigger] allowed_conn_frame_err(s0.rx_limits(PacketKind::OneRtt), dcid, SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }, c)) by {
+                reveal(allowed_conn_frame_err);
+            }
+        }
         // A retired ID that the active path holds may come again under a new number: it has been used.
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }

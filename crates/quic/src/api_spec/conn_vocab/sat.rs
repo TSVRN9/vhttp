@@ -968,6 +968,7 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         assert(z.tls_out.h =~= z.crypto.ctx_h.all_written());
         assert(zc.tls_out.h =~= zc.crypto.ctx_h.all_written());
         crate::cid_went::lemma_unsent();
+        reveal(crate::api_spec::road::hs_wide);
         reveal(crate::rfc_resets::used_sent);
         reveal(crate::rfc_dcids::dcids_theirs);
         crate::api_spec::ids_held::lemma_allowed_new(z.cids.local_cids, z.hs.peer_tp);
@@ -1683,6 +1684,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         conn_inv(z),
 {
     reveal(crate::api_spec::conn_fed::hs_validated);
+    // §14.2: no Handshake packet in the witness
+    reveal(crate::api_spec::road::hs_wide);
     if let Some(s) = z.streams.streams {
         s.lemma_grounded();
     }

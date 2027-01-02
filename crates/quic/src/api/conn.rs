@@ -155,6 +155,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::conn_fed::trs_lawful(v)
     // §8.1, §14.2: a validated path has no amplification limit left (api_spec/road.rs).
     &&& crate::api_spec::road::road_ok(v)
+    // §14.2: ... and once a Handshake packet came, the handshake's path takes 1200 bytes.
+    &&& crate::api_spec::road::hs_wide(v)
     &&& v.v_phase_spec() is Open ==> crate::api_spec::conn_fed::hs_validated(v)
     // §9.3.2, §9.5: a path that has proved nothing never keeps a connection ID that the handshake's path had (api_spec/home_ids.rs).
     &&& crate::api_spec::home_ids::home_ok(v)

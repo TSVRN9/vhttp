@@ -898,3 +898,12 @@ they needed the `reveal` or a `requires` that had not been passed down (`qs_met:
 ## From cl-asleep22
 - **A lemma spins when a plain fact it needs is inside an `opaque` predicate.** A bound like `0 <= s <= e` held by an opaque relation makes a later `d == z` over `take`s
   unprovable, and z3 runs out rather than saying which fact is missing (`took_read::lemma_packet_end`). Make the bounds plain `requires` beside the opaque name.
+
+99. **`quick.sh CRATE/MOD` exits 0 with a function over 8M.** Only the whole-crate gate judges the cap: read the counts in `target/quick/CRATE.MOD.json`, never the exit code, on each seed.
+100. **A conjunct added to a widely read open spec costs every fn that has it in scope.** `chal_same` with one more conjunct took `challenge_path` from 91% to 130% of the cap. Put the fact in a relation of its own,
+    named only where a step needs it (`conn::size_kept` in `path_idle`/`path_took`), or make the new spec `opaque` (`road::hs_wide` took `poll_transmit` from 112% back to 81%).
+101. **A lemma that `choose`s the body of a recursive spec's `exists`, cheap on one seed and over on another:** assert its postconditions one by one before the end (`settled_due::lemma_failed_gives`: 12M to 0.33M
+    on five seeds). `hide`s and `spinoff_prover` alone only moved the seed that failed. Cut trials with `assume(false)` (dev only) showed that nothing before the end was dear.
+102. **An `exists` the ensures must refute (`(exists|c| allowed(c)) ==> r is Err`) is cheapest said where it becomes true**, right after the call that decides it, with the `reveal` in that block
+    (`rx_frames::on_new_cid_frame` 97% to 85% of the cap in dev, seed 0).
+

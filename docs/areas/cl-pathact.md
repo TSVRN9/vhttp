@@ -466,3 +466,23 @@ The first `Ready: db2fad7c5` was wrong: its seed runs were judged by exit code, 
 Checked: seed 0, every `shell` module (in batches), `quic` `conn::{cids, rx}` and whole `quictls`; seeds 0-4, the `shell` modules the cures
 changed, largest 7.87M; `cargo test -p quic -p quictls -p shell`; `textgate`, `proof-callers`, `carryovers`. Red and left to the merge: `rfc-quantity`
 (digests of `quictls::api_spec::qs_ensures::{allowed_qs_superseded_err, allowed_qs_key_changes_err}` moved).
+
+### The `mtu_ok` step in `quic` (facts 4 and 5 of `lemma_too_small`, its lower half)
+
+**Of one step.** `path::Paths::response_data`, `conn::resp_landed` and `api_spec::conn_fed::takes_fed` now say: a PATH_RESPONSE whose data went
+in 1200 bytes on a path, and on no other, leaves that path's `mtu_ok` set, whether the challenge was still kept or an answer had come before
+(`path_run::lemma_wide_taken`: a wide send is still kept while `mtu_ok` is not set). A path that no frame speaks of keeps what was sent and
+its `mtu_ok` (`conn::size_kept` in `path_idle` and `path_took`; `path_heard::sizes_kept` of a timer, in `v_timed_out`).
+
+**The Handshake half.** `wf_epoch` now has: a Handshake packet processed, the handshake's path has `mtu_ok` as well as `Validated`, and
+`conn_inv` exports it (`api_spec::road::hs_wide`). No server change: where the recording site finds the Initial space gone and the path
+`Validated`, `settled` already says a Handshake packet was taken.
+
+**What is left of facts 4 and 5**, in `shell`: `met_paths::met_told` says `val_run(t).mtu_ok ==> carried_full(h, a, x)`; the converse
+(`carried_full` ⇒ `mtu_ok` of the path to `x`) is to be carried the same way, through `met_steps`, `met_table`, `met_units`, `met_timer` and
+`met_born`. A counted answer meets `takes_fed`'s clause; a Handshake packet opened from `x` meets `hs_wide` (the gate takes one from the
+handshake's path alone). By reading, not proved: the acts' `counted_elsewhere` covers quic's `sent_elsewhere`, since a table has no `Dropped`.
+
+**Over the cap before this step, and cured here:** `settled_due::lemma_failed_gives` (12M on two seeds), `rx_frames::on_new_cid_frame`
+(8.26M), `h3s_glue::accept_conn` (8.24M, seed 4). The merge's checks had not run those modules on every seed.
+

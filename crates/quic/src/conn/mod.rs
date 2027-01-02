@@ -1540,6 +1540,7 @@ impl Connection {
             forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
             c.rs == o.rs || crate::recovery::spaces::epochs_kept(o.rs.view(), c.rs.view()),
             c.hs_path == o.hs_path,
+            o.paths.path(o.hs_path).mtu_ok ==> c.paths.path(c.hs_path).mtu_ok,
             c.recv_h.received_pns() == o.recv_h.received_pns(),
         ensures
             c.wf_epoch(),
@@ -2327,6 +2328,7 @@ impl Connection {
             c.recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty(),
         ensures
             c.paths.state_spec(c.hs_path) is Validated,
+            c.paths.path(c.hs_path).mtu_ok,
     {
         reveal(parts::wf_epoch);
     }
