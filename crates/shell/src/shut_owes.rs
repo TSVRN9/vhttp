@@ -63,6 +63,30 @@ proof fn lemma_sent_act(a: Seq<Act>, n: int) -> (i: int)
     }
 }
 
+/// The close that a connection's log has is in acts that log as it does, and in those that differ from them in recovery's alone.
+#[verifier::spinoff_prover]
+proof fn lemma_close_in_acts(h: Seq<Ev>, v: SpecConn, a: Seq<Act>, b: Seq<Act>, pk: PacketKind)
+    requires
+        closed_in(v, pk),
+        crate::gone_told::logs_as(h, a, v),
+        strip(b) == strip(a),
+    ensures
+        close_in(b, pk),
+{
+    let log = v.v_out_log();
+    let (e, x, y) = choose|e: int, x: int, y: int| #![trigger log[e].packets[x].frames[y]]
+        0 <= e < log.len() && 0 <= x < log[e].packets.len() && log[e].packets[x].kind == pk && 0 <= y < log[e].packets[x].frames.len()
+            && log[e].packets[x].frames[y] is ConnectionClose;
+    assert(sents(a) == log.map_values(|l: SpecOutDatagram| l.packets)) by {
+        reveal(crate::gone_told::logs_as);
+    }
+    assert(sents(a)[e] == log[e].packets);
+    let i = lemma_sent_act(a, e);
+    let p = lemma_act_in(a, b, i);
+    assert(b[p] is Sent && b[p]->Sent_ps == log[e].packets);
+    assert(b[p]->Sent_ps[x].frames[y] is ConnectionClose);
+}
+
 /// Slot `c`, at view `k` where the clock is read next, logged a close in a space: by the acts of life `j` until then one went out there.
 #[verifier::spinoff_prover]
 pub proof fn lemma_close_sent_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, pk: PacketKind)
@@ -97,18 +121,7 @@ pub proof fn lemma_close_sent_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     lemma_view_told(h, cfg, run, units, k, c);
     let q = run[k].slots[c].q;
     lemma_logs_as(h, run[k], w.ls[j], q);
-    let log = q.h3s.conn.v_out_log();
-    let (e, x, y) = choose|e: int, x: int, y: int| #![trigger log[e].packets[x].frames[y]]
-        0 <= e < log.len() && 0 <= x < log[e].packets.len() && log[e].packets[x].kind == pk && 0 <= y < log[e].packets[x].frames.len()
-            && log[e].packets[x].frames[y] is ConnectionClose;
-    assert(sents(a) == log.map_values(|l: SpecOutDatagram| l.packets)) by {
-        reveal(crate::gone_told::logs_as);
-    }
-    assert(sents(a)[e] == log[e].packets);
-    let i = lemma_sent_act(a, e);
-    let p = lemma_act_in(a, b, i);
-    assert(b[p] is Sent && b[p]->Sent_ps == log[e].packets);
-    assert(b[p]->Sent_ps[x].frames[y] is ConnectionClose);
+    lemma_close_in_acts(h, q.h3s.conn, a, b, pk);
 }
 
 /// `last_close` reads the frames alone.
