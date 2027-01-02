@@ -1256,41 +1256,55 @@ proof fn lemma_addrs_step(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     ensures
         addrs_came(h, new, w2),
 {
+    assert forall|c: ConnId, p: PathId| #![trigger w2.who.contains_key(c), new.slots[c].addrs.contains_key(p)]
+        w2.who.contains_key(c) && new.slots[c].addrs.contains_key(p) implies came_from(h, w2.owner, w2.who[c], new.slots[c].addrs[p]) by {
+        lemma_addrs_one(h, old, u, new, w, w2, c, p);
+    }
+    reveal(addrs_came);
+}
+
+/// ... of one address of one slot.
+#[verifier::spinoff_prover]
+proof fn lemma_addrs_one(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, p: PathId)
+    requires
+        went_on(h, old, u, new, w, w2),
+        addrs_came(h, old, w),
+        w2.who.contains_key(c),
+        new.slots[c].addrs.contains_key(p),
+    ensures
+        came_from(h, w2.owner, w2.who[c], new.slots[c].addrs[p]),
+{
     lemma_went_grows(h, old, u, new, w, w2);
     lemma_went_worlds(h, old, u, new, w, w2);
     lemma_went_unit(h, old, u, new, w, w2);
     crate::amps::lemma_owner_on(old, u, new, w);
     let n = old.hist.len() as int;
-    assert forall|c: ConnId, p: PathId| #![trigger w2.who.contains_key(c), new.slots[c].addrs.contains_key(p)]
-        w2.who.contains_key(c) && new.slots[c].addrs.contains_key(p) implies came_from(h, w2.owner, w2.who[c], new.slots[c].addrs[p]) by {
-        assert(new.slots.dom().contains(c));
-        if w.who.contains_key(c) {
-            assert(old.slots.dom().contains(c));
-            lemma_addrs_next(old, u, new, c);
-            if old.slots[c].addrs.contains_key(p) && new.slots[c].addrs[p] == old.slots[c].addrs[p] {
-                assert(came_from(h, w.owner, w.who[c], old.slots[c].addrs[p])) by {
-                    reveal(addrs_came);
-                }
-                let at = choose|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == w.who[c] && 0 <= at < h.len() && h[at] is Recv
-                    && ev_peer(h[at]) == old.slots[c].addrs[p];
-                assert(w2.owner.contains_key(at));
-            } else {
-                lemma_heard_own(old, u, new, w, c);
-                assert(h[n] == new.hist[n]);
-                assert(w2.owner.contains_key(n));
+    assert(new.slots.dom().contains(c));
+    if w.who.contains_key(c) {
+        assert(old.slots.dom().contains(c));
+        lemma_addrs_next(old, u, new, c);
+        if old.slots[c].addrs.contains_key(p) && new.slots[c].addrs[p] == old.slots[c].addrs[p] {
+            assert(came_from(h, w.owner, w.who[c], old.slots[c].addrs[p])) by {
+                reveal(addrs_came);
             }
+            let at = choose|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == w.who[c] && 0 <= at < h.len() && h[at] is Recv
+                && ev_peer(h[at]) == old.slots[c].addrs[p];
+            assert(w2.owner.contains_key(at));
         } else {
-            assert(!old.slots.contains_key(c)) by {
-                if old.slots.contains_key(c) {
-                    assert(old.slots.dom().contains(c));
-                }
-            }
-            lemma_born_own(old, u, new, w, c);
+            lemma_heard_own(old, u, new, w, c);
             assert(h[n] == new.hist[n]);
             assert(w2.owner.contains_key(n));
         }
+    } else {
+        assert(!old.slots.contains_key(c)) by {
+            if old.slots.contains_key(c) {
+                assert(old.slots.dom().contains(c));
+            }
+        }
+        lemma_born_own(old, u, new, w, c);
+        assert(h[n] == new.hist[n]);
+        assert(w2.owner.contains_key(n));
     }
-    reveal(addrs_came);
 }
 
 pub(crate) proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)

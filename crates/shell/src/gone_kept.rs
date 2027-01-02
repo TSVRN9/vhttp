@@ -284,15 +284,7 @@ pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, 
         Unit::Datagram { d, from, now, rnd } => {
             lemma_datagram_ended(old, d, from, now, rnd, new, c);
         },
-        Unit::Told { c: e, d, from, now } => {
-            assert(e == c);
-            let t = d.subrange(d.len() - 16, d.len() as int);
-            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
-            lemma_over_reset(p, t, now, q, ev);
-            lemma_log_reset(p, t, now, q, ev);
-            assert(call_at(p, q, now));
-            lemma_call_ended(p, q, now, Some(t), false);
-        },
+        Unit::Told { .. } => lemma_shell_unit_ended(old, u, new, c),
         Unit::Timer { now, rnd } => lemma_timer_ended(old, u, new, c),
         Unit::Pump { now, rnd } => {
             lemma_pumped_is(old, u, new);
@@ -302,6 +294,42 @@ pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, 
             assert(slot == c);
             let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths);
             lemma_chain_ended(old, c, now, new, chain, paths, chain.len() - 1);
+        },
+        Unit::Slot { c: _ } | Unit::Part { c: _, end: _, now: _ } => lemma_shell_unit_ended(old, u, new, c),
+        _ => {
+            assert(new.slots[c] == old.slots[c]);
+        },
+    }
+}
+
+/// ... of a unit of the shell's own.
+#[verifier::spinoff_prover]
+proof fn lemma_shell_unit_ended(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.hist.len() <= new.hist.len(),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        hears(old, u, new, c) ==> deaf(old.slots[c].q.log, new.slots[c].q.log),
+        u is Slot || u is Part || u is Told,
+    ensures
+        unit_ended(old.slots[c].q, new.slots[c].q, old.last_now, times_out(old, u, new, c)),
+        deaf(old.slots[c].q.log, new.slots[c].q.log),
+        !(u is Observe),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    match u {
+        Unit::Told { c: e, d, from, now } => {
+            assert(e == c);
+            let t = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, t, now, q, ev);
+            lemma_over_reset(p, t, now, q, ev);
+            lemma_log_reset(p, t, now, q, ev);
+            assert(call_at(p, q, now));
+            lemma_call_ended(p, q, now, Some(t), false);
         },
         Unit::Slot { c: e } => {
             assert(e == c && shell_moved(p, q));
@@ -318,9 +346,7 @@ pub(crate) proof fn lemma_unit_ended(old: SpecServer, u: Unit, new: SpecServer, 
             assert(call_at(p, q, now));
             lemma_call_ended(p, q, now, None, false);
         },
-        _ => {
-            assert(new.slots[c] == old.slots[c]);
-        },
+        _ => {},
     }
 }
 
