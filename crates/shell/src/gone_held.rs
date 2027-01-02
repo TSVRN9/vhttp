@@ -920,6 +920,42 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(current_path(h, cfg, l, a) == x) by {
         crate::home::lemma_home_path(h, cfg, l, a, x);
     }
+    assert(0 <= s < a.len() && a[s] is Opened && !validated(h, a, x) && silent_after(h, cfg, l, a, s, x));
+    lemma_held_unfit(h, cfg, run, units, ts, ls, j, x, i, c, s);
+    lemma_home_stays(h, cfg, l, a, s + 1, x);
+    lemma_held_ok(h, cfg, l, s);
+}
+
+/// ... so the read after it had no room for a close.
+#[verifier::spinoff_prover]
+proof fn lemma_held_unfit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr, i: int,
+    c: ConnId, s: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        tps_as(led_of(run, units, units.len() as int).0, ls),
+        stayed(h, led_of(run, units, units.len() as int).0, j, x),
+        0 <= j < ts.len(),
+        ticks_ok(h, ts[j]),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
+        0 <= s < ls[j].acts.drop_last().len() && ls[j].acts.drop_last()[s] is Opened,
+        !validated(h, ls[j].acts.drop_last(), x),
+        silent_after(h, cfg, ls[j], ls[j].acts.drop_last(), s, x),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i).0.who[c] == j,
+        strip(ls[j].acts.drop_last()) == strip(led_of(run, units, i).0.ls[j].acts),
+        held_since(run, units, i, c),
+    ensures
+        last_tick(ls[j].acts.drop_last()) matches Some(t) && !close_fits(h, cfg, ls[j], ls[j].acts.drop_last(), t as nat, x),
+{
+    let l = ls[j];
+    let a = l.acts.drop_last();
     let p = choose|p: int| 0 <= p < i && stays(run, c, p, i) && #[trigger] holds_back(run[p], units[p], c);
     assert(run[p].slots.contains_key(c) && led_of(run, units, p).0.who.contains_key(c) && led_of(run, units, p).0.who[c] == j
         && j < led_of(run, units, p).0.ls.len()) by {
@@ -929,8 +965,6 @@ proof fn lemma_held_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     lemma_one_path(h, cfg, run, units, ls, p, c, j, x);
     crate::later_room::lemma_unfit(h, cfg, run, units, ts, ls, p, i, c, j, x, s, 0);
-    lemma_home_stays(h, cfg, l, a, s + 1, x);
-    lemma_held_ok(h, cfg, l, s);
 }
 
 /// Of the whole life of a connection to `x` whose close was held back: `ts` are the lives, `ls` the same whole.
