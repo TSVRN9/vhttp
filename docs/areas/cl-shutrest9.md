@@ -44,7 +44,7 @@ dearest `home_end::lemma_stayed_till`, 7.44M.
 
 At 832ac34ba (the pump's acts), rlimit 4, `--no-cheating`, `--no-lifetime`, one Verus run per crate per seed, seeds 0 to 4:
 
-- `shell`, 57 modules (those changed, those that name a changed lemma or spec, and their users found so far): 1919 verified, 0 errors each,
+- `shell`, 52 modules (those changed, those that name a changed lemma or spec, and their users found so far): 1919 verified, 0 errors each,
   dearest `gone_lone::lemma_full_est`, 7.77M on seed 4.
 - `quictls`, `qsg::fed_one`, `qsg::went`, `qsg::born_rtt`, `api_spec::qs_step` and `qsg`: 1332 verified, 0 errors each. Dearest
   `qsg::fed_one::lemma_pump_taken`, 7.96M on each seed: under 8M with little to spare.
