@@ -178,7 +178,8 @@ proof fn lemma_chal_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Se
         went(h, b, a, now),
         told_at(h, cfg, l, a, q0, c, m, now),
         transmit_step(c, now, d, Some(p), bytes),
-        x matches Act::Sent { at, ps, .. } && ps == d.h3s.conn.v_out_log().last().packets && ev_peer(h[at]) == m[p] && ev_now(h[at]) == now,
+        x matches Act::Sent { at, ps, .. } && ps == d.h3s.conn.v_out_log().last().packets && ev_peer(h[at]) == m[p] && ev_now(h[at]) == now
+            && ev_data(h[at]) == bytes,
         m.contains_key(p),
         a.push(x).is_prefix_of(w),
     ensures
@@ -187,6 +188,7 @@ proof fn lemma_chal_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, a: Se
     reveal(told_at);
     lemma_starts_conn(h, cfg, l, b, q0, m, now);
     let (s, dg) = lemma_send_open(c, now, d, p, bytes);
+    crate::sent_known::lemma_step_len(c, now, d, p, bytes);
     if asks_one(dg) {
         lemma_send_wait(h, cfg, l, b, a, q0, c, m, p, now);
         assert(d.h3s.conn.now == now);

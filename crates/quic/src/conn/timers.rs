@@ -1643,7 +1643,9 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fall_back(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
+            !(old(self).phase_spec() is Closed),
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
         ensures
             final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
@@ -1675,6 +1677,7 @@ impl Connection {
             crate::api_spec::path_heard::chals_held(old(self).paths, final(self).paths),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
+        proof { reveal(parts::wf_dcids); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -1722,6 +1725,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_phase); }
+        proof { reveal(parts::wf_dcids); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         self.lc.close_silently();
         let ghost cs = *self;
@@ -1747,7 +1751,9 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fall_back_to(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
+            !(old(self).phase_spec() is Closed),
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
@@ -1815,7 +1821,9 @@ impl Connection {
     #[verifier::spinoff_prover]
     fn home_of(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
+            !(old(self).phase_spec() is Closed),
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
@@ -1944,6 +1952,7 @@ impl Connection {
         let ghost o_e5 = *self;
         proof { reveal(Connection::moved_phase); reveal(Connection::moved_dcid); }
         // Step 1: the closing and draining deadlines.
+        proof { reveal(parts::wf_dcids); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         self.lc.on_timeout(t);
         if !matches!(self.lc.phase(), Phase::Open) {
@@ -1978,7 +1987,9 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fail_paths(&mut self, t: u64, pto0: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            !(old(self).phase_spec() is Closed),
             old(bud).n() >= crate::cid::c_pc_walk(),
+            !old(self).pend@.stranding,
             old(self).wf(),
         ensures
             final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
@@ -3515,6 +3526,7 @@ impl Connection {
         let ghost s2 = *self;
         // Steps 4 and 5, as `on_timeout_body`.
         if !matches!(self.lc.phase(), Phase::Closed) {
+            proof { self.lemma_settled_unmarked(); }
             self.fail_paths(t, pto0, Tracked(bud));
         }
         proof {

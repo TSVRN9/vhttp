@@ -647,6 +647,12 @@ pub open spec fn raises(floor: u64, f: SpecFrame) -> bool {
     f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && retire_prior_to > floor
 }
 
+/// `raises` and `frame_repeats` of what stood before `f`, as one fact: what `on_frame_b`'s loop carries (rlimit).
+#[verifier::opaque]
+pub open spec fn may_end_ids(p: PeerCids, f: SpecFrame) -> bool {
+    raises(p.largest_rpt_spec(), f) && frame_repeats(p.received_cids(), f)
+}
+
 /// Frame `n` of `fs` is the first to end the connection: with the code `x`, or (`None`) breaking no rule, by the
 /// peer's own CONNECTION_CLOSE (`drains`: the connection then drains, §10.2.2) or, for a connection ID frame that has us retire
 /// others, for want of one to use, which sends nothing.
@@ -695,6 +701,22 @@ pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spec
         frames_end(q, k, dcid, fs, x, drains),
 {
     reveal(frames_end);
+}
+
+/// A frame that ran and has us retire ends the run silently, should the packet's end find no ID to send with.
+pub proof fn lemma_frames_may_strand(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, n: int, m: RxQ)
+    requires
+        0 <= n < fs.len(),
+        frames_run(q, k, dcid, fs.take(n), m),
+        frame_stop(m, k, dcid, fs[n]) is None,
+        crate::frame::frame_wf(fs[n]),
+        retires(fs[n]),
+        raises(m.peer_cids.largest_rpt_spec(), fs[n]),
+        frame_repeats(m.peer_cids.received_cids(), fs[n]),
+    ensures
+        frames_end(q, k, dcid, fs, None, false),
+{
+    lemma_frames_end(q, k, dcid, fs, n, m, None, false);
 }
 
 /// No frame ends the Initial level.
@@ -848,6 +870,15 @@ pub proof fn lemma_gate_kept(v: SpecConn, v2: SpecConn, path: PathId, len: usize
     }
 }
 
+/// What the packet that closed the connection for good leaves of the record of the client's IDs `p2`: every frame of it ran and
+/// `p2` is as they left it (a close for want of an ID is decided after the last, `settle_stranding`), but where a frame of it was in error
+/// or was the client's CONNECTION_CLOSE, behind which nothing ran.
+pub open spec fn ran_or_ended(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFrame>, p2: PeerCids) -> bool {
+    ||| exists|m: RxQ| #[trigger] frames_run(q, k, dcid, fs, m) && m.peer_cids == p2
+    ||| exists|x: u64| #[trigger] frames_end(q, k, dcid, fs, Some(x), false)
+    ||| frames_end(q, k, dcid, fs, None, true)
+}
+
 /// `p` was taken and stopped the datagram: a frame of it broke a rule and the connection closes with that code; or the
 /// connection ended without one (`frame_ends`); or its path could not be added and the datagram is dropped (§9).
 #[verifier::opaque]
@@ -860,6 +891,7 @@ pub open spec fn packet_stops(v: SpecConn, path: PathId, len: usize, first: Seq<
         ph => v2.v_close_spec() is None && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, None, ph is Draining),
     }
     &&& !(v2.v_phase_spec() is Open) ==> given_by(v.cids.peer_cids, p.frames, v2.cids.peer_cids)
+    &&& v2.v_phase_spec() is Closed ==> ran_or_ended(rxq_of(v), p.kind, p.dcid, p.frames, v2.cids.peer_cids)
 }
 
 /// A frame closes with a code of its own, never KEY_UPDATE_ERROR, which only a packet's opening gives (RFC 9001 §6).
@@ -1830,6 +1862,7 @@ impl Connection {
             r matches Err(e) ==> c.phase_spec() is Closing ==> c.close_spec() == Some((false, e, Seq::<u8>::empty())),
             r is Ok ==> c == m || !(m.phase_spec() is Open) && c.phase_spec() == m.phase_spec() && c.close_spec() == m.close_spec(),
             c.peer_cids == m.peer_cids,
+            c.phase_spec() is Closed ==> ran_or_ended(b.rxq(), p.kind, p@.dcid, p@.frames, c.peer_cids),
             res is Some <==> r is Ok && m.phase_spec() is Open,
             res is Some ==> gate_moves(o.view_spec(), path, p@, c.view_spec()),
             res is Some ==> gate_follows(o.view_spec(), path, p@, c.view_spec()),

@@ -276,6 +276,7 @@ pub open spec fn conn_stranded(c: SpecConn) -> bool {
         matches Some(d) && crate::cid::peer_has_cid(e, d)))
     &&& conn_two_paths(c)
     &&& c.lc.lc.phase_spec() is Closed ==> crate::api_spec::p10a::all_held(ps, e, c.cids.peer_cids.received_cids())
+    &&& c.lc.lc.phase_spec() is Closed ==> crate::api_spec::p10a::all_recorded(ps)
 }
 
 /// The connection has two paths at least.

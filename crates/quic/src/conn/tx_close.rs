@@ -365,6 +365,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn commit_close_pns(&mut self, spaces: &Vec<PacketKind>, Ghost(s): Ghost<Seq<SpecOutPacket>>, Ghost(o): Ghost<Connection>)
         requires
+            !old(self).closed_spec(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -397,6 +398,8 @@ impl Connection {
         }
         while j < spaces.len()
             invariant
+                !c0.closed_spec(),
+                !self.closed_spec(),
                 self.peer_cids == c0.peer_cids,
                 Connection::tx_frame(*old(self), *self),
                 Connection::streams_cut(c0, *self),
@@ -755,6 +758,7 @@ impl Connection {
         }
         let ghost s = d@.packets;
         let ghost c0 = *self;
+        proof { self.lc.lemma_may_send_closing(out_datagram_len(d@) as u64); }
         self.commit_close_pns(spaces, Ghost(s), Ghost(o));
         proof {
             self.lemma_built_fresh(o, s);

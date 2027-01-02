@@ -1929,6 +1929,7 @@ impl Connection {
             old(self).no_pn(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(parts::wf_dcids); }
         proof {
             Connection::lemma_parts_facts(*old(self));
             Connection::lemma_streams_facts(*old(self));

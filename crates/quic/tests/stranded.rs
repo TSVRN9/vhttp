@@ -414,3 +414,67 @@ fn takes_back_an_id_that_two_parted_paths_left_unused() {
     assert_eq!(t.c.phase(), Phase::Open);
     assert_eq!(t.c.path_dcid(0), Some(D2.to_vec()));
 }
+
+/// Path 0 (active) holds D1 (number 1); path 1, probing under an ID of ours, holds D2 (number 2) and was sent a PATH_RESPONSE under it.
+fn one_left_on_a_probing_path() -> Client {
+    let mut tp = ltp();
+    tp.active_connection_id_limit = 4;
+    let mut t = open_with(&tp, &ptp());
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    t.send(1, other, vec![Frame::PathChallenge([7; 8])], 3_000);
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()));
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 4_000);
+    assert_eq!(t.c.active_path(), 0);
+    t
+}
+
+/// RFC 9000 §19.15: a Retire Prior To raised by one frame takes the active path's ID, and a later frame of the same packet gives a new one.
+/// The connection has an ID to send with once the packet is read; it used to close silently between the two frames.
+#[test]
+fn a_later_frame_of_the_packet_gives_the_id_to_go_on_with() {
+    let mut t = one_left_on_a_probing_path();
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2), new_cid(3, 2, D3)], 5_000);
+    assert_eq!(t.c.phase(), Phase::Open);
+    assert_eq!(t.c.active_path(), 0);
+    assert_eq!(t.c.path_dcid(0), Some(D3.to_vec()));
+}
+
+/// With no such frame the connection still ends without a word, at the packet's end; frames between are read.
+#[test]
+fn a_packet_that_leaves_no_id_still_ends_the_connection() {
+    let mut t = one_left_on_a_probing_path();
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2), Frame::Ping], 5_000);
+    assert_eq!(t.c.phase(), Phase::Closed);
+    assert!(t.c.close_info().is_none());
+}
+
+/// An error later in the packet cannot be told to the client, which the server has no ID to send to: silent, as before.
+#[test]
+fn an_error_after_the_last_id_is_gone_ends_the_connection_silently() {
+    let mut t = one_left_on_a_probing_path();
+    let ack = Frame::Ack(AckFrame { largest: 1_000, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2), ack], 5_000);
+    assert_eq!(t.c.phase(), Phase::Closed);
+    assert!(t.c.close_info().is_none());
+}
+
+/// At that silent close no ID changes paths: the active path keeps the retired one, and the current ID, D2, stays with path 1, under which
+/// it went out. The close used to give D2 to the active path, which nothing ever went under there
+/// (docs/rca/2027-01-01-a-close-gave-an-id-nothing-went-under.md).
+#[test]
+fn a_silent_close_moves_no_id() {
+    let mut t = open();
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    t.send(1, other, vec![Frame::Ping], 3_000);
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 4_000);
+    let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 2, D2)] };
+    t.c.on_datagram_b(0, 1200, vec![p], None, 5_000, &rnd(40), true, Tracked::assume_new());
+    assert_eq!(t.c.phase(), Phase::Closed);
+    assert_eq!((t.c.path_dcid(0), t.c.path_dcid(1)), (Some(D1.to_vec()), Some(D2.to_vec())));
+    assert!(t.c.poll_transmit_b(6_000, Tracked::assume_new()).is_none());
+}

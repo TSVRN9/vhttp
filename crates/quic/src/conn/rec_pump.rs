@@ -334,13 +334,13 @@ proof fn lemma_pop_pieces(r0: RecSpaces, r1: RecSpaces, k0: PacketKind, ds: Seq<
     let ds_ms = desc_pieces(ds);
     match k0 {
         PacketKind::Initial => {
-            assert(np == PendPieces { i: ds_ms, h: Multiset::empty(), o: Multiset::empty() });
+            assert(np == PendPieces { i: ds_ms, h: Multiset::empty(), o: Multiset::empty(), stranding: false });
         },
         PacketKind::Handshake => {
-            assert(np == PendPieces { i: Multiset::empty(), h: ds_ms, o: Multiset::empty() });
+            assert(np == PendPieces { i: Multiset::empty(), h: ds_ms, o: Multiset::empty(), stranding: false });
         },
         PacketKind::OneRtt => {
-            assert(np == PendPieces { i: Multiset::empty(), h: Multiset::empty(), o: ds_ms });
+            assert(np == PendPieces { i: Multiset::empty(), h: Multiset::empty(), o: ds_ms, stranding: false });
         },
     }
     assert(padd(np, x1).i =~= padd(e, x0).i);
@@ -394,6 +394,7 @@ impl Connection {
             pump_report(old(self).rs.view()) is Some ==> old(self).rs.view().backlog[0].next < old(self).rs.view().backlog[0].records.len(),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(2),
     {
+        hide(pend_with);
         proof { reveal(parts::wf_pn); }
         let mad = self.peer_mad();
         let ghost o = *self;
@@ -430,6 +431,7 @@ impl Connection {
             let ghost np = pend_with(pend_empty(), *k, desc_pieces(p.frames@));
             proof {
                 Connection::lemma_pop_conn(o, *self, np);
+                reveal(pend_with);
             }
             self.set_pend(Ghost(np));
         }

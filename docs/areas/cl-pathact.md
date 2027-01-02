@@ -93,20 +93,18 @@ new rule of a history: `val_may` lets a validated path `Asked` only with `padded
 5. `validated(h, a, x) && !carried_full(h, a, x)`: no answer to any 1200-byte challenge of `x` among those frames. A path keeps only
    `MAX_PAST` challenges given up, so an answer to one dropped from `past` is not taken; whether a run gets that far was not looked at.
 
-**The shell's side, first steps** (`shell::mtu_acts`): item 1 is `lemma_full_sent` (`amps::ev_at` now says of a challenge asked in 1200 bytes
+**The shell's side, first steps** (`shell::mtu_acts`): item 1 was `lemma_full_sent`, since replaced by `chal_wait::chal_told`, (`amps::ev_at` now says of a challenge asked in 1200 bytes
 that such a datagram is an act, `full_to`), `validated` of item 5 is `lemma_failed_valid`, and `lemma_too_small` gives `too_small` from the rest
 taken as its `requires`. It has no caller.
 
-**`path_ok`'s `too_small` does not hold of every run.** Item 5 fails (run on quic: tests/path_given_up.rs
-`an_answer_to_a_challenge_no_longer_kept_is_not_taken`): path 1 is validated by the answer to a small challenge, then the client goes on using it
-and nine challenges of 1200 bytes there are given up in turn (`needs_mtu_probe` asks a new one at its next packet). `past` keeps eight, so the
-answer to the first is not taken and the path stays `mtu_failed`; the server will not move to it. `carried_full` counts that answer:
-`challenged(h, a, i, x, true) && ev_data(h[a[i]->Sent_at]).len() >= 1200`, so `too_small(h, cfg, l, a, x)`, which begins
-`validated(h, a, x) && !carried_full(h, a, x)`, is false, and `path_ok`'s `unusable` is left with `no_id_for`. With eight given up the answer is
-taken. RFC 9000 §8.2.4 lets an endpoint abandon a validation, §8.2.3 takes the data of "a previous PATH_CHALLENGE frame": a ruling is needed,
-either the server keeps what it takes to honour such an answer (that the path carried 1200 bytes needs one challenge in that size kept, not
-all), or `carried_full` counts only an answer the server still waits for. The same shape is in item 4 by reading (not run): an answer opened
-before its challenge went (a client that guesses the data) is counted by `challenged` and not taken by quic.
+**The run on which item 5 failed no longer does.** It was: nine challenges of 1200 bytes given up, then the answer to the first, which
+the server dropped and `carried_full` counted. Since the owner's ruling of 2026-12-29 an answer counts only of the newest challenge and
+the 8 before it (`master::answer_counts`), which is what a path keeps. Looked at again on 2027-01-01, statement unchanged:
+`quic/tests/path_given_up.rs` has the server's half both ways (`a_path_without_its_1200_bytes_is_none_to_go_to`: with the answer kept
+the connection has a path, with it dropped it ends), `critic::clauses::lemma_kept_answer_counts` and
+`lemma_forgotten_answer_rejects` the statement's. Each dropped challenge's validation was abandoned long before (`start_challenge` does
+not replace one whose time runs). quiche 0.30.2, quinn-proto 0.11.19 and ngtcp2 1.24.0 take no answer at all once the validation is
+abandoned, so the server takes more than they do (§8.2.3, "a previous PATH_CHALLENGE frame"). Item 5 is not proved of a run.
 
 **Left of item 3**: (2) cl-quits. (3): `time_of < u64::MAX` follows from `one_clock`, `h[0] is Start` and `ticks_ok`
 (`mtu_acts::lemma_time_low`), and no expiry is asked about any more: `conn_fed` says that the connection's clock does not go back and that a
@@ -394,9 +392,57 @@ joined only in a chain, so `conn_stranded` cannot yet give "every unsent ID is t
 of the record to the acts for a Closed connection (`conn_tied` has `tokens_given` for Open alone); (c) the address of a path that cannot be
 used is `given_up` or never `validated`, or `too_small`, by the acts; (d) a client that reuses an ID of ours.
 
-**Open: the server is stranded in the middle of a packet.** `on_cid_frame` closes at the NEW_CONNECTION_ID that strands it, and a later
-one in the same packet, which gives an ID, is not applied. The acts have that ID, never given to a path, so `master::no_path` is false of
-the close and no other arm excuses it: `acts_allowed` cannot be proved of that run. Seen by a run, not kept as a test: path 0 holds D1 (number
-1); path 1, probing under our `y1`, holds D2 (number 2) and was sent a PATH_RESPONSE under it; one packet then has NEW_CONNECTION_ID (2, 2, D2)
-and (3, 2, D3): `Closed`, silently. The client repeats number 2 with a higher Retire Prior To, which §19.15 does not forbid. A fix decides
-"nothing to send with" after the packet's last frame (`cids.rs` `rewrite_active` runs per frame); master needs no change.
+## cl-pathact4: stranding is decided at the packet's end
+
+A frame that retires the active path's last ID marks the connection (`PendPieces::stranding`); `on_frames_b` settles it after the
+last frame (`settle_stranding`): another path with a live ID, else `strand_here`, silently. RCA:
+docs/rca/2027-01-01-stranded-before-the-packets-last-frame.md. Witness: `tests/stranded.rs`. So a Closed, stranded connection has
+every frame of its last packet applied, and `conn_stranded` speaks of all its NEW_CONNECTION_ID frames. master is unchanged.
+
+Checks (part 1): quic whole on seed 0 (8642 verified, 0 errors, every function under 8,000,000) and on seeds 1-4 (0 errors; the
+overruns found there in `part_from`, `rewrite_active`, `take_frames_b`, `pump_rec_pop` split or hidden and their modules rechecked
+on seeds 0-4); quictls whole (2577, 0 errors); cargo test. Over 8M as on b2c24465d, with the same numbers, in files not changed
+here: `Paths::on_response` (9.29M seed 3), `conn_counted::lemma_path_open` (8.08M seed 3), `quictls::api::sat_qs_rx_kp` (9.40M),
+`QuicServerG::receive_kept` (8.84M), `pipe::lemma_pipe_grown` (8.11M). `strand_active` is 7.99M on seed 3. The acceptance baseline
+has `on_frames_b` without its `split-of on_frames` (that fn is gone) and `take_frames_b` split from it. Gates failing as on the
+base: check-quotes, proof-callers, carryovers (chals_by.rs), requirements history (shallow clone), doclint, mutants offsets.
+
+Step 3 (b), quic's half: a close keeps the record. `packet_stops` now says of a packet that left the connection `Closed` that every
+frame of it ran and the record of the client's IDs is as they left it, unless one was in error or was the client's CONNECTION_CLOSE
+(`ran_or_ended`). `rfc_conn::lemma_closed_record`: of a datagram that closed an open connection for good, `record_whole` of it
+(`ids_given`, `none_evicted`, number 0) unless `stopped_short` of its last packet in the log.
+
+Shell's no-ID lemmas (`no_id::lemma_no_id` and what it calls, `cid_table::lemma_given_known`) now take `record_whole` of the
+connection, not an Open one; `noid_run` gets it from `rfc_conn::lemma_open_record`. They no longer rest on the phase.
+
+Still open for a stranded close, in shell: nothing calls `lemma_closed_record` yet. It needs: the record kept over the units after the
+close (a connection that is not open logs no packet; that `peer_cids` stands is not said yet); a reason from the acts for not
+`stopped_short`; and of `ids_kept`, that each path's record has the ID it has now, which quic's `ids_logged` says only of a connection
+that may still send. `lemma_road_timed` still assumes `unretired`.
+
+The last one, settled in the server (docs/rca/2027-01-01-a-close-gave-an-id-nothing-went-under.md): a close for want of an ID moves
+none. The active path keeps the retired one (`wf_dcids` lets a closed connection's), and the current one stays with the path it went
+out under; if no other path holds it, the active one takes it and the connection stays open (`settle_without`). So of a stranded close
+every path's ID is in its record (`conn_stranded`, `api_spec::p10a::all_recorded`), which is `no_id::ids_kept`'s conjunct as it stands,
+and no invariant about paths that once sent the current ID is needed.
+
+Unusable paths, by reading (nothing proved). `paths_agree` has "the path is Validated iff the acts validate its address", so a
+validated address whose path cannot be used is one whose path is `mtu_failed`: `mtu_acts::lemma_too_small`. It takes four facts that no
+lemma has of a run: the statement waits no longer for the challenge than the server did; the connection's clock is not after the acts';
+no packet opened answers the challenge given up; and no answer of 1200 bytes and no Handshake packet came from there
+(`!carried_full`). No run is known on which one of them is false (see "item 5" above).
+
+**What dropping `unretired` from `lemma_road_timed` takes, by reading (not proved).** For a life ended by such a retirement, the one arm
+of `gone_ok` that fits is `no_path`, and it asks more than `no_id_for`: for each validated address `x` that is neither `given_up` nor
+`too_small`, every ID that `cid_for` allows must not count (`counts_for`) or be `given_again`. So it needs: (1) every unretired ID the
+client gave was sent, last to an address other than `x` and sharing no ID of ours with it: of an ID held by a path that nothing went
+under at the close, this is not shown; (2) the client's side (`never_rebound`), which `lemma_road_timed` does not have and must not be
+given, so the shared-ID cases of item (d) have to be proved or shown false by a run; (3) `too_small`'s four facts.
+
+**`lemma_too_small`'s four facts (cl-pathact4).** (2) is now `chal_wait::chal_told`, which also says that a challenge the history has as
+sent in 1200 bytes went in an act of that size; (3) is proved (`mtu_acts::lemma_now_by`: an open connection's clock is not after its acts').
+Left: (4) and (5). Both ask the converse of `validated_in` => `validated`: an answer that the acts count, to a challenge sent in 1200 bytes,
+left the path's `mtu_ok` set. Per step `quic` has it (`api_spec::conn_fed::takes_fed`); no invariant of a run carries it. `chal_told` itself
+is proved of runs only under `chal_run::sends_settled` (row mm-rec-paths), so `too_small` of a run is no better than that premise. By
+reading, not proved: the shorter form is one run invariant, `mtu_failed` => `too_small`, set where the challenge expires
+(`chal_live::lemma_live_failed` gives `path_failed`, and with `validated` that is `too_small`), in place of the facts at the last view.

@@ -12,10 +12,14 @@ pub ghost struct PendPieces {
     pub i: Multiset<PieceKey>,
     pub h: Multiset<PieceKey>,
     pub o: Multiset<PieceKey>,
+    /// Not of the pieces: set while the frames of a packet are applied and the active path holds a connection ID that a
+    /// NEW_CONNECTION_ID retired with none to take its place, a later frame of the packet still to give one (`rewrite_active`). Here because
+    /// each frame handler keeps `pend`, and `settled` has it off between calls.
+    pub stranding: bool,
 }
 
 pub open spec fn pend_empty() -> PendPieces {
-    PendPieces { i: Multiset::empty(), h: Multiset::empty(), o: Multiset::empty() }
+    PendPieces { i: Multiset::empty(), h: Multiset::empty(), o: Multiset::empty(), stranding: false }
 }
 
 pub open spec fn pend_of(p: PendPieces, k: PacketKind) -> Multiset<PieceKey> {
@@ -31,6 +35,7 @@ pub open spec fn pend_kept_but(p0: PendPieces, p1: PendPieces, k: PacketKind) ->
     &&& !(k is Initial) ==> p1.i == p0.i
     &&& !(k is Handshake) ==> p1.h == p0.h
     &&& !(k is OneRtt) ==> p1.o == p0.o
+    &&& p1.stranding == p0.stranding
 }
 
 /// `a` and `b` together (`Multiset::add`, named apart from the byteq cost fns the cost gate matches by `.add(`).
@@ -50,7 +55,7 @@ pub open spec fn pend_with(p: PendPieces, k: PacketKind, m: Multiset<PieceKey>) 
 /// `lemma_padd` gives its algebra.
 #[verifier::opaque]
 pub open spec fn padd(p: PendPieces, x: PendPieces) -> PendPieces {
-    PendPieces { i: msum(p.i, x.i), h: msum(p.h, x.h), o: msum(p.o, x.o) }
+    PendPieces { i: msum(p.i, x.i), h: msum(p.h, x.h), o: msum(p.o, x.o), stranding: p.stranding }
 }
 
 /// Space `k` of `padd`, and `pend_with` through it.
@@ -59,6 +64,8 @@ pub proof fn lemma_padd(p: PendPieces, x: PendPieces, k: PacketKind, m: Multiset
         pend_of(padd(p, x), k) == msum(pend_of(p, k), pend_of(x, k)),
         padd(pend_with(p, k, m), x) == pend_with(padd(p, x), k, msum(m, pend_of(x, k))),
         padd(p, pend_empty()) == p,
+        padd(p, x).stranding == p.stranding,
+        padd(pend_with(p, k, m), x).stranding == p.stranding,
 {
     broadcast use vstd::multiset::group_multiset_axioms;
     reveal(padd);
@@ -102,7 +109,7 @@ pub proof fn lemma_sent_pend(r0: RecSpaces, r1: RecSpaces, p0: PendPieces, k: Pa
 /// forgotten one fails the proof. Opaque: the connection's fns that leave `rs` alone carry it by congruence.
 #[verifier::opaque]
 pub open spec fn rs_pend_of(r: RecSpaces) -> PendPieces {
-    PendPieces { i: r.pieces(PacketKind::Initial), h: r.pieces(PacketKind::Handshake), o: r.pieces(PacketKind::OneRtt) }
+    PendPieces { i: r.pieces(PacketKind::Initial), h: r.pieces(PacketKind::Handshake), o: r.pieces(PacketKind::OneRtt), stranding: false }
 }
 
 /// `r1` is `r0` with space `k` discarded (`RecSpaces::discard_b`): space `k` holds no piece, the others' as before.

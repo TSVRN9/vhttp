@@ -1373,6 +1373,7 @@ impl Connection {
             Connection::tx_ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
+        proof { reveal(parts::wf_dcids); }
         broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         proof { reveal(Connection::tx_frame); }
@@ -1679,6 +1680,112 @@ impl Connection {
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
+    /// `poll_transmit_b` up to marking the ID its datagram went under (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn poll_marked(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_tx(),
+        ensures
+            // One packet a space at most: what its seal asks for (`mem_ask::m_seal`) has a constant bound.
+            r matches Some(d) ==> d@.packets.len() <= 3,
+            sized() ==> final(bud).asked() <= old(bud).asked() + m_c_transmit(),
+            // RFC 9000 §19.16: the connection IDs a client may retire are those sent.
+            conn_ids_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            // Rule 6 (RFC 9000 §10.2.3): a closing connection's datagram carries its close.
+            close_tx_ok(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            old(bud).n() - final(bud).n() <= c_tx(),
+            // At most one packet a number space.
+            Connection::streams_tx(Connection::unpolled(*old(self)), *final(self)),
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            // The frames the streams gave (`polled_placed` puts them in the datagram) are what moved their most sent.
+            conn_hist_sent(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None, frame_set(final(self).polled())),
+            conn_turn(old(self).view_spec(), final(self).view_spec()),
+            frames_held(final(self).streams_view(), final(self).polled()),
+            // T4: the limits enforced on the peer are the ones the stream frames sent advertise.
+            conn_credits_sent(old(self).view_spec(), final(self).view_spec()),
+            Connection::dry_quiet(*old(self), *final(self), r),
+            conn_tx_ended(old(self).view_spec(), final(self).view_spec()),
+            // The frame (G2).
+            crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
+            conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
+            // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged.
+            held(old(self).view_spec()) ==> held(final(self).view_spec()),
+            // RFC 9000 §12.3: one that sent nothing leaves an open connection a number, and an ended one as out of them as it was.
+            r is None && final(self).phase_spec() is Open ==> !final(self).pn_out(),
+            r is None && !(old(self).phase_spec() is Open) ==> final(self).pn_out() == old(self).pn_out(),
+            // A poll that sent nothing leaves the active path.
+            r is None ==> final(self).view_spec().paths.paths.active_spec() == old(self).view_spec().paths.paths.active_spec(),
+            // A poll that sent nothing fills no table.
+            r is None && final(self).view_spec().v_phase_spec() is Open ==> old(self).view_spec().v_phase_spec() is Open
+                && (view_full(final(self).view_spec()) ==> view_full(old(self).view_spec()) && (crate::conn::done_owed(final(self).view_spec())
+                ==> crate::conn::done_owed(old(self).view_spec()))),
+            // ... and no STREAM frame begins with what the client is known to have.
+            held(old(self).view_spec()) ==> poll_anew(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9000 §8, §9: what the send did to the paths.
+            crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
+            conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_chals_sent(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9001 §4.9: a send neither ends the handshake nor processes a packet.
+            crate::api_spec::crypto_log::hs_same(old(self).view_spec(), final(self).view_spec()),
+            conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9002 §7.8: nothing more to send, so the window's use is known.
+            conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9000 §10.3.1: the reset token of the ID it went under counts from now on.
+            r is None ==> sent_marked(final(self).view_spec(), None),
+            // A send gives up a packet only when nothing waits, and takes it in at once: it leaves recovery's queue empty.
+            !super::rec_view::v_has_records(old(self).view_spec()) ==> !super::rec_view::v_has_records(final(self).view_spec()),
+            // What `mark_went` takes.
+            final(self).wf(),
+            final(self).settled(),
+            r matches Some(d) ==> d@.packets.len() > 0,
+            r matches Some(d) ==> final(self).out_log().len() > 0 && final(self).out_log().last() == d@,
+            r matches Some(d) ==> old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_tx(),
+    {
+        hide(Connection::streams_tx);  // `lemma_streams_first` says it (rlimit)
+        broadcast use {crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
+
+        self.poll_ready(Tracked(bud));
+        let ghost m = *self;
+        let r = self.poll_run(now, Tracked(bud));
+        let ghost n = *self;
+        if r.is_none() {
+            self.mark_limited_b(Tracked(bud));
+        }
+        proof {
+            assert(old(self).rs.wf() && m.rs.wf() && n.rs.wf()) by { reveal(parts::wf_pn); }
+            Connection::lemma_streams_first(m, n, r);
+            Connection::lemma_poll_ld(*old(self), m, n, *self, r);
+            Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
+            Connection::lemma_poll_counted(*old(self), m, n, *self);
+            // The wait of each challenge sent is by what `old(self)` had: the steps around the run leave the paths and the round trips.
+            assert(match &r { Some(d) => old(self).paths.has(d@.path), None => true });
+            Connection::lemma_timed_kept(*old(self), m, n, *self, match &r { Some(d) => Some(d@), None => None });
+        }
+        proof {
+            Connection::lemma_poll_dry(*old(self), m, n, *self, r);
+            super::bridge::lemma_bridge_phase_spec();
+            if r is None {
+                Connection::lemma_active_kept(m, n, *self);
+                if self.phase_spec() is Open && old(self).pn_out() {
+                    Connection::lemma_freed_numbers(*old(self), m);
+                }
+                if n.tx_pns_same(m) {
+                    Connection::lemma_unsent_numbers(m, n, *self);
+                }
+            }
+            if r is None && self.phase_spec() is Open {
+                Connection::lemma_unsent_full(*old(self), m, n, *self, n.now);
+            }
+        }
+        proof { crate::api::cost::lemma_rec_cost_values(); }
+        r
+    }
+
     /// `poll_transmit` on the budget (the transmit budget, FD-7 lane conn): an Initial and a Handshake CRYPTO chunk and
     /// a 1-RTT stream poll at most (`c_tx()`).
     #[verifier::spinoff_prover]
@@ -1740,42 +1847,7 @@ impl Connection {
             // A send gives up a packet only when nothing waits, and takes it in at once: it leaves recovery's queue empty.
             !super::rec_view::v_has_records(old(self).view_spec()) ==> !super::rec_view::v_has_records(final(self).view_spec()),
     {
-        hide(Connection::streams_tx);  // `lemma_streams_first` says it (rlimit)
-        broadcast use {crate::recovery::spaces::RecSpaces::lemma_did_grew, crate::api_spec::path_heard::lemma_tr_refl};
-
-        self.poll_ready(Tracked(bud));
-        let ghost m = *self;
-        let r = self.poll_run(now, Tracked(bud));
-        let ghost n = *self;
-        if r.is_none() {
-            self.mark_limited_b(Tracked(bud));
-        }
-        proof {
-            assert(old(self).rs.wf() && m.rs.wf() && n.rs.wf()) by { reveal(parts::wf_pn); }
-            Connection::lemma_streams_first(m, n, r);
-            Connection::lemma_poll_ld(*old(self), m, n, *self, r);
-            Connection::lemma_poll_done(*old(self), m, n, *self, now, r);
-            Connection::lemma_poll_counted(*old(self), m, n, *self);
-            // The wait of each challenge sent is by what `old(self)` had: the steps around the run leave the paths and the round trips.
-            assert(match &r { Some(d) => old(self).paths.has(d@.path), None => true });
-            Connection::lemma_timed_kept(*old(self), m, n, *self, match &r { Some(d) => Some(d@), None => None });
-        }
-        proof {
-            Connection::lemma_poll_dry(*old(self), m, n, *self, r);
-            super::bridge::lemma_bridge_phase_spec();
-            if r is None {
-                Connection::lemma_active_kept(m, n, *self);
-                if self.phase_spec() is Open && old(self).pn_out() {
-                    Connection::lemma_freed_numbers(*old(self), m);
-                }
-                if n.tx_pns_same(m) {
-                    Connection::lemma_unsent_numbers(m, n, *self);
-                }
-            }
-            if r is None && self.phase_spec() is Open {
-                Connection::lemma_unsent_full(*old(self), m, n, *self, n.now);
-            }
-        }
+        let r = self.poll_marked(now, Tracked(bud));
         if let Some(d) = &r {
             proof { crate::api::cost::lemma_rec_cost_values(); }
             let ghost c = *self;
@@ -2227,6 +2299,7 @@ impl Connection {
     {
         reveal(Connection::packet_added);
         let s = d0.packets;
+        assert(!c.pend@.stranding) by { reveal(Connection::unrec); }
         self.lemma_built_push(c, o, s, v);
         assert(d.packets.drop_last() =~= s);
         assert(eliciting == elic(v));
@@ -3929,6 +4002,7 @@ impl Connection {
             forall|now: u64| #[trigger] final(self).acks_later(now),
             Connection::streams_tx(Connection::unpolled(o), *final(self)),
     {
+        proof { reveal(parts::wf_dcids); }
         broadcast use crate::api_spec::ld_run::group_ld_grew;
 
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }

@@ -537,6 +537,13 @@ impl Lifecycle {
         self.phase is Closing && self.owed && (self.closes == 0 || self.closes < CLOSES_MAX && n <= self.budget.budget_spec())
     }
 
+    /// One that may go is of a connection still closing.
+    pub proof fn lemma_may_send_closing(&self, n: u64)
+        ensures
+            self.may_send_spec(n) ==> self.phase_spec() is Closing,
+    {
+    }
+
     /// None goes but one that is owed.
     pub proof fn lemma_may_owed(&self, n: u64)
         ensures
@@ -737,6 +744,24 @@ impl Lifecycle {
             old(self).phase_spec() is Closed ==> *final(self) == *old(self),
     {
         self.phase = Phase::Closed;
+    }
+
+    /// A close not yet sent is dropped and the connection ends silently: there is no connection ID to send it with
+    /// (`Connection::settle_stranding`).
+    pub fn close_unsaid(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).may_spec() == old(self).may_spec(),
+            final(self).phase_spec() == Phase::Closed,
+            phase_le(old(self).phase_spec(), final(self).phase_spec()),
+            final(self).owed_spec() == old(self).owed_spec(),
+            final(self).close_spec() is None,
+            final(self).closes_spec() == old(self).closes_spec(),
+    {
+        self.phase = Phase::Closed;
+        self.close = None;
     }
 
     // Byte cap only, one reply per datagram (no doubling reply threshold).

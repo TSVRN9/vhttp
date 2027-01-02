@@ -24,15 +24,11 @@ use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::path::Paths;
 #[cfg(verus_keep_ghost)]
-use quic::rfc_cids::{given_seqs, none_evicted, peer_tied};
-#[cfg(verus_keep_ghost)]
-use quic::rfc_conn::{conn_tied, frames_of, rx_of};
+use quic::rfc_conn::{frames_of, record_whole, rx_of};
 #[cfg(verus_keep_ghost)]
 use quic::rfc_dcids::{given_once, lemma_record_given, was_given};
 #[cfg(verus_keep_ghost)]
-use quic::rfc_given::{asks_floor, floor_asked};
-#[cfg(verus_keep_ghost)]
-use quic::rfc_tokens::tokens_given;
+use quic::rfc_given::{asks_floor, floor_asked, ids_given};
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
@@ -55,6 +51,8 @@ pub open spec fn ids_kept(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, A
     // no ID of the client's is empty, and each it issued once is some path's now
     &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).1@.len() > 0
     &&& quic::api_spec::p10a::all_held(ps, e, rc)
+    // a path's record has the ID it has now (quic has it of a connection that may still send)
+    &&& forall|p: PathId| #[trigger] ps.has(p) && ps.path(p).dcid is Some ==> cid_held(ps, p, ps.path(p).dcid->0)
     // a path with an ID is one a packet opened from
     &&& forall|p: PathId| #[trigger] ps.has(p) && ps.path(p).dcid is Some ==> addrs(h, a).contains(m[p])
 }
@@ -63,9 +61,7 @@ pub open spec fn ids_kept(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, A
 proof fn lemma_in_table(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, Addr>, c: Seq<u8>, x: Addr) -> (i: int)
     requires
         cid_for(h, a, c, x),
-        v.v_phase_spec() is Open,
-        conn_tied(v),
-        v.cids.peer_cids.wf(),
+        record_whole(v),
         bare(frames_in(h, a)) == frames_of(rx_of(v.rx_log)),
         ids_kept(h, a, v, m),
     ensures
@@ -84,12 +80,6 @@ proof fn lemma_in_table(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, Add
     if s < q.largest_rpt_spec() {
         lemma_floor(h, a, v, s);
     }
-    assert(tokens_given(v));
-    assert(none_evicted(q) && (q.largest_rpt_spec() == 0 ==> q.received_cids().dom().contains(0))) by {
-        reveal(quic::rfc_conn::q_tied);
-        reveal(peer_tied);
-        lemma_first_given(frames_of(rx_of(v.rx_log)));
-    }
     assert(q.received_cids().dom().contains(s) && q.received_cids()[s].0 == c && !we_retired(h, a, s));
     q.lemma_recorded_held();
     let i = choose|i: int| 0 <= i < q.entries().len() && (#[trigger] q.entries()[i]).0 == s;
@@ -97,22 +87,10 @@ proof fn lemma_in_table(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, m: Map<PathId, Add
     i
 }
 
-/// The frames give number 0 with the connection, whatever else.
-proof fn lemma_first_given(g: Seq<SpecFrame>)
-    ensures
-        given_seqs(g).contains(0),
-    decreases g.len(),
-{
-    if g.len() > 0 {
-        lemma_first_given(g.drop_last());
-    }
-}
-
 /// A number below Retire Prior To was retired by a frame of the acts.
 proof fn lemma_floor(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, s: u64)
     requires
-        v.v_phase_spec() is Open,
-        tokens_given(v),
+        ids_given(v.cids.peer_cids, v.rx_log),
         bare(frames_in(h, a)) == frames_of(rx_of(v.rx_log)),
         s < v.cids.peer_cids.largest_rpt_spec(),
     ensures
@@ -231,9 +209,7 @@ pub proof fn lemma_no_id(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     requires
         amp_told(h, o, j, n, a, q, m),
         quic::api::conn::conn_inv(q.h3s.conn),
-        q.h3s.conn.v_phase_spec() is Open,
-        conn_tied(q.h3s.conn),
-        q.h3s.conn.cids.peer_cids.wf(),
+        record_whole(q.h3s.conn),
         q.h3s.conn.paths.paths.wf(),
         q.h3s.conn.hs.ids@.client_scid == first_scid(a),
         bare(frames_in(h, a)) == frames_of(rx_of(q.h3s.conn.rx_log)),
@@ -282,9 +258,7 @@ proof fn lemma_kept_for(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act
         counts_for(h, a, c, x),
         amp_told(h, o, j, n, a, q, m),
         quic::api::conn::conn_inv(q.h3s.conn),
-        q.h3s.conn.v_phase_spec() is Open,
-        conn_tied(q.h3s.conn),
-        q.h3s.conn.cids.peer_cids.wf(),
+        record_whole(q.h3s.conn),
         q.h3s.conn.paths.paths.wf(),
         q.h3s.conn.hs.ids@.client_scid == first_scid(a),
         bare(frames_in(h, a)) == frames_of(rx_of(q.h3s.conn.rx_log)),
@@ -321,6 +295,7 @@ proof fn lemma_kept_for(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act
             let id = lemma_in_table(h, a, v, m, d, y);
             assert(d.len() > 0);
             assert(cid_held(ps, p, d));
+            assert(ps.ever(r));
             assert(ps.ever(p) ==> ps.has(p) && m.contains_key(p) && m.contains_key(r)) by {
                 reveal(amp_told);
             }

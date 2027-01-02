@@ -343,6 +343,28 @@ pub open spec fn all_held(ps: Paths, e: Seq<crate::cid::PeerEntry>, rc: Map<u64,
         && ps.path(r).dcid == Some(e[i].1@)
 }
 
+/// Every path has the ID it has now in its record: as while the connection may send (`ids_logged`), so after a silent close for want
+/// of an ID, which moves none.
+#[verifier::opaque]
+pub open spec fn all_recorded(ps: Paths) -> bool {
+    forall|q: PathId| #[trigger] ps.has(q) && ps.path(q).dcid is Some ==> crate::api_spec::cid_hist::cid_held(ps, q, ps.path(q).dcid->0)
+}
+
+/// It stands where every path of `b` was one of `a` with the same record, and has its ID or none.
+pub proof fn lemma_records_kept(a: Paths, b: Paths)
+    requires
+        all_recorded(a),
+        forall|q: PathId| #[trigger] b.has(q) && b.path(q).dcid is Some ==> a.has(q) && b.path(q).dcid == a.path(q).dcid && b.path(q).dcids
+            == a.path(q).dcids,
+    ensures
+        all_recorded(b),
+{
+    reveal(all_recorded);
+    assert forall|q: PathId| #[trigger] b.has(q) && b.path(q).dcid is Some implies crate::api_spec::cid_hist::cid_held(b, q, b.path(q).dcid->0) by {
+        assert(crate::api_spec::cid_hist::cid_held(a, q, a.path(q).dcid->0));
+    }
+}
+
 /// An ID of `e` marked used, not the current one `cur` and issued once, is some path's now.
 pub open spec fn held_but_current(ps: Paths, e: Seq<crate::cid::PeerEntry>, cur: u64, rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>) -> bool {
     forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && e[i].0 != cur && crate::api_spec::cid_hist::cid_once(rc, e[i].1@)

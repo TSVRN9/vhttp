@@ -62,12 +62,12 @@ pub proof fn lemma_chal_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// Each challenge a path's history has as sent went in an act whose wait for the answer ends at the deadline the history
-/// gives it: `Asked`'s clock and three of its PTO.
+/// gives it: `Asked`'s clock and three of its PTO. One the history has as sent in 1200 bytes went in an act of that size (§14.2).
 pub open spec fn chal_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Paths, m: Map<PathId, Addr>) -> bool {
     forall|q: PathId, s: int|
         ps.ever(q) && 0 <= s < tr(ps, q).len() && (#[trigger] tr(ps, q)[s]) is Asked ==> m.contains_key(q) && exists|n: int|
             #[trigger] asks_at(h, a, n, tr(ps, q)[s]->Asked_data@, m[q]) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), m[q])
-                == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us
+                == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us && (tr(ps, q)[s]->Asked_padded ==> ev_data(h[a[n]->Sent_at]).len() >= 1200)
 }
 
 /// It holds on while no history gains a challenge and the acts only grow.
@@ -84,10 +84,10 @@ pub proof fn lemma_chal_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
     assert forall|q: PathId, s: int| ps2.ever(q) && 0 <= s < tr(ps2, q).len() && (#[trigger] tr(ps2, q)[s]) is Asked implies m2.contains_key(q)
         && exists|n: int| #[trigger] asks_at(h, b, n, tr(ps2, q)[s]->Asked_data@, m2[q]) && waits_until(h, cfg, l, b.take(n), ev_now(h[b[n]->Sent_at]), m2[q])
-            == tr(ps2, q)[s]->Asked_now + 3 * tr(ps2, q)[s]->Asked_pto_us by {
+            == tr(ps2, q)[s]->Asked_now + 3 * tr(ps2, q)[s]->Asked_pto_us && (tr(ps2, q)[s]->Asked_padded ==> ev_data(h[b[n]->Sent_at]).len() >= 1200) by {
         assert(tr(ps, q)[s] == tr(ps2, q)[s]);
         let n = choose|n: int| #[trigger] asks_at(h, a, n, tr(ps, q)[s]->Asked_data@, m[q]) && waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), m[q])
-            == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us;
+            == tr(ps, q)[s]->Asked_now + 3 * tr(ps, q)[s]->Asked_pto_us && (tr(ps, q)[s]->Asked_padded ==> ev_data(h[a[n]->Sent_at]).len() >= 1200);
         assert(b[n] == a[n] && b.take(n) =~= a.take(n));
         assert(asks_at(h, b, n, tr(ps2, q)[s]->Asked_data@, m2[q]));
     }
@@ -109,6 +109,7 @@ proof fn lemma_asked_of(ps: Paths, ps2: Paths, r: SpecOutDatagram, now: u64, pto
             &&& q == r.path
             &&& tr(ps2, q)[i]->Asked_now == now
             &&& tr(ps2, q)[i]->Asked_pto_us == pto
+            &&& tr(ps2, q)[i]->Asked_padded == (out_datagram_len(r) == 1200)
             &&& r.packets.len() > 0 && r.packets[0].frames.contains(SpecFrame::PathChallenge(tr(ps2, q)[i]->Asked_data@))
         },
 {
@@ -146,7 +147,7 @@ pub proof fn lemma_chal_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     requires
         chal_told(h, cfg, l, a, s.paths.paths, m),
         conn_paths_sent(s, n, Some(r)),
-        x matches Act::Sent { at, ps, .. } && ps == r.packets && ev_peer(h[at]) == m[r.path],
+        x matches Act::Sent { at, ps, .. } && ps == r.packets && ev_peer(h[at]) == m[r.path] && ev_data(h[at]).len() == out_datagram_len(r),
         m.contains_key(r.path),
         asks_one(r) ==> ev_now(h[x->Sent_at]) == n.now && waits_until(h, cfg, l, a, n.now, m[r.path]) == n.now + 3 * conn_chal_pto(s, r.path),
     ensures
@@ -158,13 +159,13 @@ pub proof fn lemma_chal_send(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     let b = a.push(x);
     assert forall|q: PathId, i: int| ps2.ever(q) && 0 <= i < tr(ps2, q).len() && (#[trigger] tr(ps2, q)[i]) is Asked implies m.contains_key(q)
         && exists|k: int| #[trigger] asks_at(h, b, k, tr(ps2, q)[i]->Asked_data@, m[q]) && waits_until(h, cfg, l, b.take(k), ev_now(h[b[k]->Sent_at]), m[q])
-            == tr(ps2, q)[i]->Asked_now + 3 * tr(ps2, q)[i]->Asked_pto_us by {
+            == tr(ps2, q)[i]->Asked_now + 3 * tr(ps2, q)[i]->Asked_pto_us && (tr(ps2, q)[i]->Asked_padded ==> ev_data(h[b[k]->Sent_at]).len() >= 1200) by {
         lemma_asked_of(ps, ps2, r, n.now, conn_chal_pto(s, r.path), q, i);
         if i < tr(ps, q).len() {
             let e = tr(ps, q)[i];
             assert(e == tr(ps2, q)[i]);
             let k = choose|k: int| #[trigger] asks_at(h, a, k, e->Asked_data@, m[q]) && waits_until(h, cfg, l, a.take(k), ev_now(h[a[k]->Sent_at]), m[q])
-                == e->Asked_now + 3 * e->Asked_pto_us;
+                == e->Asked_now + 3 * e->Asked_pto_us && (e->Asked_padded ==> ev_data(h[a[k]->Sent_at]).len() >= 1200);
             assert(b[k] == a[k] && b.take(k) =~= a.take(k));
             assert(asks_at(h, b, k, e->Asked_data@, m[q]));
         } else {
