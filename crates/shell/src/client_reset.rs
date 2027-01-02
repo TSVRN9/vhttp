@@ -79,11 +79,17 @@ pub open spec fn acts_reset_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life
         h, l.acts.take(i), at) || reset_shut_beside(h, cfg, l, m, l.acts, i, at)))
 }
 
+/// The acts before a `Reset` are of no later event than its datagram.
+pub open spec fn reset_after(a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Reset { at } ==> crate::still::all_within(a.take(i), at + 1))
+}
+
 /// If act `i` of life `j` is a `Reset`, its datagram is one of the first `n` events, and reset this one.
 pub open spec fn reset_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, n: int, w: World, j: int, i: int) -> bool {
     w.ls[j].acts[i] matches Act::Reset { at } ==> {
         &&& 0 <= at < n
         &&& this_turns(h, w.ls[j].acts.take(i), at)
+        &&& crate::still::all_within(w.ls[j].acts.take(i), at + 1)
         &&& reset_ok(h, w.ls[j].acts.take(i), at) || reset_shut_beside(h, cfg, ls[j], ms[j], w.ls[j].acts, i, at)
     }
 }
@@ -1457,6 +1463,7 @@ proof fn lemma_reset_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             &&& w2.ls[j].acts[i] == (Act::Reset { at: n })
             &&& 0 <= n < run[k + 1].hist.len() && n < h.len() && h[n] is Recv
             &&& reset_why(run[k].slots[c].q, run[k + 1].slots[c].q, d)
+            &&& crate::still::all_within(a, n + 1)
             &&& this_turns(h, a, n)
             &&& reset_told(q, d.subrange(d.len() - 16, d.len() as int)) ==> reset_ok(h, a, n)
             &&& !reset_told(q, d.subrange(d.len() - 16, d.len() as int)) ==> exists|to: Addr| #[trigger] is_held_to(h, a, d, to)
@@ -1482,6 +1489,16 @@ proof fn lemma_reset_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }
     }
     lemma_added_right(h, h0, new, r2.0, c, j, i, t);
+    assert(crate::still::all_within(r2.0.ls[j].acts.take(i), n + 1)) by {
+        assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
+            reveal(told_run);
+        }
+        crate::shut_silent::lemma_acts_in(h, cfg, run, units, k + 1, c);
+        assert(new.hist.len() == n + 1);
+        assert forall|x: int| 0 <= x < i implies crate::still::within(#[trigger] r2.0.ls[j].acts.take(i)[x], n + 1) by {
+            assert(crate::still::within(r2.0.ls[j].acts[x], n + 1));
+        }
+    }
     assert(r2.0.ls[j].acts == r2.0.ls[j].acts.take(i).push(Act::Reset { at: n }));
     assert(life_grows(r.0.ls[j], r2.0.ls[j]));
     lemma_before_new(r.0.ls[j], r2.0.ls[j], i, n);
@@ -1659,6 +1676,7 @@ pub proof fn lemma_lift_resets(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         forall|j: int| 0 <= j < ls.len() ==> acts_reset_beside(h, cfg, #[trigger] ls[j], whole(run, units, ls)[j]),
         owned_once(ls),
+        forall|j: int| 0 <= j < ls.len() ==> reset_after((#[trigger] ls[j]).acts),
 {
     hide(server_ok_run);
     let k = units.len() as int;
@@ -1679,6 +1697,13 @@ pub proof fn lemma_lift_resets(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Reset { at } ==> this_turns(
             h, ls[j].acts.take(i), at) && (reset_ok(h, ls[j].acts.take(i), at) || reset_shut_beside(h, cfg, ls[j], whole(run, units, ls)[j], ls[j].acts,
             i, at))) by {
+            assert(reset_held(h, cfg, ls, whole(run, units, ls), run[k].hist.len() as int, w, j, i));
+            assert(w.ls[j] == ls[j]);
+        }
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies reset_after((#[trigger] ls[j]).acts) by {
+        assert forall|i: int| 0 <= i < ls[j].acts.len() implies ((#[trigger] ls[j].acts[i]) matches Act::Reset { at } ==> crate::still::all_within(
+            ls[j].acts.take(i), at + 1)) by {
             assert(reset_held(h, cfg, ls, whole(run, units, ls), run[k].hist.len() as int, w, j, i));
             assert(w.ls[j] == ls[j]);
         }

@@ -329,6 +329,7 @@ proof fn lemma_reset_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::client_reset::lemma_lift_resets(h, cfg, run, units, ls);
     crate::tabled::lemma_life_here(h, cfg, run, units, ls, k, c);
     assert(l.acts[0] == ls[j].acts[0]);
+    assert(crate::client_reset::reset_after(ls[j].acts));
     lemma_reset_told(h, cfg, l, whole(run, units, ls)[j], a, at);
     lemma_token_end(h, a, at);
 }
@@ -402,6 +403,7 @@ proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
         a.is_prefix_of(l.acts),
         was_reset(a),
         crate::still::all_within(a, at),
+        crate::client_reset::reset_after(l.acts),
     ensures
         token_came(h, a, at),
 {
@@ -412,8 +414,29 @@ proof fn lemma_reset_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     let b = a.take(i);
     assert(l.acts.take(i) =~= b);
     lemma_reset_of(h, cfg, l, m, i);
-    lemma_frames_first(h, a, i);
+    assert(b.is_prefix_of(a));
+    assert(crate::still::all_within(b, t + 1));
     lemma_token_frame(h, b, a, t, at);
+}
+
+/// A frame of the acts is in a packet that one of them opened.
+proof fn lemma_frame_src(h: Seq<Ev>, a: Seq<Act>, q: int) -> (r: (int, int))
+    requires
+        0 <= q < frames_in(h, a).len(),
+    ensures
+        0 <= r.0 < a.len() && a[r.0] is Opened,
+        0 <= r.1 < a[r.0]->Opened_p.frames.len(),
+        frames_in(h, a)[q].f == a[r.0]->Opened_p.frames[r.1],
+    decreases a.len(),
+{
+    let p = a.drop_last();
+    if q < frames_in(h, p).len() {
+        let r = lemma_frame_src(h, p, q);
+        assert(a[r.0] == p[r.0]);
+        r
+    } else {
+        (a.len() - 1, q - frames_in(h, p).len())
+    }
 }
 
 /// The datagram of a `Reset` was one for a token that the acts before it gave.
@@ -452,7 +475,8 @@ proof fn lemma_token_frame(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, t: int, at: int
     requires
         0 <= t < h.len() && h[t] is Recv,
         t < at,
-        frames_in(h, b).is_prefix_of(frames_in(h, a)),
+        b.is_prefix_of(a),
+        crate::still::all_within(b, t + 1),
         (exists|to: Addr| #[trigger] is_reset_to(h, b, ev_data(h[t]), to)) || (exists|to: Addr| #[trigger] is_held_to(h, b, ev_data(h[t]), to)),
     ensures
         token_came(h, a, at),
@@ -470,7 +494,11 @@ proof fn lemma_token_frame(h: Seq<Ev>, b: Seq<Act>, a: Seq<Act>, t: int, at: int
             && reset_token == d.skip(d.len() - 16))
     };
     assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
-    assert(frames_in(h, a)[q] == frames_in(h, b)[q]);
+    let (m, f) = lemma_frame_src(h, b, q);
+    assert(a[m] == b[m]);
+    assert(crate::still::within(b[m], t + 1));
+    assert(a[m]->Opened_p.frames[f] is NewConnectionId);
+    assert(crate::master::token_given_by(h, a, m, t));
 }
 
 /// The frames of a prefix of the acts are the first of theirs.

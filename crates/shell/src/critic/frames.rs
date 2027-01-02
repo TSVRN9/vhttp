@@ -94,6 +94,9 @@ pub open spec fn timed(s: SpecServer, c: ConnId, now: u64, rnd: SpecRand, t: Spe
     &&& units_frame(s, t, Some(c))
     &&& t.hist == s.hist && t.route == s.route
     &&& t.slots[c].started == s.slots[c].started && t.slots[c].addrs == s.slots[c].addrs
+    &&& crate::theorem::conn_fresh(s.route, rnd.conn) && t.slots[c].q.h3s.conn.v_phase_spec() is Open
+        ==> quic::api_spec::conn_paths::v_short_refused(s.slots[c].q.h3s.conn, t.slots[c].q.h3s.conn, rnd.conn)
+    &&& !crate::theorem::conn_fresh(s.route, rnd.conn) ==> t.slots[c].q.h3s.conn.cids.issued_g == s.slots[c].q.h3s.conn.cids.issued_g
     &&& s.slots.dom().finite() && t.slots.dom().len() <= MAX_CONNS
 }
 
@@ -109,6 +112,9 @@ proof fn lemma_timed_unit(s: SpecServer, c: ConnId, now: u64, rnd: SpecRand, t: 
     assert(s.timers.contains_key(c) && s.timers[c] <= now && s.slots.contains_key(c) && t.slots.contains_key(c)
         && timeout_step(s.slots[c].q, now, rnd.conn, t.slots[c].q, ev) && units_frame(s, t, Some(c)) && t.hist == s.hist
         && t.route == s.route && t.slots[c].started == s.slots[c].started && t.slots[c].addrs == s.slots[c].addrs);
+    assert(crate::theorem::conn_fresh(s.route, rnd.conn) && t.slots[c].q.h3s.conn.v_phase_spec() is Open
+        ==> quic::api_spec::conn_paths::v_short_refused(s.slots[c].q.h3s.conn, t.slots[c].q.h3s.conn, rnd.conn));
+    assert(!crate::theorem::conn_fresh(s.route, rnd.conn) ==> t.slots[c].q.h3s.conn.cids.issued_g == s.slots[c].q.h3s.conn.cids.issued_g);
     assert(u matches Unit::Timer { now: n2, rnd: r2 } && n2 == now && r2 == rnd);
     assert(unit_step(s, u, t));
     lemma_same_slots(s, t, c);

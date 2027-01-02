@@ -406,6 +406,46 @@ proof fn lemma_sent_at_o(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRu
     assert(frame(h, r, m, o, b, f, flights(h, b) + flights(h, zs)));
 }
 
+/// `lemma_ending_unit_o` once the facts of the view before the transmit are at hand.
+#[verifier::spinoff_prover]
+proof fn lemma_ending_tail(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, e: LdRun, r: LdRun,
+    a: Map<PathId, Addr>, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        b == whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
+        0 <= n <= xs.len(),
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+        starts_at(h, r, true, e.steps.len() as int, b, xs.take(n), a),
+        polls_on(r, e.steps.len() as int),
+        r.at(e.steps.len() as int) == e.now_state(),
+        r.steps.take(e.steps.len() as int) == e.steps,
+        sents(e.steps).len() == flights(h, b).len(),
+        addrs_apart(a),
+        view_all(h, cfg, l, b, e.now_state(), a),
+        queue_ok(h, b, e.now_state(), a),
+        whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]] == put_all(woven(r, a, true, e.steps.len() as int, b, xs.take(n)), xs.skip(n)),
+    ensures
+        unit_at_o(h, r, a, true, e.steps.len() as int, b, xs.take(n)),
+        b.len() > 0 && crate::strip::starts(b),
+{
+    hide(server_ok_run);
+    let o = e.steps.len() as int;
+    let zs = xs.take(n);
+    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
+        assert(zs[v] == xs[v]);
+    }
+    lemma_whole_begun(h, cfg, run, units, i, c);
+    let us = xs.skip(n);
+    assert forall|v: int| 0 <= v < us.len() implies (#[trigger] us[v]) is Sent by {
+        assert(us[v] == xs[n + v]);
+    }
+    lemma_ending_apart(h, cfg, run, units, i, c, woven(r, a, true, o, b, zs), us);
+    lemma_sent_at_o(h, cfg, l, e, r, a, b, zs);
+}
+
 /// What the datagrams of a transmit that closes its connection, from before it did, start with.
 #[verifier::spinoff_prover]
 pub proof fn lemma_ending_unit_o(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec)
@@ -470,13 +510,7 @@ pub proof fn lemma_ending_unit_o(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         reveal(LdRun::grew);
         assert(y.r.steps.take(o) =~= e.steps);
     }
-    lemma_whole_begun(h, cfg, run, units, i, c);
-    let us = xs.skip(y.n - m);
-    assert forall|v: int| 0 <= v < us.len() implies (#[trigger] us[v]) is Sent by {
-        assert(us[v] == xs[y.n - m + v]);
-    }
-    lemma_ending_apart(h, cfg, run, units, i, c, woven(y.r, a, true, o, b, zs), us);
-    lemma_sent_at_o(h, cfg, ls[j], e, y.r, a, b, zs);
+    lemma_ending_tail(h, cfg, ls[j], run, units, i, c, e, y.r, a, b, xs, y.n - m);
 }
 
 /// The steps of `r` from where `e` ends, woven into the acts `b` with `xs`, keep what recovery says of them, if they are those of a
